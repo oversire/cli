@@ -14,10 +14,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code"
-	creview "github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	csession "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -64,20 +63,20 @@ func refOf(repo string, number int) prRef { return prRef{strings.ToLower(repo), 
 type landing struct {
 	mu     sync.Mutex
 	key    string
-	merged []creview.ReviewPR
-	caller *csession.MergeCaller
+	merged []ReviewPR
+	caller *session.MergeCaller
 	// settled: no later look has to try again. gone: the landing is finished.
 	commented, settled, gone bool
 }
 
 // has tells if the landing knows that p is merged.
-func (ln *landing) has(p creview.ReviewPR) bool {
-	return slices.ContainsFunc(ln.merged, func(m creview.ReviewPR) bool { return refOf(m.Repo, m.Number) == refOf(p.Repo, p.Number) })
+func (ln *landing) has(p ReviewPR) bool {
+	return slices.ContainsFunc(ln.merged, func(m ReviewPR) bool { return refOf(m.Repo, m.Number) == refOf(p.Repo, p.Number) })
 }
 
-func (ln *landing) add(p creview.ReviewPR) {
+func (ln *landing) add(p ReviewPR) {
 	if !ln.has(p) {
-		p.State = creview.PRMerged
+		p.State = PRMerged
 		ln.merged, ln.settled = append(ln.merged, p), false
 	}
 }
@@ -85,7 +84,7 @@ func (ln *landing) add(p creview.ReviewPR) {
 // remoteReview is the code review of a key on one machine.
 type remoteReview struct {
 	machine string
-	prs     []creview.ReviewPR
+	prs     []ReviewPR
 }
 
 func NewLanding(o LandingOptions) *Landing {
@@ -98,7 +97,7 @@ func NewLanding(o LandingOptions) *Landing {
 }
 
 // Landed is the step after a merge of one pull request of the review of key.
-func (l *Landing) Landed(ctx context.Context, key string, pr creview.ReviewPR, caller *csession.MergeCaller) (LandResult, error) {
+func (l *Landing) Landed(ctx context.Context, key string, pr ReviewPR, caller *session.MergeCaller) (LandResult, error) {
 	ln := l.hold(strings.ToUpper(key))
 	defer ln.mu.Unlock()
 	ln.add(pr)
@@ -138,12 +137,12 @@ func (l *Landing) Run(ctx context.Context) error {
 }
 
 // Listed gives the pull requests of the code reviews of key on each machine that answers.
-func (l *Landing) Listed(ctx context.Context, key string) []creview.ReviewPR {
+func (l *Landing) Listed(ctx context.Context, key string) []ReviewPR {
 	revs, err := l.reviews(ctx, key)
 	if err != nil {
 		l.o.Log.Debug("review: not all machines answer", "key", key, "err", err) //nolint:sloglint // the line stays as it was
 	}
-	var out []creview.ReviewPR
+	var out []ReviewPR
 	for _, r := range revs {
 		out = append(out, r.prs...)
 	}
@@ -190,14 +189,14 @@ func (l *Landing) reviews(ctx context.Context, key string) ([]remoteReview, erro
 	var out []remoteReview
 	var errs []error
 	for _, m := range l.o.Group.Members() {
-		var d creview.ReviewDetail
+		var d ReviewDetail
 		err := l.call(ctx, readLimit, m.Machine, "GET", "/v1/reviews/"+url.PathEscape(key)+"?kind=code", nil, &d)
 		var refused *fleet.RemoteError
 		switch {
 		case errors.As(err, &refused) && refused.Code == 404:
 		case err != nil:
 			errs = append(errs, err)
-		case d.Summary.Mode == creview.ReviewModePR:
+		case d.Summary.Mode == ReviewModePR:
 			out = append(out, remoteReview{m.Machine, d.Summary.PRs})
 		}
 	}
@@ -206,10 +205,10 @@ func (l *Landing) reviews(ctx context.Context, key string) ([]remoteReview, erro
 
 // look takes the pull requests that merged and tries each landing that is not finished.
 func (l *Landing) look(ctx context.Context) {
-	var listed []creview.ReviewSummary
+	var listed []ReviewSummary
 	all := true
 	for _, m := range l.o.Group.Members() {
-		var page creview.ReviewsPage
+		var page ReviewsPage
 		if err := l.call(ctx, readLimit, m.Machine, "GET", "/v1/reviews?kind=code", nil, &page); err != nil {
 			l.o.Log.Debug("review: no list of reviews", "machine", m.Machine, "err", err) //nolint:sloglint // the line stays as it was
 			all = false
@@ -219,11 +218,11 @@ func (l *Landing) look(ctx context.Context) {
 	l.takeEnded(listed, all)
 	// A merge that no read of the changes saw, for example before a restart.
 	for _, s := range listed {
-		if s.Mode != creview.ReviewModePR {
+		if s.Mode != ReviewModePR {
 			continue
 		}
 		for _, p := range s.PRs {
-			if p.State == creview.PROpen && l.merged(ctx, p) {
+			if p.State == PROpen && l.merged(ctx, p) {
 				ln := l.hold(s.Key)
 				ln.add(p)
 				ln.mu.Unlock()
@@ -245,15 +244,15 @@ func (l *Landing) look(ctx context.Context) {
 }
 
 // takeEnded gives each ended pull request to the landing of its key: that of the review that lists it, else ItemOf.
-func (l *Landing) takeEnded(listed []creview.ReviewSummary, all bool) {
+func (l *Landing) takeEnded(listed []ReviewSummary, all bool) {
 	l.mu.Lock()
 	ended := maps.Clone(l.ended)
 	l.mu.Unlock()
 	for ref, c := range ended {
-		pr := creview.ReviewPR{Repo: ref.repo, Number: c.Number, URL: c.URL, Branch: c.HeadRefName, Base: c.BaseRefName, HeadSHA: c.HeadSHA}
+		pr := ReviewPR{Repo: ref.repo, Number: c.Number, URL: c.URL, Branch: c.HeadRefName, Base: c.BaseRefName, HeadSHA: c.HeadSHA}
 		key := ""
 		for _, s := range listed {
-			if i := slices.IndexFunc(s.PRs, func(p creview.ReviewPR) bool { return refOf(p.Repo, p.Number) == ref }); i >= 0 {
+			if i := slices.IndexFunc(s.PRs, func(p ReviewPR) bool { return refOf(p.Repo, p.Number) == ref }); i >= 0 {
 				key, pr = s.Key, s.PRs[i]
 			}
 		}
@@ -275,7 +274,7 @@ func (l *Landing) takeEnded(listed []creview.ReviewSummary, all bool) {
 }
 
 // merged reads a pull request that a review shows as open, when the open list of its repo does not have it.
-func (l *Landing) merged(ctx context.Context, p creview.ReviewPR) bool {
+func (l *Landing) merged(ctx context.Context, p ReviewPR) bool {
 	_, repos := loadedChanges(l.o.Board, l.o.Docs, p.Repo)
 	for _, r := range repos {
 		if slices.ContainsFunc(r.List, func(c code.ChangeRequest) bool { return c.Number == p.Number }) {
@@ -354,21 +353,21 @@ func (l *Landing) prMode(key string) (bool, error) {
 // join marks the merged pull requests in revs, adds to the first review those that no review lists, and tells if all
 // are merged. revs has one entry or more.
 func (ln *landing) join(revs []remoteReview) (merged bool) {
-	var all []creview.ReviewPR
+	var all []ReviewPR
 	for _, r := range revs {
 		for i := range r.prs {
 			if ln.has(r.prs[i]) {
-				r.prs[i].State = creview.PRMerged
+				r.prs[i].State = PRMerged
 			}
 		}
 		all = append(all, r.prs...)
 	}
 	for _, p := range ln.merged {
-		if !slices.ContainsFunc(all, func(x creview.ReviewPR) bool { return refOf(x.Repo, x.Number) == refOf(p.Repo, p.Number) }) {
+		if !slices.ContainsFunc(all, func(x ReviewPR) bool { return refOf(x.Repo, x.Number) == refOf(p.Repo, p.Number) }) {
 			revs[0].prs, all = append(revs[0].prs, p), append(all, p)
 		}
 	}
-	return !slices.ContainsFunc(all, func(p creview.ReviewPR) bool { return p.State != creview.PRMerged })
+	return !slices.ContainsFunc(all, func(p ReviewPR) bool { return p.State != PRMerged })
 }
 
 // update sends the pull requests of each review to its machine, and keeps the answers in res.
@@ -377,9 +376,9 @@ func (l *Landing) update(ctx context.Context, ln *landing, revs []remoteReview, 
 		if r.machine == "" {
 			continue
 		}
-		var u creview.PRUpdateResult
+		var u PRUpdateResult
 		if err := l.call(ctx, syncLimit, r.machine, "PUT", "/v1/reviews/"+url.PathEscape(ln.key)+"/prs",
-			creview.PRUpdate{PRs: r.prs, Cleanup: cleanup, Caller: ln.caller}, &u); err != nil {
+			PRUpdate{PRs: r.prs, Cleanup: cleanup, Caller: ln.caller}, &u); err != nil {
 			errs = append(errs, err)
 		}
 		res.Removed, res.Kept = res.Removed || u.Removed, cmp.Or(res.Kept, u.Kept)

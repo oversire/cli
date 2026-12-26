@@ -115,7 +115,7 @@ func (gt Git) onOrigin(ctx context.Context, l LandedRepo) bool {
 	return err == nil
 }
 
-var GitHubRemote = regexp.MustCompile(`^(?:git@github\.com:|ssh://(?:[^@/]+@)?github\.com(?::\d+)?/|https?://(?:[^@/]+@)?github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$`)
+var githubRemote = regexp.MustCompile(`^(?:git@github\.com:|ssh://(?:[^@/]+@)?github\.com(?::\d+)?/|https?://(?:[^@/]+@)?github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$`)
 
 // webOf gives the https URL of the GitHub origin of the repo at path. Another host gives "".
 func (gt Git) webOf(ctx context.Context, path string) string {
@@ -123,7 +123,7 @@ func (gt Git) webOf(ctx context.Context, path string) string {
 	if err != nil {
 		return ""
 	}
-	m := GitHubRemote.FindStringSubmatch(strings.TrimSpace(url))
+	m := githubRemote.FindStringSubmatch(strings.TrimSpace(url))
 	if m == nil {
 		return ""
 	}

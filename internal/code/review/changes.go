@@ -12,10 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code"
-	creview "github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
-	csession "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
@@ -32,9 +31,9 @@ type ChangeOptions struct {
 	Acts     ActionRunner // run.list, item.link and item.setStatus
 	ItemOf   func(repo string, c code.ChangeRequest) string
 	// Listed gives the pull requests of the code review of key.
-	Listed func(ctx context.Context, key string) []creview.ReviewPR
+	Listed func(ctx context.Context, key string) []ReviewPR
 	// Landed is the step after a merge of a review. Nil does nothing.
-	Landed func(ctx context.Context, key string, pr creview.ReviewPR, caller *csession.MergeCaller) (LandResult, error)
+	Landed func(ctx context.Context, key string, pr ReviewPR, caller *session.MergeCaller) (LandResult, error)
 	Log    *slog.Logger // nil is the default
 }
 
@@ -90,13 +89,13 @@ type OpenAsk struct {
 
 // MergeAsk is the input of review.mergePR.
 type MergeAsk struct {
-	Key     string                `json:"key"`
-	Repo    string                `json:"repo"`
-	Number  int                   `json:"number"`
-	Method  settings.MergeMethod  `json:"method"`
-	HeadSHA string                `json:"headSha"`
-	Branch  string                `json:"branch"`
-	Caller  *csession.MergeCaller `json:"caller"`
+	Key     string               `json:"key"`
+	Repo    string               `json:"repo"`
+	Number  int                  `json:"number"`
+	Method  settings.MergeMethod `json:"method"`
+	HeadSHA string               `json:"headSha"`
+	Branch  string               `json:"branch"`
+	Caller  *session.MergeCaller `json:"caller"`
 }
 
 // LandResult is the result of the merge of one pull request of a review.
@@ -173,8 +172,8 @@ func (c *Changes) Actions() []app.Action {
 // Reads.
 
 // prRow is one pull request of pr.list and pr.get.
-func (c *Changes) prRow(user, repo string, p code.ChangeRequest) creview.PullRow {
-	return creview.PullRow{Repo: repo, Number: p.Number, Title: p.Title, State: p.State, URL: p.URL, Head: p.HeadRefName,
+func (c *Changes) prRow(user, repo string, p code.ChangeRequest) PullRow {
+	return PullRow{Repo: repo, Number: p.Number, Title: p.Title, State: p.State, URL: p.URL, Head: p.HeadRefName,
 		Base: p.BaseRefName, Draft: p.IsDraft, Author: p.Author.Login, Mine: mine(user, p), UpdatedAt: p.UpdatedAt,
 		HeadSHA: p.HeadSHA, Review: p.ReviewDecision, Item: c.o.ItemOf(repo, p), Additions: p.Additions, Deletions: p.Deletions}
 }
@@ -211,7 +210,7 @@ func (c *Changes) list(_ context.Context, call app.Call) (app.Answer, error) {
 	if a.Limit != nil {
 		limit = min(200, max(1, *a.Limit))
 	}
-	rows := []creview.PullRow{}
+	rows := []PullRow{}
 	for _, f := range all[:min(len(all), limit)] {
 		rows = append(rows, c.prRow(user, f.repo, f.pr))
 	}
@@ -250,7 +249,7 @@ func (c *Changes) get(ctx context.Context, call app.Call) (app.Answer, error) {
 		return app.Answer{}, noLoaded(a.Repo, a.Number)
 	}
 	row := struct {
-		creview.PullRow
+		PullRow
 		Runs []map[string]any `json:"runs"`
 	}{c.prRow(user, repo, p), c.runs(ctx, repo, p.HeadRefName)}
 	row.Body = p.Body
@@ -479,7 +478,7 @@ func (c *Changes) openAction(ctx context.Context, call app.Call) (app.Answer, er
 		return app.Answer{}, err
 	}
 	summary := fmt.Sprintf("PR #%d is open: %s", pr.Number, pr.URL)
-	if pr.State == creview.PRMerged {
+	if pr.State == PRMerged {
 		summary = fmt.Sprintf("PR #%d of %s is merged already.", pr.Number, pr.Repo)
 	}
 	return app.Answer{Summary: summary, Data: pr}, nil
@@ -492,30 +491,30 @@ func sameCommit(a, b string) bool {
 
 // Open opens the pull request of a pushed branch, or updates the open one. It links it to the item and sets the item
 // to In review. A branch with a merged pull request at HeadSHA and no open one gives that one, and nothing changes.
-func (c *Changes) Open(ctx context.Context, who event.Actor, a OpenAsk) (creview.ReviewPR, error) {
+func (c *Changes) Open(ctx context.Context, who event.Actor, a OpenAsk) (ReviewPR, error) {
 	a.Key = strings.ToUpper(strings.TrimSpace(a.Key))
 	if a.Key == "" || a.Remote == "" || a.Branch == "" || a.Title == "" || a.HeadSHA == "" {
-		return creview.ReviewPR{}, app.NotAllowed(openNeeds)
+		return ReviewPR{}, app.NotAllowed(openNeeds)
 	}
 	m := githubRemote.FindStringSubmatch(strings.TrimSpace(a.Remote))
 	if m == nil {
-		return creview.ReviewPR{}, app.NotAllowed("The remote %s is not on GitHub.", a.Remote)
+		return ReviewPR{}, app.NotAllowed("The remote %s is not on GitHub.", a.Remote)
 	}
 	repo := m[1] + "/" + m[2]
 	it, err := c.o.Board.Item(a.Key)
 	if err != nil {
-		return creview.ReviewPR{}, err
+		return ReviewPR{}, err
 	}
 	project := it.Project.Summary.Identifier
 	set := c.o.Settings.Now()
 	if !slices.ContainsFunc(set.ProjectsOfRepo(repo), func(p string) bool { return strings.EqualFold(p, project) }) {
-		return creview.ReviewPR{}, app.NotAllowed("Add %s in Project settings › Links › GitHub, or run: oversire project links %s --add %s", repo, project, repo)
+		return ReviewPR{}, app.NotAllowed("Add %s in Project settings › Links › GitHub, or run: oversire project links %s --add %s", repo, project, repo)
 	}
 	draft := code.ChangeDraft{Head: a.Branch, Base: cmp.Or(a.Base, set.Project(project).Review.Bases[a.Folder]), Title: a.Title, Body: a.Body}
 	ans, err := c.o.Board.Finish(ctx, "", func(ctx context.Context) (app.Answer, error) {
 		return c.publish(ctx, who, it, repo, a, draft)
 	})
-	pr, _ := ans.Data.(creview.ReviewPR)
+	pr, _ := ans.Data.(ReviewPR)
 	return pr, err
 }
 
@@ -538,10 +537,10 @@ func (c *Changes) publish(ctx context.Context, who event.Actor, it work.Item, re
 	if err != nil {
 		return app.Answer{}, err
 	}
-	pr := creview.ReviewPR{Repo: repo, Folder: a.Folder, Number: made.Number, URL: made.URL, Branch: a.Branch, Base: made.BaseRefName,
-		HeadSHA: a.HeadSHA, State: creview.PROpen}
+	pr := ReviewPR{Repo: repo, Folder: a.Folder, Number: made.Number, URL: made.URL, Branch: a.Branch, Base: made.BaseRefName,
+		HeadSHA: a.HeadSHA, State: PROpen}
 	if made.State == "MERGED" {
-		pr.State = creview.PRMerged
+		pr.State = PRMerged
 		return app.Answer{Data: pr}, nil
 	}
 	// GitHub sets the head some seconds after the push: its answer can have the old one.
@@ -637,7 +636,7 @@ func (c *Changes) Merge(ctx context.Context, who event.Actor, a MergeAsk) (LandR
 }
 
 func (c *Changes) merge(ctx context.Context, who event.Actor, a MergeAsk) (LandResult, error) {
-	var listed creview.ReviewPR
+	var listed ReviewPR
 	for _, p := range c.o.Listed(ctx, a.Key) {
 		if strings.EqualFold(p.Repo, a.Repo) && p.Number == a.Number {
 			listed = p
@@ -659,8 +658,8 @@ func (c *Changes) merge(ctx context.Context, who event.Actor, a MergeAsk) (LandR
 	case err != nil:
 		return LandResult{}, err
 	}
-	pr := creview.ReviewPR{Repo: a.Repo, Folder: listed.Folder, Number: a.Number, URL: current.URL, Branch: branch, Base: current.BaseRefName,
-		HeadSHA: current.HeadSHA, State: creview.PRMerged}
+	pr := ReviewPR{Repo: a.Repo, Folder: listed.Folder, Number: a.Number, URL: current.URL, Branch: branch, Base: current.BaseRefName,
+		HeadSHA: current.HeadSHA, State: PRMerged}
 	current.State = "MERGED"
 	c.record(ctx, who, a.Repo, a.Key, nil, nil, []code.ChangeRequest{current})
 	res := LandResult{Key: a.Key, Merged: true}
