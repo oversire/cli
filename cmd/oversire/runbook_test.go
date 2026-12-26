@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -21,7 +22,6 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

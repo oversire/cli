@@ -35,10 +35,10 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/vendors"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/update"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

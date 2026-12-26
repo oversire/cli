@@ -39,6 +39,7 @@ import (
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/checks/finding"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/keepgoing"
@@ -66,7 +67,6 @@ import (
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/verify"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"

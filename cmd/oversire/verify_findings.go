@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/verify/finding"
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/wire"
 )
 

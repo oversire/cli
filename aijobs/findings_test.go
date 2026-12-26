@@ -10,7 +10,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
-	"github.com/oversire/cli/verify/finding"
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/wire"
 )
 
