@@ -51,6 +51,11 @@ const (
 // NotAllowed is webserver.NotAllowed. It is a function, so go vet checks the format of each caller.
 func NotAllowed(format string, a ...any) error { return webserver.NotAllowed(format, a...) }
 
+// ReadLimit and Clip are in internal/server, because the action rows of the new tree use them.
+const ReadLimit = webserver.ReadLimit
+
+var Clip = webserver.Clip
+
 // Refused tells if err is the error of a call that did not run.
 var Refused = webserver.Refused
 

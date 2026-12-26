@@ -2,17 +2,18 @@ package questions
 
 import (
 	"encoding/json"
-	"github.com/trebi-ai/agent-wire/tui"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/trebi-ai/agent-wire/tui"
+
+	"github.com/oversire/cli/internal/session"
 )
 
-var screensDir = filepath.Join("..", "contract", "fixtures", "claude-screens")
+var screensDir = filepath.Join("..", "..", "..", "contract", "fixtures", "claude-screens")
 
 func screen(t *testing.T, name string) []string {
 	t.Helper()
@@ -115,15 +116,15 @@ func TestNoForm(t *testing.T) {
 
 func TestFormKeys(t *testing.T) {
 	str := func(s string) *string { return &s }
-	item := func(id, text string, kind wire.QuestionKind, labels ...string) wire.DaemonQuestionItem {
-		it := wire.DaemonQuestionItem{ID: id, Text: text, Kind: kind, AllowsOther: len(labels) > 0}
+	item := func(id, text string, kind session.QuestionKind, labels ...string) session.DaemonQuestionItem {
+		it := session.DaemonQuestionItem{ID: id, Text: text, Kind: kind, AllowsOther: len(labels) > 0}
 		for _, l := range labels {
-			it.Options = append(it.Options, wire.QuestionOption{Label: l})
+			it.Options = append(it.Options, session.QuestionOption{Label: l})
 		}
 		return it
 	}
-	plan := func(items []wire.DaemonQuestionItem, answers ...wire.QuestionAnswerItem) []Step {
-		return FormKeys(wire.DaemonQuestion{ID: "form:t", Items: items}, wire.QuestionAnswer{ID: "form:t", Items: answers}, false)
+	plan := func(items []session.DaemonQuestionItem, answers ...session.QuestionAnswerItem) []Step {
+		return FormKeys(session.DaemonQuestion{ID: "form:t", Items: items}, session.QuestionAnswer{ID: "form:t", Items: answers}, false)
 	}
 	keys := func(steps []Step) []string {
 		out := []string{}
@@ -139,28 +140,28 @@ func TestFormKeys(t *testing.T) {
 		}
 	}
 
-	single := plan([]wire.DaemonQuestionItem{item("q1", "Pick", wire.QuestionSingle, "A", "B")}, wire.QuestionAnswerItem{ID: "q1", Choices: []string{"B"}})
+	single := plan([]session.DaemonQuestionItem{item("q1", "Pick", session.QuestionSingle, "A", "B")}, session.QuestionAnswerItem{ID: "q1", Choices: []string{"B"}})
 	same("single", single, []Step{{Question: str("Pick"), Keys: "2"}})
 
-	other := plan([]wire.DaemonQuestionItem{item("q1", "Pick", wire.QuestionSingle, "A", "B")}, wire.QuestionAnswerItem{ID: "q1", Other: " Neither,\nsee the logs "})
+	other := plan([]session.DaemonQuestionItem{item("q1", "Pick", session.QuestionSingle, "A", "B")}, session.QuestionAnswerItem{ID: "q1", Other: " Neither,\nsee the logs "})
 	same("other keys", keys(other), []string{"3", "Neither, see the logs", KeyEnter})
 	same("other cursors", []string{other[0].Cursor, other[1].Cursor, other[2].Cursor}, []string{"", "3.", "3."})
 
-	multi := plan([]wire.DaemonQuestionItem{item("q1", "Tests", wire.QuestionMulti, "Unit", "uishots", "Live")},
-		wire.QuestionAnswerItem{ID: "q1", Choices: []string{"Live", "Unit"}})
+	multi := plan([]session.DaemonQuestionItem{item("q1", "Tests", session.QuestionMulti, "Unit", "uishots", "Live")},
+		session.QuestionAnswerItem{ID: "q1", Choices: []string{"Live", "Unit"}})
 	same("multi keys", keys(multi), []string{"3", "1", KeyDown, KeyDown, KeyDown, KeyDown, KeyEnter, "1"})
 	same("multi toggle", multi[0].Boxes, map[int]bool{3: false})
 	same("multi submit", multi[6].Cursor, "Submit")
 	same("multi boxes", multi[6].Boxes, map[int]bool{1: true, 2: false, 3: true, 4: false})
 	same("multi review", multi[7], Step{Cursor: "1. Submit answers", Keys: "1"})
 
-	free := plan([]wire.DaemonQuestionItem{item("q1", "Why?", wire.QuestionFree)}, wire.QuestionAnswerItem{ID: "q1", Other: "Disk"})
+	free := plan([]session.DaemonQuestionItem{item("q1", "Why?", session.QuestionFree)}, session.QuestionAnswerItem{ID: "q1", Other: "Disk"})
 	same("free", keys(free), []string{"Disk", KeyEnter})
 
-	three := plan([]wire.DaemonQuestionItem{item("q1", "Store", wire.QuestionSingle, "SQLite", "JSON"), item("q2", "Tests", wire.QuestionMulti, "Unit", "Live"),
-		item("q3", "Mode", wire.QuestionSingle, "Fast", "Safe")},
-		wire.QuestionAnswerItem{ID: "q1", Choices: []string{"JSON"}}, wire.QuestionAnswerItem{ID: "q2", Choices: []string{"Unit"}, Other: "perf"},
-		wire.QuestionAnswerItem{ID: "q3", Choices: []string{"Safe"}})
+	three := plan([]session.DaemonQuestionItem{item("q1", "Store", session.QuestionSingle, "SQLite", "JSON"), item("q2", "Tests", session.QuestionMulti, "Unit", "Live"),
+		item("q3", "Mode", session.QuestionSingle, "Fast", "Safe")},
+		session.QuestionAnswerItem{ID: "q1", Choices: []string{"JSON"}}, session.QuestionAnswerItem{ID: "q2", Choices: []string{"Unit"}, Other: "perf"},
+		session.QuestionAnswerItem{ID: "q3", Choices: []string{"Safe"}})
 	same("three", keys(three), []string{"2", "1", "3", KeyDown, KeyDown, "perf", KeyDown, KeyEnter, "2", "1"})
 	same("three next", three[7].Cursor, "Next")
 	same("three boxes", three[7].Boxes, map[int]bool{1: true, 2: false, 3: true})
@@ -215,14 +216,14 @@ func TestTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	open, ok := LastAsk(data)
-	if !ok || !open.Open() || open.ID != "toolu_01DmZe1tnBzub1Aa8VinKYuf" || len(open.Items) != 2 || open.Items[1].Kind != wire.QuestionMulti {
+	if !ok || !open.Open() || open.ID != "toolu_01DmZe1tnBzub1Aa8VinKYuf" || len(open.Items) != 2 || open.Items[1].Kind != session.QuestionMulti {
 		t.Fatalf("open: %+v", open)
 	}
 	f, _ := ParseForm(screen(t, "form-local"))
 	if !open.Matches(f) {
 		t.Error("the form does not match the call")
 	}
-	if open.Matches(Form{Form: tui.Form{Headers: []string{"Other"}}, Items: []wire.DaemonQuestionItem{{Text: "Else?"}}}) {
+	if open.Matches(Form{Form: tui.Form{Headers: []string{"Other"}}, Items: []session.DaemonQuestionItem{{Text: "Else?"}}}) {
 		t.Error("another form matches the call")
 	}
 	data, _ = os.ReadFile(filepath.Join(screensDir, "ask-answered.jsonl"))
@@ -231,11 +232,11 @@ func TestTranscript(t *testing.T) {
 		t.Fatal("a cut first line is skipped, and the call has a result")
 	}
 	got := done.Answer("x")
-	want := &wire.QuestionAnswer{ID: "x", Items: []wire.QuestionAnswerItem{{ID: "q1", Choices: []string{"SQLite"}}, {ID: "q2", Choices: []string{"Unit", "Live"}}}}
+	want := &session.QuestionAnswer{ID: "x", Items: []session.QuestionAnswerItem{{ID: "q1", Choices: []string{"SQLite"}}, {ID: "q2", Choices: []string{"Unit", "Live"}}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("answer: %+v", got)
 	}
-	free := Ask{Items: []wire.DaemonQuestionItem{{ID: "q1", Text: "Pick", Options: []wire.QuestionOption{{Label: "A"}}}},
+	free := Ask{Items: []session.DaemonQuestionItem{{ID: "q1", Text: "Pick", Options: []session.QuestionOption{{Label: "A"}}}},
 		Answers: map[string]string{"Pick": "Neither, see the logs"}, Notes: []string{"Look at run 7."}}
 	if a := free.Answer("x"); a.Items[0].Other != "Neither, see the logs" || a.Note != "Look at run 7." {
 		t.Errorf("free text: %+v", a)

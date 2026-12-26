@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/releases"
+	checksci "github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -136,18 +137,23 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 	}
 	itemOf := reviewItems(plan, feed.Changes)
 	landing := review.NewLanding(review.LandingOptions{Board: p.board, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
-	var keepers *docs.CI
+	var keepers *checksci.Keepers
 	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
 		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) {
-			keepers.Observe(repo, runs, open)
+			heads := make([]checksci.Head, len(open))
+			for i, pr := range open {
+				heads[i] = checksci.Head{SHA: pr.HeadSHA, Number: pr.Number}
+			}
+			keepers.Observe(repo, runs, heads)
 			// The poll does not wait for the sessions of another machine.
 			failed := slices.Clone(runs)
 			go p.jobs.Failed(repo, failed, func(r wire.CIRun) bool { return p.watched(repo, r) })
 		},
 		Ended: landing.Ended,
 		Tried: feed.MarkReady})
-	keepers = docs.NewCI(feed, p.poller, providerEnv.Gates)
+	keepers = checksci.NewKeepers(checksci.KeeperConfig{Docs: feed, Source: p.poller, Polls: feed.Polls,
+		Capabilities: provider.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: c.log})
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
 	hookPlan := func() (poll.Plan, bool) {
 		var lists docs.Catalog
@@ -227,7 +233,11 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 	cfg, capt, ciFwd, store, mirrors, keeper := p.cfg, p.capt, p.ciFwd, p.store, p.mirrors, p.keeper
 	ciIndex, srv, acts, desk, registry, vendorAccounts := p.ciIndex, p.srv, p.acts, p.desk, p.registry, p.vendorAccounts
 	vendorInstaller, keepers := p.vendorInstaller, p.keepers
-	p.ciRead = poll.NewReader(p.poller, p.handover, keepers)
+	p.ciRead = checksci.NewVendorReader(keepers, p.handover,
+		func(ctx context.Context, repo string, wait int) ([]vendors.VendorFailure, error) {
+			a, err := p.poller.Refresh(ctx, wire.VendorRefresh{Repos: []string{repo}, Wait: wait})
+			return a.Failed, err
+		}, p.poller.Watch)
 	ciIndex.DaemonReads = p.ciRead.Active
 	srv.Handle(poll.NewRoutes(p.poller, p.handover, ciFwd).Routes()...)
 	srv.Handle(mirror.NewRoutes(mirrors, store, store.Self, func(src mirror.Source) bool {

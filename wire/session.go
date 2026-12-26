@@ -43,12 +43,10 @@ type (
 	WorkspaceFiles       = session.WorkspaceFiles
 	WorkspaceFilesResult = session.WorkspaceFilesResult
 
-	QuestionKind        = session.QuestionKind
 	RunnerQuestion      = session.RunnerQuestion
 	RunnerQuestionItem  = session.RunnerQuestionItem
 	QuestionOption      = session.QuestionOption
 	QuestionVia         = session.QuestionVia
-	QuestionSource      = session.QuestionSource
 	DaemonQuestionItem  = session.DaemonQuestionItem
 	DaemonQuestion      = session.DaemonQuestion
 	DaemonQuestionsPage = session.DaemonQuestionsPage
@@ -176,22 +174,13 @@ const (
 	ViaPermission         = session.ViaPermission
 	ViaTurn               = session.ViaTurn
 	ViaWaiting            = session.ViaWaiting
-	SourceHook            = session.SourceHook
-	SourceScreen          = session.SourceScreen
-	SourceTranscript      = session.SourceTranscript
 	QuestionApprove       = session.QuestionApprove
 	OptionAllow           = session.OptionAllow
 	OptionDeny            = session.OptionDeny
-	QuestionOpen          = session.QuestionOpen
-	QuestionSending       = session.QuestionSending
-	QuestionAnswered      = session.QuestionAnswered
-	QuestionRaced         = session.QuestionRaced
-	QuestionGone          = session.QuestionGone
 	AnswerSent            = session.AnswerSent
 	AnswerAlreadyAnswered = session.AnswerAlreadyAnswered
 	AnswerGone            = session.AnswerGone
 	AnswerError           = session.AnswerError
-	CodeFormChanged       = session.CodeFormChanged
 	MaxAskText            = session.MaxAskText
 	MaxAskReply           = session.MaxAskReply
 	MaxAskScreenTail      = session.MaxAskScreenTail

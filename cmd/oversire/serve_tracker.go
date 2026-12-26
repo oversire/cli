@@ -22,15 +22,16 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/problems"
 	"github.com/oversire/cli/projecticon"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
@@ -179,7 +180,7 @@ func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Bo
 		})
 		return out
 	}
-	o.Questions = func(key string) []work.QuestionFact {
+	o.Questions = func(key string) []session.QuestionFact {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
 		defer cancel()
 		return asked.Of(ctx, key)
