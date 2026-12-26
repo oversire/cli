@@ -276,6 +276,8 @@ func misfit(l checks.VerifyLoad, want []checks.VerifyToolchain) (why string, ins
 	switch {
 	case !l.TakeRemote:
 		return "does not take runs", nil
+	case l.Refuses != "":
+		return l.Refuses, nil
 	case l.Slots-l.Running-l.Queued <= 0:
 		return "no free slot", nil
 	case len(missing) > 0:

@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -166,6 +167,10 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
 		verify.NewRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows.Log()
+	// A test daemon has no cleaner: go gives it the cache of the user.
+	if config.Home() == "" {
+		broker.Cleaner = verify.NewCleaner(data, c.log)
+	}
 	vledger.OnChange = func(r checks.VerifyRun) {
 		pageSignals.Changed(webserver.SignalVerify)
 	}

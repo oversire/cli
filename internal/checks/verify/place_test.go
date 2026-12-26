@@ -200,6 +200,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 		{"no other member", in, nil, "", false},
 		{"takeRemote off", in, map[string]*checks.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs", false},
 		{"no free slot", in, map[string]*checks.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot", false},
+		{"a full disk", in, map[string]*checks.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node22, Refuses: "The disk of mba is almost full."}}, "mba: The disk of mba is almost full.", false},
 		{"other toolchain", in, map[string]*checks.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0", false},
 		{"no answer", in, map[string]*checks.VerifyLoad{"mba": nil}, "mba: no answer to the load call", false},
 		{"linked repos", missingLink(), map[string]*checks.VerifyLoad{"mba": ok}, "The link ../x does not exist.", false},

@@ -42,6 +42,7 @@ export type VerifyLoad = {
   installs?: string[]
   machine: string
   queued: number
+  refuses?: string
   running: number
   slots: number
   takeRemote: boolean

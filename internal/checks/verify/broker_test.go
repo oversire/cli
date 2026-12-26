@@ -1033,20 +1033,27 @@ func TestWaitingRunMovesToAFreeMember(t *testing.T) {
 }
 
 func TestWaitingRunKeepsItsPlaceAfterARefusal(t *testing.T) {
-	for _, moves := range []bool{false, true} {
-		t.Run(fmt.Sprintf("moves later %v", moves), func(t *testing.T) {
+	for _, c := range []struct {
+		why   string
+		moves bool
+	}{
+		{"No free slot.", false},
+		{"No free slot.", true},
+		{"The disk of mbt is almost full.", true},
+	} {
+		t.Run(fmt.Sprintf("%s moves later %v", c.why, c.moves), func(t *testing.T) {
 			var takes atomic.Bool
 			r := newMoveRig(t, func(w http.ResponseWriter, q *http.Request) {
 				if takes.Load() {
 					accept(w, q)
 					return
 				}
-				refuse("No free slot.")(w, q)
+				refuse(c.why)(w, q)
 			})
 			first := r.waiting(t)
 			newer := r.request(t, r.dir, false, "go", "build", ".").Run.ID
 			r.queued(t, 2)
-			if moves {
+			if c.moves {
 				takes.Store(true)
 				r.b.offer(context.Background())
 				if run := r.ended(t, first); run.Machine != "mbt" || r.stub.postCount() != 2 {

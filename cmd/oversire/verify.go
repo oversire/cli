@@ -759,7 +759,10 @@ func (c *cli) verifyMachines(ctx context.Context) error {
 			continue
 		}
 		takes := "off"
-		if l.TakeRemote {
+		switch {
+		case l.Refuses != "":
+			takes = "no: " + l.Refuses
+		case l.TakeRemote:
 			takes = "on"
 		}
 		fmt.Fprintf(tw, "%s\tonline\t%d\t%d\t%d\t%s\n", m.Machine, l.Slots, l.Running, l.Queued, takes)

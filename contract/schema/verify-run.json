@@ -161,6 +161,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "refuses": {
+          "description": "Why this machine takes no run of another machine now, when takeRemote is true. Absent: it takes them.",
+          "type": "string"
+        },
         "running": {
           "minimum": 0,
           "type": "integer"

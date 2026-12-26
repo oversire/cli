@@ -257,6 +257,9 @@ func (t *Target) admit(ctx context.Context, rem checks.VerifyRemote, run checks.
 	if !t.Takes() {
 		return nil, nil, "", errNoFreeSlot
 	}
+	if why := t.b.makeRoom(ctx); why != "" {
+		return nil, nil, "", errors.New(why)
+	}
 	if missing, _ := missingToolchains(t.b.Toolchains(ctx), run.Toolchains, t.b.Installs(ctx)); len(missing) > 0 {
 		return nil, nil, "", errors.New("The toolchain differs: " + toolchainList(missing) + ".")
 	}

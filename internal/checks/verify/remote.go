@@ -35,6 +35,12 @@ const (
 // errNoFreeSlot marks a refusal that permits a new try.
 var errNoFreeSlot = errors.New("No free slot.") //nolint:staticcheck // a person reads the text
 
+// noRoom is the text of a refusal that permits a new try, as errNoFreeSlot does.
+type noRoom string
+
+func (e noRoom) Error() string      { return string(e) }
+func (noRoom) Is(target error) bool { return target == errNoFreeSlot }
+
 // repoPath gives the folder of a repo on a target: owner/name, or _/name for a repo with no origin.
 func repoPath(repo string) (owner, name string) {
 	clean := func(s string) string {
@@ -184,8 +190,8 @@ func (b *Broker) postRun(ctx context.Context, l *liveRun, rem checks.VerifyRemot
 	var se *statusError
 	refused := errors.As(err, &se) && se.Status/100 == 4
 	switch {
-	case refused && se.Status == statusConflict && se.Text == errNoFreeSlot.Error():
-		return ranHere("%s said: %w", to.machine, errNoFreeSlot)
+	case refused && se.Status == statusConflict && (se.Text == errNoFreeSlot.Error() || strings.HasSuffix(se.Text, diskFullEnd)):
+		return ranHere("%s said: %w", to.machine, noRoom(se.Text))
 	case refused && se.Status == statusConflict:
 		return ranHere("%s said: %s", to.machine, se.Text)
 	case !refused:

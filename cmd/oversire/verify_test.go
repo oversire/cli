@@ -348,7 +348,7 @@ func TestVerifyLsShowCancel(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(checks.VerifyRunAnswer{Answer: checks.VerifyCached, Run: run})
 	})
 	mux.HandleFunc("GET /v1/verify/machines", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(checks.VerifyMachines{Machines: []checks.VerifyMachine{{Machine: "mbp", Online: true, Load: &checks.VerifyLoad{Slots: 2}}, {Machine: "mba"}}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyMachines{Machines: []checks.VerifyMachine{{Machine: "mbp", Online: true, Load: &checks.VerifyLoad{Slots: 2, TakeRemote: true, Refuses: "The disk of mbp is almost full."}}, {Machine: "mba"}}})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -357,7 +357,7 @@ func TestVerifyLsShowCancel(t *testing.T) {
 	if err := c.verify(ctx, []string{"again", "vr_5"}); err != nil {
 		t.Fatalf("again %v", err)
 	}
-	if err := c.verify(ctx, []string{"slots", "--all"}); err != nil || !strings.Contains(out.String(), "mba      offline") {
+	if err := c.verify(ctx, []string{"slots", "--all"}); err != nil || !strings.Contains(out.String(), "mba      offline") || !strings.Contains(out.String(), "no: The disk of mbp is almost full.") {
 		t.Fatalf("slots %v %q", err, out)
 	}
 	out.Reset()

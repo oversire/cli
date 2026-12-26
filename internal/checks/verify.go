@@ -292,11 +292,13 @@ type VerifyLog struct {
 //
 //contract:verify-run
 type VerifyLoad struct {
-	Machine    string            `json:"machine"`
-	Slots      int               `json:"slots" contract:"minimum=0"`
-	Running    int               `json:"running" contract:"minimum=0"`
-	Queued     int               `json:"queued" contract:"minimum=0"`
-	TakeRemote bool              `json:"takeRemote"`
+	Machine    string `json:"machine"`
+	Slots      int    `json:"slots" contract:"minimum=0"`
+	Running    int    `json:"running" contract:"minimum=0"`
+	Queued     int    `json:"queued" contract:"minimum=0"`
+	TakeRemote bool   `json:"takeRemote"`
+	// Why this machine takes no run of another machine now, when takeRemote is true. Absent: it takes them.
+	Refuses    string            `json:"refuses,omitempty"`
 	Toolchains []VerifyToolchain `json:"toolchains,omitempty"`
 	// owner/name of the repos that have a slot checkout.
 	Warm []string `json:"warm,omitempty"`

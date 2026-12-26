@@ -109,6 +109,8 @@ type Broker struct {
 	Turns TurnRows
 	// OnRunEnd gets each run of this broker after its end record (verify.Attestor.OnRunEnd).
 	OnRunEnd func(ctx context.Context, r checks.VerifyRun)
+	// Cleaner keeps the Go cache of this machine small and sees a full disk. nil: no clean and no check.
+	Cleaner *Cleaner
 
 	o        Options
 	keyer    *Keyer
@@ -1481,6 +1483,9 @@ func (b *Broker) Load() checks.VerifyLoad {
 	if b.o.TakeRemote != nil {
 		l.TakeRemote = b.o.TakeRemote()
 	}
+	if l.TakeRemote {
+		l.Refuses = b.diskFull()
+	}
 	if b.o.Warm != nil {
 		l.Warm = b.o.Warm()
 	}
@@ -1523,6 +1528,9 @@ func (b *Broker) Run(ctx context.Context) error {
 		case <-tick.C:
 			b.sweep()
 			now := b.clock()
+			if b.Cleaner != nil {
+				b.Cleaner.tick(b.base, &b.wg, now)
+			}
 			if now.Sub(expired) >= expireEvery {
 				expired = now
 				b.expire(ctx, now)
