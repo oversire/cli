@@ -99,15 +99,41 @@ func (d *Drafts) run(ctx context.Context, kind string, in ai.AIInput) (string, e
 
 // suggest asks for a title, fields and, with no project, a project.
 func (d *Drafts) suggest(ctx context.Context, project, note, extra string) (twork.ItemDraft, error) {
-	var projects []Snap
-	var fields map[string][]string // field name → option names, without the status
 	values := map[string]string{"extra": extra}
+	projects, fields, err := d.choices(project, values)
+	if err != nil {
+		return twork.ItemDraft{}, err
+	}
+	reply, err := d.run(ctx, "draft", ai.AIInput{Text: note, Context: values})
+	if err != nil {
+		return twork.ItemDraft{}, err
+	}
+	in, err := readSuggestion(reply)
+	if err != nil {
+		return twork.ItemDraft{}, err
+	}
+	n := slices.IndexFunc(projects, func(s Snap) bool { return strings.EqualFold(s.Summary.Identifier, strings.TrimSpace(in.Project)) })
+	if n < 0 {
+		return in.draft(fields), nil
+	}
+	// The project is known now, so ask one more time for its fields.
+	picked, err := d.suggest(ctx, projects[n].Summary.Identifier, note, extra)
+	if err != nil {
+		return twork.ItemDraft{}, err
+	}
+	picked.Project, picked.Reason = projects[n].Summary.Identifier, strings.TrimSpace(in.Reason)
+	return picked, nil
+}
+
+// choices puts into values what the AI picks from: the fields of the project, else, with no project, the projects.
+// fields are the option names by field name, without the status.
+func (d *Drafts) choices(project string, values map[string]string) (projects []Snap, fields map[string][]string, err error) {
+	lines := []string{}
 	if project != "" {
 		s, err := d.b.Project(project)
 		if err != nil {
-			return twork.ItemDraft{}, err
+			return nil, nil, err
 		}
-		lines := []string{}
 		fields = map[string][]string{}
 		for _, f := range s.Fields {
 			if f.Name == "Status" || len(f.Options) == 0 {
@@ -119,39 +145,44 @@ func (d *Drafts) suggest(ctx context.Context, project, note, extra string) (twor
 			lines = append(lines, "- "+f.Name+": "+strings.Join(fields[f.Name], ", "))
 		}
 		values["fields"] = strings.Join(lines, "\n")
-	} else {
-		var err error
-		if projects, err = d.b.Projects(); err != nil {
-			return twork.ItemDraft{}, err
-		}
-		lines := []string{}
-		for _, s := range projects {
-			lines = append(lines, "- "+s.Summary.Identifier+": "+s.Summary.Title)
-		}
-		values["projects"] = strings.Join(lines, "\n")
+		return nil, fields, nil
 	}
-	reply, err := d.run(ctx, "draft", ai.AIInput{Text: note, Context: values})
-	if err != nil {
-		return twork.ItemDraft{}, err
+	if projects, err = d.b.Projects(); err != nil {
+		return nil, nil, err
 	}
-	var in struct {
-		Title        string         `json:"title"`
-		Alternatives []any          `json:"alternatives"`
-		Fields       map[string]any `json:"fields"`
-		Project      string         `json:"project"`
-		Reason       string         `json:"reason"`
+	for _, s := range projects {
+		lines = append(lines, "- "+s.Summary.Identifier+": "+s.Summary.Title)
 	}
+	values["projects"] = strings.Join(lines, "\n")
+	return projects, nil, nil
+}
+
+// suggestion is the reply of the AI to a draft task.
+type suggestion struct {
+	Title        string         `json:"title"`
+	Alternatives []any          `json:"alternatives"`
+	Fields       map[string]any `json:"fields"`
+	Project      string         `json:"project"`
+	Reason       string         `json:"reason"`
+}
+
+func readSuggestion(reply string) (suggestion, error) {
+	var in suggestion
 	raw, ok := ai.Object(reply)
 	if !ok || json.Unmarshal(raw, &in) != nil || cleanTitle(in.Title) == "" {
-		return twork.ItemDraft{}, app.NotAllowed("The AI reply had no title.")
+		return in, app.NotAllowed("The AI reply had no title.")
 	}
+	return in, nil
+}
+
+// draft gives the titles of the reply and its fields. Only a given field and option stay.
+func (in suggestion) draft(fields map[string][]string) twork.ItemDraft {
 	out := twork.ItemDraft{Title: cleanTitle(in.Title)}
 	for _, a := range in.Alternatives {
 		if s, _ := a.(string); cleanTitle(s) != "" && cleanTitle(s) != out.Title {
 			out.Alternatives = append(out.Alternatives, cleanTitle(s))
 		}
 	}
-	// Only a given field, option and project stay.
 	for name, value := range in.Fields {
 		for field, options := range fields {
 			v, _ := value.(string)
@@ -163,17 +194,7 @@ func (d *Drafts) suggest(ctx context.Context, project, note, extra string) (twor
 			}
 		}
 	}
-	n := slices.IndexFunc(projects, func(s Snap) bool { return strings.EqualFold(s.Summary.Identifier, strings.TrimSpace(in.Project)) })
-	if n < 0 {
-		return out, nil
-	}
-	// The project is known now, so ask one more time for its fields.
-	picked, err := d.suggest(ctx, projects[n].Summary.Identifier, note, extra)
-	if err != nil {
-		return twork.ItemDraft{}, err
-	}
-	picked.Project, picked.Reason = projects[n].Summary.Identifier, strings.TrimSpace(in.Reason)
-	return picked, nil
+	return out
 }
 
 // cleanTitle cuts quotes and the last period, and keeps the title short.
