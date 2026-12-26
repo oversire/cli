@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -235,10 +236,10 @@ func TestFillTimeWithNoTokens(t *testing.T) {
 	// A Codex session has no transcript read, but its hook spans give time.
 	codex := claudeSession
 	codex.Harness, codex.HarnessSession = "codex", "cx-1"
-	q := wire.AgentSpan{ID: "hook:cx-1:main:1:approval", Start: now.Add(-time.Minute), End: now.Add(-50 * time.Second), Harness: "codex",
-		Session: "cx-1", Kind: wire.SpanYou, Sub: "approval", Source: wire.SpanHook, Approx: true}
+	q := session.YouSpan{ID: "hook:cx-1:main:1:approval", Start: now.Add(-time.Minute), End: now.Add(-50 * time.Second), Harness: "codex",
+		Session: "cx-1", Sub: "approval", Approx: true}
 	c := r.capture()
-	c.AddSpans([]wire.AgentSpan{q})
+	c.AddYouSpans([]session.YouSpan{q})
 	c.flushSpans(context.Background())
 	r.clock = now.Add(2 * time.Hour)
 	e := draft(wire.KindSessionEnded, now, `{"turns":1}`)

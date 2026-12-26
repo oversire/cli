@@ -26,7 +26,6 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -137,7 +136,7 @@ type parts struct {
 	asks      *questions.Channel
 	kg        *keepgoing.Driver
 	res       *keepgoing.Resumer
-	ingest    *hooks.Ingest
+	ingest    *sessionhooks.Ingest
 	installer *sessionhooks.Installer
 	spool     string
 

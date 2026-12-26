@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
@@ -445,8 +445,17 @@ type rows struct{ got []event.Draft }
 
 func (r *rows) AddSession(_ context.Context, _ string, d event.Draft) { r.got = append(r.got, d) }
 
-// checkRepaired checks a repair row with the entry of its kind in the event catalog.
+// checkRepaired checks a repair row.
 func checkRepaired(t *testing.T, d event.Draft) {
+	t.Helper()
+	if d.Kind != session.KindHooksRepaired {
+		t.Errorf("kind %s is not the repair kind", d.Kind)
+	}
+	checkRow(t, d)
+}
+
+// checkRow checks a row with the entry of its kind in the event catalog.
+func checkRow(t *testing.T, d event.Draft) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "schema", "event-kinds.json"))
 	if err != nil {
@@ -463,28 +472,37 @@ func checkRepaired(t *testing.T, d event.Draft) {
 			} `json:"payload"`
 		} `json:"kinds"`
 	}
-	var got map[string]any
-	if err := errors.Join(json.Unmarshal(data, &cat), json.Unmarshal(d.Payload, &got)); err != nil {
+	got := map[string]any{}
+	if err := json.Unmarshal(data, &cat); err != nil {
 		t.Fatal(err)
 	}
+	if len(d.Payload) > 0 {
+		if err := json.Unmarshal(d.Payload, &got); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, k := range cat.Kinds {
-		if k.Kind != session.KindHooksRepaired || d.Kind != k.Kind {
+		if k.Kind != d.Kind {
 			continue
 		}
 		if !slices.Contains(k.ActorTypes, d.ActorType) || k.Private != d.Private {
-			t.Errorf("actor type %s, private %v", d.ActorType, d.Private)
+			t.Errorf("%s: actor type %s, private %v", d.Kind, d.ActorType, d.Private)
 		}
 		for name := range got {
 			if _, ok := k.Payload.Properties[name]; !ok {
-				t.Errorf("payload field %q is not in the schema", name)
+				t.Errorf("%s: payload field %q is not in the schema", d.Kind, name)
 			}
 		}
 		for _, name := range k.Payload.Required {
 			if _, ok := got[name]; !ok {
-				t.Errorf("payload needs %s", name)
+				t.Errorf("%s: payload needs %s", d.Kind, name)
 			}
+		}
+		// The limits of event.json.
+		if utf8.RuneCountInString(d.Summary) > 200 || len(d.Payload) > 4096 {
+			t.Errorf("%s: the summary or the payload is too long", d.Kind)
 		}
 		return
 	}
-	t.Errorf("kind %s is not the repair kind of the catalog", d.Kind)
+	t.Errorf("kind %s is not in the catalog", d.Kind)
 }

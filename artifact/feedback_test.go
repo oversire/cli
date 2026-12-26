@@ -15,7 +15,6 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/hooks"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -319,25 +318,25 @@ func TestTake(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		link  func(t *testing.T, e *env, id string)
-		call  hooks.FeedCall
+		call  sessionhooks.FeedCall
 		taken bool
 		path  string
 	}{
 		{"another session", func(t *testing.T, e *env, _ string) { linkTo(t, e, "cli:h1") },
-			hooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:other", HarnessSession: "other"}, false, ""},
+			sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:other", HarnessSession: "other"}, false, ""},
 		{"stop", func(t *testing.T, e *env, _ string) { linkTo(t, e, "cli:h1") },
-			hooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathStop},
+			sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathStop},
 		{"prompt", func(t *testing.T, e *env, _ string) { linkTo(t, e, "cli:h1") },
-			hooks.FeedCall{Harness: "claude", Event: "UserPromptSubmit", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathPrompt},
+			sessionhooks.FeedCall{Harness: "claude", Event: "UserPromptSubmit", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathPrompt},
 		{"harness session id only", func(t *testing.T, e *env, id string) {
 			rec, _ := e.svc.book.Get(id)
 			rec.Session = &SessionLink{HarnessSession: "h1", Harness: "claude", By: "claude", Cause: "put"}
 			if err := e.svc.book.Put(rec); err != nil {
 				t.Fatal(err)
 			}
-		}, hooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathStop},
+		}, sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathStop},
 		{"opencode plugin", func(t *testing.T, e *env, _ string) { linkTo(t, e, "cli:oc") },
-			hooks.FeedCall{Harness: "opencode", Event: sessionhooks.FeedbackPending, Session: "cli:oc", HarnessSession: "oc", Confirm: true}, true, wire.ArtifactPathPlugin},
+			sessionhooks.FeedCall{Harness: "opencode", Event: sessionhooks.FeedbackPending, Session: "cli:oc", HarnessSession: "oc", Confirm: true}, true, wire.ArtifactPathPlugin},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, 0)
@@ -374,7 +373,7 @@ func TestTakeConfirmSettles(t *testing.T) {
 	rec := putPage(t, e, "ui-preview")
 	e.bookSession("cli:oc", wire.RuntimeCLI, "opencode", "oc", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	linkTo(t, e, "cli:oc")
-	call := hooks.FeedCall{Harness: "opencode", Event: sessionhooks.FeedbackPending, Session: "cli:oc", HarnessSession: "oc", Confirm: true}
+	call := sessionhooks.FeedCall{Harness: "opencode", Event: sessionhooks.FeedbackPending, Session: "cli:oc", HarnessSession: "oc", Confirm: true}
 	ctx := context.Background()
 	submit(t, e, rec.ID)
 	if _, ok := e.svc.feedback.Take(ctx, call); !ok {
@@ -669,7 +668,7 @@ func TestDeliverOnce(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			e.svc.feedback.Take(ctx, hooks.FeedCall{Harness: "claude", Event: "Stop", Session: "pane-1", HarnessSession: "h1"})
+			e.svc.feedback.Take(ctx, sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "pane-1", HarnessSession: "h1"})
 		}()
 		go func() {
 			defer wg.Done()

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -54,6 +55,16 @@ func (c *Capture) AddSpans(rows []wire.AgentSpan) {
 	case c.spanWake <- struct{}{}:
 	default:
 	}
+}
+
+// AddYouSpans queues the waits on you of the hook calls. It never blocks.
+func (c *Capture) AddYouSpans(spans []session.YouSpan) {
+	rows := make([]wire.AgentSpan, len(spans))
+	for i, s := range spans {
+		rows[i] = wire.AgentSpan{ID: s.ID, Start: s.Start, End: s.End, Harness: s.Harness, Session: s.Session, Kind: wire.SpanYou,
+			Sub: s.Sub, Name: s.Name, Approx: s.Approx, Source: wire.SpanHook, Subagent: s.Subagent, SubagentType: s.SubagentType}
+	}
+	c.AddSpans(rows)
 }
 
 // flushSpans moves the queued spans. A question at the end of a turn goes to the store now. An approval and

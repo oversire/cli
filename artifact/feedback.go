@@ -14,7 +14,6 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/hooks"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -353,7 +352,7 @@ func (f *Feedback) idle(batch string) bool {
 // Take gives the oldest queued batch of an artifact linked to the session of the hook call, and claims it. A Claude
 // hook delivers the batch at once: at the end of a turn, or with the next prompt. The OpenCode plugin sends it, and
 // Settle ends the claim. It gives false when no such batch waits.
-func (f *Feedback) Take(ctx context.Context, c hooks.FeedCall) (sessionhooks.FeedItem, bool) {
+func (f *Feedback) Take(ctx context.Context, c sessionhooks.FeedCall) (sessionhooks.FeedItem, bool) {
 	batches, err := f.s.comments.Batches(ctx, BatchFilter{States: []string{wire.ArtifactDeliveryQueued}})
 	if err != nil {
 		return sessionhooks.FeedItem{}, false

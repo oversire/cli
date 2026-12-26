@@ -50,6 +50,9 @@ type Trusting interface {
 	TrustPath(home string) string
 }
 
+// Asking is a harness whose hook call needs the answer of the daemon on stdout.
+type Asking interface{ Asks(event string) bool }
+
 // Optional is a harness whose agent may not be on the machine. The Installer adds it only when AgentDir is a folder.
 type Optional interface {
 	AgentDir(home string) string

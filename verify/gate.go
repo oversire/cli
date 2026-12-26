@@ -172,7 +172,7 @@ func leavesProduct(argv []string) bool {
 	return slices.ContainsFunc(argv, output) || !slices.ContainsFunc(argv, pattern)
 }
 
-// Gate refuses the shell calls that run tests or builds. It implements hooks.Gate.
+// Gate refuses the shell calls that run tests or builds. It implements hook.Gate.
 type Gate struct {
 	getenv func(string) string
 	load   func() Wrappers

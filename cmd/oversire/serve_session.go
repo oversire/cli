@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -87,12 +86,12 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 	if hasOrca {
 		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
 	}
-	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).
+	ingest := sessionhooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).
 		AlsoTo(kg).AlsoTo(res).WithAnswerer(res).
 		WithPromptSource(func(s, p string) bool { return kg.FromKeepGoing(s, p) || res.FromResume(s, p) }).WithSpans(usageCapture)
 	asks.WithDecisions(ingest)
 	installer := c.installer().WithWatch(watch).WithEvents(capt)
-	spool := hooks.SpoolPath(data)
+	spool := sessionhooks.SpoolPath(data)
 	if err := ingest.DrainSpool(spool); err != nil {
 		c.log.Warn("hook spool", "err", err)
 	}

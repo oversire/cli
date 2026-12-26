@@ -2118,7 +2118,8 @@ The layout:
 | `internal/session` | The session types, the session book, the account of each session and the event rows of the book. |
 | `internal/session/runtime` | The `Runtime` interface, the registry and the `Source` and `TurnSource` interfaces of the live views. |
 | `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
-| `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings and the watch of the harness settings files. |
+| `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings, the watch of the harness settings files and the ingest of the hook calls. |
+| `internal/cli/hook` | The hook command `oversire hook <harness>`. |
 | `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
 | `internal/agent/agents` | The catalog of the shared agents: their checks, the env of a start and the test of an agent. |
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |

@@ -70,9 +70,8 @@ func (t SpanTie) Inferred() bool {
 // Fixed tells if the tie never changes: an exact tie, a manual tie or an unknown value.
 func (t SpanTie) Fixed() bool { return t != "" && !t.Inferred() }
 
-// AgentMain is the value of the agent filter for the main session.
-// The filter: "" = all agents, AgentMain = the main session, any other value = a subagent id.
-const AgentMain = "main"
+// AgentMain is in internal/session.
+const AgentMain = session.AgentMain
 
 // AgentTimeSplit holds the milliseconds of each counted kind.
 type AgentTimeSplit struct {
