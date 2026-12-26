@@ -3,6 +3,7 @@ package docs_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -109,19 +111,23 @@ type ciRig struct {
 	ci     *fakeCI
 	host   *fakeHost
 	gates  *provider.Gates
-	keeper *docs.CI
+	keeper *ci.Keepers
+	config ci.KeeperConfig
 	offset atomic.Int64 // moves the clock of the Book
 	stop   func()
 }
 
 func (c *ciRig) CI(repo string) (provider.CIProvider, bool) { return c.ci, repo == "o/r" }
-func (c *ciRig) Host(repo string) (provider.CodeHost, bool) { return c.host, repo == "o/r" }
+func (c *ciRig) Checker(repo string) (ci.Checker, bool)     { return c.host, repo == "o/r" }
 
 func newCIRig(t *testing.T) *ciRig {
 	c := &ciRig{ci: newCI(), host: &fakeHost{FakeCodeHost: providertest.NewFakeCodeHost(), checks: map[string]wire.CICheckState{}},
 		gates: provider.NewGates(provider.GatesOptions{}), stop: func() {}}
-	c.rig = newRig(t, func() time.Time { return time.Now().Add(time.Duration(c.offset.Load())) })
-	c.keeper = docs.NewCI(c.book, c, c.gates)
+	now := func() time.Time { return time.Now().Add(time.Duration(c.offset.Load())) }
+	c.rig = newRig(t, now)
+	c.config = ci.KeeperConfig{Docs: c.book, Source: c, Polls: c.book.Polls, Capabilities: provider.Capabilities, Gates: c.gates,
+		Now: now, Log: slog.New(slog.DiscardHandler)}
+	c.keeper = ci.NewKeepers(c.config)
 	return c
 }
 
@@ -141,7 +147,7 @@ func (c *ciRig) start(t *testing.T) {
 	synctest.Wait()
 }
 
-func (c *ciRig) observe(runs []wire.CIRun, open ...provider.ChangeRequest) {
+func (c *ciRig) observe(runs []wire.CIRun, open ...ci.Head) {
 	c.keeper.Observe("o/r", runs, open)
 	synctest.Wait()
 }
@@ -177,7 +183,7 @@ func TestCIObserve(t *testing.T) {
 		c.ci.jobs["1"] = []wire.CIJob{job("11", "success")}
 		c.host.checks["abc"] = wire.CICheckSuccess
 		c.start(t)
-		c.observe([]wire.CIRun{run("1", "completed", "success", time.Now())}, provider.ChangeRequest{Number: 7, HeadSHA: "abc"})
+		c.observe([]wire.CIRun{run("1", "completed", "success", time.Now())}, ci.Head{Number: 7, SHA: "abc"})
 		if len(c.ids(wire.MirrorCIJobs)) != 0 {
 			t.Fatal("a doc before the read ended")
 		}
@@ -299,7 +305,7 @@ func TestCIJobs(t *testing.T) {
 		{"a final doc stays over a restart", func(t *testing.T, c *ciRig) {
 			c.observe(failed(time.Now()))
 			c.stop()
-			c.keeper = docs.NewCI(c.book, c, c.gates)
+			c.keeper = ci.NewKeepers(c.config)
 			c.start(t)
 			c.observe(failed(time.Now()))
 			if c.ci.count("jobs") != 1 {
@@ -348,7 +354,7 @@ func TestCIJobs(t *testing.T) {
 }
 
 func TestCIChecks(t *testing.T) {
-	pr := func(n int, sha string) provider.ChangeRequest { return provider.ChangeRequest{Number: n, HeadSHA: sha} }
+	pr := func(n int, sha string) ci.Head { return ci.Head{Number: n, SHA: sha} }
 	for _, c := range []struct {
 		name string
 		play func(t *testing.T, c *ciRig)
@@ -389,7 +395,7 @@ func TestCIChecks(t *testing.T) {
 			}
 		}},
 		{"at most 20, and they go after 24 hours", func(t *testing.T, c *ciRig) {
-			var open []provider.ChangeRequest
+			var open []ci.Head
 			for i := range 25 {
 				open = append(open, pr(i, fmt.Sprintf("s%02d", i)))
 			}

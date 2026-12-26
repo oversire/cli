@@ -33,6 +33,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
+	checksci "github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/config"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
@@ -245,7 +246,7 @@ type parts struct {
 	plan       func() poll.Plan
 	itemOf     func(string, provider.ChangeRequest) string
 	landing    *review.Landing
-	keepers    *docs.CI
+	keepers    *checksci.Keepers
 	hookPlan   func() (poll.Plan, bool)
 	poller     *poll.Poller
 
@@ -276,7 +277,7 @@ type parts struct {
 	runs    *runbook.Runs
 
 	// buildReader
-	ciRead *poll.Reader
+	ciRead *checksci.VendorReader
 
 	// buildArtifacts
 	artifactsDir string
