@@ -10,12 +10,9 @@ import (
 	"slices"
 	"time"
 
-	webserver "github.com/oversire/cli/internal/server"
-
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 )
-
-type Screen = webserver.Screen
 
 // Screens gives the clients that sent their state, the best first: a shim or an app before a page, then the
 // latest input.
@@ -61,8 +58,8 @@ func (s *Server) OnScreen(fn func(Screen)) {
 
 // clientState keeps the state of a client. A daemon and a paired CLI show nothing.
 func (s *Server) clientState(c *client, data []byte) {
-	var state wire.ClientState
-	if c.caller.IsDaemon() || c.caller.IsCLI() || json.Unmarshal(data, &state) != nil || state.Type != wire.FrameClient {
+	var state notify.ClientState
+	if c.caller.IsDaemon() || c.caller.IsCLI() || json.Unmarshal(data, &state) != nil || state.Type != notify.FrameClient {
 		return
 	}
 	s.mu.Lock()
@@ -83,7 +80,7 @@ type personKey struct{}
 func (s *Server) Do(ctx context.Context, by Caller, method, path string, body []byte) (int, []byte) {
 	person := Caller{Loopback: true, Name: by.Name, Machine: by.Machine}
 	if by.IsWeb() {
-		person.Kind, person.Access = string(wire.DeviceWeb), wire.WebFull
+		person.Kind, person.Access = string(fleet.DeviceWeb), fleet.WebFull
 	}
 	req, err := http.NewRequestWithContext(context.WithValue(ctx, personKey{}, person), method, path, bytes.NewReader(body))
 	if err != nil {

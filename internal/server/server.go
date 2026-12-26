@@ -1,3 +1,5 @@
+// Package server is the edge of the daemon. It serves the local-hub API /v1 on loopback without a token and on the
+// tailnet addresses with a group credential. It serves the web app and the live streams of the pages.
 package server
 
 import (
@@ -22,9 +24,10 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
-	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -53,6 +56,29 @@ type Health struct {
 	Sources HealthSources `json:"sources"`
 }
 
+// Events is the event log (vendors.Hints).
+type Events interface {
+	Page(after, limit int) vendors.EventsPage
+}
+
+// Sessions is the session book (session.Book).
+type Sessions interface {
+	All() []session.DaemonSession
+	Get(id string) (session.DaemonSession, bool)
+}
+
+// HookSink takes the payload of `oversire hook <harness>` (sessionhooks.Ingest) and gives the answer.
+type HookSink interface {
+	Ingest(ctx context.Context, harness string, call session.HookCall) (session.HookAnswer, error)
+}
+
+// Verifier checks group credentials (group.Store).
+type Verifier interface {
+	Verify(token string) (Caller, bool) // HMAC and revoked check, constant-time compare
+	Revoked() <-chan string             // device ids, to close their sockets
+	DeviceSeen(deviceID string)         // a call with the credential of the device came in
+}
+
 type addrSource interface {
 	Addrs(ctx context.Context) ([]netip.Addr, error)
 }
@@ -61,14 +87,14 @@ type addrSource interface {
 // or the session cookie of a paired browser).
 type Server struct {
 	Log      *slog.Logger
-	Stream   *webserver.Stream    // nil: GET /v1/stream answers 503
+	Stream   *Stream              // nil: GET /v1/stream answers 503
 	Health   func() HealthSources // nil: each source is "off"
 	Web      func() string        // the base of the web links; nil gives none
 	Browsers Browsers             // nil: no browser session is valid
 	Names    func() []string      // the tailnet names of this machine, for the Host list; nil gives none
 
 	cfg      config.ServeConfig
-	info     func() wire.DaemonInfo
+	info     func() notify.DaemonInfo
 	verifier Verifier
 	events   Events
 	sessions Sessions
@@ -98,7 +124,7 @@ type Server struct {
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
 // then the Tailscale listener serves only the Public routes.
-func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, events Events, sessions Sessions, hooks HookSink) *Server {
+func NewServer(cfg config.ServeConfig, info func() notify.DaemonInfo, v Verifier, events Events, sessions Sessions, hooks HookSink) *Server {
 	s := &Server{
 		Log: slog.Default(), cfg: cfg, info: info, verifier: v, events: events, sessions: sessions, hooks: hooks,
 		tailnet: NewTailnet(proc.Local{}), now: time.Now,
@@ -192,10 +218,10 @@ func (s *Server) HasCaller(match func(Caller) bool) bool {
 }
 
 // Listen gives the bound addresses. Tailscale is the first IPv4 tailnet address, else the first IPv6 one.
-func (s *Server) Listen() wire.DaemonListen {
+func (s *Server) Listen() fleet.DaemonListen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var l wire.DaemonListen
+	var l fleet.DaemonListen
 	if s.port == 0 {
 		return l
 	}
@@ -503,7 +529,7 @@ func (s *Server) onLoopback(route Route) http.Handler {
 		if person, ok := req.Context().Value(personKey{}).(Caller); ok {
 			c = person
 		} else if isAPI(req) && fromBrowser(req, false) {
-			c.Kind, c.Access = string(wire.DeviceWeb), wire.WebFull
+			c.Kind, c.Access = string(fleet.DeviceWeb), fleet.WebFull
 			if !webAllows(w, req, c, route) {
 				return
 			}
@@ -654,14 +680,14 @@ func (s *Server) sessionList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	all := append([]wire.DaemonSession(nil), s.sessions.All()...)
+	all := append([]session.DaemonSession(nil), s.sessions.All()...)
 	if all == nil {
-		all = []wire.DaemonSession{}
+		all = []session.DaemonSession{}
 	}
 	for i := range all {
 		all[i] = all[i].ForSchema(schema)
 	}
-	WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: all})
+	WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: all})
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
@@ -739,7 +765,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &client{conn: conn, caller: caller, stream: webserver.NewClient()}
+	c := &client{conn: conn, caller: caller, stream: NewClient()}
 	if !s.join(c) {
 		return
 	}
@@ -749,20 +775,20 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 // WebReportRoute takes the failures of the pages. Only a browser calls it.
-func WebReportRoute(book *webserver.ReportBook) Route {
+func WebReportRoute(book *ReportBook) Route {
 	return Route{Pattern: "POST /v1/web-reports", Access: Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 		c, _ := CallerFrom(r.Context())
 		if !c.IsWeb() {
 			http.NotFound(w, r)
 			return
 		}
-		var in webserver.WebReports
-		err := ReadJSON(r, webserver.MaxReportBody, &in)
+		var in WebReports
+		err := ReadJSON(r, MaxReportBody, &in)
 		if err == nil {
 			err = book.Add(r.Context(), cmp.Or(c.DeviceID, "loopback"), in)
 		}
 		switch {
-		case errors.Is(err, webserver.ErrTooMany):
+		case errors.Is(err, ErrTooMany):
 			WriteError(w, http.StatusTooManyRequests, err.Error())
 		case errors.Is(err, ErrTooLarge):
 			WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
@@ -806,8 +832,8 @@ func (s *Server) leave(c *client) {
 type client struct {
 	conn   *websocket.Conn
 	caller Caller
-	out    chan []byte       // nil on /v1/stream
-	stream *webserver.Client // nil on /v1/connect
+	out    chan []byte // nil on /v1/stream
+	stream *Client     // nil on /v1/connect
 	id     uint64
 	screen *Screen // nil until the client sends its state
 }

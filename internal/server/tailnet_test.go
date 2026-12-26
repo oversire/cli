@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/internal/fleet"
 )
 
 type fakeRunner map[string]string // args -> stdout; a missing entry fails
@@ -110,7 +112,7 @@ func TestTailnetPeersWhenTheAppDoesNotAnswer(t *testing.T) {
 	down := "The Tailscale GUI failed to start\nsee the log\n"
 	run := &countRunner{replies: []string{down}}
 	_, err := (&Tailnet{exe: "tailscale", run: run}).Peers(context.Background())
-	if !errors.Is(err, ErrTailscaleDown) || err.Error() != "Tailscale does not answer: The Tailscale GUI failed to start" || run.calls != 2 {
+	if !errors.Is(err, fleet.ErrTailscaleDown) || err.Error() != "Tailscale does not answer: The Tailscale GUI failed to start" || run.calls != 2 {
 		t.Fatal(err, run.calls)
 	}
 	run = &countRunner{replies: []string{down, statusJSON}}

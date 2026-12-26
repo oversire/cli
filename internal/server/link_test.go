@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify"
 )
 
 func TestCallerAddrOnTailnet(t *testing.T) {
@@ -42,7 +42,7 @@ func TestIsOwnAddr(t *testing.T) {
 func TestWhoamiListenWeb(t *testing.T) {
 	f := newFixture(t, true)
 	_, b := call(t, "GET", f.loop.URL+"/v1/whoami", "")
-	var d wire.DaemonInfo
+	var d notify.DaemonInfo
 	if err := json.Unmarshal(b, &d); err != nil || d.Listen.Web != "" {
 		t.Fatalf("no web: %s", b)
 	}

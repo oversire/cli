@@ -3,41 +3,19 @@
 package server
 
 import (
-	"context"
-
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
-
-// Events is the event log (vendors.Hints).
-type Events interface {
-	Page(after, limit int) wire.EventsPage
-}
-
-// Sessions is the session book (session.Book).
-type Sessions interface {
-	All() []wire.DaemonSession
-	Get(id string) (wire.DaemonSession, bool)
-}
-
-// HookSink takes the payload of `oversire hook <harness>` (sessionhooks.Ingest) and gives the answer.
-type HookSink interface {
-	Ingest(ctx context.Context, harness string, call session.HookCall) (wire.HookAnswer, error)
-}
-
-// Verifier checks group credentials (group.Store).
-type Verifier interface {
-	Verify(token string) (Caller, bool) // HMAC and revoked check, constant-time compare
-	Revoked() <-chan string             // device ids, to close their sockets
-	DeviceSeen(deviceID string)         // a call with the credential of the device came in
-}
 
 // The types and the functions below are in internal/core and internal/server. A variable, not a wrapper function,
 // gives each function, so the old packages call the same code.
 type (
+	Server        = webserver.Server
+	Health        = webserver.Health
+	HealthSources = webserver.HealthSources
+	Tailnet       = webserver.Tailnet
+
 	Access      = webserver.Access
 	Route       = webserver.Route
 	Peer        = webserver.Peer
@@ -53,6 +31,8 @@ const (
 	LoopbackOnly = webserver.LoopbackOnly
 	HostOnly     = webserver.HostOnly
 
+	CloseRevoked = webserver.CloseRevoked
+
 	NotFound    = app.NotFound
 	Conflict    = app.Conflict
 	Invalid     = app.Invalid
@@ -67,9 +47,13 @@ const (
 
 var (
 	OnMember   = webserver.OnMember
-	writes     = webserver.Writes
 	WithCaller = webserver.WithCaller
 	CallerFrom = webserver.CallerFrom
+
+	NewServer       = webserver.NewServer
+	NewTailnet      = webserver.NewTailnet
+	WebReportRoute  = webserver.WebReportRoute
+	WebRightsRoutes = webserver.WebRightsRoutes
 
 	WriteJSON   = webserver.WriteJSON
 	WriteError  = webserver.WriteError

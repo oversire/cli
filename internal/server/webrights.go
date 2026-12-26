@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // The rights of a browser. An entry is a route pattern, or the id of an action for /v1/actions/{id}.
@@ -54,11 +54,11 @@ func webCheck(c Caller, route Route, action string) int {
 	case c.Loopback:
 		return 0
 	case route.Access == HostOnly:
-		if c.Access == wire.WebFull && slices.Contains(webHostRoutes, name) {
+		if c.Access == fleet.WebFull && slices.Contains(webHostRoutes, name) {
 			return 0
 		}
 		return http.StatusNotFound
-	case c.Access == wire.WebFull:
+	case c.Access == fleet.WebFull:
 		return 0
 	case slices.Contains(webFullReads, name):
 		return http.StatusForbidden

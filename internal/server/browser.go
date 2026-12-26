@@ -10,8 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // httpsKey marks a request of the Proxied handler.
@@ -123,7 +122,7 @@ func (s *Server) HTTPSHost() string {
 	if len(names) == 0 {
 		return ""
 	}
-	return strings.ToLower(names[0]) + ":" + strconv.Itoa(webserver.HTTPSPort)
+	return strings.ToLower(names[0]) + ":" + strconv.Itoa(HTTPSPort)
 }
 
 // remote gives the scheme and the Host list of the listener of r, for a request that is not on loopback.
@@ -237,6 +236,6 @@ func (s *Server) verifyBrowser(token string) (Caller, bool) {
 		return Caller{}, false
 	}
 	c, ok := s.Browsers.Verify(token)
-	c.Kind, c.Loopback = string(wire.DeviceWeb), false
+	c.Kind, c.Loopback = string(fleet.DeviceWeb), false
 	return c, ok
 }

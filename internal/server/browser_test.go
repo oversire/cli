@@ -14,7 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 )
 
 const tailIP = "100.64.0.1"
@@ -28,7 +29,7 @@ func (f fakeBrowsers) Verify(token string) (Caller, bool) {
 
 // web is a fixture with a tailnet address, two tailnet names and a paired browser of each level.
 type web struct {
-	*fixture
+	*serverRig
 	port string
 }
 
@@ -37,11 +38,11 @@ func newWeb(t *testing.T) web {
 	f := newFixture(t, true)
 	f.s.nets[netip.MustParseAddr(tailIP)] = &http.Server{}
 	f.s.Names = func() []string { return []string{"MBP.tail1.ts.net", "mbp"} }
-	paired := func(id string, a wire.WebAccess) Caller {
+	paired := func(id string, a fleet.WebAccess) Caller {
 		return Caller{DeviceID: id, Name: "Safari on iPhone", Machine: "browser", Access: a}
 	}
-	f.s.Browsers = fakeBrowsers{"full": paired("W1", wire.WebFull), "answer": paired("W2", wire.WebAnswer), "odd": paired("W3", "root")}
-	w := web{fixture: f, port: strconv.Itoa(f.s.port)}
+	f.s.Browsers = fakeBrowsers{"full": paired("W1", fleet.WebFull), "answer": paired("W2", fleet.WebAnswer), "odd": paired("W3", "root")}
+	w := web{serverRig: f, port: strconv.Itoa(f.s.port)}
 	echo := func(rw http.ResponseWriter, r *http.Request) {
 		c, _ := CallerFrom(r.Context())
 		WriteJSON(rw, 200, map[string]any{"device": c.DeviceID, "via": c.Via(), "access": c.Access,
@@ -107,7 +108,7 @@ func with(header []string, name, value string) []string {
 // expect does a request and checks the status and the headers that each /v1 answer has.
 func expect(t *testing.T, name string, code int, method, url, body string, header []string) string {
 	t.Helper()
-	resp := send(t, method, url, body, header...)
+	resp := sendRequest(t, method, url, body, header...)
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != code {
 		t.Errorf("%s: %s %s: %d %s, want %d", name, method, url, resp.StatusCode, b, code)
@@ -130,7 +131,7 @@ func expect(t *testing.T, name string, code int, method, url, body string, heade
 
 func TestBrowserRules(t *testing.T) {
 	w := newWeb(t)
-	f := w.fixture
+	f := w.serverRig
 	loop, tail := f.loop.URL, f.net.URL
 
 	t.Run("cross-origin", func(t *testing.T) {
@@ -273,7 +274,7 @@ func TestBrowserRules(t *testing.T) {
 
 func TestWebRights(t *testing.T) {
 	w := newWeb(t)
-	f := w.fixture
+	f := w.serverRig
 	const (
 		read   = 200
 		denied = 403
@@ -357,7 +358,7 @@ func TestWebRights(t *testing.T) {
 			t.Errorf("bearer and cookie: %s", b)
 		}
 		expect(t, "bad bearer and cookie", 401, "GET", tail+"/v1/thing", "", w.tailHeader("full", "Authorization", "Bearer wrong"))
-		var d wire.DaemonInfo
+		var d notify.DaemonInfo
 		json.Unmarshal([]byte(expect(t, "whoami", 200, "GET", tail+"/v1/whoami", "", w.tailHeader("answer"))), &d)
 		if d.Device != "W2" {
 			t.Errorf("whoami: %+v", d)

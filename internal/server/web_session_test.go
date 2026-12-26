@@ -21,14 +21,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/fleet"
-
-	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/peertest"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify"
+	"github.com/oversire/cli/internal/server"
 )
 
 const (
@@ -46,11 +45,11 @@ func (m memSecrets) Get(_ context.Context, a string) (string, error) {
 }
 func (m memSecrets) Delete(_ context.Context, a string) { delete(m, a) }
 
-type rows []wire.EventDraft
+type webRows []event.Draft
 
-func (r *rows) Add(_ context.Context, d wire.EventDraft) { *r = append(*r, d) }
+func (r *webRows) Add(_ context.Context, d event.Draft) { *r = append(*r, d) }
 
-func (r rows) kinds() []string {
+func (r webRows) kinds() []string {
 	var out []string
 	for _, d := range r {
 		out = append(out, d.Kind)
@@ -68,9 +67,9 @@ type home struct {
 	loopback, tailnet http.Handler
 	tailscale         *fakeTailscale
 	paths             config.Paths
-	https             *webserver.HTTPS
+	https             *server.HTTPS
 	proxyPort         int // the port of HTTPS for `tailscale serve`
-	rows              rows
+	rows              webRows
 	logs              bytes.Buffer
 	peers             int // gives each pair call its own remote address
 }
@@ -80,25 +79,25 @@ func newHome(t *testing.T) *home {
 	h := &home{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), dir: t.TempDir()}
 	clock := func() time.Time { return h.now }
 	// The store calls back while it holds its lock, as in the daemon.
-	var sessions *webserver.WebSessions
-	h.store = fleet.NewRoster(filepath.Join(h.dir, "group.json"), memSecrets{}, peertest.Remote{}, clock)
+	var sessions *server.WebSessions
+	h.store = fleet.NewRoster(filepath.Join(h.dir, "group.json"), memSecrets{}, peer.New(http.DefaultClient), clock)
 	h.store.OnChange(func() {
 		if sessions != nil {
 			sessions.GroupChanged()
 		}
 	})
-	if err := h.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690}); err != nil {
+	if err := h.store.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
 	joins := fleet.NewJoins(h.store, nil, &h.rows, nil, clock)
 	syncer := fleet.NewSyncer(h.store, nil, nil, nil)
 	syncer.Rows = &h.rows
-	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} }
-	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, webserver.Devices{DeviceRoster: h.store}, nil, nil, nil)
+	info := func() notify.DaemonInfo { return notify.DaemonInfo{Machine: "mbp"} }
+	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, server.Devices{DeviceRoster: h.store}, nil, nil, nil)
 	srv.Log = slog.New(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	srv.Names = func() []string { return []string{"mbp.tail1.ts.net", "mbp"} }
 	srv.Stream = server.NewTestStream(t)
-	sessions = webserver.NewWebSessions(filepath.Join(h.dir, "web-sessions.json"), struct {
+	sessions = server.NewWebSessions(filepath.Join(h.dir, "web-sessions.json"), struct {
 		*fleet.Roster
 		*fleet.Joins
 		*fleet.Syncer
@@ -111,8 +110,8 @@ func newHome(t *testing.T) *home {
 	ok := func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
-	srv.Handle(webserver.JoinRoutes(joins, h.store.Self)...)
-	srv.Handle(webserver.GroupRoutes(h.store, syncer, nil)...)
+	srv.Handle(server.JoinRoutes(joins, h.store.Self)...)
+	srv.Handle(server.GroupRoutes(h.store, syncer, nil)...)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -132,14 +131,14 @@ func newHome(t *testing.T) *home {
 	return h
 }
 
-type reply struct {
+type webReply struct {
 	code   int
 	body   string
 	cookie *http.Cookie
 }
 
 // send makes a call. base is loopHost or tailHost. header holds name and value pairs.
-func (h *home) send(base, method, path, body string, header ...string) reply {
+func (h *home) send(base, method, path, body string, header ...string) webReply {
 	h.t.Helper()
 	var in io.Reader
 	if body != "" {
@@ -168,7 +167,7 @@ func (h *home) send(base, method, path, body string, header ...string) reply {
 	}
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	out := reply{code: w.Code, body: w.Body.String()}
+	out := webReply{code: w.Code, body: w.Body.String()}
 	if c := w.Result().Cookies(); len(c) == 1 {
 		out.cookie = c[0]
 	}
@@ -176,19 +175,19 @@ func (h *home) send(base, method, path, body string, header ...string) reply {
 }
 
 // page makes a call of the web app on the tailnet, with the session token when it is not empty.
-func (h *home) page(token, method, path, body string, header ...string) reply {
+func (h *home) page(token, method, path, body string, header ...string) webReply {
 	h.t.Helper()
 	return h.from(tailHost, "oversire_7690", token, method, path, body, header...)
 }
 
 // secure is page on the HTTPS address.
-func (h *home) secure(token, method, path, body string, header ...string) reply {
+func (h *home) secure(token, method, path, body string, header ...string) webReply {
 	h.t.Helper()
 	return h.from(tlsHost, "__Secure-oversire_7690", token, method, path, body, header...)
 }
 
 // from makes a call of a page of base, with the session token in the cookie when it is not empty.
-func (h *home) from(base, cookie, token, method, path, body string, header ...string) reply {
+func (h *home) from(base, cookie, token, method, path, body string, header ...string) webReply {
 	h.t.Helper()
 	all := []string{"Origin", base, "Sec-Fetch-Site", "same-origin", server.CSRFHeader, "1", "User-Agent", iphone}
 	if token != "" {
@@ -197,7 +196,7 @@ func (h *home) from(base, cookie, token, method, path, body string, header ...st
 	return h.send(base, method, path, body, append(all, header...)...)
 }
 
-func (h *home) want(r reply, code int) reply {
+func (h *home) want(r webReply, code int) webReply {
 	h.t.Helper()
 	if r.code != code {
 		h.t.Fatalf("status %d, want %d: %s", r.code, code, r.body)
@@ -208,7 +207,7 @@ func (h *home) want(r reply, code int) reply {
 // code asks for a new pairing code, as `oversire web pair` does.
 func (h *home) code() string {
 	h.t.Helper()
-	var c wire.WebCode
+	var c fleet.WebCode
 	r := h.want(h.send(loopHost, http.MethodPost, "/v1/web/codes", "{}"), http.StatusOK)
 	if err := json.Unmarshal([]byte(r.body), &c); err != nil {
 		h.t.Fatal(err)
@@ -219,7 +218,7 @@ func (h *home) code() string {
 	return c.Code
 }
 
-func (h *home) tryPair(code string, a wire.WebAccess, header ...string) reply {
+func (h *home) tryPair(code string, a fleet.WebAccess, header ...string) webReply {
 	h.t.Helper()
 	h.peers++
 	header = append([]string{"RemoteAddr", fmt.Sprintf("100.64.1.%d:5000", h.peers)}, header...)
@@ -228,10 +227,10 @@ func (h *home) tryPair(code string, a wire.WebAccess, header ...string) reply {
 
 type browser struct{ id, token string }
 
-func (h *home) pair(a wire.WebAccess) browser {
+func (h *home) pair(a fleet.WebAccess) browser {
 	h.t.Helper()
 	r := h.want(h.tryPair(h.code(), a), http.StatusOK)
-	var s wire.WebSession
+	var s fleet.WebSession
 	if err := json.Unmarshal([]byte(r.body), &s); err != nil {
 		h.t.Fatal(err)
 	}
@@ -252,7 +251,7 @@ func wrong(code string) string {
 // moveHome makes a second daemon the home.
 func (h *home) moveHome() {
 	h.t.Helper()
-	if _, err := h.store.Admit(wire.JoinRequest{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.9"}, Port: 7690, Kind: wire.DeviceDaemon}); err != nil {
+	if _, err := h.store.Admit(fleet.JoinRequest{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.9"}, Port: 7690, Kind: fleet.DeviceDaemon}); err != nil {
 		h.t.Fatal(err)
 	}
 	if err := h.store.RecoverHome("mbp", "mini"); err != nil {
@@ -267,8 +266,8 @@ func TestPairCodes(t *testing.T) {
 	}{
 		{"replay", func(h *home) {
 			code := h.code()
-			h.want(h.tryPair(code, wire.WebFull), http.StatusOK)
-			r := h.want(h.tryPair(code, wire.WebFull), http.StatusForbidden)
+			h.want(h.tryPair(code, fleet.WebFull), http.StatusOK)
+			r := h.want(h.tryPair(code, fleet.WebFull), http.StatusForbidden)
 			if !strings.Contains(r.body, "The code is wrong or old.") || r.cookie != nil {
 				h.t.Fatal(r.body)
 			}
@@ -276,21 +275,21 @@ func TestPairCodes(t *testing.T) {
 		{"expired", func(h *home) {
 			code := h.code()
 			h.now = h.now.Add(5 * time.Minute)
-			h.want(h.tryPair(code, wire.WebFull), http.StatusForbidden)
+			h.want(h.tryPair(code, fleet.WebFull), http.StatusForbidden)
 		}},
 		{"brute-force", func(h *home) {
 			code := h.code()
 			for range 5 {
-				h.want(h.tryPair(wrong(code), wire.WebFull), http.StatusForbidden)
+				h.want(h.tryPair(wrong(code), fleet.WebFull), http.StatusForbidden)
 			}
-			h.want(h.tryPair(code, wire.WebFull), http.StatusForbidden)
+			h.want(h.tryPair(code, fleet.WebFull), http.StatusForbidden)
 		}},
 		{"four-wrong-tries-keep-the-code", func(h *home) {
 			code := h.code()
 			for range 4 {
-				h.want(h.tryPair(wrong(code), wire.WebFull), http.StatusForbidden)
+				h.want(h.tryPair(wrong(code), fleet.WebFull), http.StatusForbidden)
 			}
-			h.want(h.tryPair(code, wire.WebFull), http.StatusOK)
+			h.want(h.tryPair(code, fleet.WebFull), http.StatusOK)
 		}},
 		{"rate-of-one-address", func(h *home) {
 			code := h.code()
@@ -298,8 +297,8 @@ func TestPairCodes(t *testing.T) {
 			for range 5 {
 				h.want(h.tryPair("x", "root", from...), http.StatusBadRequest)
 			}
-			h.want(h.tryPair(code, wire.WebFull, from...), http.StatusTooManyRequests)
-			h.want(h.tryPair(code, wire.WebFull), http.StatusOK)
+			h.want(h.tryPair(code, fleet.WebFull, from...), http.StatusTooManyRequests)
+			h.want(h.tryPair(code, fleet.WebFull), http.StatusOK)
 		}},
 		{"a-new-code-replaces-the-old-code", func(h *home) {
 			old := h.code()
@@ -307,14 +306,14 @@ func TestPairCodes(t *testing.T) {
 			for code == old {
 				code = h.code()
 			}
-			h.want(h.tryPair(old, wire.WebFull), http.StatusForbidden)
-			h.want(h.tryPair(code, wire.WebFull), http.StatusOK)
+			h.want(h.tryPair(old, fleet.WebFull), http.StatusForbidden)
+			h.want(h.tryPair(code, fleet.WebFull), http.StatusOK)
 		}},
-		{"no-open-code", func(h *home) { h.want(h.tryPair("", wire.WebFull), http.StatusForbidden) }},
+		{"no-open-code", func(h *home) { h.want(h.tryPair("", fleet.WebFull), http.StatusForbidden) }},
 		{"bad-access-keeps-the-code", func(h *home) {
 			code := h.code()
 			h.want(h.tryPair(code, "root"), http.StatusBadRequest)
-			h.want(h.tryPair(code, wire.WebAnswer), http.StatusOK)
+			h.want(h.tryPair(code, fleet.WebAnswer), http.StatusOK)
 		}},
 		{"loopback", func(h *home) {
 			code := h.code()
@@ -323,14 +322,14 @@ func TestPairCodes(t *testing.T) {
 		}},
 		{"only-the-home-person-makes-a-code", func(h *home) {
 			h.want(h.send(loopHost, http.MethodPost, "/v1/web/codes", "{}", server.AgentHeader, "claude"), http.StatusForbidden)
-			full := h.pair(wire.WebFull)
+			full := h.pair(fleet.WebFull)
 			h.want(h.page(full.token, http.MethodPost, "/v1/web/codes", "{}"), http.StatusNotFound)
 			h.want(h.page("", http.MethodPost, "/v1/web/codes", "{}"), http.StatusNotFound)
 		}},
 		{"not-home", func(h *home) {
 			code := h.code()
 			h.moveHome()
-			for _, r := range []reply{h.tryPair(code, wire.WebFull), h.page("", http.MethodGet, "/v1/web/session", "")} {
+			for _, r := range []webReply{h.tryPair(code, fleet.WebFull), h.page("", http.MethodGet, "/v1/web/session", "")} {
 				h.want(r, http.StatusConflict)
 				if !strings.Contains(r.body, `"home":"mini"`) || !strings.Contains(r.body, `"homeUrl":"http://100.64.0.9:7690/ui/"`) || r.cookie != nil {
 					h.t.Fatal(r.body)
@@ -356,7 +355,7 @@ func TestWebSession(t *testing.T) {
 		run  func(h *home)
 	}{
 		{"cookie", func(h *home) {
-			first := h.want(h.tryPair(h.code(), wire.WebFull), http.StatusOK)
+			first := h.want(h.tryPair(h.code(), fleet.WebFull), http.StatusOK)
 			again := h.want(h.page(first.cookie.Value, http.MethodGet, "/v1/web/session", ""), http.StatusOK)
 			for _, c := range []*http.Cookie{first.cookie, again.cookie} {
 				if c == nil || c.Name != "oversire_7690" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/v1" ||
@@ -384,14 +383,14 @@ func TestWebSession(t *testing.T) {
 			}
 		}},
 		{"reads-and-writes", func(h *home) {
-			full, answer := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+			full, answer := h.pair(fleet.WebFull), h.pair(fleet.WebAnswer)
 			h.want(h.page(full.token, http.MethodGet, "/v1/thing", ""), http.StatusOK)
 			h.want(h.page(full.token, http.MethodPost, "/v1/thing", "{}"), http.StatusOK)
 			h.want(h.page(answer.token, http.MethodGet, "/v1/thing", ""), http.StatusOK)
 			h.want(h.page(answer.token, http.MethodPost, "/v1/thing", "{}"), http.StatusForbidden)
 		}},
 		{"access-change", func(h *home) {
-			one, other := h.pair(wire.WebFull), h.pair(wire.WebFull)
+			one, other := h.pair(fleet.WebFull), h.pair(fleet.WebFull)
 			path := "/v1/web/devices/" + one.id
 			h.want(h.send(loopHost, http.MethodPut, path, `{"access":"answer"}`, server.AgentHeader, "claude"), http.StatusForbidden)
 			h.want(h.send(loopHost, http.MethodPut, path, `{"access":"root"}`), http.StatusBadRequest)
@@ -401,12 +400,12 @@ func TestWebSession(t *testing.T) {
 			h.want(h.page(one.token, http.MethodPut, path, `{"access":"full"}`), http.StatusNotFound)
 			h.want(h.send(loopHost, http.MethodPut, path, `{"access":"full"}`), http.StatusOK)
 			h.want(h.page(one.token, http.MethodPost, "/v1/thing", "{}"), http.StatusOK)
-			if last := h.rows[len(h.rows)-1]; last.Kind != wire.KindDeviceAccessChanged || !strings.Contains(string(last.Payload), `"access":"full"`) {
+			if last := h.rows[len(h.rows)-1]; last.Kind != fleet.KindDeviceAccessChanged || !strings.Contains(string(last.Payload), `"access":"full"`) {
 				h.t.Fatal(last)
 			}
 		}},
 		{"revoked", func(h *home) {
-			one, other := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+			one, other := h.pair(fleet.WebFull), h.pair(fleet.WebAnswer)
 			h.want(h.send(loopHost, http.MethodDelete, "/v1/group/devices/"+one.id, ""), http.StatusOK)
 			h.want(h.page(one.token, http.MethodGet, "/v1/thing", ""), http.StatusUnauthorized)
 			r := h.want(h.page(other.token, http.MethodDelete, "/v1/web/session", ""), http.StatusOK)
@@ -414,13 +413,13 @@ func TestWebSession(t *testing.T) {
 				h.t.Fatal(r.cookie)
 			}
 			h.want(h.page(other.token, http.MethodGet, "/v1/thing", ""), http.StatusUnauthorized)
-			want := []string{wire.KindDevicePaired, wire.KindDevicePaired, wire.KindDeviceRevoked, wire.KindDeviceRevoked}
+			want := []string{fleet.KindDevicePaired, fleet.KindDevicePaired, fleet.KindDeviceRevoked, fleet.KindDeviceRevoked}
 			if !slices.Equal(h.rows.kinds(), want) || h.rows[3].Via != "web@Safari on iPhone" || !strings.Contains(string(h.rows[3].Payload), `"by":"leave"`) {
 				h.t.Fatal(h.rows)
 			}
 		}},
 		{"idle", func(h *home) {
-			used, unused := h.pair(wire.WebFull), h.pair(wire.WebFull)
+			used, unused := h.pair(fleet.WebFull), h.pair(fleet.WebFull)
 			h.now = h.now.Add(89 * day)
 			h.want(h.page(used.token, http.MethodGet, "/v1/thing", ""), http.StatusOK)
 			h.now = h.now.Add(day)
@@ -431,7 +430,7 @@ func TestWebSession(t *testing.T) {
 			h.want(h.page(used.token, http.MethodGet, "/v1/thing", ""), http.StatusUnauthorized)
 		}},
 		{"bearer", func(h *home) {
-			one := h.pair(wire.WebFull)
+			one := h.pair(fleet.WebFull)
 			h.want(h.send(tailHost, http.MethodGet, "/v1/thing", "", "Authorization", "Bearer "+one.token), http.StatusUnauthorized)
 			// A request with Authorization ignores the cookie.
 			h.want(h.page(one.token, http.MethodGet, "/v1/thing", "", "Authorization", "Bearer bad"), http.StatusUnauthorized)
@@ -441,7 +440,7 @@ func TestWebSession(t *testing.T) {
 			h.want(h.page(one.token, http.MethodPost, "/v1/group/renew", "{}"), http.StatusNotFound)
 		}},
 		{"not-home", func(h *home) {
-			one := h.pair(wire.WebFull)
+			one := h.pair(fleet.WebFull)
 			h.moveHome()
 			h.want(h.page(one.token, http.MethodGet, "/v1/thing", ""), http.StatusUnauthorized)
 			r := h.want(h.send(loopHost, http.MethodGet, "/v1/web/devices", ""), http.StatusOK)
@@ -450,9 +449,9 @@ func TestWebSession(t *testing.T) {
 			}
 		}},
 		{"removes-only-a-browser", func(h *home) {
-			one, other := h.pair(wire.WebFull), h.pair(wire.WebFull)
+			one, other := h.pair(fleet.WebFull), h.pair(fleet.WebFull)
 			g, _ := h.store.Snapshot()
-			daemon := g.Devices[slices.IndexFunc(g.Devices, func(d wire.GroupDevice) bool { return d.Kind == wire.DeviceDaemon })]
+			daemon := g.Devices[slices.IndexFunc(g.Devices, func(d fleet.GroupDevice) bool { return d.Kind == fleet.DeviceDaemon })]
 			for _, id := range []string{daemon.DeviceID, "mbp"} {
 				h.want(h.page(one.token, http.MethodDelete, "/v1/group/devices/"+id, ""), http.StatusForbidden)
 			}
@@ -460,7 +459,7 @@ func TestWebSession(t *testing.T) {
 			h.want(h.page(other.token, http.MethodGet, "/v1/thing", ""), http.StatusUnauthorized)
 		}},
 		{"roster", func(h *home) {
-			one, two := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+			one, two := h.pair(fleet.WebFull), h.pair(fleet.WebAnswer)
 			if one.id == two.id {
 				h.t.Fatal("two browsers with one row")
 			}
@@ -471,13 +470,13 @@ func TestWebSession(t *testing.T) {
 				h.t.Fatal(r.body)
 			}
 			r := h.want(h.page(two.token, http.MethodGet, "/v1/web/devices", ""), http.StatusOK)
-			var page wire.WebDevicesPage
+			var page fleet.WebDevicesPage
 			if err := json.Unmarshal([]byte(r.body), &page); err != nil || len(page.Devices) != 2 || !page.Devices[0].Active || !page.Devices[1].Active {
 				h.t.Fatal(r.body, err)
 			}
 		}},
 		{"file", func(h *home) {
-			one := h.pair(wire.WebFull)
+			one := h.pair(fleet.WebFull)
 			path := filepath.Join(h.dir, "web-sessions.json")
 			b, err := os.ReadFile(path)
 			if err != nil || strings.Contains(string(b), one.token) || !strings.Contains(string(b), `"sha256"`) {
@@ -495,12 +494,12 @@ func TestWebSession(t *testing.T) {
 func TestPairLogsNoSecret(t *testing.T) {
 	h := newHome(t)
 	code := h.code()
-	h.want(h.tryPair(wrong(code), wire.WebFull), http.StatusForbidden)
-	r := h.want(h.tryPair(code, wire.WebFull), http.StatusOK)
+	h.want(h.tryPair(wrong(code), fleet.WebFull), http.StatusForbidden)
+	r := h.want(h.tryPair(code, fleet.WebFull), http.StatusOK)
 	h.want(h.page(r.cookie.Value, http.MethodGet, "/v1/web/session", ""), http.StatusOK)
 	h.want(h.page(r.cookie.Value, http.MethodDelete, "/v1/web/session", ""), http.StatusOK)
 	events, _ := json.Marshal(h.rows)
-	catalog, err := wire.LoadEventCatalog()
+	catalog, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,11 +527,11 @@ func TestWebReportRights(t *testing.T) {
 	h := newHome(t)
 	var log bytes.Buffer
 	lines := slog.New(obs.NewBook(&log, new(slog.LevelVar)))
-	h.srv.Handle(server.WebReportRoute(webserver.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
+	h.srv.Handle(server.WebReportRoute(server.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
 	const path, token = "/v1/web-reports", "ghp_0123456789abcdef0123"
 	body := `{"tab":"t1","reports":[{"kind":"call","message":"token=` + token + `","stack":"at f (a.js:1:2) ` + token + `",` +
 		`"count":1,"status":500,"call":"GET /v1/thing","before":["click ` + token + `","POST /v1/nothing/abc 403"],"at":"2026-12-24T10:00:00Z"}]}`
-	full, answer := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+	full, answer := h.pair(fleet.WebFull), h.pair(fleet.WebAnswer)
 
 	h.want(h.from(loopHost, "", "", http.MethodPost, path, body), http.StatusNoContent)
 	h.want(h.page(full.token, http.MethodPost, path, body), http.StatusNoContent)
@@ -568,8 +567,8 @@ func TestDeviceName(t *testing.T) {
 		{"", "Browser"},
 	} {
 		h := newHome(t)
-		r := h.want(h.tryPair(h.code(), wire.WebFull, "User-Agent", tc.agent), http.StatusOK)
-		var s wire.WebSession
+		r := h.want(h.tryPair(h.code(), fleet.WebFull, "User-Agent", tc.agent), http.StatusOK)
+		var s fleet.WebSession
 		if err := json.Unmarshal([]byte(r.body), &s); err != nil || s.Name != tc.want {
 			t.Errorf("%q: %s, want %s", tc.agent, s.Name, tc.want)
 		}
@@ -649,7 +648,7 @@ func TestRevokeClosesSockets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHome(t)
-			one, other := h.pair(wire.WebFull), h.pair(wire.WebFull)
+			one, other := h.pair(fleet.WebFull), h.pair(fleet.WebFull)
 			// GET /v1/held holds a socket, as the session stream does.
 			h.srv.Handle(server.Route{Pattern: "GET /v1/held", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 				c, _ := server.CallerFrom(r.Context())
@@ -748,7 +747,7 @@ func TestProxied(t *testing.T) {
 			}
 		}},
 		{"browser-rules", func(h *home) {
-			one := h.pair(wire.WebFull)
+			one := h.pair(fleet.WebFull)
 			h.want(h.secure(one.token, http.MethodGet, "/v1/thing", ""), http.StatusOK)
 			h.want(h.secure(one.token, http.MethodPost, "/v1/thing", "{}"), http.StatusOK)
 			for _, header := range [][]string{
@@ -792,7 +791,7 @@ func TestProxied(t *testing.T) {
 			h.want(h.secure("", http.MethodPost, "/v1/web/pair", body, "X-Forwarded-For", "100.64.0.3"), http.StatusOK)
 		}},
 		{"socket", func(h *home) {
-			one := h.pair(wire.WebFull)
+			one := h.pair(fleet.WebFull)
 			ts := httptest.NewServer(h.srv.Proxied())
 			h.t.Cleanup(ts.Close)
 			if _, err := h.secureSocket(ts.URL, "https://evil.example", one.token); err == nil {
@@ -856,13 +855,13 @@ func servedBy(target string) string {
 	return `{"TCP":{"443":{"HTTPS":true},"7443":{"HTTPS":true}},"Web":{"mbp.tail1.ts.net:7443":{"Handlers":{"/":{"Proxy":"` + target + `"}}}}}`
 }
 
-func (h *home) newHTTPS() *webserver.HTTPS {
-	return webserver.NewHTTPS(h.paths, server.FakeTailnet(h.tailscale), h.srv, h.proxyPort-2, slog.New(slog.DiscardHandler))
+func (h *home) newHTTPS() *server.HTTPS {
+	return server.NewHTTPS(h.paths, server.FakeTailnet(h.tailscale), h.srv, h.proxyPort-2, slog.New(slog.DiscardHandler))
 }
 
 func (h *home) target() string { return fmt.Sprintf("http://127.0.0.1:%d", h.proxyPort) }
 
-func (h *home) setHTTPS(on bool, header ...string) reply {
+func (h *home) setHTTPS(on bool, header ...string) webReply {
 	h.t.Helper()
 	return h.send(loopHost, http.MethodPut, "/v1/web/https", fmt.Sprintf(`{"on":%t}`, on), header...)
 }
@@ -897,7 +896,7 @@ func TestHTTPSSet(t *testing.T) {
 		run  func(h *home)
 	}{
 		{"on-and-off", func(h *home) {
-			one := h.pair(wire.WebFull)
+			one := h.pair(fleet.WebFull)
 			if r := h.want(h.setHTTPS(true), http.StatusOK); r.body != on || !h.portOpen() || !h.saved() {
 				h.t.Fatal(r.body)
 			}
@@ -983,7 +982,7 @@ func TestHTTPSSet(t *testing.T) {
 			}
 		}},
 		{"only-a-person-on-the-machine", func(h *home) {
-			full, answer := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+			full, answer := h.pair(fleet.WebFull), h.pair(fleet.WebAnswer)
 			h.want(h.setHTTPS(true, server.AgentHeader, "claude"), http.StatusForbidden)
 			for _, b := range []browser{full, answer} {
 				// The path has a GET route on the tailnet, and no PUT route.
@@ -1011,7 +1010,7 @@ func TestHTTPSSet(t *testing.T) {
 			if err := h.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{HTTPS: true}}); err != nil {
 				h.t.Fatal(err)
 			}
-			run := func() (*webserver.HTTPS, func()) {
+			run := func() (*server.HTTPS, func()) {
 				s := h.newHTTPS()
 				ctx, cancel := context.WithCancel(context.Background())
 				done := make(chan error)

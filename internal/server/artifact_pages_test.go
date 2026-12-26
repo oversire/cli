@@ -15,10 +15,9 @@ import (
 
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/config"
-	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/notify"
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const agentPage = `<!doctype html><html><body><h1>Preview</h1></body></html>`
@@ -74,10 +73,10 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: new(bool)}, func() wire.DaemonInfo { return wire.DaemonInfo{} }, nil,
+	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: new(bool)}, func() notify.DaemonInfo { return notify.DaemonInfo{} }, nil,
 		nil, book, nil)
-	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, webserver.NewArtifactRoutes(svc).Web())
-	srv.Handle(webserver.NewOpener(srv, nil, nil, time.Now).Routes()...)
+	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, server.NewArtifactRoutes(svc).Web())
+	srv.Handle(server.NewOpener(srv, nil, nil, time.Now).Routes()...)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
@@ -140,7 +139,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 		t.Helper()
 		for _, method := range []string{"GET", "POST"} {
 			for _, header := range [][]string{
-				{"Origin", origin, "Content-Type", "application/json", webserver.CSRFHeader, "1"},
+				{"Origin", origin, "Content-Type", "application/json", server.CSRFHeader, "1"},
 				{"Origin", origin, "Content-Type", "text/plain", "Sec-Fetch-Site", "same-origin"},
 				{"Sec-Fetch-Site", "same-origin"},
 				{"Sec-Fetch-Site", "cross-site"},

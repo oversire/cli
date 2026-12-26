@@ -32,7 +32,7 @@ func OnMember(m Members, limit time.Duration, next http.HandlerFunc) http.Handle
 			return
 		}
 		switch {
-		case Writes(r.Method) && r.Header.Get(AgentHeader) != "":
+		case writes(r.Method) && r.Header.Get(AgentHeader) != "":
 			WriteError(w, http.StatusForbidden, "An agent cannot write on another machine.")
 			return
 		case r.Header.Get("Upgrade") != "": // the member cannot apply the rights of the browser to a socket
@@ -98,8 +98,8 @@ func cleanMemberResponse(res *http.Response) error {
 	return nil
 }
 
-// Writes tells if a request of the method changes something.
-func Writes(method string) bool {
+// writes tells if a request of the method changes something.
+func writes(method string) bool {
 	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
 }
 

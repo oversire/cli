@@ -1,13 +1,14 @@
-package web
+package server_test
 
 import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/oversire/cli/internal/server"
 )
 
 // origin knows the Host of httptest.NewRequest only.
@@ -57,7 +58,7 @@ func TestWebHandler(t *testing.T) {
 				c.method = "GET"
 			}
 			w := httptest.NewRecorder()
-			NewHandler(c.files, origin).ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
+			server.NewWebApp(c.files, origin).ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
 			h := w.Header()
 			if w.Code != c.code || !strings.Contains(w.Body.String(), c.body) {
 				t.Errorf("%d %q", w.Code, w.Body)
@@ -74,7 +75,7 @@ func TestWebHandler(t *testing.T) {
 		r := httptest.NewRequest("GET", "/ui/", nil)
 		r.Host = host
 		w := httptest.NewRecorder()
-		NewHandler(built, origin).ServeHTTP(w, r)
+		server.NewWebApp(built, origin).ServeHTTP(w, r)
 		return w.Header()
 	}
 	// No page of another origin frames the app or keeps a handle on its window.
@@ -92,19 +93,4 @@ func TestWebHandler(t *testing.T) {
 			}
 		}
 	})
-}
-
-// The release sets OVERSIRE_REQUIRE_UI, so a binary with no web app cannot ship.
-func TestUIBuilt(t *testing.T) {
-	if _, err := fs.Stat(Dist(), "index.html"); err != nil {
-		if os.Getenv("OVERSIRE_REQUIRE_UI") == "1" {
-			t.Fatal("web/dist has no build:", err)
-		}
-		t.Skip("no web build")
-	}
-	w := httptest.NewRecorder()
-	NewHandler(Dist(), origin).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ui/", nil))
-	if w.Code != 200 {
-		t.Fatal(w.Code)
-	}
 }

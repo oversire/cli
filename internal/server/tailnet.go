@@ -9,20 +9,14 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
-	webserver "github.com/oversire/cli/internal/server"
 )
-
-// Runner runs a child process (proc.Local).
-type Runner interface {
-	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
-}
 
 // macTailscale is the CLI in the Tailscale app on macOS. The app does not put `tailscale` on the PATH.
 const macTailscale = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
@@ -32,20 +26,17 @@ var tailnetRanges = []netip.Prefix{
 	netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
 }
 
-// ErrTailscaleDown is a Tailscale CLI that gives text in place of JSON.
-var ErrTailscaleDown = fleet.ErrTailscaleDown
-
 // Tailnet finds the tailnet addresses and peers of this machine.
 type Tailnet struct {
-	run    Runner
+	run    proc.Runner
 	exe    string                     // empty when the CLI is not on the machine
 	ifaces func() ([]net.Addr, error) // net.InterfaceAddrs
 	retry  time.Duration              // the wait before the second try of a status that is not JSON
 }
 
-func NewTailnet(run Runner) *Tailnet {
+func NewTailnet(run proc.Runner) *Tailnet {
 	t := &Tailnet{run: run, ifaces: net.InterfaceAddrs, retry: time.Second}
-	if exe, err := exec.LookPath("tailscale"); err == nil {
+	if exe, err := proc.LookPath("tailscale"); err == nil {
 		t.exe = exe
 	} else if _, err := os.Stat(macTailscale); err == nil {
 		t.exe = macTailscale
@@ -135,7 +126,7 @@ func (t *Tailnet) read(ctx context.Context, v any, command ...string) error {
 	}
 	if err == nil && !jsonObject(out) {
 		line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-		return fmt.Errorf("%w: %s", ErrTailscaleDown, cmp.Or(line, "no output"))
+		return fmt.Errorf("%w: %s", fleet.ErrTailscaleDown, cmp.Or(line, "no output"))
 	}
 	if err == nil {
 		err = json.Unmarshal(out, v)
@@ -182,7 +173,7 @@ func (t *Tailnet) Served(ctx context.Context) (string, error) {
 	if err := t.read(ctx, &st, "serve", "status"); err != nil {
 		return "", err
 	}
-	port := strconv.Itoa(webserver.HTTPSPort)
+	port := strconv.Itoa(HTTPSPort)
 	for _, f := range st.Foreground {
 		if _, used := f.on(port); used {
 			return "other", nil
@@ -205,12 +196,12 @@ const serveLimit = 30 * time.Second
 
 // Serve makes `tailscale serve` send HTTPSPort to target, an address of this machine.
 func (t *Tailnet) Serve(ctx context.Context, target string) error {
-	return t.change(ctx, "serve", "--bg", "--https="+strconv.Itoa(webserver.HTTPSPort), target)
+	return t.change(ctx, "serve", "--bg", "--https="+strconv.Itoa(HTTPSPort), target)
 }
 
 // Unserve removes the serve entry of HTTPSPort.
 func (t *Tailnet) Unserve(ctx context.Context) error {
-	return t.change(ctx, "serve", "--https="+strconv.Itoa(webserver.HTTPSPort), "off")
+	return t.change(ctx, "serve", "--https="+strconv.Itoa(HTTPSPort), "off")
 }
 
 // change runs a `tailscale` command that changes a setting. Its error has the text of Tailscale.
