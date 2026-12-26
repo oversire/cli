@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,10 +37,10 @@ func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.B
 	res := wire.BackfillResult{Rows: []wire.BackfillRow{}}
 	key := strings.ToUpper(strings.TrimSpace(req.Key))
 	if key != "" && !validKey(key) {
-		return res, server.Refuse(server.Invalid, "The key %q is not valid.", req.Key)
+		return res, app.Refuse(app.Invalid, "The key %q is not valid.", req.Key)
 	}
 	if !e.back.TryLock() {
-		return res, server.Refuse(server.Conflict, "A backfill runs now. Run it again in a minute.")
+		return res, app.Refuse(app.Conflict, "A backfill runs now. Run it again in a minute.")
 	}
 	defer e.back.Unlock()
 
@@ -136,7 +136,7 @@ func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.B
 		}
 	}
 	if key != "" && !found {
-		return res, server.Refuse(server.NotFound, "%s has no merged review.", key)
+		return res, app.Refuse(app.NotFound, "%s has no merged review.", key)
 	}
 	return res, nil
 }

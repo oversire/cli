@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -63,9 +63,9 @@ func (e *Engine) approvable(ctx context.Context, key string) ([]wire.ReviewHead,
 	}
 	switch cur.State {
 	case wire.ReviewWaiting:
-		return nil, server.Refuse(server.Conflict, "The agent works on %s. Approve when it is done.", key)
+		return nil, app.Refuse(app.Conflict, "The agent works on %s. Approve when it is done.", key)
 	case wire.ReviewConflict:
-		return nil, server.Refuse(server.Conflict, "%s has a merge conflict. Fix it first.", key)
+		return nil, app.Refuse(app.Conflict, "%s has a merge conflict. Fix it first.", key)
 	}
 	return headsOf(cur.Repos), nil
 }
@@ -73,7 +73,7 @@ func (e *Engine) approvable(ctx context.Context, key string) ([]wire.ReviewHead,
 // Unapprove withdraws the approval of the code review of key. The round and its comments stay.
 func (e *Engine) Unapprove(ctx context.Context, key string) error {
 	if !validKey(key) {
-		return server.Refuse(server.Invalid, "The key %q is not valid.", key)
+		return app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
 	if err := e.closed(wire.ReviewCode, key); err != nil {
 		return err
@@ -82,7 +82,7 @@ func (e *Engine) Unapprove(ctx context.Context, key string) error {
 	r := e.recs[id(wire.ReviewCode, key)]
 	if r == nil || r.Approval == nil {
 		e.mu.Unlock()
-		return server.Refuse(server.NotFound, "%s has no approval.", key)
+		return app.Refuse(app.NotFound, "%s has no approval.", key)
 	}
 	n := r.Approval.Round
 	r.Approval = nil

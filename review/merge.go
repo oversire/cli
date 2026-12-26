@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -76,18 +77,18 @@ func (h *heads) restore(ctx context.Context, git Git) map[string]error {
 func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wire.MergeResult, error) {
 	res := wire.MergeResult{Repos: []wire.RepoMerge{}, NotPushed: []wire.NotPushed{}}
 	if !validKey(key) {
-		return res, server.Refuse(server.Invalid, "The key %q is not valid.", key)
+		return res, app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
 	if e.prMode(key) {
 		return res, errPRMode
 	}
 	if e.stopping.Load() {
-		return res, server.Refuse(server.Unavailable, "The daemon stops. Try again.")
+		return res, app.Refuse(app.Unavailable, "The daemon stops. Try again.")
 	}
 	var self wire.DaemonSession
 	if m.Caller != nil {
 		if m.Caller.Empty() {
-			return res, server.Refuse(server.Invalid, "Give the session of the caller.")
+			return res, app.Refuse(app.Invalid, "Give the session of the caller.")
 		}
 		self, _ = m.Caller.Find(e.d.Sessions.All())
 	}
@@ -125,7 +126,7 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 			}
 		}
 		repos, err := e.checkMerge(ctx, parts[i].g, selfOf(m.Caller, self))
-		var rf *server.Refusal
+		var rf *app.Refusal
 		if many && errors.As(err, &rf) {
 			err = server.Refuse(rf.Kind, "%s: %s", parts[i].key, rf.Text)
 		}
@@ -319,7 +320,7 @@ func (e *Engine) land(ctx context.Context, key string, g group, r wire.ReviewRep
 	return l
 }
 
-var errPRMode = server.Refuse(server.Conflict, "This review is a pull request. Run oversire review merge, which merges the PR on GitHub.")
+var errPRMode = app.Refuse(app.Conflict, "This review is a pull request. Run oversire review merge, which merges the PR on GitHub.")
 
 // prMode tells if the code review of key lands as a pull request.
 func (e *Engine) prMode(key string) bool {
@@ -335,12 +336,12 @@ func (e *Engine) prMode(key string) bool {
 func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wire.PRUpdateResult, error) {
 	res := wire.PRUpdateResult{Key: key}
 	if !validKey(key) {
-		return res, server.Refuse(server.Invalid, "The key %q is not valid.", key)
+		return res, app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
 	var self wire.DaemonSession
 	if u.Caller != nil {
 		if u.Caller.Empty() {
-			return res, server.Refuse(server.Invalid, "Give the session of the caller.")
+			return res, app.Refuse(app.Invalid, "Give the session of the caller.")
 		}
 		self, _ = u.Caller.Find(e.d.Sessions.All())
 	}
@@ -352,7 +353,7 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 	r := e.recs[id(wire.ReviewCode, key)]
 	if r == nil || r.Mode != wire.ReviewModePR {
 		e.mu.Unlock()
-		return res, server.Refuse(server.NotFound, "%s has no review in pull request mode.", key)
+		return res, app.Refuse(app.NotFound, "%s has no review in pull request mode.", key)
 	}
 	for _, p := range u.PRs {
 		i := slices.IndexFunc(r.PRs, func(x wire.ReviewPR) bool { return x.Repo == p.Repo && x.Number == p.Number })
@@ -405,7 +406,7 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 		return res, nil
 	}
 	if err := e.removeGroup(ctx, g, true); err != nil {
-		return res, server.Refuse(server.Conflict, "The PRs are merged, but the group stays: %v", err)
+		return res, app.Refuse(app.Conflict, "The PRs are merged, but the group stays: %v", err)
 	}
 	res.Removed = true
 	return res, nil
@@ -424,7 +425,7 @@ func (e *Engine) RemoveGroup(ctx context.Context, dir string) (kept string, err 
 	ctx = context.WithoutCancel(ctx)
 	g, ok := group{Root: filepath.Dir(filepath.Dir(dir)), Name: filepath.Base(dir)}.read()
 	if !ok || filepath.Base(filepath.Dir(dir)) != ".wt" || len(g.Repos) == 0 {
-		return "", server.Refuse(server.NotFound, "There is no worktree group in %s.", dir)
+		return "", app.Refuse(app.NotFound, "There is no worktree group in %s.", dir)
 	}
 	if kept = e.unsafeToRemove(ctx, g, nil, nil); kept != "" {
 		return kept, nil
@@ -491,7 +492,7 @@ func (e *Engine) mergeOrder(ctx context.Context, parent string, items []string) 
 	for _, it := range items {
 		k := strings.ToUpper(strings.TrimSpace(it))
 		if !validKey(k) {
-			return nil, server.Refuse(server.Invalid, "The key %q is not valid.", it)
+			return nil, app.Refuse(app.Invalid, "The key %q is not valid.", it)
 		}
 		if k != parent {
 			var b wire.WorktreeBinding
@@ -500,12 +501,12 @@ func (e *Engine) mergeOrder(ctx context.Context, parent string, items []string) 
 				b, ok = e.d.Bindings.Get(k)
 			}
 			if !ok || !strings.EqualFold(b.Parent, parent) {
-				return nil, server.Refuse(server.Invalid, "%s is not a sub-item of %s.", k, parent)
+				return nil, app.Refuse(app.Invalid, "%s is not a sub-item of %s.", k, parent)
 			}
 		}
 		g, ok := e.groupOf(ctx, k)
 		if !ok {
-			return nil, server.Refuse(server.NotFound, "%s has no group.", k)
+			return nil, app.Refuse(app.NotFound, "%s has no group.", k)
 		}
 		if seen[g.Dir()] {
 			continue
@@ -573,7 +574,7 @@ func (e *Engine) checkAgentMerge(key string) error {
 		}
 	}
 	if n > 0 {
-		return server.Refuse(server.Conflict, "The user reviews %s now: %d comments wait. Do not merge. Answer them, then run oversire review ready.", key, n)
+		return app.Refuse(app.Conflict, "The user reviews %s now: %d comments wait. Do not merge. Answer them, then run oversire review ready.", key, n)
 	}
 	return nil
 }
@@ -582,33 +583,33 @@ func (e *Engine) checkAgentMerge(key string) error {
 func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonSession) bool) ([]wire.ReviewRepo, error) {
 	key := g.Key()
 	if _, busy := e.workingSession(key, g.Dir(), self); busy {
-		return nil, server.Refuse(server.Conflict, "The session of %s works. Wait for its hand-off. Do not stop it.", key)
+		return nil, app.Refuse(app.Conflict, "The session of %s works. Wait for its hand-off. Do not stop it.", key)
 	}
 	var repos []wire.ReviewRepo
 	ahead := false
 	for _, name := range e.d.Order.Sort(g.Repos) {
 		r, _, err := e.d.Git.repo(ctx, g, name)
 		if err != nil {
-			return nil, server.Refuse(server.Conflict, "%s: %v", name, err)
+			return nil, app.Refuse(app.Conflict, "%s: %v", name, err)
 		}
 		if r.Dirty {
-			return nil, server.Refuse(server.Conflict, "%s: the worktree has changes that are not committed. Commit or discard them first.", name)
+			return nil, app.Refuse(app.Conflict, "%s: the worktree has changes that are not committed. Commit or discard them first.", name)
 		}
 		if r.Ahead > 0 {
 			ahead = true
 			if r.Base == "HEAD" {
-				return nil, server.Refuse(server.Conflict, "%s: the primary checkout %s is not on a branch.", name, g.primary(name))
+				return nil, app.Refuse(app.Conflict, "%s: the primary checkout %s is not on a branch.", name, g.primary(name))
 			}
 			// Changes in the primary checkout stop the merge only in files of the branch.
 			// The fast-forward and the rollback (reset --keep) keep the other changes.
 			dirty, err := e.d.Git.Run(ctx, g.primary(name), "diff", "--name-only", "--no-renames", "HEAD")
 			if err != nil {
-				return nil, server.Refuse(server.Conflict, "%s: %v", name, err)
+				return nil, app.Refuse(app.Conflict, "%s: %v", name, err)
 			}
 			if dirty != "" {
 				incoming, err := e.d.Git.Run(ctx, g.primary(name), "diff", "--name-only", "--no-renames", r.Base+"..."+r.Branch)
 				if err != nil {
-					return nil, server.Refuse(server.Conflict, "%s: %v", name, err)
+					return nil, app.Refuse(app.Conflict, "%s: %v", name, err)
 				}
 				var shared []string
 				branch := proc.Lines(incoming)
@@ -618,7 +619,7 @@ func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonS
 					}
 				}
 				if len(shared) > 0 {
-					return nil, server.Refuse(server.Conflict, "%s: the primary checkout %s has changes that are not committed in files of %s: %s. Commit or stash them first.",
+					return nil, app.Refuse(app.Conflict, "%s: the primary checkout %s has changes that are not committed in files of %s: %s. Commit or stash them first.",
 						name, g.primary(name), r.Branch, strings.Join(shared, ", "))
 				}
 			}
@@ -626,7 +627,7 @@ func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonS
 		repos = append(repos, r)
 	}
 	if !ahead {
-		return nil, server.Refuse(server.Conflict, "%s has no commits to merge.", g.Rel())
+		return nil, app.Refuse(app.Conflict, "%s has no commits to merge.", g.Rel())
 	}
 	return repos, nil
 }

@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -151,7 +151,7 @@ func id(kind wire.ReviewKind, key string) string { return string(kind) + ":" + k
 func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.ReviewsPage, error) {
 	page := wire.ReviewsPage{Reviews: []wire.ReviewSummary{}, NotPushed: []wire.NotPushed{}}
 	if kind != "" && kind != wire.ReviewCode && kind != wire.ReviewPlan {
-		return page, server.Refuse(server.Invalid, "The kind %q is not code or plan.", kind)
+		return page, app.Refuse(app.Invalid, "The kind %q is not code or plan.", kind)
 	}
 	roots := e.allRoots(ctx)
 	if kind != wire.ReviewPlan {
@@ -232,7 +232,7 @@ func (e *Engine) Get(ctx context.Context, key string, kind wire.ReviewKind, f Fo
 	}
 	e.mu.Unlock()
 	if plan == nil {
-		return d, server.Refuse(server.NotFound, "%s has no plan.", key)
+		return d, app.Refuse(app.NotFound, "%s has no plan.", key)
 	}
 	d.Summary, d.Plan = e.planSummary(key), plan
 	e.addThread(&d, kind, key)
@@ -302,7 +302,7 @@ func (e *Engine) landedDetail(ctx context.Context, d wire.ReviewDetail, key stri
 			continue
 		}
 		files, err := e.d.Git.landedFiles(ctx, l)
-		if server.NotFound.Of(err) {
+		if app.NotFound.Of(err) {
 			e.Log.Debug("review landed files", "key", key, "repo", l.Name, "err", err)
 			continue
 		}
@@ -345,7 +345,7 @@ func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (w
 				return e.d.Git.landedDiff(ctx, l, f, full)
 			}
 		}
-		return wire.FileDiff{}, server.Refuse(server.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+		return wire.FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
 	}
 	g, r, err := e.repoOf(ctx, key, repo)
 	if err != nil {
@@ -360,7 +360,7 @@ func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (w
 			return e.d.Git.diff(ctx, g, r, f, full)
 		}
 	}
-	return wire.FileDiff{}, server.Refuse(server.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+	return wire.FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
 }
 
 // repoOf gives the group of key and the state of its repo.
@@ -370,7 +370,7 @@ func (e *Engine) repoOf(ctx context.Context, key, repo string) (group, wire.Revi
 		return g, wire.ReviewRepo{}, noGroup(key)
 	}
 	if !slices.Contains(g.Repos, repo) {
-		return g, wire.ReviewRepo{}, server.Refuse(server.NotFound, "The group %s has no repo %s.", g.Rel(), repo)
+		return g, wire.ReviewRepo{}, app.Refuse(app.NotFound, "The group %s has no repo %s.", g.Rel(), repo)
 	}
 	r, _, err := e.d.Git.repo(ctx, g, repo)
 	return g, r, err
@@ -599,14 +599,14 @@ func inside(path, dir string) bool {
 // kindOf checks the key and gives the kind: kind when it is set, else code, or plan for a key that only has a plan.
 func (e *Engine) kindOf(ctx context.Context, key string, kind wire.ReviewKind) (wire.ReviewKind, error) {
 	if !validKey(key) {
-		return "", server.Refuse(server.Invalid, "The key %q is not valid. Use the item key in upper case, for example SLING-170.", key)
+		return "", app.Refuse(app.Invalid, "The key %q is not valid. Use the item key in upper case, for example SLING-170.", key)
 	}
 	switch kind {
 	case wire.ReviewCode, wire.ReviewPlan:
 		return kind, nil
 	case "":
 	default:
-		return "", server.Refuse(server.Invalid, "The kind %q is not code or plan.", kind)
+		return "", app.Refuse(app.Invalid, "The kind %q is not code or plan.", kind)
 	}
 	e.mu.Lock()
 	code, plan := e.recs[id(wire.ReviewCode, key)], e.recs[id(wire.ReviewPlan, key)]
@@ -621,7 +621,7 @@ func (e *Engine) kindOf(ctx context.Context, key string, kind wire.ReviewKind) (
 
 // noGroup is the refusal for a key with no worktree group on this daemon.
 func noGroup(key string) error {
-	return server.Refuse(server.NotFound, "There is no worktree group for %s. Bind one with oversire item bind %s --worktree here, or make .wt/%s.",
+	return app.Refuse(app.NotFound, "There is no worktree group for %s. Bind one with oversire item bind %s --worktree here, or make .wt/%s.",
 		key, key, strings.ToLower(key))
 }
 
