@@ -13,7 +13,6 @@ type (
 
 // The types of a runbook run are in internal/flow/runbook.
 type (
-	SessionPlace    = runbook.SessionPlace
 	RunbookStart    = runbook.RunbookStart
 	RunState        = runbook.RunState
 	StepState       = runbook.StepState
