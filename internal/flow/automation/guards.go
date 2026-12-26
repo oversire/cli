@@ -67,19 +67,7 @@ func (g *ParentGuard) Look(ctx context.Context) error {
 	if err := g.d.Memory.Load("guard", &m); err != nil {
 		return err
 	}
-	err := g.d.Memory.adopt("guard", "parent-guard.json", &m, func(data []byte) error {
-		var old struct {
-			LastOpen map[string]string    `json:"lastOpen"`
-			Reopened map[string]appleTime `json:"reopened"`
-		}
-		if err := json.Unmarshal(data, &old); err != nil {
-			return err
-		}
-		maps.Copy(m.LastOpen, old.LastOpen)
-		addMarks(m.Reopened, old.Reopened)
-		return nil
-	})
-	if err != nil {
+	if err := g.d.Memory.adopt("guard", "parent-guard.json", &m, m.join); err != nil {
 		return err
 	}
 	snaps, err := g.d.projects()
@@ -87,19 +75,7 @@ func (g *ParentGuard) Look(ctx context.Context) error {
 		return err
 	}
 	now := g.d.Now()
-	for _, s := range snaps {
-		below := s.OpenBelow()
-		for _, i := range s.Items {
-			switch closed := s.Closed(i.StatusOptionID); {
-			case closed && !below[i.ID]:
-				delete(m.LastOpen, i.ID)
-				delete(m.Reopened, i.ID)
-			case !closed && i.StatusOptionID != "":
-				m.LastOpen[i.ID] = i.StatusOptionID
-			}
-		}
-	}
-	maps.DeleteFunc(m.Reopened, func(_ string, at time.Time) bool { return now.Sub(at) >= markLife })
+	m.follow(snaps, now)
 	if err := g.d.Memory.Save("guard", m); err != nil {
 		return err
 	}
@@ -114,11 +90,42 @@ func (g *ParentGuard) Look(ctx context.Context) error {
 				continue
 			}
 			if err := g.reopen(ctx, s, i, m); err != nil {
-				errs = append(errs, fmt.Errorf("Parent guard: could not reopen %s: %w", i.Key, err))
+				errs = append(errs, fmt.Errorf("Parent guard: could not reopen %s: %w", i.Key, err)) //nolint:staticcheck // a person reads the text
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// join adds the memory of the app.
+func (m *guardMemory) join(data []byte) error {
+	var old struct {
+		LastOpen map[string]string    `json:"lastOpen"`
+		Reopened map[string]appleTime `json:"reopened"`
+	}
+	if err := json.Unmarshal(data, &old); err != nil {
+		return err
+	}
+	maps.Copy(m.LastOpen, old.LastOpen)
+	addMarks(m.Reopened, old.Reopened)
+	return nil
+}
+
+// follow keeps the last open state of each item and drops the marks that ended.
+func (m *guardMemory) follow(snaps []work.Snap, now time.Time) {
+	for _, s := range snaps {
+		below := s.OpenBelow()
+		for _, i := range s.Items {
+			switch closed := s.Closed(i.StatusOptionID); {
+			case closed && !below[i.ID]:
+				delete(m.LastOpen, i.ID)
+				delete(m.Reopened, i.ID)
+			case !closed && i.StatusOptionID != "":
+				m.LastOpen[i.ID] = i.StatusOptionID
+			}
+		}
+	}
+	maps.DeleteFunc(m.Reopened, func(_ string, at time.Time) bool { return now.Sub(at) >= markLife })
 }
 
 // reopen keeps the order of each write: mark, write, row. Then it adds the comment.
@@ -156,6 +163,14 @@ func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i source.Item, m 
 		}
 		return err
 	}
+	if err := t.Comment(ctx, it.Ref(), reopenNote(s, open, to.Name, are, them)); err != nil {
+		g.d.Log.Warn("automations: parent guard: no comment", "item", i.Key, "err", err) //nolint:sloglint // the reopen stays, and the line stays as it was
+	}
+	return nil
+}
+
+// reopenNote is the comment of a reopen. It names the first five open sub-items.
+func reopenNote(s work.Snap, open []string, state, are, them string) string {
 	var keys []string
 	for _, id := range open {
 		if n := slices.IndexFunc(s.Items, func(i source.Item) bool { return i.ID == id }); n >= 0 {
@@ -169,12 +184,8 @@ func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i source.Item, m 
 			list += ", …"
 		}
 	}
-	text := fmt.Sprintf("OverSire moved this item back to %s. %d %s open%s. Close %s first, or close this item again to keep it Done.",
-		to.Name, n, are, list, them)
-	if err := t.Comment(ctx, it.Ref(), text); err != nil {
-		g.d.Log.Warn("automations: parent guard: no comment", "item", i.Key, "err", err) // the reopen stays
-	}
-	return nil
+	return fmt.Sprintf("OverSire moved this item back to %s. %d %s open%s. Close %s first, or close this item again to keep it Done.",
+		state, len(open), are, list, them)
 }
 
 // addMarks adds the marks of the app. For one key, the later time wins.
@@ -201,17 +212,7 @@ func (c *EpicClose) Look(ctx context.Context) error {
 	if err := c.d.Memory.Load("epics", &m); err != nil {
 		return err
 	}
-	err := c.d.Memory.adopt("epics", "epic-autoclose.json", &m, func(data []byte) error {
-		var old struct {
-			Closed map[string]appleTime `json:"closed"`
-		}
-		if err := json.Unmarshal(data, &old); err != nil {
-			return err
-		}
-		addMarks(m.Closed, old.Closed)
-		return nil
-	})
-	if err != nil {
+	if err := c.d.Memory.adopt("epics", "epic-autoclose.json", &m, m.join); err != nil {
 		return err
 	}
 	snaps, err := c.d.projects()
@@ -219,15 +220,7 @@ func (c *EpicClose) Look(ctx context.Context) error {
 		return err
 	}
 	now := c.d.Now()
-	key := func(s work.Snap, e source.Epic) string { return s.Summary.Ref.StoreKey() + "/" + e.ID }
-	for _, s := range snaps {
-		for _, e := range s.Epics {
-			if open, _ := s.Progress(e); open > 0 {
-				delete(m.Closed, key(s, e))
-			}
-		}
-	}
-	maps.DeleteFunc(m.Closed, func(_ string, at time.Time) bool { return now.Sub(at) >= markLife })
+	m.forget(snaps, now)
 	if err := c.d.Memory.Save("epics", m); err != nil {
 		return err
 	}
@@ -236,36 +229,73 @@ func (c *EpicClose) Look(ctx context.Context) error {
 		if on := c.d.Settings.Now().Project(s.Summary.Identifier).CloseDoneEpics; on != nil && !*on {
 			continue
 		}
-		for _, e := range s.Epics {
-			k := key(s, e)
-			_, ready := s.Progress(e)
-			if _, done := m.Closed[k]; done || !ready || !c.d.Owns() {
-				continue
-			}
-			t, err := c.d.Board.Tracker(ctx, s.Summary.Ref.Account)
-			if err != nil {
-				errs = append(errs, err)
-				break
-			}
-			epics, ok := t.(source.EpicTracker)
-			if !ok || !source.Has(t, source.CapEpics) {
-				break
-			}
-			m.Closed[k] = now
-			if err := c.d.Memory.Save("epics", m); err != nil {
-				return err
-			}
-			who := event.Actor{Type: event.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
-			if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, epics, e); err != nil {
-				errs = append(errs, fmt.Errorf("Epic auto-close: could not close %s: %w", e.Title, err))
-				if refused(err) {
-					delete(m.Closed, k)
-					if err := c.d.Memory.Save("epics", m); err != nil {
-						return err
-					}
+		failed, err := c.closeDone(ctx, s, m, now)
+		if err != nil {
+			return err
+		}
+		errs = append(errs, failed...)
+	}
+	return errors.Join(errs...)
+}
+
+// closeDone closes the ready epics of a project. failed are the errors of the tracker. err stops the job: the memory is
+// not saved.
+func (c *EpicClose) closeDone(ctx context.Context, s work.Snap, m epicMemory, now time.Time) (failed []error, err error) {
+	for _, e := range s.Epics {
+		k := epicKey(s, e)
+		_, ready := s.Progress(e)
+		if _, done := m.Closed[k]; done || !ready || !c.d.Owns() {
+			continue
+		}
+		t, err := c.d.Board.Tracker(ctx, s.Summary.Ref.Account)
+		if err != nil {
+			return append(failed, err), nil
+		}
+		epics, ok := t.(source.EpicTracker)
+		if !ok || !source.Has(t, source.CapEpics) {
+			break
+		}
+		m.Closed[k] = now
+		if err := c.d.Memory.Save("epics", m); err != nil {
+			return nil, err
+		}
+		who := event.Actor{Type: event.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
+		if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, epics, e); err != nil {
+			failed = append(failed, fmt.Errorf("Epic auto-close: could not close %s: %w", e.Title, err)) //nolint:staticcheck // a person reads the text
+			if refused(err) {
+				delete(m.Closed, k)
+				if err := c.d.Memory.Save("epics", m); err != nil {
+					return nil, err
 				}
 			}
 		}
 	}
-	return errors.Join(errs...)
+	return failed, nil
 }
+
+// join adds the marks of the app.
+func (m *epicMemory) join(data []byte) error {
+	var old struct {
+		Closed map[string]appleTime `json:"closed"`
+	}
+	if err := json.Unmarshal(data, &old); err != nil {
+		return err
+	}
+	addMarks(m.Closed, old.Closed)
+	return nil
+}
+
+// forget drops the mark of an epic that has an open item again, and each mark that ended.
+func (m *epicMemory) forget(snaps []work.Snap, now time.Time) {
+	for _, s := range snaps {
+		for _, e := range s.Epics {
+			if open, _ := s.Progress(e); open > 0 {
+				delete(m.Closed, epicKey(s, e))
+			}
+		}
+	}
+	maps.DeleteFunc(m.Closed, func(_ string, at time.Time) bool { return now.Sub(at) >= markLife })
+}
+
+// epicKey is "<store key>/<epic id>".
+func epicKey(s work.Snap, e source.Epic) string { return s.Summary.Ref.StoreKey() + "/" + e.ID }
