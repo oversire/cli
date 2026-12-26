@@ -13,7 +13,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/wire"
 )

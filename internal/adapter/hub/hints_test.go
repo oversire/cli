@@ -1,3 +1,4 @@
+//nolint:errcheck // a fake ignores a failed write; the test sees what arrives
 package hub
 
 import (
@@ -18,7 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // pipes is a listener on net.Pipe, so that the sockets work with the clock of synctest.
@@ -53,7 +54,7 @@ func TestHints(t *testing.T) {
 			seen   []string
 			sock   *websocket.Conn
 			status int
-			pages  = map[string]wire.EventsPage{}
+			pages  = map[string]vendors.EventsPage{}
 		)
 		note := func(format string, args ...any) {
 			mu.Lock()
@@ -74,9 +75,9 @@ func TestHints(t *testing.T) {
 		page := func(after string, next int64, ids ...string) {
 			mu.Lock()
 			defer mu.Unlock()
-			p := wire.EventsPage{Next: next, Head: next}
+			p := vendors.EventsPage{Next: next, Head: next}
 			for _, id := range ids {
-				p.Events = append(p.Events, wire.ProviderEvent{ID: id})
+				p.Events = append(p.Events, vendors.ProviderEvent{ID: id})
 			}
 			pages[after] = p
 		}
@@ -133,7 +134,7 @@ func TestHints(t *testing.T) {
 		h = NewHints(HintsConfig{
 			Hub: "http://hub.test/", Token: token, Now: time.Now, Log: slog.New(slog.NewTextHandler(&log, nil)),
 			HTTP: &http.Client{Transport: &http.Transport{DialContext: ln.dial, DisableKeepAlives: true}},
-			Got: func(events []wire.ProviderEvent) {
+			Got: func(events []vendors.ProviderEvent) {
 				if events == nil {
 					note("got all")
 					return
@@ -176,7 +177,7 @@ func TestHints(t *testing.T) {
 		took("stored")
 
 		mu.Lock()
-		pages["1"] = wire.EventsPage{Next: 9, Truncated: true}
+		pages["1"] = vendors.EventsPage{Next: 9, Truncated: true}
 		mu.Unlock()
 		poke()
 		took("events 1", "got all", `ack {"seq":9}`)

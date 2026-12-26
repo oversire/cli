@@ -17,7 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/internal/flow/orders"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const (
@@ -45,7 +45,7 @@ func (b *backoff) next(lasted time.Duration) time.Duration {
 }
 
 // ErrUnauthorized means the hub does not know the token. Pair the runner again.
-var ErrUnauthorized = errors.New("The hub refused the token (401). Pair again with `oversire hub pair`.")
+var ErrUnauthorized = errors.New("The hub refused the token (401). Pair again with `oversire hub pair`.") //nolint:staticcheck // a person reads the text
 
 // RefusedError is a refused hello. Update the runner.
 type RefusedError struct {
@@ -55,20 +55,20 @@ type RefusedError struct {
 
 func (e *RefusedError) Error() string {
 	return fmt.Sprintf("The hub refused this runner: %s Update the runner (hub contracts %v, runner contract %d).",
-		e.Reason, e.Contracts, wire.ContractVersion)
+		e.Reason, e.Contracts, orders.ContractVersion)
 }
 
 // Runtimes runs orders.
 type Runtimes interface {
 	IDs() []string
 	Has(id string) bool
-	Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error)
+	Do(ctx context.Context, o orders.WorkOrder) (*session.WorkOrderResult, error)
 }
 
 // Allow checks orders against the local allow list.
 type Allow interface {
-	Check(o wire.WorkOrder) error
-	Summary() wire.AllowSummary
+	Check(o orders.WorkOrder) error
+	Summary() orders.AllowSummary
 }
 
 // Status receives the connection state.
@@ -119,11 +119,11 @@ func NewClient(hub, token, version string, runtimes Runtimes, allow Allow, journ
 
 // Report sends the session state to the hub. Without a connection, the state waits for the next welcome.
 // Report does not block.
-func (c *Client) Report(s wire.RunnerSession) { c.sessions.put(s) }
+func (c *Client) Report(s session.RunnerSession) { c.sessions.put(s) }
 
 // ReportPaths sends the changed paths of an order to the hub. Only the latest paths of each order wait for a connection.
-func (c *Client) ReportPaths(order string, p wire.ChangedPaths) {
-	c.sessions.putPaths(wire.Paths{Order: order, Paths: p})
+func (c *Client) ReportPaths(order string, p session.ChangedPaths) {
+	c.sessions.putPaths(orders.Paths{Order: order, Paths: p})
 }
 
 // ConnectURL is the WebSocket URL of a hub base URL.
@@ -156,7 +156,7 @@ func (c *Client) Run(ctx context.Context) error {
 			return err
 		}
 		wait := retry.next(c.Now().Sub(start))
-		c.Log.Warn("hub connection lost", "err", err, "retry", wait.Round(time.Millisecond))
+		c.Log.Warn("hub connection lost", "err", err, "retry", wait.Round(time.Millisecond)) //nolint:sloglint // the line stays as it was
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -176,7 +176,7 @@ func (c *Client) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }() // the connection ends
 	conn.SetReadLimit(4 << 20)
 
 	sctx, cancel := context.WithCancel(ctx)
@@ -185,15 +185,19 @@ func (c *Client) session(ctx context.Context) error {
 	defer c.setConn(nil)
 
 	summary := c.allow.Summary()
-	hello := wire.Hello{
-		Version: c.version, Contract: wire.ContractVersion, Runtimes: nonNil(c.runtimes.IDs()),
+	hello := orders.Hello{
+		Version: c.version, Contract: orders.ContractVersion, Runtimes: nonNil(c.runtimes.IDs()),
 		OS: runtime.GOOS + "/" + runtime.GOARCH, Allow: &summary,
 	}
 	if err := c.write(sctx, conn, hello); err != nil {
 		return err
 	}
 	go keepAlive(sctx, conn, c.PingEvery, cancel)
+	return c.read(ctx, sctx, conn)
+}
 
+// read handles the messages of one connection until it ends. Orders keep ctx, all else ends with sctx.
+func (c *Client) read(ctx, sctx context.Context, conn *websocket.Conn) error {
 	pushing := false
 	for {
 		kind, data, err := conn.Read(sctx)
@@ -203,14 +207,14 @@ func (c *Client) session(ctx context.Context) error {
 		if kind != websocket.MessageText || string(data) == "pong" {
 			continue
 		}
-		m, err := wire.DecodeMessage(data)
+		m, err := orders.DecodeMessage(data)
 		if err != nil {
 			c.badMessage(ctx, data, err)
 			continue
 		}
 		switch m := m.(type) {
-		case wire.Welcome:
-			c.Log.Info("hub welcome", "device", m.Device, "contract", m.Contract)
+		case orders.Welcome:
+			c.Log.Info("hub welcome", "device", m.Device, "contract", m.Contract) //nolint:sloglint // the line stays as it was
 			c.status.Connected(c.Now())
 			c.flush(sctx, conn)
 			c.sessions.markAll()
@@ -218,12 +222,12 @@ func (c *Client) session(ctx context.Context) error {
 				pushing = true
 				go c.pushSessions(sctx, conn)
 			}
-		case wire.Refused:
+		case orders.Refused:
 			conn.Close(websocket.StatusNormalClosure, "refused")
 			return &RefusedError{Reason: m.Reason, Contracts: m.Contracts}
-		case wire.Order:
+		case orders.Order:
 			c.orders.Go(func() { c.handle(ctx, m.Order) })
-		case wire.Update:
+		case orders.Update:
 			if c.OnUpdate != nil {
 				c.OnUpdate(m.Version)
 			}
@@ -260,18 +264,18 @@ func (c *Client) badMessage(ctx context.Context, data []byte, err error) {
 		} `json:"order"`
 	}
 	if json.Unmarshal(data, &loose) != nil || loose.Type != "order" || loose.Order.ID == "" {
-		c.Log.Warn("hub message ignored", "err", err)
+		c.Log.Warn("hub message ignored", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
-	c.finish(ctx, wire.Result{Order: loose.Order.ID, State: wire.ResultFailed,
-		Result: &wire.WorkOrderResult{Error: "This runner cannot read the order: " + err.Error()}})
+	c.finish(ctx, orders.Result{Order: loose.Order.ID, State: orders.ResultFailed,
+		Result: &session.WorkOrderResult{Error: "This runner cannot read the order: " + err.Error()}})
 }
 
 // handle runs one order at most one time. A finished order only sends its result again.
-func (c *Client) handle(ctx context.Context, o wire.WorkOrder) {
+func (c *Client) handle(ctx context.Context, o orders.WorkOrder) {
 	// The hub sends an order again when it releases it. A failed result would end it.
-	if o.State == wire.StateHeld {
-		c.Log.Warn("held order ignored", "order", o.ID)
+	if o.State == orders.StateHeld {
+		c.Log.Warn("held order ignored", "order", o.ID) //nolint:sloglint // the line stays as it was
 		return
 	}
 	log := c.Log.With("order", o.ID, "op", o.Payload.Op(), "runtime", o.Runtime)
@@ -281,8 +285,8 @@ func (c *Client) handle(ctx context.Context, o wire.WorkOrder) {
 		Claimed: func() { c.status.Order(o.ID) },
 		Accepted: func() {
 			accepted = true
-			c.sendMessage(ctx, wire.Ack{Order: o.ID})
-			log.Info("order started")
+			c.sendMessage(ctx, orders.Ack{Order: o.ID})
+			log.Info("order started") //nolint:sloglint // the line stays as it was
 		},
 	})
 	switch out {
@@ -297,12 +301,12 @@ func (c *Client) handle(ctx context.Context, o wire.WorkOrder) {
 // Runner is the order path of the client. Direct orders use it too, so that one journal and one running set hold.
 func (c *Client) Runner() *orders.Runner { return c.runner }
 
-func (c *Client) finish(ctx context.Context, r wire.Result) {
+func (c *Client) finish(ctx context.Context, r orders.Result) {
 	c.journal.Put(r, "")
 	c.send(ctx, r)
 }
 
-func (c *Client) send(ctx context.Context, r wire.Result) {
+func (c *Client) send(ctx context.Context, r orders.Result) {
 	if c.sendMessage(ctx, r) {
 		c.journal.MarkSent(r.Order)
 	}
@@ -321,7 +325,7 @@ func (c *Client) flush(ctx context.Context, conn *websocket.Conn) {
 func (c *Client) pushSessions(ctx context.Context, conn *websocket.Conn) {
 	for {
 		for _, s := range c.sessions.take() {
-			err := c.write(ctx, conn, wire.Session{Session: s})
+			err := c.write(ctx, conn, orders.Session{Session: s})
 			c.sessions.sent(s, err == nil)
 			if err != nil {
 				return
@@ -341,15 +345,15 @@ func (c *Client) pushSessions(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-func (c *Client) sendMessage(ctx context.Context, m wire.Message) bool {
+func (c *Client) sendMessage(ctx context.Context, m session.Message) bool {
 	c.mu.Lock()
 	conn := c.conn
 	c.mu.Unlock()
 	return conn != nil && c.write(ctx, conn, m) == nil
 }
 
-func (c *Client) write(ctx context.Context, conn *websocket.Conn, m wire.Message) error {
-	data, err := wire.Encode(m)
+func (c *Client) write(ctx context.Context, conn *websocket.Conn, m session.Message) error {
+	data, err := session.Encode(m)
 	if err != nil {
 		return err
 	}

@@ -7,7 +7,8 @@ import (
 	"sync"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/session"
 )
 
 // JournalSize is the number of finished orders that the journal keeps.
@@ -17,8 +18,8 @@ const JournalSize = 500
 const readSize = 50
 
 type entry struct {
-	Result wire.Result `json:"result"`
-	Sent   bool        `json:"sent"`
+	Result orders.Result `json:"result"`
+	Sent   bool          `json:"sent"`
 }
 
 // Journal is the local file of finished orders. A re-sent order that is in it does not run again.
@@ -49,7 +50,7 @@ func OpenJournal(path string) *Journal {
 	return j
 }
 
-func (j *Journal) Get(order string) (wire.Result, bool) {
+func (j *Journal) Get(order string) (orders.Result, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	for _, list := range [][]entry{j.entries, j.reads} {
@@ -59,11 +60,11 @@ func (j *Journal) Get(order string) (wire.Result, bool) {
 			}
 		}
 	}
-	return wire.Result{}, false
+	return orders.Result{}, false
 }
 
 // Put keeps the result of an order of op. An empty op is an order that the runner could not read.
-func (j *Journal) Put(r wire.Result, op wire.Op) {
+func (j *Journal) Put(r orders.Result, op session.Op) {
 	j.mu.Lock()
 	if readOnly(op) {
 		j.reads = append(j.reads, entry{Result: r})
@@ -97,10 +98,10 @@ func (j *Journal) MarkSent(order string) {
 }
 
 // Unsent are the results that no hub has had yet.
-func (j *Journal) Unsent() []wire.Result {
+func (j *Journal) Unsent() []orders.Result {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	var out []wire.Result
+	var out []orders.Result
 	for _, list := range [][]entry{j.entries, j.reads} {
 		for _, e := range list {
 			if !e.Sent {
@@ -130,6 +131,6 @@ func (j *Journal) save() {
 }
 
 // readOnly tells an op that changes nothing.
-func readOnly(op wire.Op) bool {
-	return op == wire.OpSessionRead || op == wire.OpSessionHistory
+func readOnly(op session.Op) bool {
+	return op == session.OpSessionRead || op == session.OpSessionHistory
 }
