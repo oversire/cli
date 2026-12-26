@@ -14,12 +14,11 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // The actions on the pull requests: the reads and writes of the user, and the two of a review in pull request mode
@@ -28,7 +27,7 @@ import (
 // ChangeOptions are the parts of Changes.
 type ChangeOptions struct {
 	Board    *work.Board
-	Docs     *docs.Book
+	Docs     PullDocs
 	Settings *settings.Book
 	Acts     *action.Book // run.list, item.link and item.setStatus
 	ItemOf   func(repo string, c provider.ChangeRequest) string
@@ -45,6 +44,31 @@ type Changes struct{ o ChangeOptions }
 func NewChanges(o ChangeOptions) *Changes {
 	o.Log = cmp.Or(o.Log, slog.Default())
 	return &Changes{o: o}
+}
+
+// PullDocs gives the loaded pull requests (docs.Book).
+type PullDocs interface {
+	CodeUser() string
+	TrackedRepos(s settings.Settings) []string // by name, with no case
+	Changes(repo string) ([]provider.ChangeRequest, bool)
+}
+
+// repoChanges are the loaded pull requests of one tracked repo.
+type repoChanges struct {
+	Repo string
+	List []provider.ChangeRequest
+}
+
+// loadedChanges gives the loaded pull requests of the tracked repo repo, with no case, or of each tracked repo when
+// repo is empty. user is the login of the user on the code host.
+func loadedChanges(b *work.Board, d PullDocs, repo string) (user string, out []repoChanges) {
+	for _, r := range d.TrackedRepos(b.Options().Settings.Now()) {
+		if repo == "" || strings.EqualFold(r, repo) {
+			list, _ := d.Changes(r)
+			out = append(out, repoChanges{Repo: r, List: list})
+		}
+	}
+	return d.CodeUser(), out
 }
 
 // OpenAsk is the input of review.openPR.
@@ -169,7 +193,7 @@ func (c *Changes) list(_ context.Context, call action.Call) (action.Answer, erro
 		pr   provider.ChangeRequest
 	}
 	var all []found
-	user, repos := work.Changes(c.o.Board, c.o.Docs, a.Repo)
+	user, repos := loadedChanges(c.o.Board, c.o.Docs, a.Repo)
 	for _, r := range repos {
 		for _, p := range r.List {
 			if (a.Mine == nil || mine(user, p) == *a.Mine) && (a.State == "" || strings.EqualFold(p.State, a.State)) {
@@ -198,7 +222,7 @@ func (c *Changes) loaded(repo string, number int) (user, name string, p provider
 	if repo == "" {
 		return "", "", p, false
 	}
-	user, repos := work.Changes(c.o.Board, c.o.Docs, repo)
+	user, repos := loadedChanges(c.o.Board, c.o.Docs, repo)
 	for _, r := range repos {
 		if i := slices.IndexFunc(r.List, func(p provider.ChangeRequest) bool { return p.Number == number }); i >= 0 {
 			return user, r.Repo, r.List[i], true
@@ -281,7 +305,7 @@ func (c *Changes) ships(projects ...string) bool {
 
 func codeHost(ctx context.Context, b *work.Board, repo string) (provider.CodeHost, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	return work.Host(ctx, b, wire.AccountID{Provider: "github", ID: owner})
+	return work.Adapter[provider.CodeHost](ctx, b, wire.AccountID{Provider: "github", ID: owner})
 }
 
 // record adds the row of a write. The ids are those of code.ChangeRows, so the next read gives no second row.

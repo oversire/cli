@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -29,7 +30,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 const (
@@ -608,11 +608,11 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 			}
 		}
 	}
-	_, repos := work.Changes(c.o.Board, c.o.Docs, "")
-	for _, r := range repos {
-		for _, p := range r.List {
-			if p.State == "OPEN" && c.o.ItemOf(r.Repo, p) == key {
-				open(r.Repo, p)
+	for _, repo := range c.o.Docs.TrackedRepos(c.o.Board.Options().Settings.Now()) {
+		list, _ := c.o.Docs.Changes(repo)
+		for _, p := range list {
+			if p.State == "OPEN" && c.o.ItemOf(repo, p) == key {
+				open(repo, p)
 			}
 		}
 	}
@@ -668,7 +668,7 @@ func (c *Cleaner) remoteBranch(ctx context.Context, main, repo, name string, fre
 
 func (c *Cleaner) host(ctx context.Context, repo string) (provider.CodeHost, provider.BranchDeleter, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	host, err := work.Host(ctx, c.o.Board, wire.AccountID{Provider: "github", ID: owner})
+	host, err := work.Adapter[provider.CodeHost](ctx, c.o.Board, wire.AccountID{Provider: "github", ID: owner})
 	if err != nil {
 		return nil, nil, err
 	}
