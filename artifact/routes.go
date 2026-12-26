@@ -40,7 +40,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "POST /v1/artifact-comments/{comment}/resolve", Access: server.Member,
 			Handle: server.HumanOnly("only a person resolves a comment", h.commentResolveRoute)},
 		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: h.cropRoute},
-		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
+		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: h.exportRoute},
 		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(h.shareNewRoute)},
 		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(h.sharesRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.onMember(h.shareRevokeRoute)},
@@ -346,7 +346,7 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}", h.stableRoute)
 	mux.HandleFunc("GET /artifacts/{token}/v/{n}", h.versionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/live", h.liveRoute)
-	mux.HandleFunc("GET /artifacts/{token}/export", s.webExportRoute)
+	mux.HandleFunc("GET /artifacts/{token}/export", h.webExportRoute)
 	mux.HandleFunc("GET /artifacts/{token}/state", h.stateRoute)
 	mux.HandleFunc("GET /artifacts/{token}/events", h.eventsRoute)
 	mux.HandleFunc("GET /artifacts/{token}/shares", h.webSharesRoute)

@@ -303,7 +303,7 @@ func TestExportRoute(t *testing.T) {
 		if agent != "" {
 			req.Header.Set(server.AgentHeader, agent)
 		}
-		e.svc.exportRoute(w, req)
+		NewRoutes(e.svc).exportRoute(w, req)
 		return w
 	}
 	w := post(`{"format":"pdf"}`, "claude/s1")
@@ -327,7 +327,7 @@ func TestExportRoute(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/artifacts/nope/export", strings.NewReader(`{"format":"pdf"}`))
 	req.SetPathValue("id", "nope")
 	w = httptest.NewRecorder()
-	e.svc.exportRoute(w, req)
+	NewRoutes(e.svc).exportRoute(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("%d %q", w.Code, w.Body.String())
 	}
