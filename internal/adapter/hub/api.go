@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/notify/alerts"
 )
 
 // API calls the JSON routes of one hub.
@@ -80,4 +81,43 @@ type Caller struct{ HTTP *http.Client }
 // Do is API.Do on the hub with the token.
 func (c Caller) Do(ctx context.Context, hub, token, method, path string, in, out any) error {
 	return (&API{Hub: hub, Token: token, HTTP: c.HTTP}).Do(ctx, method, path, in, out)
+}
+
+// reports posts the reports of the cloud alerts to <base>/v1/alerts/report.
+type reports struct{ base, token string }
+
+// NewReports gives the hub of the cloud alerts at base (alerts.Hub).
+func NewReports(base, token string) alerts.Hub { return &reports{base, token} }
+
+func (h *reports) Report(ctx context.Context, r alerts.WaitReport) (alerts.WaitReportAnswer, error) {
+	var ans alerts.WaitReportAnswer
+	body, err := json.Marshal(r)
+	if err != nil {
+		return ans, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(h.base, "/")+"/v1/alerts/report", bytes.NewReader(body))
+	if err != nil {
+		return ans, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return ans, err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized:
+		return ans, alerts.ErrUnauthorized
+	case http.StatusForbidden:
+		return ans, alerts.ErrRefused
+	default:
+		return ans, fmt.Errorf("the hub answered %d: %s", resp.StatusCode, bytes.TrimSpace(data))
+	}
+	if err := json.Unmarshal(data, &ans); err != nil {
+		return ans, fmt.Errorf("the hub answer is not valid: %w", err)
+	}
+	return ans, nil
 }

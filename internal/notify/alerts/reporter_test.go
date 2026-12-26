@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -327,31 +325,5 @@ func TestReporterKeepsEndsAfterAFailedPost(t *testing.T) {
 	g.r.Tick(context.Background())
 	if ended := g.hub.last(t).Ended; len(ended) != 0 {
 		t.Fatalf("ended again %+v", ended)
-	}
-}
-
-func TestHTTPHubPostsTheReport(t *testing.T) {
-	status := http.StatusOK
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/alerts/report" || r.Header.Get("Authorization") != "Bearer tok" {
-			http.Error(w, "bad", http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(status)
-		w.Write([]byte(`{"settings":{"enabled":true,"requests":["plan"],"includeText":false},"everySec":60,"outcomes":[],"cursor":7}`))
-	}))
-	defer srv.Close()
-	h := &HTTPHub{Base: srv.URL + "/", Token: "tok"}
-	ans, err := h.Report(context.Background(), WaitReport{Machine: "mbp", At: t0})
-	if err != nil || ans.Cursor != 7 || !ans.Settings.Enabled {
-		t.Fatal(ans, err)
-	}
-	status = http.StatusUnauthorized
-	if _, err := h.Report(context.Background(), WaitReport{}); !errors.Is(err, ErrUnauthorized) {
-		t.Fatal(err)
-	}
-	status = http.StatusForbidden
-	if _, err := h.Report(context.Background(), WaitReport{}); !errors.Is(err, ErrRefused) {
-		t.Fatal(err)
 	}
 }

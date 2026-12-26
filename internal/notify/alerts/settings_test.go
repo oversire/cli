@@ -104,10 +104,13 @@ func newLinkRig(t *testing.T) *linkRig {
 		g.pairs.Add(1)
 		return vendors.PairResult{Token: "r-token-" + code, DeviceID: "NEW1", Role: "reporter"}, nil
 	}
-	g.s = NewSettings(SettingsOptions{Cloud: account, Link: NewPairing(g.r, &memCreds{}, pair), Reporter: g.r,
+	g.s = NewSettings(SettingsOptions{Cloud: account, Link: NewPairing(g.r, &memCreds{}, pair, g.dial), Reporter: g.r,
 		Now: func() time.Time { return g.now }, Name: "mbp"})
 	return g
 }
+
+// dial gives the hub of the rig for each credential.
+func (g *linkRig) dial(string, string) Hub { return g.hub }
 
 // show runs alerts.show and gives its data as JSON.
 func (g *linkRig) show(t *testing.T) string {
@@ -178,7 +181,7 @@ func TestSettingsLinkError(t *testing.T) {
 	g.r.hub = nil
 	g.s.o.Link = NewPairing(g.r, &memCreds{}, func(context.Context, string, string, string) (vendors.PairResult, error) {
 		return vendors.PairResult{}, fmt.Errorf("The hub answered 410: expired")
-	})
+	}, g.dial)
 	g.show(t)
 	const want = "The cloud refused the code of mbp: The hub answered 410: expired"
 	g.until(t, func() bool { return g.r.Status().Error == want })

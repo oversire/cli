@@ -78,7 +78,7 @@ func TestLinkPairsTheHomeDaemon(t *testing.T) {
 	r := homeReporter(&alertGroup{home: "mbp"})
 	srv, calls := fakeHubPair(t, "reporter", http.StatusOK)
 	creds := &memCreds{}
-	routes := server.AlertRoutes(alerts.NewPairing(r, creds, hub.Pair))
+	routes := server.AlertRoutes(alerts.NewPairing(r, creds, hub.Pair, hub.NewReports))
 	w := postLink(t, routes, alerts.AlertsLink{Hub: srv.URL + "/", Code: " 7KQ4-M2XP", Name: "mbp daemon"})
 	var st alerts.DaemonAlerts
 	if err := json.Unmarshal(w.Body.Bytes(), &st); w.Code != http.StatusOK || err != nil {
@@ -99,7 +99,7 @@ func TestLinkPairsTheHomeDaemon(t *testing.T) {
 func TestLinkRefusesAMember(t *testing.T) {
 	r := homeReporter(&alertGroup{home: "mini"})
 	srv, calls := fakeHubPair(t, "reporter", http.StatusOK)
-	routes := server.AlertRoutes(alerts.NewPairing(r, &memCreds{}, hub.Pair))
+	routes := server.AlertRoutes(alerts.NewPairing(r, &memCreds{}, hub.Pair, hub.NewReports))
 	w := postLink(t, routes, alerts.AlertsLink{Hub: srv.URL, Code: "7KQ4-M2XP", Name: "mba daemon"})
 	if w.Code != http.StatusConflict || !bytes.Contains(w.Body.Bytes(), []byte("not home: mini")) || *calls != 0 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -109,7 +109,7 @@ func TestLinkRefusesAMember(t *testing.T) {
 func TestLinkAnswers502WhenTheHubRefusesTheCode(t *testing.T) {
 	r := homeReporter(&alertGroup{home: "mbp"})
 	srv, _ := fakeHubPair(t, "reporter", http.StatusUnauthorized)
-	routes := server.AlertRoutes(alerts.NewPairing(r, &memCreds{}, hub.Pair))
+	routes := server.AlertRoutes(alerts.NewPairing(r, &memCreds{}, hub.Pair, hub.NewReports))
 	if w := postLink(t, routes, alerts.AlertsLink{Hub: srv.URL, Code: "7KQ4-M2XP", Name: "x"}); w.Code != http.StatusBadGateway {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -119,7 +119,7 @@ func TestLinkAnswers502WhenTheHubRefusesTheCode(t *testing.T) {
 	var pe *alerts.PairError
 	_, err := alerts.NewPairing(r, &memCreds{}, func(context.Context, string, string, string) (vendors.PairResult, error) {
 		return vendors.PairResult{Token: "t", DeviceID: "D", Role: vendors.DeviceRoleClient}, nil
-	}).Link(context.Background(), alerts.AlertsLink{Hub: "h", Code: "c", Name: "n"})
+	}, hub.NewReports).Link(context.Background(), alerts.AlertsLink{Hub: "h", Code: "c", Name: "n"})
 	if !errors.As(err, &pe) {
 		t.Fatal(err)
 	}

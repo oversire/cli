@@ -25,10 +25,12 @@ type Pairing struct {
 	reporter *Reporter
 	creds    Credentials
 	pair     PairFunc
+	dial     func(hub, token string) Hub
 }
 
-func NewPairing(r *Reporter, creds Credentials, pair PairFunc) *Pairing {
-	return &Pairing{reporter: r, creds: creds, pair: pair}
+// NewPairing makes the link. dial gives the hub of a credential (hub.NewReports).
+func NewPairing(r *Reporter, creds Credentials, pair PairFunc, dial func(hub, token string) Hub) *Pairing {
+	return &Pairing{reporter: r, creds: creds, pair: pair, dial: dial}
 }
 
 // Link uses the stored credential when the daemon has one that the hub did not refuse. Else it pairs with the code.
@@ -39,7 +41,7 @@ func (p *Pairing) Link(ctx context.Context, l AlertsLink) (DaemonAlerts, error) 
 	// A refused credential gives way to the code, unless another process stored a new one (oversire hub pair).
 	if hub, device, token, ok := p.creds.Load(ctx); ok {
 		if st := p.reporter.Status(); st.State != AlertsRefused || st.Device != device {
-			p.reporter.SetHub(&HTTPHub{Base: hub, Token: token}, device)
+			p.reporter.SetHub(p.dial(hub, token), device)
 			return p.reporter.Status(), nil
 		}
 	}
@@ -57,7 +59,7 @@ func (p *Pairing) Link(ctx context.Context, l AlertsLink) (DaemonAlerts, error) 
 	if err := p.creds.Save(ctx, base, res); err != nil {
 		return DaemonAlerts{}, err
 	}
-	p.reporter.SetHub(&HTTPHub{Base: base, Token: res.Token}, res.DeviceID)
+	p.reporter.SetHub(p.dial(base, res.Token), res.DeviceID)
 	return p.reporter.Status(), nil
 }
 

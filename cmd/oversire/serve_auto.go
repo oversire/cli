@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
@@ -75,7 +76,7 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 		}
 	})
 	if cfg.Paired() && hubToken != "" {
-		alertReporter.SetHub(&alerts.HTTPHub{Base: cfg.Hub, Token: hubToken}, cfg.Device)
+		alertReporter.SetHub(hub.NewReports(cfg.Hub, hubToken), cfg.Device)
 	}
 	p.alertReporter = alertReporter
 	return nil

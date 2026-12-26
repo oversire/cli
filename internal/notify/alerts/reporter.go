@@ -1,14 +1,11 @@
 package alerts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -43,44 +40,6 @@ var (
 // Hub takes the reports.
 type Hub interface {
 	Report(ctx context.Context, r WaitReport) (WaitReportAnswer, error)
-}
-
-// HTTPHub posts the reports to <Base>/v1/alerts/report.
-type HTTPHub struct {
-	Base, Token string
-}
-
-func (h *HTTPHub) Report(ctx context.Context, r WaitReport) (WaitReportAnswer, error) {
-	var ans WaitReportAnswer
-	body, err := json.Marshal(r)
-	if err != nil {
-		return ans, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(h.Base, "/")+"/v1/alerts/report", bytes.NewReader(body))
-	if err != nil {
-		return ans, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+h.Token)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return ans, err
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized:
-		return ans, ErrUnauthorized
-	case http.StatusForbidden:
-		return ans, ErrRefused
-	default:
-		return ans, fmt.Errorf("the hub answered %d: %s", resp.StatusCode, bytes.TrimSpace(data))
-	}
-	if err := json.Unmarshal(data, &ans); err != nil {
-		return ans, fmt.Errorf("the hub answer is not valid: %w", err)
-	}
-	return ans, nil
 }
 
 // Appender writes event rows (events.Store).

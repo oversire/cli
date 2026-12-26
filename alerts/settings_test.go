@@ -142,7 +142,7 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	}
 	reporter := alerts.NewReporter(alerts.ReporterConfig{Machine: "mbp", Book: alerts.NewBook(time.Now), Group: homeGroup{}, Rows: g.rows,
 		Log: slog.New(slog.DiscardHandler)})
-	reporter.SetHub(&alerts.HTTPHub{}, "DEV1")
+	reporter.SetHub(hub.NewReports("", ""), "DEV1")
 	now := time.Date(2026, 12, 10, 14, 20, 20, 0, time.UTC)
 	// A reporter that reports needs no link, so Settings gets no Link.
 	s := alerts.NewSettings(alerts.SettingsOptions{Cloud: account, Reporter: reporter, Now: func() time.Time { return now }, Name: "mbp"})
