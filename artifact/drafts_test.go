@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/dirstore"
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -163,7 +166,7 @@ func TestPutDraftCanvasNotReady(t *testing.T) {
 		t.Fatalf("versions %+v", rec.Versions)
 	}
 	// The draft still serves: the viewer page and canvas.json answer 200, b.html answers 404.
-	l, err := e.svc.host.Link(context.Background(), out.Artifact.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	l, err := e.svc.host.Link(context.Background(), out.Artifact.ID+art.DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,13 +186,13 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	out := newArtifact(t, e, "store")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	ctx := context.Background()
-	v, err := e.svc.store.Version(ctx, out.Artifact.ID+DraftSuffix, 1)
+	v, err := e.svc.store.Version(ctx, out.Artifact.ID+art.DraftSuffix, 1)
 	if err != nil || v.Title != "Title store" || v.Entry != "index.html" {
 		t.Fatalf("version %+v %v", v, err)
 	}
 	// A write shows on the next read.
 	draftWrite(t, out.Draft, "index.html", strings.Replace(plainHTML, "Preview", "Next", 1))
-	rc, f, err := e.svc.store.OpenFile(ctx, out.Artifact.ID+DraftSuffix, 1, "index.html")
+	rc, f, err := e.svc.store.OpenFile(ctx, out.Artifact.ID+art.DraftSuffix, 1, "index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,10 +200,10 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	if f.SizeBytes == 0 {
 		t.Fatal("an empty file")
 	}
-	if _, ok, err := e.svc.store.LoadBuild(ctx, out.Artifact.ID+DraftSuffix, 1); err != nil || ok {
+	if _, ok, err := e.svc.store.LoadBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1); err != nil || ok {
 		t.Fatalf("a draft has a build: %v %v", ok, err)
 	}
-	if err := e.svc.store.SaveBuild(ctx, out.Artifact.ID+DraftSuffix, 1, artifacts.Build{}); err == nil {
+	if err := e.svc.store.SaveBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1, artifacts.Build{}); err == nil {
 		t.Fatal("a draft took a build")
 	}
 }
@@ -300,7 +303,7 @@ func TestLiveCapLastsTwelveHours(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	l, err := host.Link(ctx, out.Artifact.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	l, err := host.Link(ctx, out.Artifact.ID+art.DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,11 +456,11 @@ func TestDraftCommentsOff(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "comments")
 	ctx := context.Background()
-	list, err := e.comments.List(ctx, out.Artifact.ID+DraftSuffix, 0, artifacts.CommentsListArgs{})
+	list, err := e.comments.List(ctx, out.Artifact.ID+art.DraftSuffix, 0, artifacts.CommentsListArgs{})
 	if err != nil || len(list) != 0 {
 		t.Fatalf("list %+v %v", list, err)
 	}
-	if _, err := e.comments.Add(ctx, out.Artifact.ID+DraftSuffix, 1, artifacts.CommentsAddArgs{Text: "hi"}); err != artifacts.ErrForbidden {
+	if _, err := e.comments.Add(ctx, out.Artifact.ID+art.DraftSuffix, 1, artifacts.CommentsAddArgs{Text: "hi"}); err != artifacts.ErrForbidden {
 		t.Fatalf("add gave %v", err)
 	}
 }
@@ -868,5 +871,62 @@ func TestRecordWithoutStarterNeverWaits(t *testing.T) {
 	}
 	if w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken); w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestDraftStoreAssetFallback(t *testing.T) {
+	root := t.TempDir()
+	d, err := art.OpenPageData(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	got := upload(t, d, "logo.png", "image/png", pngBytes)
+	if err := os.MkdirAll(filepath.Join(root, "store"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := dirstore.New(filepath.Join(root, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Version 1 holds a file of the same name: it wins.
+	vdir := bundle(t, map[string]string{"index.html": plainHTML, got.Path: "the file of the version"})
+	if _, err := store.Put(context.Background(), "checklist", os.DirFS(vdir)); err != nil {
+		t.Fatal(err)
+	}
+	ds := NewDraftStore(store, filepath.Join(root, "drafts"), nil)
+	ds.SetAssets(filepath.Join(root, "pagedata"))
+	ctx := context.Background()
+	for _, c := range []struct{ id, want string }{{"checklist", "the file of the version"}, {"checklist@draft", string(pngBytes)}} {
+		rc, f, err := ds.OpenFile(ctx, c.id, 1, got.Path)
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
+		// The store of the library gives the path with the separator of the platform (a backslash on Windows).
+		if err != nil || string(raw) != c.want || f.MIME != "image/png" || f.SizeBytes != int64(len(c.want)) || filepath.ToSlash(f.Path) != got.Path {
+			t.Fatalf("%s: %q, %+v, %v", c.id, raw, f, err)
+		}
+	}
+	// Another upload shows through the version and the draft.
+	svg := "<svg/>"
+	got = upload(t, d, "mark.svg", "image/svg+xml", []byte(svg))
+	for _, id := range []string{"checklist", "checklist@draft"} {
+		rc, f, err := ds.OpenFile(ctx, id, 1, got.Path)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		raw, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if string(raw) != svg || f.MIME != "image/svg+xml" || f.SHA256 == "" {
+			t.Fatalf("%s: the upload through the page is %q, %+v", id, raw, f)
+		}
+	}
+	// A missing file stays missing, and a path out of assets does not reach the folder.
+	for _, p := range []string{"assets/nope.png", "assets/../nope.png", "assets/./nope.png", "nope.png", "assets/nested/nope.png"} {
+		if _, _, err := ds.OpenFile(ctx, "checklist", 1, p); !errors.Is(err, artifacts.ErrNotFound) {
+			t.Fatalf("%s gave %v; want not found", p, err)
+		}
 	}
 }

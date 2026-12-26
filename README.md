@@ -2139,17 +2139,19 @@ The layout:
 | `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
 | `internal/adapter/orca` | The runtime `orca`: the driver of the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. It also has the live terminal view and the watcher that keeps the session book in line with Orca. |
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
+| `internal/adapter/adaptertest` | The replay, the fixed answers and the suites of a code host and a CI. Only tests use it. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
 | `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
 | `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |
-| `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
-| `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
+| `provider` | The seam of a tracker, the registry and the call gate. It has aliases for the seams of a code host and a CI. |
+| `internal/code` | The types of a code host, the seam `CodeHost` and the event rows of the pull requests. |
+| `internal/adapter/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
 
 ### The GitHub login
 
-`provider/github` runs `gh` and holds no GitHub token. `gh` reads its login as the daemon user.
+`internal/adapter/github` runs `gh` and holds no GitHub token. `gh` reads its login as the daemon user.
 
 - launchd (macOS): `gh auth login` keeps the token in the Keychain. The service PATH has the Homebrew folders.
 - systemd (Linux): run `gh auth login` as the user of the unit. A user unit cannot always reach the keyring. Then use `gh auth login --insecure-storage`, which keeps the token in `~/.config/gh/hosts.yml`.

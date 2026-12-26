@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -171,7 +172,7 @@ func (s *Service) commentResolveRoute(w http.ResponseWriter, r *http.Request) {
 
 // webActor is the person of the owner page: the owner of this Mac, through the web.
 func (s *Service) webActor() Actor {
-	return Actor{Type: wire.ActorHuman, Name: s.comments.owner, Via: "web"}
+	return Actor{Type: wire.ActorHuman, Name: s.comments.Owner(), Via: "web"}
 }
 
 // webCommentsRoute answers GET /artifacts/{token}/comments: each comment of the artifact for the
@@ -240,7 +241,7 @@ func (s *Service) webCommentAnchoredRoute(w http.ResponseWriter, r *http.Request
 }
 
 // maxCommentBody is the most bytes of the body of a new comment: its text, its anchor, and a copy of the DOM.
-const maxCommentBody = artifacts.MaxSnapshotBytes + MaxAnchorBytes + 16<<10
+const maxCommentBody = artifacts.MaxSnapshotBytes + art.MaxAnchorBytes + 16<<10
 
 // webCommentNewRoute answers POST /artifacts/{token}/comments from the composer of the tray: a
 // comment on the open version, or a reply with parent_id. The body can hold a snapshot of the

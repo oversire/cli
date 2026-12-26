@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -78,35 +79,18 @@ const (
 	MethodSquash = settings.MethodSquash
 )
 
-type ChangeActionType string
-
-const (
-	ChangeApprove        ChangeActionType = "approve"
-	ChangeRequestChanges ChangeActionType = "request-changes"
-	ChangeComment        ChangeActionType = "comment"
-	ChangeMerge          ChangeActionType = "merge"
-	ChangeClose          ChangeActionType = "close"
+type (
+	ChangeActionType = code.ChangeActionType
+	ChangeAction     = code.ChangeAction
 )
 
-type ChangeAction struct {
-	Type   ChangeActionType `json:"type"`
-	Body   string           `json:"body,omitempty"`
-	Method MergeMethod      `json:"method,omitempty"`
-	// HeadSHA is the head that a merge expects. A merge of another head is refused.
-	HeadSHA string `json:"headSha,omitempty"`
-}
-
-// MarshalJSON writes body also when it is empty for comment and request-changes: the schema needs it.
-func (a ChangeAction) MarshalJSON() ([]byte, error) {
-	type plain ChangeAction
-	if a.Type != ChangeComment && a.Type != ChangeRequestChanges {
-		return json.Marshal(plain(a))
-	}
-	return json.Marshal(struct {
-		plain
-		Body string `json:"body"`
-	}{plain(a), a.Body})
-}
+const (
+	ChangeApprove        = code.ChangeApprove
+	ChangeRequestChanges = code.ChangeRequestChanges
+	ChangeComment        = code.ChangeComment
+	ChangeMerge          = code.ChangeMerge
+	ChangeClose          = code.ChangeClose
+)
 
 type RunAction = checks.RunAction
 

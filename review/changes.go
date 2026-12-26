@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -282,9 +282,9 @@ func codeHost(ctx context.Context, b *work.Board, repo string) (provider.CodeHos
 	return b.Host(ctx, wire.AccountID{Provider: "github", ID: owner})
 }
 
-// record adds the row of a write. The ids are those of poll.ChangeRows, so the next read gives no second row.
+// record adds the row of a write. The ids are those of code.ChangeRows, so the next read gives no second row.
 func (c *Changes) record(ctx context.Context, who server.Who, repo, key string, old, open, ended []provider.ChangeRequest) {
-	rows := poll.ChangeRows(vendors.RowContext{Now: time.Now()}, "github", repo, old, open, ended,
+	rows := code.ChangeRows(vendors.RowContext{Now: time.Now()}, "github", repo, old, open, ended,
 		func(provider.ChangeRequest) string { return key })
 	for _, r := range rows {
 		c.o.Board.Wrote(ctx, who, "", &r, wire.VendorRefresh{})

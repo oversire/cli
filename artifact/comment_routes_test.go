@@ -148,7 +148,7 @@ func TestWebCommentRoutes(t *testing.T) {
 	// The person of the browser writes a pending comment on the open version.
 	w := post(t, e, base, `{"version":1,"anchor":{"element":{"oid":"cta-start","tag":"button","text":"Get started"}},"text":"Move this."}`)
 	if com := commentOf(t, w); w.Code != http.StatusCreated || com.ID != "c1" || com.State != artifacts.CommentPending || com.AuthorKind != artifacts.AuthorUser ||
-		com.Author != e.comments.owner || com.Anchor.Element == nil || com.Anchor.Element.Text != "Get started" {
+		com.Author != e.comments.Owner() || com.Anchor.Element == nil || com.Anchor.Element.Text != "Get started" {
 		t.Fatalf("%d %+v", w.Code, com)
 	}
 	// A page in progress has version 0 and takes no comment.
@@ -172,7 +172,7 @@ func TestWebCommentRoutes(t *testing.T) {
 	w = post(t, e, base+"/submit", `{"version":1,"note":"Please look."}`)
 	var b artifacts.Batch
 	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || w.Code != http.StatusCreated || b.ID != "b1" || !reflect.DeepEqual(b.Comments, []string{"c1"}) ||
-		b.Author != e.comments.owner {
+		b.Author != e.comments.Owner() {
 		t.Fatalf("the submit: %d %v %+v", w.Code, err, b)
 	}
 	if w := post(t, e, base+"/submit", `{"version":1}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid"`) {

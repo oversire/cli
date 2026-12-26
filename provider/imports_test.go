@@ -18,8 +18,9 @@ const (
 	obsPkg = module + "internal/core/obs"
 	// vendorsPkg holds the adapter types, the registry and the call budget.
 	vendorsPkg = module + "internal/vendors"
-	// checksPkg holds the seam of a CI.
+	// checksPkg holds the seam of a CI, codePkg that of a code host.
 	checksPkg = module + "internal/checks"
+	codePkg   = module + "internal/code"
 )
 
 type goImport struct {
@@ -40,15 +41,14 @@ func adapterOf(dir string) string {
 
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
-		"provider imports only the standard library, wire, internal/vendors and internal/checks": func(i goImport) bool {
+		"provider imports only the standard library, wire, internal/vendors, internal/code and internal/checks": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != checksPkg
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != codePkg && i.path != checksPkg
 		},
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)
 			a := adapterOf(i.dir)
 			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg &&
-				!(a == "provider/actions" && local == "provider/github") &&
 				// The adapter of the ticket store of the daemon, and its test helper.
 				!(a == "provider/oversire" && (local == a || local == "internal/tracker" || strings.HasPrefix(local, "internal/core/")))
 		},
@@ -58,8 +58,7 @@ func TestImports(t *testing.T) {
 		"only cmd/oversire imports an adapter": func(i goImport) bool {
 			local, _ := strings.CutPrefix(i.path, module)
 			a := adapterOf(local)
-			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a &&
-				!(adapterOf(i.dir) == "provider/actions" && a == "provider/github")
+			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a
 		},
 		"no production file imports providertest": func(i goImport) bool {
 			return !i.test && i.path == module+"provider/providertest"

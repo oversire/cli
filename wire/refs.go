@@ -2,9 +2,8 @@
 package wire
 
 import (
-	"encoding/json"
-
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -27,18 +26,8 @@ type PersonDetail struct {
 }
 
 // ChangeRef is a pull request or a merge request.
-type ChangeRef struct {
-	Repo   RepoRef `json:"repo"`
-	Number int     `json:"number"`
-	URL    string  `json:"url"`
-}
+type ChangeRef = code.ChangeRef
 
-func ChangeSubject(r ChangeRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "change", Ref: b}
-}
+var ChangeSubject = code.ChangeSubject
 
-func RunSubject(r RunRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "run", Ref: b}
-}
+var RunSubject = checks.RunSubject

@@ -10,11 +10,12 @@ import (
 
 // The capabilities of a CI provider.
 const (
-	CapRerun    vendors.Capability = "rerun" // no interface
-	CapCancel   vendors.Capability = "cancel"
-	CapRerunJob vendors.Capability = "rerunJob" // JobRerunner
-	CapDispatch vendors.Capability = "dispatch" // Dispatcher
-	CapGates    vendors.Capability = "gates"    // GateApprover
+	CapRerun       vendors.Capability = "rerun"       // no interface
+	CapCancel      vendors.Capability = "cancel"      // no interface
+	CapAnnotations vendors.Capability = "annotations" // no interface
+	CapRerunJob    vendors.Capability = "rerunJob"    // JobRerunner
+	CapDispatch    vendors.Capability = "dispatch"    // Dispatcher
+	CapGates       vendors.Capability = "gates"       // GateApprover
 )
 
 type RunAction string
@@ -68,6 +69,11 @@ type JobRerunner interface {
 
 type Dispatcher interface {
 	Dispatch(ctx context.Context, r vendors.RepoRef, workflow, ref string, inputs map[string]string) (*RunRef, error) // release 2
+}
+
+// CommitChecker is a part of a code host: the checks of a commit that are not runs of its CI.
+type CommitChecker interface {
+	Checks(ctx context.Context, r vendors.RepoRef, sha string) ([]CICheck, error)
 }
 
 type DeployGate struct {

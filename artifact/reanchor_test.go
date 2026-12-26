@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/wire"
 )
 
@@ -46,9 +47,9 @@ func (e *env) countSyncs() *atomic.Int32 {
 }
 
 // statuses gives the status of each stored row of the comments of the artifact id, as c12@v3.
-func statuses(t *testing.T, c *CommentStore, id string) map[string]artifacts.AnchorStatus {
+func statuses(t *testing.T, c *art.CommentStore, id string) map[string]artifacts.AnchorStatus {
 	t.Helper()
-	rows, err := c.matches(context.Background(), id, 0)
+	rows, err := c.Matches(context.Background(), id, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestReanchorSync(t *testing.T) {
 		gone.ID + "@v2": artifacts.AnchorSame, gone.ID + "@v3": artifacts.AnchorMissing,
 	}
 	// The row of a keeps the new path, b differs from the text of its origin, and c has no anchor in v3.
-	rows, err := c.matches(ctx, review, 0)
+	rows, err := c.Matches(ctx, review, 0)
 	if err != nil || !maps.Equal(statuses(t, c, review), want) || rows[a.ID][2].Anchor == nil || rows[a.ID][2].Anchor.Element.Path != "section > button" ||
 		rows[b.ID][2].Changes[0] != "text" || rows[gone.ID][3].Anchor != nil || rows[a.ID][2].Check != artifacts.CheckSource {
 		t.Fatalf("rows %+v, %v", rows, err)

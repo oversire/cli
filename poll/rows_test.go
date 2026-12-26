@@ -211,34 +211,6 @@ func TestDiff(t *testing.T) {
 	}
 }
 
-func pr(n int, sha, state, merge string) provider.ChangeRequest {
-	return provider.ChangeRequest{Number: n, Title: "OVERSIRE-374 fix", State: state, Author: provider.ChangeAuthor{Login: "fritz"},
-		HeadRefName: "oversire-374", BaseRefName: "main", URL: "https://github.com/oversire/cli/pull/" + strconv.Itoa(n),
-		CreatedAt: "2026-10-29T15:00:00Z", UpdatedAt: "2026-10-29T15:30:00Z", HeadSHA: sha, MergeSHA: merge}
-}
-
-func TestChangeRows(t *testing.T) {
-	list := func(c ...provider.ChangeRequest) []provider.ChangeRequest { return c }
-	for _, c := range []struct {
-		name            string
-		old, new, ended []provider.ChangeRequest
-		want            []string
-	}{
-		{"opened", nil, list(pr(9, "aaa", "OPEN", "")), nil, []string{"gh-pr:oversire/cli#9:opened"}},
-		{"no change", list(pr(9, "aaa", "OPEN", "")), list(pr(9, "aaa", "OPEN", "")), nil, nil},
-		{"new head", list(pr(9, "aaa", "OPEN", "")), list(pr(9, "bbb", "OPEN", "")), nil, []string{"gh-pr:oversire/cli#9:updated:bbb"}},
-		{"merged", list(pr(9, "bbb", "OPEN", "")), nil, list(pr(9, "bbb", "MERGED", "ccc1234567")), []string{"gh-pr:oversire/cli#9:merged"}},
-		{"closed", nil, nil, list(pr(9, "bbb", "CLOSED", "")), []string{"gh-pr:oversire/cli#9:closed"}},
-		{"still open", nil, nil, list(pr(9, "bbb", "OPEN", "")), nil},
-	} {
-		rows := poll.ChangeRows(rowContext, "github", "oversire/cli", c.old, c.new, c.ended, func(provider.ChangeRequest) string { return "OVERSIRE-374" })
-		same(t, c.name, checked(t, rows), c.want...)
-		if c.name == "merged" && field(rows[0], "mergeSha") != "ccc1234567" {
-			t.Error(string(rows[0].Payload))
-		}
-	}
-}
-
 func TestTrackerRows(t *testing.T) {
 	child := item("i2", "OVERSIRE-382", "s1")
 	child.ParentID = "i1"
