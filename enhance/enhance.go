@@ -16,22 +16,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
 	keyPrefix = "enhance:"
-	agent     = "claude"
+	harness   = "claude"
 	// The automatic start takes a vague item of the last day, with at most autoMax sessions at a time.
 	autoMax    = 2
 	autoAge    = 24 * time.Hour
@@ -42,8 +41,8 @@ const (
 
 // Launcher starts and stops a session on a runtime of this machine (orders.Runner).
 type Launcher interface {
-	Launch(ctx context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error)
-	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
+	Launch(ctx context.Context, rt string, o runtime.Order, r session.LaunchRequest) (runtime.Started, error)
+	Stop(ctx context.Context, rt string, o runtime.Order, s session.SessionRef) error
 }
 
 // Options are the parts of Enhance. All fields are necessary.
@@ -79,9 +78,9 @@ func New(o Options) *Enhance {
 
 // Session is a started session.
 type Session struct {
-	Key     string          `json:"key"` // the start key
-	Session wire.SessionRef `json:"session"`
-	PaneKey string          `json:"paneKey,omitempty"`
+	Key     string             `json:"key"` // the start key
+	Session session.SessionRef `json:"session"`
+	PaneKey string             `json:"paneKey,omitempty"`
 }
 
 // subject is what a session enhances.
@@ -90,15 +89,15 @@ type subject struct {
 	id               string // the part of the start key
 	kind             string
 	title, url, body string
-	intake           *provider.IntakeItem // nil for an item
+	intake           *source.IntakeItem // nil for an item
 }
 
 // Start starts the session of an intake item (id or key) or of an item (key). With no project, the key gives it.
 func (e *Enhance) Start(ctx context.Context, project, item string) (Session, error) {
 	if project == "" {
-		key, err := ticket.NormalKey(item)
+		key, err := session.NormalKey(item)
 		if err != nil {
-			return Session{}, action.NotAllowed("Give the project of the intake item %s.", item)
+			return Session{}, app.NotAllowed("Give the project of the intake item %s.", item)
 		}
 		project, _, _ = strings.Cut(key, "-")
 	}
@@ -126,7 +125,7 @@ func (e *Enhance) StartAll(ctx context.Context, project string) (int, error) {
 		return 0, err
 	}
 	if p.Intake == nil {
-		return 0, action.NotAllowed("%s has no intake.", p.Summary.Identifier)
+		return 0, app.NotAllowed("%s has no intake.", p.Summary.Identifier)
 	}
 	errs := make([]error, len(p.Intake))
 	var wg sync.WaitGroup
@@ -167,66 +166,66 @@ func (e *Enhance) Run(ctx context.Context) error {
 }
 
 // Actions gives enhance.start, enhance.show, enhance.apply and intake.triageAll.
-func (e *Enhance) Actions() []action.Spec {
-	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE."}
+func (e *Enhance) Actions() []app.Action {
+	project := app.ActionArg{Name: "project", Type: app.ArgString, Help: "The project identifier, for example OVERSIRE."}
 	required := project
 	required.Required = true
-	target := action.Arg{Name: "target", Type: action.String, Required: true, Help: "An item key or an intake item id."}
-	return []action.Spec{
-		{ID: "enhance.start", Title: "Enhance", Kind: action.Change, Command: "intake enhance",
+	target := app.ActionArg{Name: "target", Type: app.ArgString, Required: true, Help: "An item key or an intake item id."}
+	return []app.Action{
+		{ID: "enhance.start", Title: "Enhance", Kind: app.ActionChange, Command: "intake enhance",
 			Help: "Starts an agent that writes a better description for an intake item or an item. The agent changes no file " +
 				"and no tracker data. It refuses while a session of the item works or waits.",
-			Args: []action.Arg{project, {Name: "item", Type: action.String, Required: true,
+			Args: []app.ActionArg{project, {Name: "item", Type: app.ArgString, Required: true,
 				Help: "The id or the key of an intake item, or the key of an item. An id needs the project."}},
 			Run: e.runStart},
-		{ID: "enhance.show", Title: "Show Enhance", Kind: action.Read, Command: "intake enhance",
+		{ID: "enhance.show", Title: "Show Enhance", Kind: app.ActionRead, Command: "intake enhance",
 			Help: "Gives the result of the Enhance of an item and the changes that enhance.apply can write.",
-			Args: []action.Arg{target}, Run: e.show},
-		{ID: "enhance.apply", Title: "Apply Enhance", Kind: action.Change, Command: "intake apply", HumanOnly: true,
+			Args: []app.ActionArg{target}, Run: e.show},
+		{ID: "enhance.apply", Title: "Apply Enhance", Kind: app.ActionChange, Command: "intake apply", HumanOnly: true,
 			Help: "Writes the result of an Enhance to the tracker. With nothing to write and no accept, it discards the result.",
-			Args: []action.Arg{target,
-				{Name: "skip", Type: action.Strings, Help: "The ids of the changes of enhance.show that stay out."},
-				{Name: "accept", Type: action.Bool, Help: "True also accepts an intake item."},
-				{Name: "queue", Type: action.Bool, Help: "True accepts an intake item and sets the start label."}},
+			Args: []app.ActionArg{target,
+				{Name: "skip", Type: app.ArgStrings, Help: "The ids of the changes of enhance.show that stay out."},
+				{Name: "accept", Type: app.ArgBool, Help: "True also accepts an intake item."},
+				{Name: "queue", Type: app.ArgBool, Help: "True accepts an intake item and sets the start label."}},
 			Run: e.apply},
-		{ID: "intake.triageAll", Title: "Triage all with AI", Kind: action.Change, Command: "intake triage-all",
+		{ID: "intake.triageAll", Title: "Triage all with AI", Kind: app.ActionChange, Command: "intake triage-all",
 			Help: "Starts an Enhance session for each pending intake item of a project.",
-			Args: []action.Arg{required}, Run: e.runAll},
+			Args: []app.ActionArg{required}, Run: e.runAll},
 	}
 }
 
-func (e *Enhance) runStart(ctx context.Context, c action.Call) (action.Answer, error) {
+func (e *Enhance) runStart(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 		Item    string `json:"item"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	s, err := e.Start(ctx, in.Project, in.Item)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	return action.Answer{Summary: "Enhance starts for " + in.Item + ".", Data: s}, nil
+	return app.Answer{Summary: "Enhance starts for " + in.Item + ".", Data: s}, nil
 }
 
-func (e *Enhance) runAll(ctx context.Context, c action.Call) (action.Answer, error) {
+func (e *Enhance) runAll(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	n, err := e.StartAll(ctx, in.Project)
 	switch {
 	case err != nil:
-		return action.Answer{}, err
+		return app.Answer{}, err
 	case n == 0:
-		return action.Answer{Summary: "The intake of " + strings.ToUpper(in.Project) + " is empty."}, nil
+		return app.Answer{Summary: "The intake of " + strings.ToUpper(in.Project) + " is empty."}, nil
 	case n == 1:
-		return action.Answer{Summary: "Enhance starts for 1 intake item."}, nil
+		return app.Answer{Summary: "Enhance starts for 1 intake item."}, nil
 	}
-	return action.Answer{Summary: fmt.Sprintf("Enhance starts for %d intake items.", n)}, nil
+	return app.Answer{Summary: fmt.Sprintf("Enhance starts for %d intake items.", n)}, nil
 }
 
 // find reads the text of an intake item of the project, else of a loaded item.
@@ -238,8 +237,8 @@ func (e *Enhance) find(ctx context.Context, p work.Snap, item string) (subject, 
 		case missing == nil && it.Project.Summary.Ref == p.Summary.Ref:
 			i := it.Item
 			return subject{key: i.Key, id: i.Key, kind: "a tracker item", title: i.Title, url: i.URL, body: i.Body}, nil
-		case errors.Is(err, provider.ErrNotFound):
-			return subject{}, action.NotAllowed("OverSire has no item %s in %s.", item, p.Summary.Identifier)
+		case errors.Is(err, vendors.ErrNotFound):
+			return subject{}, app.NotAllowed("OverSire has no item %s in %s.", item, p.Summary.Identifier)
 		}
 		return subject{}, err
 	}
@@ -263,11 +262,11 @@ func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, 
 	set := e.o.Settings.Now()
 	root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(p.Summary.Identifier)))
 	if root == "" {
-		return Session{}, action.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", p.Summary.Identifier)
+		return Session{}, app.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", p.Summary.Identifier)
 	}
 	key := keyPrefix + s.id
 	if !Free(ctx, e.o.Sessions, e.o.Launch, func() runtime.Order { return e.order("stop") }, e.o.Log, key) {
-		return Session{}, action.NotAllowed("Enhance runs for %s already.", s.key)
+		return Session{}, app.NotAllowed("Enhance runs for %s already.", s.key)
 	}
 	rt, err := e.o.Runtimes.Pick(ctx, "")
 	if err != nil {
@@ -284,9 +283,9 @@ func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, 
 	if err != nil {
 		return Session{}, err
 	}
-	req := wire.LaunchRequest{Repo: dir, Agent: agent, InPlace: true, Title: "Enhance " + s.key, Key: key,
+	req := session.LaunchRequest{Repo: dir, Agent: harness, InPlace: true, Title: "Enhance " + s.key, Key: key,
 		Prompt: s.prompt(set.Agents.IntakePrompt, vision)}
-	vals, err := e.o.Agents.Prepare(agent, s.key, s.title)
+	vals, err := e.o.Agents.Prepare(harness, s.key, s.title)
 	if err != nil {
 		return Session{}, err
 	}
@@ -316,7 +315,7 @@ func (s subject) prompt(template, vision string) string {
 	if vision != "" {
 		context["vision"] = vision
 	}
-	return ai.Fill("enhance", template, wire.AIInput{Text: cmp.Or(wire.Clip(s.body, bodyMax), "(no description)"), Context: context})
+	return ai.Fill("enhance", template, ai.AIInput{Text: cmp.Or(app.Clip(s.body, bodyMax), "(no description)"), Context: context})
 }
 
 // Free ends the old sessions of a start key. A session that works or waits keeps its key: Free then gives false.
@@ -339,12 +338,12 @@ func Free(ctx context.Context, book *session.Book, launch Launcher, order func()
 	return true
 }
 
-func busy(p wire.SessionPhase) bool {
-	return p == wire.PhaseStarting || p == wire.PhaseWorking || p == wire.PhaseWaiting
+func busy(p session.SessionPhase) bool {
+	return p == session.PhaseStarting || p == session.PhaseWorking || p == session.PhaseWaiting
 }
 
 func (e *Enhance) order(kind string) runtime.Order {
-	return runtime.Order{ID: "enhance-" + kind + "-" + wire.RandomHex(8), ExpiresAt: e.o.Now().Add(orderTTL)}
+	return runtime.Order{ID: "enhance-" + kind + "-" + app.RandomHex(8), ExpiresAt: e.o.Now().Add(orderTTL)}
 }
 
 // auto starts the new vague intake items.
@@ -408,7 +407,7 @@ type memory struct {
 	Tried map[string]time.Time `json:"tried"` // by intake id: when the item was made
 }
 
-func (e *Enhance) tried(i provider.IntakeItem) error {
+func (e *Enhance) tried(i source.IntakeItem) error {
 	_, err := e.memory(func(m *memory) { m.Tried[i.ID] = i.CreatedAt })
 	return err
 }

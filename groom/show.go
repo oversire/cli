@@ -6,24 +6,24 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
 // show answers groom.show.
-func (r *Runs) show(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Runs) show(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project    string `json:"project"`
 		IntakeOnly bool   `json:"intakeOnly"`
 		Label      string `json:"label"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	v, err := r.View(provider.WithUser(ctx), in.Project, Scope{IntakeOnly: in.IntakeOnly, Label: in.Label})
+	v, err := r.View(vendors.WithUser(ctx), in.Project, Scope{IntakeOnly: in.IntakeOnly, Label: in.Label})
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	summary := "Groom of " + v.Project + "."
 	switch {
@@ -32,7 +32,7 @@ func (r *Runs) show(ctx context.Context, c action.Call) (action.Answer, error) {
 	case v.Review == nil:
 		summary = v.Project + " has no Groom review."
 	}
-	return action.Answer{Summary: summary, Data: v}, nil
+	return app.Answer{Summary: summary, Data: v}, nil
 }
 
 // View gives the projects. With a project, it also gives its review, what a run with the scope reads and the Groom to

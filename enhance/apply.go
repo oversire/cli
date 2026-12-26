@@ -9,16 +9,18 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
 // Runner runs one write of the action table (action.Book).
 type Runner interface {
-	Run(ctx context.Context, id string, c action.Call) (action.Answer, error)
+	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }
 
 // ApplyEnhance is the args of enhance.apply.
@@ -33,7 +35,7 @@ type ApplyEnhance struct {
 type change struct {
 	wire.EnhanceChange
 	labelID string
-	item    wire.ItemRef
+	item    session.ItemRef
 }
 
 // target is what the changes go to: an intake item that is still in the intake, else a loaded item.
@@ -57,7 +59,7 @@ func (e *Enhance) Changes(ctx context.Context, subject string) (wire.EnhanceView
 
 // Apply writes the changes that skip does not name, then accepts an intake item when asked. With nothing to write and
 // no accept, it discards the result.
-func (e *Enhance) Apply(ctx context.Context, who server.Who, a ApplyEnhance) (string, error) {
+func (e *Enhance) Apply(ctx context.Context, who event.Actor, a ApplyEnhance) (string, error) {
 	e.applying.Lock()
 	defer e.applying.Unlock()
 	rec, err := e.lookup(a.Target)
@@ -67,18 +69,18 @@ func (e *Enhance) Apply(ctx context.Context, who server.Who, a ApplyEnhance) (st
 	a.Accept = a.Accept || a.Queue
 	switch {
 	case rec.State == stateApplied:
-		return "", action.NotAllowed("The result of %s is written already.", rec.Subject)
+		return "", app.NotAllowed("The result of %s is written already.", rec.Subject)
 	case rec.State == stateRunning:
-		return "", action.NotAllowed("Enhance works on %s. Wait for its result.", rec.Subject)
+		return "", app.NotAllowed("Enhance works on %s. Wait for its result.", rec.Subject)
 	case rec.State == stateFailed && a.Accept:
-		return "", action.NotAllowed("Enhance has no result for %s.", rec.Subject)
+		return "", app.NotAllowed("Enhance has no result for %s.", rec.Subject)
 	}
 	t, err := e.target(ctx, rec, a.Skip)
 	if err != nil {
 		return "", err
 	}
 	if a.Accept && t.view.Intake == "" {
-		return "", action.NotAllowed("%s is not in the intake. It has no accept step.", rec.Subject)
+		return "", app.NotAllowed("%s is not in the intake. It has no accept step.", rec.Subject)
 	}
 	stop := func() {
 		Free(ctx, e.o.Sessions, e.o.Launch, func() runtime.Order { return e.order("stop") }, e.o.Log, keyPrefix+rec.Subject)
@@ -108,9 +110,9 @@ func (e *Enhance) Apply(ctx context.Context, who server.Who, a ApplyEnhance) (st
 }
 
 // write runs the writes of the action table. They give the rows of the events.
-func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t target, a ApplyEnhance) error {
-	var patch wire.ItemPatch
-	var relations []wire.ItemRelation
+func (e *Enhance) write(ctx context.Context, who event.Actor, rec review, t target, a ApplyEnhance) error {
+	var patch source.ItemPatch
+	var relations []source.ItemRelation
 	added, duplicate := []string{}, ""
 	for _, c := range t.changes {
 		switch c.Kind {
@@ -121,7 +123,7 @@ func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t targe
 		case "label":
 			added = append(added, c.labelID)
 		case "relation":
-			relations = append(relations, wire.ItemRelation{Kind: wire.RelationKind(c.Relation), Item: c.item})
+			relations = append(relations, source.ItemRelation{Kind: source.RelationKind(c.Relation), Item: c.item})
 		case "duplicate":
 			duplicate = c.Value
 		}
@@ -138,7 +140,7 @@ func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t targe
 		if err != nil {
 			return err
 		}
-		_, err = e.o.Actions.Run(ctx, id, action.Call{Who: who, Args: raw})
+		_, err = e.o.Actions.Run(ctx, id, app.Call{Who: who, Args: raw})
 		return err
 	}
 	if t.view.Intake == "" {
@@ -187,7 +189,7 @@ func (e *Enhance) lookup(subject string) (review, error) {
 	}
 	n := slices.IndexFunc(records, func(r review) bool { return strings.EqualFold(r.Subject, subject) || r.Intake == subject })
 	if n < 0 {
-		return review{}, action.NotAllowed("Enhance has no result for %s.", subject)
+		return review{}, app.NotAllowed("Enhance has no result for %s.", subject)
 	}
 	return records[n], nil
 }
@@ -205,11 +207,11 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	var labels []string
 	if rec.Intake != "" && p.Intake != nil {
 		hit, err := e.o.Board.FindIntake(ctx, p, rec.Intake)
-		if err != nil && !errors.Is(err, provider.ErrNotFound) {
+		if err != nil && !errors.Is(err, vendors.ErrNotFound) {
 			return t, err
 		}
 		if err == nil {
-			d, _, err := e.o.Board.IntakeText(provider.WithUser(ctx), p, hit.Item)
+			d, _, err := e.o.Board.IntakeText(vendors.WithUser(ctx), p, hit.Item)
 			if err != nil {
 				return t, err
 			}
@@ -221,7 +223,7 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 		if err != nil {
 			return t, nil // declined or deleted: the result has nothing to write to
 		}
-		body, priority, labels, t.revision = it.Item.Body, it.Item.Fields[provider.FieldPriority], it.Item.Labels, it.Item.Revision
+		body, priority, labels, t.revision = it.Item.Body, it.Item.Fields[source.FieldPriority], it.Item.Labels, it.Item.Revision
 	}
 	t.view.Queue = t.view.Intake != "" && e.o.Settings.Now().Agents.StartLabel != ""
 	if rec.State != stateReady || rec.Result == nil {
@@ -231,7 +233,7 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	if err != nil {
 		return t, err
 	}
-	_, t.atomic = tracker.(provider.BatchWriter)
+	_, t.atomic = tracker.(source.BatchWriter)
 	result := rec.Result
 	add := func(c change) {
 		if !slices.Contains(skip, c.ID) && !slices.ContainsFunc(t.changes, func(o change) bool { return o.ID == c.ID }) {
@@ -246,20 +248,20 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	if text := keeping(result.Description, original); strings.TrimSpace(text) != strings.TrimSpace(body) {
 		add(change{EnhanceChange: wire.EnhanceChange{ID: "description", Kind: "description", Value: text, Old: body}})
 	}
-	if provider.Has(tracker, provider.CapPriority) {
-		for _, o := range provider.Priorities {
+	if source.Has(tracker, source.CapPriority) {
+		for _, o := range source.Priorities {
 			if o.ID != "none" && strings.EqualFold(o.ID, result.Priority) && !strings.EqualFold(o.ID, priority) {
 				add(change{EnhanceChange: wire.EnhanceChange{ID: "priority", Kind: "priority", Value: o.ID, Old: priority}})
 			}
 		}
 	}
-	if manager, ok := tracker.(provider.LabelManager); ok && len(result.Labels) > 0 {
-		all, err := manager.Labels(provider.WithUser(ctx), p.Summary.Ref)
+	if manager, ok := tracker.(source.LabelManager); ok && len(result.Labels) > 0 {
+		all, err := manager.Labels(vendors.WithUser(ctx), p.Summary.Ref)
 		if err != nil {
 			return t, err
 		}
 		id := func(name string) string {
-			n := slices.IndexFunc(all, func(o provider.StatusOption) bool { return strings.EqualFold(o.Name, name) })
+			n := slices.IndexFunc(all, func(o source.StatusOption) bool { return strings.EqualFold(o.Name, name) })
 			if n < 0 {
 				return ""
 			}
@@ -279,25 +281,25 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	if len(result.Relations) == 0 {
 		return t, nil
 	}
-	_, relates := tracker.(provider.RelationManager)
+	_, relates := tracker.(source.RelationManager)
 	waits, err := e.waits()
 	if err != nil {
 		return t, err
 	}
 	for _, r := range result.Relations {
-		n := slices.IndexFunc(p.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, r.Key) })
+		n := slices.IndexFunc(p.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, r.Key) })
 		if n < 0 || strings.EqualFold(r.Key, rec.Subject) {
 			continue
 		}
 		other := p.Items[n]
 		c := change{EnhanceChange: wire.EnhanceChange{ID: "relation:" + other.Key, Kind: "relation", Value: other.Key,
 			Title: other.Title, Reason: r.Reason}, item: other.Ref(p.Summary.Ref)}
-		kind := map[string]wire.RelationKind{"blocked_by": wire.RelBlockedBy, "blocks": wire.RelBlocks, "relates_to": wire.RelRelatesTo}[r.Kind]
+		kind := map[string]source.RelationKind{"blocked_by": source.RelBlockedBy, "blocks": source.RelBlocks, "relates_to": source.RelRelatesTo}[r.Kind]
 		switch {
 		case r.Kind == "duplicate" && t.view.Intake != "":
 			c.Kind = "duplicate"
 		case r.Kind == "duplicate":
-			kind = wire.RelRelatesTo // an item has no duplicate action
+			kind = source.RelRelatesTo // an item has no duplicate action
 		}
 		if c.Kind == "relation" {
 			if kind == "" || !relates {
@@ -317,11 +319,11 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 type blockers map[string][]string
 
 // add takes a new relation of the item me. False: the relation makes a cycle.
-func (b blockers) add(me, other string, kind wire.RelationKind) bool {
+func (b blockers) add(me, other string, kind source.RelationKind) bool {
 	from, to := me, other
 	switch kind {
-	case wire.RelBlockedBy:
-	case wire.RelBlocks:
+	case source.RelBlockedBy:
+	case source.RelBlocks:
 		from, to = other, me
 	default:
 		return true
@@ -355,9 +357,9 @@ func (e *Enhance) waits() (blockers, error) {
 			relations, _ := e.o.Relations.Of(key)
 			for _, r := range relations {
 				switch other := strings.ToUpper(r.Item.Key); r.Kind {
-				case wire.RelBlockedBy:
+				case source.RelBlockedBy:
 					out[key] = append(out[key], other)
-				case wire.RelBlocks:
+				case source.RelBlocks:
 					out[other] = append(out[other], key)
 				}
 			}
@@ -366,28 +368,28 @@ func (e *Enhance) waits() (blockers, error) {
 	return out, nil
 }
 
-func (e *Enhance) show(ctx context.Context, c action.Call) (action.Answer, error) {
+func (e *Enhance) show(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Target string `json:"target"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	v, err := e.Changes(provider.WithUser(ctx), in.Target)
+	v, err := e.Changes(vendors.WithUser(ctx), in.Target)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	return action.Answer{Summary: fmt.Sprintf("Enhance of %s: %s.", v.Target, v.State), Data: v}, nil
+	return app.Answer{Summary: fmt.Sprintf("Enhance of %s: %s.", v.Target, v.State), Data: v}, nil
 }
 
-func (e *Enhance) apply(ctx context.Context, c action.Call) (action.Answer, error) {
+func (e *Enhance) apply(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in ApplyEnhance
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	// The writes can take more than a call waits. They go on.
-	return e.o.Board.Finish(ctx, "", func(ctx context.Context) (action.Answer, error) {
-		summary, err := e.Apply(provider.WithUser(ctx), c.Who, in)
-		return action.Answer{Summary: summary}, err
+	return e.o.Board.Finish(ctx, "", func(ctx context.Context) (app.Answer, error) {
+		summary, err := e.Apply(vendors.WithUser(ctx), c.Who, in)
+		return app.Answer{Summary: summary}, err
 	})
 }

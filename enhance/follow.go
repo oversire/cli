@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
@@ -79,7 +80,7 @@ func (e *Enhance) Check(ctx context.Context) {
 		}
 		rec.At, rec.State, rec.Error = e.now(), stateFailed, turn.Failure
 		if turn.Failure == "" {
-			rec.Error, rec.Reply = noResult, wire.Clip(cmp.Or(turn.Text, turn.Last), replyMax)
+			rec.Error, rec.Reply = noResult, app.Clip(cmp.Or(turn.Text, turn.Last), replyMax)
 			for _, text := range []string{turn.Text, turn.Last} {
 				if result, ok := parseResult(text); ok {
 					rec.State, rec.Result, rec.Error, rec.Reply = stateReady, &result, "", ""

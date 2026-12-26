@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
@@ -28,7 +29,9 @@ type Runtimes interface {
 }
 
 // Questions gives the open questions (questions.Channel).
-type Questions interface{ Open() []wire.DaemonQuestion }
+type Questions interface {
+	Open() []session.DaemonQuestion
+}
 
 // Turns follows the turns of the sessions of start keys (Enhance and Groom).
 type Turns struct {
@@ -70,8 +73,8 @@ type Turn struct {
 }
 
 // Session gives the session of a key: the live one, else one that ended since the start of the turn.
-func (t *Turns) Session(key string, since time.Time) (wire.DaemonSession, bool) {
-	var ended *wire.DaemonSession
+func (t *Turns) Session(key string, since time.Time) (session.DaemonSession, bool) {
+	var ended *session.DaemonSession
 	for _, s := range t.sessions.All() {
 		if s.Key != key {
 			continue
@@ -86,7 +89,7 @@ func (t *Turns) Session(key string, since time.Time) (wire.DaemonSession, bool) 
 	if ended != nil {
 		return *ended, true
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
 // Asked gives the session of a key with its open question. Nil: no session.
@@ -100,13 +103,13 @@ func (t *Turns) Asked(key string, since time.Time) *wire.AskedSession {
 }
 
 // question gives the open question of a session.
-func (t *Turns) question(s wire.DaemonSession) (wire.DaemonQuestion, bool) {
+func (t *Turns) question(s session.DaemonSession) (session.DaemonQuestion, bool) {
 	open := t.questions.Open()
-	n := slices.IndexFunc(open, func(q wire.DaemonQuestion) bool {
+	n := slices.IndexFunc(open, func(q session.DaemonQuestion) bool {
 		return q.Session == s.ID || s.Terminal != "" && q.Terminal == s.Terminal
 	})
 	if n < 0 {
-		return wire.DaemonQuestion{}, false
+		return session.DaemonQuestion{}, false
 	}
 	return open[n], true
 }
@@ -141,15 +144,15 @@ func (t *Turns) Ended(ctx context.Context, key string, at time.Time, worked, lim
 	switch {
 	case t.sessions.Ended(s.ID):
 		return end(t.read(ctx, s))
-	case s.State == wire.PhaseFailed:
+	case s.State == session.PhaseFailed:
 		return end(Turn{Failure: cmp.Or(s.LastMessage, "The session did not start.")})
-	case s.State == wire.PhaseLimited:
+	case s.State == session.PhaseLimited:
 		text := "Usage limit"
 		if s.Limit != nil && s.Limit.ResetsAt != nil {
 			text += " until " + s.Limit.ResetsAt.Local().Format("15:04")
 		}
 		return end(Turn{Failure: text})
-	case asking || s.State == wire.PhaseWaiting || s.Reason == wire.ReasonQuestion:
+	case asking || s.State == session.PhaseWaiting || s.Reason == session.ReasonQuestion:
 		if c.asked.IsZero() {
 			c.asked = now
 		}
@@ -160,8 +163,8 @@ func (t *Turns) Ended(ctx context.Context, key string, at time.Time, worked, lim
 	}
 	// A done state from before the turn is the old answer. An Orca session is done before its first prompt, and
 	// between two tool calls for a short time.
-	if s.State == wire.PhaseDone && !s.StateSince.Before(at) &&
-		(s.Runtime == wire.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait) {
+	if s.State == session.PhaseDone && !s.StateSince.Before(at) &&
+		(s.Runtime == agent.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait) {
 		return end(t.read(ctx, s))
 	}
 	if worked+c.worked(now) > limit {
@@ -171,7 +174,7 @@ func (t *Turns) Ended(ctx context.Context, key string, at time.Time, worked, lim
 }
 
 // read gets the last message of a session.
-func (t *Turns) read(ctx context.Context, s wire.DaemonSession) Turn {
+func (t *Turns) read(ctx context.Context, s session.DaemonSession) Turn {
 	out := Turn{Last: s.LastMessage}
 	rt, ok := t.runtimes.Get(s.Runtime)
 	if !ok {
@@ -179,7 +182,7 @@ func (t *Turns) read(ctx context.Context, s wire.DaemonSession) Turn {
 	}
 	ref := s.Ref()
 	ref.ID = cmp.Or(s.Terminal, s.ID)
-	d, err := rt.History(ctx, ref, wire.NewHistoryBudget(0, 1, historyChars))
+	d, err := rt.History(ctx, ref, session.NewHistoryBudget(0, 1, historyChars))
 	if err != nil {
 		t.log.Warn("read the session", "session", s.ID, "err", err)
 	} else if len(d.Last) > 0 {
