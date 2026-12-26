@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -12,21 +12,22 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 )
 
 // expiredReason goes to the agent with a deny at the expiry time.
 const expiredReason = "No answer came before the expiry time."
 
 type openPermission struct {
-	prompt wire.PermissionPrompt
+	prompt session.PermissionPrompt
 	timer  *time.Timer
 	at     time.Time // when the agent asked
 }
 
 // ask shows a permission request. With no answer before the expiry time, the runner denies it.
 // The expiry time starts at the request, also after a restart. Call it with s.mu held.
-func (s *session) ask(p *agentwire.Permission, at time.Time) {
+func (s *visorSession) ask(p *agentwire.Permission, at time.Time) {
 	tool := p.Tool
 	if tool == "" {
 		tool = string(p.Kind)
@@ -39,7 +40,7 @@ func (s *session) ask(p *agentwire.Permission, at time.Time) {
 	if s.overseer != "" {
 		timeout = s.rt.opts.OverseenTimeout
 	}
-	op := &openPermission{at: at.UTC(), prompt: wire.PermissionPrompt{ID: p.ID, Tool: tool, Text: wire.ClipWithEllipsis(text, maxText), ExpiresAt: at.Add(timeout).UTC()}}
+	op := &openPermission{at: at.UTC(), prompt: session.PermissionPrompt{ID: p.ID, Tool: tool, Text: app.ClipWithEllipsis(text, maxText), ExpiresAt: at.Add(timeout).UTC()}}
 	s.permissions = append(s.permissions, op)
 	s.log.add("? " + tool + ": " + op.prompt.Text)
 	if s.live {
@@ -49,7 +50,7 @@ func (s *session) ask(p *agentwire.Permission, at time.Time) {
 }
 
 // arm starts the expiry timer of p. Call it with s.mu held.
-func (s *session) arm(p *openPermission) {
+func (s *visorSession) arm(p *openPermission) {
 	if p.timer != nil {
 		return
 	}
@@ -60,16 +61,16 @@ func (s *session) arm(p *openPermission) {
 }
 
 // answer gives the decision for the open prompt id to the agent.
-func (s *session) answer(ctx context.Context, id string, allow bool, reason string) error {
+func (s *visorSession) answer(ctx context.Context, id string, allow bool, reason string) error {
 	s.mu.Lock()
 	i := slices.IndexFunc(s.permissions, func(p *openPermission) bool { return p.prompt.ID == id })
 	if i < 0 {
 		open := len(s.permissions)
 		s.mu.Unlock()
 		if open == 0 {
-			return fmt.Errorf("The session %s has no open permission prompt.", s.id)
+			return fmt.Errorf("The session %s has no open permission prompt.", s.id) //nolint:staticcheck // a person reads the text
 		}
-		return fmt.Errorf("The session %s has no open permission prompt %s.", s.id, id)
+		return fmt.Errorf("The session %s has no open permission prompt %s.", s.id, id) //nolint:staticcheck // a person reads the text
 	}
 	s.removePermission(i)
 	word := "deny"
@@ -88,7 +89,7 @@ func (s *session) answer(ctx context.Context, id string, allow bool, reason stri
 
 // closeRequest drops a request that someone answered in another place, for example in the visor CLI.
 // Call it with s.mu held.
-func (s *session) closeRequest(id string) {
+func (s *visorSession) closeRequest(id string) {
 	if i := slices.IndexFunc(s.permissions, func(p *openPermission) bool { return p.prompt.ID == id }); i >= 0 {
 		s.removePermission(i)
 		s.log.add("= " + id + " answered")
@@ -102,7 +103,7 @@ func (s *session) closeRequest(id string) {
 }
 
 // removePermission drops the open prompt at i. Call it with s.mu held.
-func (s *session) removePermission(i int) {
+func (s *visorSession) removePermission(i int) {
 	if t := s.permissions[i].timer; t != nil {
 		t.Stop()
 	}
@@ -110,7 +111,7 @@ func (s *session) removePermission(i int) {
 }
 
 // dropRequests drops the open prompts and the open question. Call it with s.mu held.
-func (s *session) dropRequests() {
+func (s *visorSession) dropRequests() {
 	for len(s.permissions) > 0 {
 		s.removePermission(0)
 	}

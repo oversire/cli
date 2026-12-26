@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"bufio"
@@ -15,8 +15,9 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // The clip limits of a tool turn, in characters.
@@ -32,7 +33,7 @@ const maxTurns = 5000
 // so a restart builds the turns again. A tool turn that changes state goes again with the same seq.
 type turnLog struct {
 	mu     sync.Mutex
-	turns  []wire.SessionTurn // contiguous seqs
+	turns  []session.SessionTurn // contiguous seqs
 	seq    int
 	tools  map[string]int // the seq of each running tool, by tool id
 	feeds  map[*feed]struct{}
@@ -44,7 +45,7 @@ func newTurnLog() *turnLog {
 }
 
 // add gives t the next seq, keeps it and gives it to the viewers.
-func (l *turnLog) add(t wire.SessionTurn) {
+func (l *turnLog) add(t session.SessionTurn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seq++
@@ -66,31 +67,31 @@ func (l *turnLog) lastAt() time.Time {
 func (l *turnLog) tool(ev *agentwire.ToolEvent, at time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var t wire.SessionTurn
+	var t session.SessionTurn
 	seq, running := l.tools[ev.ID]
 	if i := l.index(seq); running && i >= 0 {
 		t = l.turns[i]
 	} else {
 		l.seq++
-		t = wire.SessionTurn{Seq: l.seq, Role: wire.RoleTool, At: at, Tool: &wire.TurnTool{Name: ev.Name}}
+		t = session.SessionTurn{Seq: l.seq, Role: session.RoleTool, At: at, Tool: &session.TurnTool{Name: ev.Name}}
 	}
 	tool := *t.Tool
 	if ev.Input != "" {
-		tool.Input = wire.ClipWithEllipsis(ev.Input, maxToolInput)
+		tool.Input = app.ClipWithEllipsis(ev.Input, maxToolInput)
 	}
 	switch ev.Status {
 	case "completed":
-		tool.Status = wire.ToolDone
+		tool.Status = session.ToolDone
 	case "failed":
-		tool.Status = wire.ToolFailed
+		tool.Status = session.ToolFailed
 	default:
-		tool.Status = wire.ToolRunning
+		tool.Status = session.ToolRunning
 	}
 	if ev.Output != "" {
-		tool.Summary = wire.ClipWithEllipsis(ev.Output, maxToolSummary)
+		tool.Summary = app.ClipWithEllipsis(ev.Output, maxToolSummary)
 	}
 	t.Tool = &tool
-	if tool.Status == wire.ToolRunning && ev.ID != "" {
+	if tool.Status == session.ToolRunning && ev.ID != "" {
 		l.tools[ev.ID] = t.Seq
 	} else {
 		delete(l.tools, ev.ID)
@@ -111,7 +112,7 @@ func (l *turnLog) index(seq int) int {
 }
 
 // put keeps t, a new turn or a change of a turn, and gives it to the viewers. Call it with l.mu held.
-func (l *turnLog) put(t wire.SessionTurn) {
+func (l *turnLog) put(t session.SessionTurn) {
 	if l.closed {
 		return
 	}
@@ -120,7 +121,7 @@ func (l *turnLog) put(t wire.SessionTurn) {
 	} else {
 		l.turns = append(l.turns, t)
 		if len(l.turns) > maxTurns {
-			l.turns = append([]wire.SessionTurn(nil), l.turns[len(l.turns)-maxTurns/2:]...)
+			l.turns = append([]session.SessionTurn(nil), l.turns[len(l.turns)-maxTurns/2:]...)
 		}
 	}
 	for f := range l.feeds {
@@ -129,10 +130,10 @@ func (l *turnLog) put(t wire.SessionTurn) {
 }
 
 // follow gives the turns after the seq after, then the live turns until the session ends or ctx ends.
-func (l *turnLog) follow(ctx context.Context, after int) ([]wire.SessionTurn, <-chan wire.SessionTurn) {
+func (l *turnLog) follow(ctx context.Context, after int) ([]session.SessionTurn, <-chan session.SessionTurn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var history []wire.SessionTurn
+	var history []session.SessionTurn
 	for _, t := range l.turns {
 		if t.Seq > after {
 			history = append(history, t)
@@ -166,18 +167,18 @@ func (l *turnLog) close() {
 }
 
 // readTurns reads the turn file of a session from before agent-visor: the turns after the seq after, in seq order.
-func readTurns(path string, after int) ([]wire.SessionTurn, error) {
+func readTurns(path string, after int) ([]session.SessionTurn, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var out []wire.SessionTurn
+	var out []session.SessionTurn
 	at := map[int]int{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
-		var t wire.SessionTurn
+		var t session.SessionTurn
 		if json.Unmarshal(sc.Bytes(), &t) != nil || t.Seq <= after {
 			continue
 		}
@@ -194,17 +195,17 @@ func readTurns(path string, after int) ([]wire.SessionTurn, error) {
 // feed gives the turns to one viewer. Its queue has no limit, so the session never waits for a viewer.
 type feed struct {
 	mu    sync.Mutex
-	queue []wire.SessionTurn
+	queue []session.SessionTurn
 	done  bool
 	wake  chan struct{}
-	out   chan wire.SessionTurn
+	out   chan session.SessionTurn
 }
 
 func newFeed() *feed {
-	return &feed{wake: make(chan struct{}, 1), out: make(chan wire.SessionTurn)}
+	return &feed{wake: make(chan struct{}, 1), out: make(chan session.SessionTurn)}
 }
 
-func (f *feed) push(t wire.SessionTurn) {
+func (f *feed) push(t session.SessionTurn) {
 	f.mu.Lock()
 	f.queue = append(f.queue, t)
 	f.mu.Unlock()
@@ -255,24 +256,24 @@ func (f *feed) run(ctx context.Context, leave func()) {
 }
 
 // Chat opens the chat view of a session. A session from before agent-visor gives its history only.
-func (rt *Runtime) Chat(_ context.Context, s wire.DaemonSession) (runtime.TurnSource, error) {
+func (rt *Runtime) Chat(_ context.Context, s session.DaemonSession) (runtime.TurnSource, error) {
 	if !sessionID.MatchString(s.ID) {
-		return nil, fmt.Errorf("The oversire runtime has no session %s.", s.ID)
+		return nil, fmt.Errorf("The oversire runtime has no session %s.", s.ID) //nolint:staticcheck // a person reads the text
 	}
-	return chatView{rt: rt, ref: wire.SessionRef{ID: s.ID}}, nil
+	return chatView{rt: rt, ref: session.SessionRef{ID: s.ID}}, nil
 }
 
 // StreamState: agent-wire gives each turn live.
-func (rt *Runtime) StreamState() wire.RuntimeStream {
-	return wire.RuntimeStream{State: wire.StreamLive}
+func (rt *Runtime) StreamState() session.RuntimeStream {
+	return session.RuntimeStream{State: session.StreamLive}
 }
 
 type chatView struct {
 	rt  *Runtime
-	ref wire.SessionRef
+	ref session.SessionRef
 }
 
-func (c chatView) Turns(ctx context.Context, after int) ([]wire.SessionTurn, <-chan wire.SessionTurn, error) {
+func (c chatView) Turns(ctx context.Context, after int) ([]session.SessionTurn, <-chan session.SessionTurn, error) {
 	if s, err := c.rt.session(c.ref); err == nil {
 		history, live := s.turns.follow(ctx, after)
 		return history, live, nil
@@ -284,37 +285,37 @@ func (c chatView) Turns(ctx context.Context, after int) ([]wire.SessionTurn, <-c
 	if err != nil {
 		return nil, nil, err
 	}
-	ended := make(chan wire.SessionTurn)
+	ended := make(chan session.SessionTurn)
 	close(ended)
 	return turns, ended, nil
 }
 
 // digestTurns builds the turns of an old session with no turn log from the transcript of the harness.
-func (c chatView) digestTurns(ctx context.Context, after int) ([]wire.SessionTurn, error) {
-	d, err := c.rt.History(ctx, c.ref, wire.NewHistoryBudget(100, wire.DefaultFull, wire.DefaultMaxChars))
+func (c chatView) digestTurns(ctx context.Context, after int) ([]session.SessionTurn, error) {
+	d, err := c.rt.History(ctx, c.ref, session.NewHistoryBudget(100, session.DefaultFull, session.DefaultMaxChars))
 	if err != nil {
 		return nil, err
 	}
-	var all []wire.SessionTurn
-	add := func(role wire.TurnRole, text string) {
+	var all []session.SessionTurn
+	add := func(role session.TurnRole, text string) {
 		if text != "" {
-			all = append(all, wire.SessionTurn{Seq: len(all) + 1, Role: role, Text: text})
+			all = append(all, session.SessionTurn{Seq: len(all) + 1, Role: role, Text: text})
 		}
 	}
 	for _, t := range d.Earlier {
-		add(wire.RoleUser, t.Prompt)
-		add(wire.RoleAssistant, t.Closing)
+		add(session.RoleUser, t.Prompt)
+		add(session.RoleAssistant, t.Closing)
 	}
 	for _, t := range d.Last {
-		add(wire.RoleUser, t.Prompt)
-		add(wire.RoleAssistant, t.Text)
+		add(session.RoleUser, t.Prompt)
+		add(session.RoleAssistant, t.Text)
 	}
 	return all[min(after, len(all)):], nil
 }
 
 // Send goes the path of sessionSend: the text joins the turn or starts a new one.
 func (c chatView) Send(ctx context.Context, text string) error {
-	return c.rt.Send(ctx, wire.SendPayload{Session: c.ref, Text: text})
+	return c.rt.Send(ctx, session.SendPayload{Session: c.ref, Text: text})
 }
 
 func (c chatView) Interrupt(ctx context.Context) error {

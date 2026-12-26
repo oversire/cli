@@ -10,8 +10,8 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
-	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/wire"
 )
 
@@ -25,7 +25,7 @@ type VisorUsageReader interface {
 }
 
 // VisorUsage queues a finished turn of an oversire session. It never blocks.
-func (c *Capture) VisorUsage(t oversire.VisorTurn) {
+func (c *Capture) VisorUsage(t session.VisorTurn) {
 	c.qmu.Lock()
 	full := len(c.visorQ) >= visorQueue
 	if !full {
@@ -79,7 +79,7 @@ func (c *Capture) hasClaudeTranscript(id string) bool {
 
 // visorSpans writes the spans of an oversire session that closed after the stored seq, then stores the new seq.
 // A Claude session with a transcript gets its spans from the transcript. A visor error keeps the seq.
-func (c *Capture) visorSpans(ctx context.Context, t oversire.VisorTurn, idx ledgerIndex) {
+func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledgerIndex) {
 	if c.o.Visor == nil || t.HarnessSession == "" {
 		return
 	}
@@ -150,7 +150,7 @@ func (c *Capture) visorSpans(ctx context.Context, t oversire.VisorTurn, idx ledg
 	c.mu.Unlock()
 }
 
-func (c *Capture) visorRows(t oversire.VisorTurn, idx ledgerIndex) []wire.TokenUsage {
+func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []wire.TokenUsage {
 	if t.HarnessSession == "" {
 		return nil
 	}

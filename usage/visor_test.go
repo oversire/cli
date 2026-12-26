@@ -10,7 +10,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/runtime/oversire"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -23,12 +23,12 @@ func visorRig(t *testing.T, s wire.DaemonSession) (*rig, *Capture) {
 	return r, r.capture()
 }
 
-func codexTurn(seq uint64, models ...agentwire.Usage) oversire.VisorTurn {
-	return oversire.VisorTurn{Session: paneID, Harness: "codex", HarnessSession: codexHS, Model: "gpt-x", Seq: seq, At: now.Add(-time.Minute),
+func codexTurn(seq uint64, models ...agentwire.Usage) session.VisorTurn {
+	return session.VisorTurn{Session: paneID, Harness: "codex", HarnessSession: codexHS, Model: "gpt-x", Seq: seq, At: now.Add(-time.Minute),
 		Usage: agentwire.Usage{Input: 10, Output: 5}, Models: models}
 }
 
-func (r *rig) flush(c *Capture, turns ...oversire.VisorTurn) {
+func (r *rig) flush(c *Capture, turns ...session.VisorTurn) {
 	for _, t := range turns {
 		c.VisorUsage(t)
 	}
@@ -72,8 +72,8 @@ func TestVisorUsageModelFallback(t *testing.T) {
 	}
 }
 
-func claudeTurn(hs string, msgs ...agentwire.Usage) oversire.VisorTurn {
-	return oversire.VisorTurn{Session: paneID, Harness: "claude", HarnessSession: hs, Model: "claude-opus-4-7", Seq: 3, At: now.Add(-time.Minute),
+func claudeTurn(hs string, msgs ...agentwire.Usage) session.VisorTurn {
+	return session.VisorTurn{Session: paneID, Harness: "claude", HarnessSession: hs, Model: "claude-opus-4-7", Seq: 3, At: now.Add(-time.Minute),
 		Usage: agentwire.Usage{Input: 99}, Messages: msgs}
 }
 

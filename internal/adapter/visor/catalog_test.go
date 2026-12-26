@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 
 	agentvisor "github.com/trebi-ai/agent-visor"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // stopFailHost fails each stop.
@@ -27,7 +27,7 @@ func TestRemoveWorkspaceKeepsTheWorkdirWhenStopFails(t *testing.T) {
 	errStop := errors.New("stop failed")
 	f := setupWith(t, chat, Options{}, func(v *agentvisor.Visor) Host { return &stopFailHost{Host: v, err: errStop} })
 	ref := f.launch(t, "APP-3", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	w := f.workdir(t, "APP-3")
 
 	_, err := f.rt.RemoveWorkspace(context.Background(), w.ID, true, false)
@@ -46,7 +46,7 @@ func TestRemoveWorkspaceRemovesAWorktree(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-3", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	w := f.workdir(t, "APP-3")
 
 	if _, err := f.rt.RemoveWorkspace(context.Background(), w.ID, true, false); err != nil {

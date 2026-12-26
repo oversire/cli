@@ -1,6 +1,4 @@
-package oversire
-
-// This file has no build constraint: the daemon on Windows needs the types of the usage sink.
+package session
 
 import (
 	"time"

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"cmp"
@@ -18,20 +18,23 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // session is the OverSire side of one visor session: the order, the item, the transcript,
 // the open requests with their expiry, and the state of the reports.
-type session struct {
+type visorSession struct {
 	id  string
 	rt  *Runtime
 	dir string
 	// workdir is the visor workdir id of a session that this daemon started.
 	workdir string
 	// req is the launch request. It is empty for a session from before a restart of the daemon.
-	req wire.LaunchRequest
+	req session.LaunchRequest
 	// overseer is the session id of the overseer. An overseen session hides its asks until the overseer escalates.
 	overseer string
 	cancel   context.CancelFunc
@@ -39,7 +42,7 @@ type session struct {
 	ended chan struct{}
 
 	mu       sync.Mutex
-	info     wire.RunnerSession
+	info     session.RunnerSession
 	vid      string
 	vstate   agentvisor.State
 	vendorID string
@@ -79,28 +82,28 @@ type session struct {
 	lastPaths []string
 }
 
-func newSession(rt *Runtime, info wire.RunnerSession, dir string) *session {
-	return &session{
+func newSession(rt *Runtime, info session.RunnerSession, dir string) *visorSession {
+	return &visorSession{
 		id: info.ID, rt: rt, dir: dir, info: info, cancel: func() {}, ended: make(chan struct{}),
 		log: &transcript{}, turns: newTurnLog(),
 	}
 }
 
 // sessionOf makes a session from the labels of a visor session that this daemon did not start.
-func sessionOf(rt *Runtime, vs agentvisor.Session) *session {
+func sessionOf(rt *Runtime, vs agentvisor.Session) *visorSession {
 	l := vs.Labels
 	repo := l[labelRepo]
-	var item *wire.ItemRef
+	var item *session.ItemRef
 	if raw := l[labelItem]; raw != "" {
-		var it wire.ItemRef
+		var it session.ItemRef
 		if json.Unmarshal([]byte(raw), &it) == nil {
 			item = &it
 		}
 	}
-	info := wire.RunnerSession{
+	info := session.RunnerSession{
 		ID: l[LabelSession], Runner: l[labelRunner], Order: l[labelOrder], Agent: vs.Harness, Repo: repo, Branch: l[labelBranch], Item: item,
 		Session:   sessionRef(repo, l[labelKey], l[LabelSession]),
-		State:     wire.SessionStarting,
+		State:     session.SessionStarting,
 		StartedAt: vs.CreatedAt, UpdatedAt: vs.UpdatedAt,
 	}
 	s := newSession(rt, info, vs.WorkingDir)
@@ -109,12 +112,12 @@ func sessionOf(rt *Runtime, vs agentvisor.Session) *session {
 	return s
 }
 
-func sessionRef(repo, key, id string) wire.SessionRef {
-	return wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: Local}, ID: filepath.Base(repo) + "/" + key}, ID: id}
+func sessionRef(repo, key, id string) session.SessionRef {
+	return session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: Local}, ID: filepath.Base(repo) + "/" + key}, ID: id}
 }
 
 // run waits for a slot and starts the session in the visor. A session with no slot at expires fails.
-func (s *session) run(ctx context.Context, expires time.Time) {
+func (s *visorSession) run(ctx context.Context, expires time.Time) {
 	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.mu.Lock()
@@ -140,7 +143,7 @@ func (s *session) run(ctx context.Context, expires time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	s.change(wire.SessionStarting)
+	s.change(session.SessionStarting)
 	s.mu.Unlock()
 	vs, err := s.rt.host.Start(ctx, s.spec())
 	if err != nil {
@@ -156,7 +159,7 @@ func (s *session) run(ctx context.Context, expires time.Time) {
 	}
 }
 
-func (s *session) spec() agentvisor.StartSpec {
+func (s *visorSession) spec() agentvisor.StartSpec {
 	labels := map[string]string{
 		LabelRuntime: ID, LabelSession: s.id, labelOrder: s.info.Order, labelRepo: s.info.Repo, labelBranch: s.info.Branch,
 		labelKey: s.key(), labelRunner: s.info.Runner,
@@ -166,7 +169,7 @@ func (s *session) spec() agentvisor.StartSpec {
 	var raw map[string]any
 	if s.overseer != "" {
 		// Mode auto: the library allows each request, so the worker does not stop at each edit.
-		labels[labelOverseer], mode, extraArgs, promptKind = s.overseer, agentwire.PermissionAuto, nil, string(wire.OriginOverseer)
+		labels[labelOverseer], mode, extraArgs, promptKind = s.overseer, agentwire.PermissionAuto, nil, string(session.OriginOverseer)
 		// The git data of a worktree is outside the folder, so the Codex sandbox workspace-write refuses a commit.
 		raw = map[string]any{"sandbox": "danger-full-access"}
 	}
@@ -190,14 +193,14 @@ func (s *session) spec() agentvisor.StartSpec {
 
 // permission maps LaunchRequest.Mode. agent-wire has no plan mode, so plan keeps the mode of the harness and adds the flag.
 // An unknown mode is ask.
-func (s *session) permission() (agentwire.PermissionMode, []string) {
-	switch wire.AgentMode(s.req.Mode) {
-	case wire.ModeSkip:
+func (s *visorSession) permission() (agentwire.PermissionMode, []string) {
+	switch agent.AgentMode(s.req.Mode) {
+	case agent.ModeSkip:
 		return agentwire.PermissionAuto, nil
-	case wire.ModeAcceptEdits:
+	case agent.ModeAcceptEdits:
 		return agentwire.PermissionAutoEdit, nil
-	case wire.ModePlan:
-		flags, _ := wire.ModeFlags(s.req.Agent, wire.ModePlan)
+	case agent.ModePlan:
+		flags, _ := agent.ModeFlags(s.req.Agent, agent.ModePlan)
 		return agentwire.PermissionInherit, flags
 	}
 	return agentwire.PermissionAsk, nil
@@ -205,7 +208,7 @@ func (s *session) permission() (agentwire.PermissionMode, []string) {
 
 // env is the env of the launch, then OVERSIRE_SESSION. The hook command drops the calls of a session with it,
 // so the book has no copy of it.
-func (s *session) env() map[string]string {
+func (s *visorSession) env() map[string]string {
 	env := maps.Clone(s.req.Env)
 	if env == nil {
 		env = map[string]string{}
@@ -215,12 +218,12 @@ func (s *session) env() map[string]string {
 }
 
 // key is the workspace key: the part of the workspace id after the repo name.
-func (s *session) key() string {
+func (s *visorSession) key() string {
 	_, key, _ := strings.Cut(s.info.Session.Workspace.ID, "/")
 	return key
 }
 
-func (s *session) instructions() string {
+func (s *visorSession) instructions() string {
 	text := fmt.Sprintf("You work in the git worktree %s on the branch %s. Commit your changes to this branch.", s.dir, s.info.Branch)
 	if s.req.InPlace {
 		text = fmt.Sprintf("You work in the folder %s.", s.dir)
@@ -232,7 +235,7 @@ func (s *session) instructions() string {
 }
 
 // apply changes the session for one visor event.
-func (s *session) apply(e agentvisor.Event) {
+func (s *visorSession) apply(e agentvisor.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e.VendorID != "" {
@@ -256,7 +259,7 @@ func (s *session) apply(e agentvisor.Event) {
 			s.lastInput, s.output = e.Text, false
 			s.flushPartial()
 			s.log.add("> " + e.Text)
-			s.addTurn(wire.RoleUser, e.Text, e.At, originOf(e.Kind))
+			s.addTurn(session.RoleUser, e.Text, e.At, originOf(e.Kind))
 		}
 	case agentvisor.EventRequestClosed:
 		s.closeRequest(e.RequestID)
@@ -269,7 +272,7 @@ func (s *session) apply(e agentvisor.Event) {
 }
 
 // onState follows a new visor state. Call it with s.mu held.
-func (s *session) onState() {
+func (s *visorSession) onState() {
 	switch s.vstate {
 	case agentvisor.StateExited:
 		s.finish(cmp.Or(s.failure, s.exitErr))
@@ -288,23 +291,16 @@ func (s *session) onState() {
 }
 
 // lose fails a session that the visor lost and cannot resume. Call it with s.mu held.
-func (s *session) lose() {
+func (s *visorSession) lose() {
 	vid := s.vid
 	s.finish("The agent process stopped before it gave a session id, so the session cannot resume.")
 	go func() { _ = s.rt.host.Stop(context.Background(), vid) }()
 }
 
 // handle changes the session for one agent event. Call it with s.mu held.
-func (s *session) handle(ev agentwire.Event, at time.Time) {
-	if ev.Type == agentwire.EventAssistant && ev.Delta {
-		s.partial += ev.Text
+func (s *visorSession) handle(ev agentwire.Event, at time.Time) {
+	if s.keepPartial(ev) {
 		return
-	}
-	// The full block repeats its deltas (claude, codex). Keep only the deltas after it.
-	if rest, ok := strings.CutPrefix(s.partial, ev.Text); ok && ev.Type == agentwire.EventAssistant && ev.Text != "" {
-		s.partial = rest
-	} else if flushes(ev.Type) {
-		s.flushPartial()
 	}
 	switch ev.Type {
 	case agentwire.EventAssistant:
@@ -312,55 +308,19 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 		// The agent went on, for example after an answer in a terminal.
 		s.clearQuestion()
 	case agentwire.EventTool:
-		if ev.Tool == nil {
-			break
-		}
-		if ev.Tool.Status == "started" {
-			s.log.add("· " + ev.Tool.Name + " " + wire.ClipWithEllipsis(ev.Tool.Input, 200))
-		}
-		s.turns.tool(ev.Tool, at.UTC())
+		s.handleTool(ev.Tool, at)
 	case agentwire.EventPermission:
-		if ev.Permission == nil {
-			break
-		}
-		if ev.Permission.Tool == askTool && s.askQuestion(ev.Permission, at) {
-			break
-		}
-		s.ask(ev.Permission, at)
+		s.handlePermission(ev.Permission, at)
 	case agentwire.EventUsage:
 		if ev.Usage != nil && ev.Usage.MessageID != "" {
 			s.keepMessage(*ev.Usage)
 		}
 	case agentwire.EventResult:
-		text := s.last
-		if text == "" && ev.Result != nil {
-			text = ev.Result.Text
-		}
-		s.info.Summary = tail(strings.TrimSpace(text), maxText)
-		s.info.Error = ""
-		if ev.Result != nil {
-			// EventUsage of Codex has the total of the thread, so only the usage of the turn counts.
-			u := ev.Result.Usage
-			s.tokens += u.Input + u.Output + u.CacheRead + u.CacheCreation
-			if ev.Result.IsError {
-				s.info.Error = ev.Result.Text
-			}
-			if sink := s.rt.usage.Load(); sink != nil {
-				(*sink).VisorUsage(VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
-					Seq: s.seq, At: at.UTC(), Usage: u, Models: ev.Result.Models, Messages: slices.Clone(s.msgs)})
-			}
-		}
-		s.msgs, s.msgIdx = nil, nil
-		// The visor closes the open requests at the end of a turn.
-		s.dropRequests()
-		s.last = ""
-		s.show()
-		s.publish()
-		s.scanPaths()
+		s.endTurn(ev.Result, at)
 	case agentwire.EventError:
 		s.lastErr = cmp.Or(ev.Error, ev.Code)
 		s.log.add("! " + s.lastErr)
-		s.addTurn(wire.RoleSystem, s.lastErr, at, "")
+		s.addTurn(session.RoleSystem, s.lastErr, at, "")
 	case agentwire.EventExit:
 		// The last classified error tells more than the exit status.
 		if ev.Error != "" {
@@ -369,8 +329,74 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 	}
 }
 
+// keepPartial keeps the streamed text of a turn. true: ev is a delta and has no other work. Call it with s.mu held.
+func (s *visorSession) keepPartial(ev agentwire.Event) bool {
+	if ev.Type == agentwire.EventAssistant && ev.Delta {
+		s.partial += ev.Text
+		return true
+	}
+	// The full block repeats its deltas (claude, codex). Keep only the deltas after it.
+	if rest, ok := strings.CutPrefix(s.partial, ev.Text); ok && ev.Type == agentwire.EventAssistant && ev.Text != "" {
+		s.partial = rest
+	} else if flushes(ev.Type) {
+		s.flushPartial()
+	}
+	return false
+}
+
+// handleTool adds a tool call to the log and the turns. Call it with s.mu held.
+func (s *visorSession) handleTool(t *agentwire.ToolEvent, at time.Time) {
+	if t == nil {
+		return
+	}
+	if t.Status == "started" {
+		s.log.add("· " + t.Name + " " + app.ClipWithEllipsis(t.Input, 200))
+	}
+	s.turns.tool(t, at.UTC())
+}
+
+// handlePermission keeps a question or a permission prompt. Call it with s.mu held.
+func (s *visorSession) handlePermission(p *agentwire.Permission, at time.Time) {
+	if p == nil {
+		return
+	}
+	if p.Tool == askTool && s.askQuestion(p, at) {
+		return
+	}
+	s.ask(p, at)
+}
+
+// endTurn reports the result of a turn. r can be nil. Call it with s.mu held.
+func (s *visorSession) endTurn(r *agentwire.Result, at time.Time) {
+	text := s.last
+	if text == "" && r != nil {
+		text = r.Text
+	}
+	s.info.Summary = tail(strings.TrimSpace(text), maxText)
+	s.info.Error = ""
+	if r != nil {
+		// EventUsage of Codex has the total of the thread, so only the usage of the turn counts.
+		u := r.Usage
+		s.tokens += u.Input + u.Output + u.CacheRead + u.CacheCreation
+		if r.IsError {
+			s.info.Error = r.Text
+		}
+		if sink := s.rt.usage.Load(); sink != nil {
+			(*sink).VisorUsage(session.VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
+				Seq: s.seq, At: at.UTC(), Usage: u, Models: r.Models, Messages: slices.Clone(s.msgs)})
+		}
+	}
+	s.msgs, s.msgIdx = nil, nil
+	// The visor closes the open requests at the end of a turn.
+	s.dropRequests()
+	s.last = ""
+	s.show()
+	s.publish()
+	s.scanPaths()
+}
+
 // keepMessage keeps the newest count of a model call. Call it with s.mu held.
-func (s *session) keepMessage(u agentwire.Usage) {
+func (s *visorSession) keepMessage(u agentwire.Usage) {
 	if i, ok := s.msgIdx[u.MessageID]; ok {
 		s.msgs[i] = u
 		return
@@ -383,7 +409,7 @@ func (s *session) keepMessage(u agentwire.Usage) {
 }
 
 // wake ends the replay of the session: it arms the expiry timers and reports the session.
-func (s *session) wake() {
+func (s *visorSession) wake() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live = true
@@ -410,7 +436,7 @@ func (s *session) wake() {
 
 // show sets the state from the visor state and the open requests, and reports a change.
 // Call it with s.mu held.
-func (s *session) show() {
+func (s *visorSession) show() {
 	if s.info.State.Ended() || s.vid == "" && s.vstate == "" {
 		return
 	}
@@ -420,16 +446,16 @@ func (s *session) show() {
 	} else {
 		s.info.Permission = nil
 	}
-	state := wire.SessionWorking
+	state := session.SessionWorking
 	switch {
 	case s.vstate == agentvisor.StateStarting || s.vstate == agentvisor.StateLost:
-		state = wire.SessionStarting
+		state = session.SessionStarting
 	case len(s.permissions) > 0:
-		state = wire.SessionWaitingPermission
+		state = session.SessionWaitingPermission
 	case s.question != nil:
-		state = wire.SessionWaitingInput
+		state = session.SessionWaitingInput
 	case s.vstate == agentvisor.StateIdle || s.vstate == agentvisor.StateSuspended:
-		state = wire.SessionWaitingInput
+		state = session.SessionWaitingInput
 	}
 	if state != s.info.State {
 		s.change(state)
@@ -437,29 +463,29 @@ func (s *session) show() {
 }
 
 // addText keeps one assistant text block. Call it with s.mu held.
-func (s *session) addText(text string, at time.Time) {
+func (s *visorSession) addText(text string, at time.Time) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
 	s.last = text
 	s.log.add(text)
-	s.addTurn(wire.RoleAssistant, text, at, "")
+	s.addTurn(session.RoleAssistant, text, at, "")
 }
 
 // addTurn adds a turn to the chat view. Call it with s.mu held.
-func (s *session) addTurn(role wire.TurnRole, text string, at time.Time, origin wire.TurnOrigin) {
-	s.turns.add(wire.SessionTurn{Role: role, At: at.UTC(), Text: text, Origin: origin})
+func (s *visorSession) addTurn(role session.TurnRole, text string, at time.Time, origin session.TurnOrigin) {
+	s.turns.add(session.SessionTurn{Role: role, At: at.UTC(), Text: text, Origin: origin})
 }
 
 // originOf maps the kind of a visor input to the origin of a user turn.
-func originOf(kind string) wire.TurnOrigin {
+func originOf(kind string) session.TurnOrigin {
 	switch kind {
-	case string(wire.OriginOverseer):
-		return wire.OriginOverseer
+	case string(session.OriginOverseer):
+		return session.OriginOverseer
 	case agentvisor.InputKindRestart:
-		return wire.OriginSystem
+		return session.OriginSystem
 	}
-	return wire.OriginUser
+	return session.OriginUser
 }
 
 // flushes tells if an event ends the open text block. Status, thought, usage, limits and init events do not.
@@ -472,7 +498,7 @@ func flushes(t agentwire.EventType) bool {
 	return false
 }
 
-func (s *session) flushPartial() {
+func (s *visorSession) flushPartial() {
 	if s.partial != "" {
 		s.addText(s.partial, s.rt.now())
 		s.partial = ""
@@ -480,28 +506,28 @@ func (s *session) flushPartial() {
 }
 
 // started gives the visor session id, or an error when the session ended or has no visor session yet.
-func (s *session) started() (string, error) {
+func (s *visorSession) started() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.info.State.Ended() {
-		return "", fmt.Errorf("The session %s has ended.", s.id)
+		return "", fmt.Errorf("The session %s has ended.", s.id) //nolint:staticcheck // a person reads the text
 	}
 	if s.vid == "" {
-		return "", fmt.Errorf("The session %s has not started yet.", s.id)
+		return "", fmt.Errorf("The session %s has not started yet.", s.id) //nolint:staticcheck // a person reads the text
 	}
 	return s.vid, nil
 }
 
 // say sends a user message. A message during a turn joins the turn or waits for its end.
 // The visor resumes a suspended session first. An empty origin means user.
-func (s *session) say(ctx context.Context, text string, origin wire.TurnOrigin) error {
+func (s *visorSession) say(ctx context.Context, text string, origin session.TurnOrigin) error {
 	vid, err := s.started()
 	if err != nil {
 		return err
 	}
 	// A send at the end of the holder can see the old state (agent-visor 0.2.1). It goes again.
 	for range 5 {
-		if _, err = s.rt.host.Send(ctx, vid, agentvisor.Input{Text: text, Kind: string(cmp.Or(origin, wire.OriginUser))}); !errors.Is(err, agentvisor.ErrState) {
+		if _, err = s.rt.host.Send(ctx, vid, agentvisor.Input{Text: text, Kind: string(cmp.Or(origin, session.OriginUser))}); !errors.Is(err, agentvisor.ErrState) {
 			return err
 		}
 		select {
@@ -513,7 +539,7 @@ func (s *session) say(ctx context.Context, text string, origin wire.TurnOrigin) 
 	return err
 }
 
-func (s *session) interrupt(ctx context.Context) error {
+func (s *visorSession) interrupt(ctx context.Context) error {
 	vid, err := s.started()
 	if err != nil {
 		return err
@@ -521,7 +547,7 @@ func (s *session) interrupt(ctx context.Context) error {
 	return s.rt.host.Interrupt(ctx, vid)
 }
 
-func (s *session) stop(ctx context.Context) error {
+func (s *visorSession) stop(ctx context.Context) error {
 	s.mu.Lock()
 	if s.info.State.Ended() {
 		s.mu.Unlock()
@@ -545,7 +571,7 @@ func (s *session) stop(ctx context.Context) error {
 }
 
 // dropQueued fails a session that waits for a slot, because the daemon stops.
-func (s *session) dropQueued() {
+func (s *visorSession) dropQueued() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.vid == "" && !s.info.State.Ended() {
@@ -554,14 +580,14 @@ func (s *session) dropQueued() {
 }
 
 // end makes the session done, or failed with reason. Only the first call has an effect.
-func (s *session) end(reason string) {
+func (s *visorSession) end(reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finish(reason)
 }
 
 // finish is end with s.mu held. A stopped session is done.
-func (s *session) finish(reason string) {
+func (s *visorSession) finish(reason string) {
 	if s.info.State.Ended() {
 		return
 	}
@@ -570,13 +596,13 @@ func (s *session) finish(reason string) {
 	}
 	s.flushPartial()
 	s.dropRequests()
-	state := wire.SessionDone
+	state := session.SessionDone
 	if reason != "" {
-		state = wire.SessionFailed
+		state = session.SessionFailed
 		s.info.Error = reason
 		s.log.add("! " + reason)
 		if reason != s.lastErr {
-			s.addTurn(wire.RoleSystem, reason, s.rt.now(), "")
+			s.addTurn(session.RoleSystem, reason, s.rt.now(), "")
 		}
 	}
 	s.change(state)
@@ -591,14 +617,14 @@ func (s *session) finish(reason string) {
 }
 
 // scanPaths reports the changed paths in the background. Call it with s.mu held.
-func (s *session) scanPaths() {
+func (s *visorSession) scanPaths() {
 	if s.live {
 		go s.reportPaths()
 	}
 }
 
 // reportPaths sends the changed paths of an item session, only when the set changed since the last report.
-func (s *session) reportPaths() {
+func (s *visorSession) reportPaths() {
 	pr, ok := s.rt.report.(PathsReporter)
 	s.mu.Lock()
 	item, repo, order := s.info.Item, s.info.Repo, s.info.Order
@@ -614,7 +640,7 @@ func (s *session) reportPaths() {
 	if err != nil {
 		return
 	}
-	p := wire.NewItemPaths(*item, paths, s.rt.now())
+	p := session.NewItemPaths(*item, paths, s.rt.now())
 	if slices.Equal(p.Paths, s.lastPaths) {
 		return
 	}
@@ -623,13 +649,13 @@ func (s *session) reportPaths() {
 }
 
 // change sets the state and reports it. Call it with s.mu held.
-func (s *session) change(state wire.RunnerSessionState) {
+func (s *visorSession) change(state session.RunnerSessionState) {
 	s.info.State = state
 	s.publish()
 }
 
 // publish reports the session. Call it with s.mu held, so that the reports keep their order.
-func (s *session) publish() {
+func (s *visorSession) publish() {
 	if !s.live {
 		return
 	}

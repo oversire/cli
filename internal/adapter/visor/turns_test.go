@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // tools uses one tool in each turn, then answers.
@@ -33,11 +33,11 @@ done`
 
 type brief struct {
 	seq  int
-	role wire.TurnRole
+	role session.TurnRole
 	text string
 }
 
-func briefs(ts []wire.SessionTurn) []brief {
+func briefs(ts []session.SessionTurn) []brief {
 	out := make([]brief, len(ts))
 	for i, t := range ts {
 		text := t.Text
@@ -49,7 +49,7 @@ func briefs(ts []wire.SessionTurn) []brief {
 	return out
 }
 
-func equal(t *testing.T, got []wire.SessionTurn, want ...brief) {
+func equal(t *testing.T, got []session.SessionTurn, want ...brief) {
 	t.Helper()
 	b := briefs(got)
 	if len(b) != len(want) {
@@ -62,7 +62,7 @@ func equal(t *testing.T, got []wire.SessionTurn, want ...brief) {
 	}
 }
 
-func next(t *testing.T, live <-chan wire.SessionTurn) wire.SessionTurn {
+func next(t *testing.T, live <-chan session.SessionTurn) session.SessionTurn {
 	t.Helper()
 	select {
 	case tu, ok := <-live:
@@ -73,7 +73,7 @@ func next(t *testing.T, live <-chan wire.SessionTurn) wire.SessionTurn {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no live turn")
 	}
-	return wire.SessionTurn{}
+	return session.SessionTurn{}
 }
 
 func TestChatTurns(t *testing.T) {
@@ -82,9 +82,9 @@ func TestChatTurns(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 
-	src, err := f.rt.Chat(ctx, wire.DaemonSession{ID: ref.ID})
+	src, err := f.rt.Chat(ctx, session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,29 +93,29 @@ func TestChatTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, history,
-		brief{1, wire.RoleUser, "go"},
-		brief{2, wire.RoleTool, "Bash done npm test 1 ok"},
-		brief{3, wire.RoleAssistant, "turn 1"})
+		brief{1, session.RoleUser, "go"},
+		brief{2, session.RoleTool, "Bash done npm test 1 ok"},
+		brief{3, session.RoleAssistant, "turn 1"})
 
 	if err := src.Send(ctx, "more"); err != nil {
 		t.Fatal(err)
 	}
-	var got []wire.SessionTurn
+	var got []session.SessionTurn
 	for len(got) < 4 {
 		got = append(got, next(t, live))
 	}
 	equal(t, got,
-		brief{4, wire.RoleUser, "more"},
-		brief{5, wire.RoleTool, "Bash running npm test 2 "},
-		brief{5, wire.RoleTool, "Bash done npm test 2 ok"},
-		brief{6, wire.RoleAssistant, "turn 2"})
+		brief{4, session.RoleUser, "more"},
+		brief{5, session.RoleTool, "Bash running npm test 2 "},
+		brief{5, session.RoleTool, "Bash done npm test 2 ok"},
+		brief{6, session.RoleAssistant, "turn 2"})
 
 	// after gives only the newer turns. The log keeps the last state of a tool turn.
 	newer, _, err := src.Turns(ctx, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	equal(t, newer, brief{5, wire.RoleTool, "Bash done npm test 2 ok"}, brief{6, wire.RoleAssistant, "turn 2"})
+	equal(t, newer, brief{5, session.RoleTool, "Bash done npm test 2 ok"}, brief{6, session.RoleAssistant, "turn 2"})
 
 	if err := f.rt.Stop(ctx, ref); err != nil {
 		t.Fatal(err)
@@ -131,12 +131,12 @@ func TestChatTurns(t *testing.T) {
 
 	// A new runtime builds the turns from the events of the visor: the same seqs, and no live turns.
 	again := f.again(t, nil)
-	src, _ = again.Chat(ctx, wire.DaemonSession{ID: ref.ID})
+	src, _ = again.Chat(ctx, session.DaemonSession{ID: ref.ID})
 	history, live, err = src.Turns(ctx, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	equal(t, history, brief{4, wire.RoleUser, "more"}, brief{5, wire.RoleTool, "Bash done npm test 2 ok"}, brief{6, wire.RoleAssistant, "turn 2"})
+	equal(t, history, brief{4, session.RoleUser, "more"}, brief{5, session.RoleTool, "Bash done npm test 2 ok"}, brief{6, session.RoleAssistant, "turn 2"})
 	if _, ok := <-live; ok {
 		t.Fatal("live turns after a restart")
 	}
@@ -146,16 +146,16 @@ func TestChatTurns(t *testing.T) {
 func TestChatOfOldSession(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
-	os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
+	_ = os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
 	lines := `{"seq":1,"role":"user","at":"2026-01-01T00:00:00Z","text":"go"}
 {"seq":2,"role":"tool","at":"2026-01-01T00:00:00Z","tool":{"name":"Bash","status":"running"}}
 {"seq":2,"role":"tool","at":"2026-01-01T00:00:00Z","tool":{"name":"Bash","status":"done"}}
 `
-	os.WriteFile(filepath.Join(data, "sessions", "s-0c.turns.jsonl"), []byte(lines), 0o600)
+	_ = os.WriteFile(filepath.Join(data, "sessions", "s-0c.turns.jsonl"), []byte(lines), 0o600)
 	rt := New(Options{DataDir: data}, nil, nil, nil)
-	src, _ := rt.Chat(context.Background(), wire.DaemonSession{ID: "s-0c"})
+	src, _ := rt.Chat(context.Background(), session.DaemonSession{ID: "s-0c"})
 	history, live, err := src.Turns(context.Background(), 0)
-	if err != nil || len(history) != 2 || history[1].Tool.Status != wire.ToolDone {
+	if err != nil || len(history) != 2 || history[1].Tool.Status != session.ToolDone {
 		t.Fatalf("%+v %v", history, err)
 	}
 	if _, ok := <-live; ok {
@@ -167,7 +167,7 @@ func TestChatDeltasThenFullBlock(t *testing.T) {
 	t.Parallel()
 	f := setup(t, tools, Options{})
 	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	f.rt.mu.Lock()
 	s := f.rt.sessions[ref.ID]
 	f.rt.mu.Unlock()
@@ -182,7 +182,7 @@ func TestChatDeltasThenFullBlock(t *testing.T) {
 		s.handle(ev, time.Now())
 		s.mu.Unlock()
 	}
-	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	src, err := f.rt.Chat(context.Background(), session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,14 +190,14 @@ func TestChatDeltasThenFullBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	equal(t, history, brief{4, wire.RoleAssistant, "Hello."}, brief{5, wire.RoleAssistant, "Only"})
+	equal(t, history, brief{4, session.RoleAssistant, "Hello."}, brief{5, session.RoleAssistant, "Only"})
 }
 
 func TestChatNonTextEventsKeepTheBlock(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	f.rt.mu.Lock()
 	s := f.rt.sessions[ref.ID]
 	f.rt.mu.Unlock()
@@ -213,7 +213,7 @@ func TestChatNonTextEventsKeepTheBlock(t *testing.T) {
 	} {
 		s.apply(ev)
 	}
-	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	src, err := f.rt.Chat(context.Background(), session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestChatNonTextEventsKeepTheBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	equal(t, history, brief{3, wire.RoleAssistant, "Hello."})
+	equal(t, history, brief{3, session.RoleAssistant, "Hello."})
 }
 
 // thoughts sends a thought before the answer of each turn.
@@ -240,12 +240,12 @@ func TestThoughtIsNotAChatTurn(t *testing.T) {
 	t.Parallel()
 	f := setup(t, thoughts, Options{})
 	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	lines, err := f.rt.Read(context.Background(), ref, 200)
 	if err != nil || !slices.Equal(lines, []string{"> go", "turn 1"}) {
 		t.Fatalf("lines %q %v", lines, err)
 	}
-	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	src, err := f.rt.Chat(context.Background(), session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,23 +253,23 @@ func TestThoughtIsNotAChatTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	equal(t, history, brief{1, wire.RoleUser, "go"}, brief{2, wire.RoleAssistant, "turn 1"})
+	equal(t, history, brief{1, session.RoleUser, "go"}, brief{2, session.RoleAssistant, "turn 1"})
 }
 
 func TestBackgroundStatusKeepsTheState(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	f.rt.mu.Lock()
 	s := f.rt.sessions[ref.ID]
 	f.rt.mu.Unlock()
 	one := 1
 	s.apply(agentvisor.Event{Type: agentvisor.EventStatus, Status: "running", Background: &one})
-	if got := f.inspect(t, ref).Session.State; got != wire.SessionWaitingInput {
+	if got := f.inspect(t, ref).Session.State; got != session.SessionWaitingInput {
 		t.Fatalf("state %q", got)
 	}
-	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	src, err := f.rt.Chat(context.Background(), session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestBackgroundStatusKeepsTheState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	equal(t, history, brief{1, wire.RoleUser, "go"}, brief{2, wire.RoleAssistant, "turn 1"})
+	equal(t, history, brief{1, session.RoleUser, "go"}, brief{2, session.RoleAssistant, "turn 1"})
 }
 
 func TestChatClipsTools(t *testing.T) {
@@ -291,10 +291,10 @@ func TestChatClipsTools(t *testing.T) {
 		t.Fatalf("%+v", ts)
 	}
 	tool := ts[0].Tool
-	if tool.Status != wire.ToolFailed || len([]rune(tool.Input)) != maxToolInput || len([]rune(tool.Summary)) != maxToolSummary {
+	if tool.Status != session.ToolFailed || len([]rune(tool.Input)) != maxToolInput || len([]rune(tool.Summary)) != maxToolSummary {
 		t.Fatalf("%+v", tool)
 	}
-	if ts[1].Tool.Name != "Read" || ts[1].Tool.Status != wire.ToolDone {
+	if ts[1].Tool.Name != "Read" || ts[1].Tool.Status != session.ToolDone {
 		t.Fatalf("%+v", ts[1].Tool)
 	}
 }
@@ -305,28 +305,28 @@ func TestChatFromTranscript(t *testing.T) {
 	root := projects(t)
 	ctx := context.Background()
 	ref := f.launch(t, "APP-7", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if err := f.rt.Stop(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
 	// A session from before agent-visor has no turn log: the transcript of the harness gives the turns.
-	os.MkdirAll(filepath.Join(f.data, "sessions"), 0o700)
-	os.WriteFile(filepath.Join(f.data, "sessions", "s-0d.json"), []byte(`{"agent":"fake","harnessSession":"sess-1"}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(f.data, "sessions"), 0o700)
+	_ = os.WriteFile(filepath.Join(f.data, "sessions", "s-0d.json"), []byte(`{"agent":"fake","harnessSession":"sess-1"}`), 0o600)
 	again := New(Options{DataDir: f.data, Fake: true}, nil, nil, nil)
 	again.digests = readers(root)
-	src, _ := again.Chat(ctx, wire.DaemonSession{ID: "s-0d"})
+	src, _ := again.Chat(ctx, session.DaemonSession{ID: "s-0d"})
 	history, _, err := src.Turns(ctx, 0)
-	if err != nil || len(history) < 2 || history[0].Seq != 1 || history[0].Role != wire.RoleUser {
+	if err != nil || len(history) < 2 || history[0].Seq != 1 || history[0].Role != session.RoleUser {
 		t.Fatalf("%+v %v", history, err)
 	}
 	newer, _, _ := src.Turns(ctx, 1)
 	if len(newer) != len(history)-1 || newer[0].Seq != 2 {
 		t.Fatalf("%+v", newer)
 	}
-	if _, err := again.Chat(ctx, wire.DaemonSession{ID: "../x"}); err == nil {
+	if _, err := again.Chat(ctx, session.DaemonSession{ID: "../x"}); err == nil {
 		t.Fatal("a bad session id passed")
 	}
-	if _, err := again.Terminal(ctx, wire.DaemonSession{ID: ref.ID}); err != runtime.ErrNoView {
+	if _, err := again.Terminal(ctx, session.DaemonSession{ID: ref.ID}); err != runtime.ErrNoView {
 		t.Fatal(err)
 	}
 }
@@ -341,8 +341,8 @@ func TestChatInterrupt(t *testing.T) {
 	t.Parallel()
 	f := setup(t, tools, Options{})
 	ref := f.launch(t, "APP-10", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
-	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
+	src, err := f.rt.Chat(context.Background(), session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,9 +358,9 @@ func TestChatInterrupt(t *testing.T) {
 }
 
 // userTurns gives the user turns of a session.
-func userTurns(t *testing.T, id string, rt *Runtime) []wire.SessionTurn {
+func userTurns(t *testing.T, id string, rt *Runtime) []session.SessionTurn {
 	t.Helper()
-	src, err := rt.Chat(context.Background(), wire.DaemonSession{ID: id})
+	src, err := rt.Chat(context.Background(), session.DaemonSession{ID: id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,9 +368,9 @@ func userTurns(t *testing.T, id string, rt *Runtime) []wire.SessionTurn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []wire.SessionTurn
+	var out []session.SessionTurn
 	for _, tu := range all {
-		if tu.Role == wire.RoleUser {
+		if tu.Role == session.RoleUser {
 			out = append(out, tu)
 		}
 	}
@@ -402,20 +402,20 @@ func TestSayMarksTheUserTurnWithTheOrigin(t *testing.T) {
 	var host *recordingHost
 	f := setupWith(t, chat, Options{}, func(v *agentvisor.Visor) Host { host = &recordingHost{Host: v}; return host })
 	ref := f.launch(t, "APP-11", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 
 	s, err := f.rt.session(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.say(context.Background(), "check the tests", wire.OriginOverseer); err != nil {
+	if err := s.say(context.Background(), "check the tests", session.OriginOverseer); err != nil {
 		t.Fatal(err)
 	}
 	if got := host.last(); got.Text != "check the tests" || got.Kind != "overseer" {
 		t.Fatalf("input %+v", got)
 	}
 	waitFor(t, func() bool { return len(userTurns(t, ref.ID, f.rt)) == 2 })
-	if u := userTurns(t, ref.ID, f.rt); u[0].Origin != wire.OriginUser || u[1].Origin != wire.OriginOverseer || u[1].Text != "check the tests" {
+	if u := userTurns(t, ref.ID, f.rt); u[0].Origin != session.OriginUser || u[1].Origin != session.OriginOverseer || u[1].Text != "check the tests" {
 		t.Fatalf("user turns %+v", u)
 	}
 }
@@ -424,8 +424,8 @@ func TestOriginSurvivesTheReplay(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-12", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
-	if err := f.rt.Send(context.Background(), wire.SendPayload{Session: ref, Text: "more", Origin: wire.OriginOverseer}); err != nil {
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
+	if err := f.rt.Send(context.Background(), session.SendPayload{Session: ref, Text: "more", Origin: session.OriginOverseer}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(userTurns(t, ref.ID, f.rt)) == 2 })
@@ -435,7 +435,7 @@ func TestOriginSurvivesTheReplay(t *testing.T) {
 
 	again := f.again(t, nil)
 	u := userTurns(t, ref.ID, again)
-	if len(u) != 2 || u[0].Origin != wire.OriginUser || u[1].Origin != wire.OriginOverseer || u[1].Text != "more" {
+	if len(u) != 2 || u[0].Origin != session.OriginUser || u[1].Origin != session.OriginOverseer || u[1].Text != "more" {
 		t.Fatalf("user turns after the replay %+v", u)
 	}
 }
@@ -444,14 +444,14 @@ func TestRestartPromptGivesOriginSystem(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-13", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	s, err := f.rt.session(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.apply(agentvisor.Event{Type: agentvisor.EventUser, Input: true, Text: restartPrompt, Kind: agentvisor.InputKindRestart, At: time.Now()})
 	u := userTurns(t, ref.ID, f.rt)
-	if last := u[len(u)-1]; last.Text != restartPrompt || last.Origin != wire.OriginSystem {
+	if last := u[len(u)-1]; last.Text != restartPrompt || last.Origin != session.OriginSystem {
 		t.Fatalf("user turns %+v", u)
 	}
 }
@@ -460,14 +460,14 @@ func TestUserTurnWithNoKindIsUser(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-14", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	s, err := f.rt.session(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.apply(agentvisor.Event{Type: agentvisor.EventUser, Input: true, Text: "old input", At: time.Now()})
 	u := userTurns(t, ref.ID, f.rt)
-	if last := u[len(u)-1]; last.Text != "old input" || last.Origin != wire.OriginUser {
+	if last := u[len(u)-1]; last.Text != "old input" || last.Origin != session.OriginUser {
 		t.Fatalf("user turns %+v", u)
 	}
 }
@@ -476,8 +476,8 @@ func TestChatSendGivesOriginUser(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-15", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
-	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
+	src, err := f.rt.Chat(context.Background(), session.DaemonSession{ID: ref.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +485,7 @@ func TestChatSendGivesOriginUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(userTurns(t, ref.ID, f.rt)) == 2 })
-	if u := userTurns(t, ref.ID, f.rt); u[1].Text != "from the app" || u[1].Origin != wire.OriginUser {
+	if u := userTurns(t, ref.ID, f.rt); u[1].Text != "from the app" || u[1].Origin != session.OriginUser {
 		t.Fatalf("user turns %+v", u)
 	}
 }

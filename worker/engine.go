@@ -20,7 +20,7 @@ const (
 	MaxLimit     = 1000
 )
 
-// escalationPrefix starts the id of a question that the daemon asks the user (runtime/oversire).
+// escalationPrefix starts the id of a question that the daemon asks the user (internal/adapter/visor).
 const escalationPrefix = "esc-"
 
 // maxRequest is the length of the open request in the header, in characters.
