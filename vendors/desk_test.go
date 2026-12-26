@@ -1,6 +1,7 @@
-package vendors
+package vendors_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,6 +18,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
@@ -36,17 +40,137 @@ type fakeTracker struct {
 func (f fakeTracker) ID() string              { return f.account.Provider }
 func (f fakeTracker) Account() wire.AccountID { return f.account }
 
+// fakeVault is the secret store of the machine.
+type fakeVault struct {
+	values map[string]string
+	fail   error // the answer of Set
+}
+
+func (v *fakeVault) Set(_ context.Context, account, value string) error {
+	if v.fail != nil {
+		return v.fail
+	}
+	v.values[account] = value
+	return nil
+}
+
+func (v *fakeVault) Get(_ context.Context, account string) (string, error) {
+	if s, ok := v.values[account]; ok {
+		return s, nil
+	}
+	return "", errors.New("no value")
+}
+
+func (v *fakeVault) Delete(_ context.Context, account string) { delete(v.values, account) }
+
+// oldHome answers TakeHome with its records, so the store gets accounts with no token.
+type oldHome struct{ records []vendors.Record }
+
+func (h *oldHome) Do(_ context.Context, _, _, _ string, _, out any) error {
+	b, err := json.Marshal(h.records)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, out)
+}
+
+// env is one home daemon.
+type env struct {
+	t        *testing.T
+	path     string
+	vault    *fakeVault
+	plan     vendors.Plan
+	log      bytes.Buffer
+	a        *vendors.Accounts
+	old      oldHome
+	builtin  []wire.AccountID
+	onChange func([]wire.AccountID)
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, path: filepath.Join(t.TempDir(), "vendor-accounts.json"), vault: &fakeVault{values: map[string]string{}}}
+	e.open()
+	return e
+}
+
+// open makes the store again from its index file, as a daemon start does.
+func (e *env) open() {
+	e.t.Helper()
+	a, err := vendors.NewAccounts(vendors.Options{
+		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: &e.old, Builtin: e.builtin,
+		Home: func() bool { return true }, Plan: func() vendors.Plan { return e.plan },
+		OnChange: func(ids []wire.AccountID) {
+			if e.onChange != nil {
+				e.onChange(ids)
+			}
+		},
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.a = a
+}
+
+// tokenRow is one account with its token.
+type tokenRow struct {
+	account wire.AccountID
+	values  map[string]string
+	token   string
+}
+
+func secretRow(name, token string, values map[string]string) tokenRow {
+	provider, id, _ := strings.Cut(name, ":")
+	return tokenRow{wire.AccountID{Provider: provider, ID: id}, values, token}
+}
+
+func acct(name, value, token string) tokenRow {
+	return secretRow(name, token, map[string]string{"v": value})
+}
+
+// seed puts tracker accounts in the store. A row with no token is an account of an old home.
+func (e *env) seed(rows ...tokenRow) {
+	e.t.Helper()
+	for _, s := range rows {
+		switch {
+		case s.account.Provider == "github" || s.account.Provider == "github-actions": // the plan gives them
+		case s.token != "":
+			if err := e.a.Save(context.Background(), s.account, s.values, s.token); err != nil {
+				e.t.Fatal(err)
+			}
+		default:
+			e.old.records = []vendors.Record{{Account: s.account, Values: s.values, Origin: vendors.FromDaemon}}
+			if _, _, err := e.a.TakeHome(context.Background(), "", ""); err != nil {
+				e.t.Fatal(err)
+			}
+		}
+	}
+}
+
+func (e *env) token(name string) string {
+	e.t.Helper()
+	provider, id, _ := strings.Cut(name, ":")
+	v, err := e.a.Token(context.Background(), wire.AccountID{Provider: provider, ID: id})
+	if err != nil && !errors.Is(err, vendors.ErrNoToken) {
+		e.t.Fatal(err)
+	}
+	return v
+}
+
 // deskWorld is the home daemon mba with fake trackers and a fake gh.
 type deskWorld struct {
 	*env
-	desk   *Desk
-	book   *action.Book
-	rows   *fakeRows
-	probe  error    // the answer of each tracker probe
-	made   []string // the token of each tracker adapter
-	gh     *providertest.Answers
-	forget error    // the answer of Forget
-	steps  []string // the calls of Forget and Dropped, with the token state at the call
+	providers *provider.Registry
+	onCheck   func(wire.AccountID)
+	live      func(wire.AccountID) string
+	desk      *vendors.Desk
+	book      *action.Book
+	rows      *fakeRows
+	probe     error    // the answer of each tracker probe
+	made      []string // the token of each tracker adapter
+	gh        *providertest.Answers
+	forget    error    // the answer of Forget
+	steps     []string // the calls of Forget and Dropped, with the token state at the call
 }
 
 var deskTime = time.UnixMilli(1_700_000_000_000)
@@ -70,17 +194,23 @@ func newDesk(t *testing.T) *deskWorld {
 		return d
 	}
 	log := slog.New(slog.NewTextHandler(&w.log, nil))
+	env := provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
+		Now: time.Now, Log: log}
+	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(env)), github.Descriptor(env),
+		actions.Descriptor(env), fake(oversire.Descriptor(nil, nil))))
+	return w
+}
+
+// openDesk makes the desk and its action table on the accounts of now.
+func (w *deskWorld) openDesk(providers *provider.Registry) {
+	w.providers = providers
+	log := slog.New(slog.NewTextHandler(&w.log, nil))
 	step := func(name, account string) {
 		_, token := w.vault.values[account]
 		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
 	}
-	env := provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
-		Now: time.Now, Log: log}
-	w.desk = NewDesk(DeskOptions{
-		Accounts: w.a,
-		Providers: provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(env)), github.Descriptor(env),
-			actions.Descriptor(env), fake(oversire.Descriptor(nil, nil))),
-		Rows: w.rows, Machine: "mba", Now: func() time.Time { return deskTime }, Log: log,
+	w.desk = vendors.NewDesk(vendors.DeskOptions{
+		Accounts: w.a, Providers: providers, Rows: w.rows, Machine: "mba", Now: func() time.Time { return deskTime }, Log: log,
 		Forget: func(_ context.Context, workspace string) error {
 			step("forget", "plane:"+workspace)
 			return w.forget
@@ -89,10 +219,20 @@ func newDesk(t *testing.T) *deskWorld {
 			step("dropped", id.Provider+":"+id.ID)
 			return nil
 		},
+		OnCheck: func(id wire.AccountID) {
+			if w.onCheck != nil {
+				w.onCheck(id)
+			}
+		},
+		Live: func(id wire.AccountID) string {
+			if w.live != nil {
+				return w.live(id)
+			}
+			return ""
+		},
 	})
 	w.book = action.NewBook(action.Options{Machine: "mba", Log: log})
-	w.book.Add(w.desk.Actions()...)
-	return w
+	w.book.Add(webserver.VendorAccountActions(w.desk)...)
 }
 
 // vcall is one action call of a CLI on the machine from.
@@ -295,7 +435,7 @@ func TestAddRowAndSavedValues(t *testing.T) {
 		t.Error(row.Via, string(row.Payload))
 	}
 	w.open() // the record is in the index file, as one of the daemon
-	saved := []Record{{Account: wire.AccountID{Provider: "plane", ID: "acme"}, Origin: FromDaemon, HasToken: true,
+	saved := []vendors.Record{{Account: wire.AccountID{Provider: "plane", ID: "acme"}, Origin: vendors.FromDaemon, HasToken: true,
 		Values: map[string]string{"workspace": "acme", "host": "https://plane.example.com"}}}
 	if got := w.a.List(); !reflect.DeepEqual(got, saved) {
 		t.Errorf("%+v", got)
@@ -391,7 +531,7 @@ func TestDeskList(t *testing.T) {
 	w := newDesk(t)
 	w.seed(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
 		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"}))
-	w.plan = Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
+	w.plan = vendors.Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
 		Links: []wire.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}}
 	res := w.ok(deskCall("list", nil))
 	row := func(id, name, layer, auth, secret string, values map[string]string, projects ...string) wire.VendorAccountRow {
@@ -428,7 +568,7 @@ func TestDeskRemove(t *testing.T) {
 		t.Errorf("%q", w.steps)
 	}
 	w.open()
-	if len(w.a.stored()) != 0 || len(w.vault.values) != 0 {
+	if len(w.a.Stored()) != 0 || len(w.vault.values) != 0 {
 		t.Error("the account or its token is there", w.a.List(), len(w.vault.values))
 	}
 	row := w.rows.all()[1]
@@ -447,9 +587,9 @@ func TestDeskRemove(t *testing.T) {
 // The account of the built-in tracker exists with no saved account and no token.
 func TestDeskBuiltinNoToken(t *testing.T) {
 	w := newDesk(t)
-	w.builtin = w.desk.o.Providers.Builtin()
+	w.builtin = w.providers.Builtin()
 	w.open()
-	w.desk.o.Accounts = w.a
+	w.openDesk(w.providers)
 	id := wire.AccountID{Provider: "oversire", ID: "home"}
 	if _, err := w.desk.Provider(context.Background(), id); err != nil || !slices.Contains(w.desk.Accounts(), id) {
 		t.Fatal(err, w.desk.Accounts())
@@ -465,8 +605,8 @@ func TestDeskBuiltinNoToken(t *testing.T) {
 		}
 	}
 	// A new home has its own one: the move does not copy it.
-	if len(w.a.stored()) != 0 || len(w.vault.values) != 0 {
-		t.Error(w.a.stored(), len(w.vault.values))
+	if len(w.a.Stored()) != 0 || len(w.vault.values) != 0 {
+		t.Error(w.a.Stored(), len(w.vault.values))
 	}
 }
 
@@ -500,7 +640,7 @@ func TestDeskLive(t *testing.T) {
 	w := newDesk(t)
 	env := provider.Env{HTTP: http.DefaultClient, Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}),
 		Now: time.Now, Log: slog.New(slog.NewTextHandler(&w.log, nil))}
-	w.desk.o.Providers = provider.NewRegistry(plane.Descriptor(env), bigtimer.Descriptor(env), github.Descriptor(env), actions.Descriptor(env))
+	w.openDesk(provider.NewRegistry(plane.Descriptor(env), bigtimer.Descriptor(env), github.Descriptor(env), actions.Descriptor(env)))
 	for vendor, login := range map[string]struct {
 		token  string
 		values map[string]string
@@ -522,15 +662,15 @@ func TestAccountHooks(t *testing.T) {
 	w := newDesk(t)
 	var changed [][]string
 	var checked []string
-	w.a.o.OnChange = func(ids []wire.AccountID) {
+	w.onChange = func(ids []wire.AccountID) {
 		names := []string{}
 		for _, id := range ids {
 			names = append(names, id.Provider+":"+id.ID)
 		}
 		changed = append(changed, names)
 	}
-	w.desk.o.OnCheck = func(id wire.AccountID) { checked = append(checked, id.Provider+":"+id.ID) }
-	w.desk.o.Live = func(id wire.AccountID) string { return "live " + id.ID }
+	w.onCheck = func(id wire.AccountID) { checked = append(checked, id.Provider+":"+id.ID) }
+	w.live = func(id wire.AccountID) string { return "live " + id.ID }
 	for _, token := range []string{"one", "two"} {
 		changed = nil
 		w.seed(secretRow("plane:acme", token, acme))

@@ -97,7 +97,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 		srv.Handle(server.Route{Pattern: pattern, Access: server.Member, Handle: fromDaemon(handle)})
 	}
 	srv.Handle(bindings.Routes()...)
-	srv.Handle(secretHome.Routes()...)
+	srv.Handle(webserver.AgentSecretRoutes(secretHome, store, ciFwd)...)
 	srv.Handle(accRoutes.Routes()...)
 	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)
 	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)

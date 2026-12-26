@@ -1,4 +1,5 @@
-package wire
+// Package agent holds the agent definitions, the agent accounts and the names of their secrets.
+package agent
 
 import (
 	"errors"
@@ -13,6 +14,12 @@ import (
 )
 
 // The agents of OverSire. Contract: contract/schema/store.json (AgentDef) and agents.json.
+
+// The agent event kinds. Contract: event-kinds.json. The app writes agent.changed from its own edits too.
+const (
+	KindAgentChanged = "agent.changed"
+	KindAgentRemoved = "agent.removed"
+)
 
 // CollectionAgents is the home store collection of the shared agents. The id is the agent name.
 const CollectionAgents = "agents"
@@ -117,24 +124,24 @@ var (
 func (d AgentDef) ResolvedCommand(name, key, title string) (string, error) {
 	t := strings.TrimSpace(d.StartCommand())
 	if t == "" {
-		return "", errors.New("Type a command.")
+		return "", errors.New("Type a command.") //nolint:staticcheck // a person reads the text
 	}
 	if first := []rune(t)[0]; !unicode.IsLetter(first) && !unicode.IsDigit(first) && !strings.ContainsRune("_./~-", first) {
-		return "", errors.New("Start with a program name.")
+		return "", errors.New("Start with a program name.") //nolint:staticcheck // a person reads the text
 	}
 	for _, op := range shellOperators {
 		if strings.Contains(t, op) {
-			return "", fmt.Errorf("Remove the shell operator %s.", strings.Replace(op, "\n", "newline", 1))
+			return "", fmt.Errorf("Remove the shell operator %s.", strings.Replace(op, "\n", "newline", 1)) //nolint:staticcheck // a person reads the text
 		}
 	}
 	values := map[string]string{"name": name, "KEY": key, "key": strings.ToLower(key), "title": title}
 	for _, m := range commandPlaceholder.FindAllStringSubmatch(t, -1) {
 		if _, ok := values[m[1]]; !ok {
-			return "", fmt.Errorf("Unknown placeholder {%s}. Use {name}, {KEY}, {key} or {title}.", m[1])
+			return "", fmt.Errorf("Unknown placeholder {%s}. Use {name}, {KEY}, {key} or {title}.", m[1]) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if strings.Count(t, "'")%2 == 1 || strings.Count(t, `"`)%2 == 1 {
-		return "", errors.New("A quote is open. Close it, or remove it.")
+		return "", errors.New("A quote is open. Close it, or remove it.") //nolint:staticcheck // a person reads the text
 	}
 	return commandPlaceholder.ReplaceAllStringFunc(t, func(m string) string { return shellQuote(values[m[1:len(m)-1]]) }), nil
 }
@@ -176,7 +183,7 @@ func FlagProblems(flags []string) []string {
 	return out
 }
 
-var shellOperators = []string{";", "|", "&", "`", "$(", ">", "<", "\n"}
+var shellOperators = []string{";", "|", "&", "`", "$(", ">", "<", "\n"} //nolint:gochecknoglobals // a list that no one writes
 
 // AgentView is one agent with its start command and its users.
 type AgentView struct {
@@ -208,4 +215,28 @@ type AgentTestResult struct {
 	Text     string `json:"text,omitempty"`
 	MS       int    `json:"ms"`
 	Error    string `json:"error,omitempty"`
+}
+
+// AgentModel is one model of an agent CLI, as agent-wire ModelInfo or Orca gives it.
+type AgentModel struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	IsDefault   bool     `json:"isDefault"`
+	Efforts     []string `json:"efforts,omitempty"` // the reasoning efforts of the model, as Orca lists them
+}
+
+// Values of AgentModels.Source. Open set.
+const (
+	ModelSourceWire = "wire"
+	ModelSourceNone = "none"
+	ModelSourceOrca = "orca" // GET /v1/runtimes/{id}/agents/{agent}/models
+)
+
+// AgentModels is the answer of GET /v1/agents/{agent}/models and of GET /v1/runtimes/{id}/agents/{agent}/models.
+type AgentModels struct {
+	Agent  string       `json:"agent"`
+	Models []AgentModel `json:"models"`
+	Source string       `json:"source"`
+	Reason string       `json:"reason,omitempty"` // why the list is empty
 }

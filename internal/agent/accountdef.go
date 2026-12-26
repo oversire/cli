@@ -1,4 +1,4 @@
-package wire
+package agent
 
 import (
 	"fmt"
@@ -49,7 +49,7 @@ const (
 )
 
 // ModelAliases are the keys of AgentAccountDef.Models, in the order of the env preview.
-var ModelAliases = []string{"default", "opus", "sonnet", "haiku", "small"}
+var ModelAliases = []string{"default", "opus", "sonnet", "haiku", "small"} //nolint:gochecknoglobals // a list that no one writes
 
 var (
 	accountID   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$`)
@@ -114,7 +114,7 @@ func plainRow(key, value, from string) AgentEnvPreview {
 	return AgentEnvPreview{Key: key, Value: &value, From: from}
 }
 
-var claudeModelKeys = map[string]string{
+var claudeModelKeys = map[string]string{ //nolint:gochecknoglobals // a table that no one writes
 	"default": "ANTHROPIC_MODEL", "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL", "sonnet": "ANTHROPIC_DEFAULT_SONNET_MODEL",
 	"haiku": "ANTHROPIC_DEFAULT_HAIKU_MODEL", "small": "ANTHROPIC_SMALL_FAST_MODEL",
 }
@@ -209,6 +209,14 @@ func (d AgentAccountDef) UsableOn(machine string) bool {
 
 // Problems gives the problems of the account, one line each, in a fixed order. No line holds a secret.
 func (d AgentAccountDef) Problems() []string {
+	out := d.nameProblems()
+	out = append(out, d.loginProblems()...)
+	out = append(out, d.modelProblems()...)
+	return append(out, d.rowProblems()...)
+}
+
+// nameProblems checks the id, the harness and the label.
+func (d AgentAccountDef) nameProblems() []string {
 	var out []string
 	if !ValidAccountID(d.ID) {
 		out = append(out, "The id is <harness>:<name>, for example claude:btd. The name has a-z, 0-9 and -.")
@@ -221,6 +229,12 @@ func (d AgentAccountDef) Problems() []string {
 	if d.Label != "" && utf8.RuneCountInString(d.Label) > MaxAccountLabel {
 		out = append(out, "The label has 1 to 80 characters.")
 	}
+	return out
+}
+
+// loginProblems checks the secret key and the base URL.
+func (d AgentAccountDef) loginProblems() []string {
+	var out []string
 	switch {
 	case d.Login == AccountLoginSubscription:
 		if d.SecretKey != "" {
@@ -234,6 +248,11 @@ func (d AgentAccountDef) Problems() []string {
 	if d.BaseURL != "" && !ValidBaseURL(d.BaseURL) {
 		out = append(out, "The base URL is https, or http to localhost or a .lan host. It has no user, query or fragment.")
 	}
+	return out
+}
+
+func (d AgentAccountDef) modelProblems() []string {
+	var out []string
 	for _, alias := range slices.Sorted(mapKeys(d.Models)) {
 		switch m := d.Models[alias]; {
 		case !slices.Contains(ModelAliases, alias):
@@ -242,6 +261,12 @@ func (d AgentAccountDef) Problems() []string {
 			out = append(out, fmt.Sprintf("The model of %s has 1 to 200 characters.", alias))
 		}
 	}
+	return out
+}
+
+// rowProblems checks the env rows, also against the rows that the account sets.
+func (d AgentAccountDef) rowProblems() []string {
+	var out []string
 	if len(d.Env) > MaxAccountEnv {
 		out = append(out, "An account has at most 32 env rows.")
 	}

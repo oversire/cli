@@ -14,17 +14,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/adapter/releases"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/vendors"
+	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -71,7 +74,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	vendorAccounts, err := vendors.NewAccounts(vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
+		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Peers: peer.New(http.DefaultClient),
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -86,7 +89,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	srv.Handle(vendorAccounts.Routes()...)
+	srv.Handle(webserver.VendorAccountRoutes(vendorAccounts)...)
 	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
 	if home := config.Home(); home != "" {
@@ -97,8 +100,8 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The downloads follow redirects and have no token.
-	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{HTTP: &http.Client{}, Run: proc.Local{}, Root: vendorRoot,
-		GOOS: goos, GOARCH: goruntime.GOARCH, UserAgent: "OverSire/" + version, CatalogKey: catalogKey})
+	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{Get: releases.New(&http.Client{}, "OverSire/"+version).Get,
+		Extract: update.Extract, Run: proc.Local{}, Root: vendorRoot, GOOS: goos, GOARCH: goruntime.GOARCH, CatalogKey: catalogKey})
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry,
 		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
 		Forget: func(ctx context.Context, workspace string) error { return p.webhooks.Forget(ctx, workspace) },
@@ -233,10 +236,10 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 	srv.Handle(mirror.NewRoutes(mirrors, store, store.Self, func(src mirror.Source) bool {
 		return srv.HasCaller(src.Match)
 	}, keeper.Owns).Routes()...)
-	acts.Add(desk.Actions()...)
-	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
-		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
-		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}).Actions()...)
+	acts.Add(webserver.VendorAccountActions(desk)...)
+	acts.Add(webserver.VendorCLIActions(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry,
+		Run: proc.Local{}, Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
+		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}))...)
 	return nil
 }
 

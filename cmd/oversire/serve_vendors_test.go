@@ -13,10 +13,11 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/github"
 	"github.com/oversire/cli/provider/plane"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -35,7 +36,7 @@ func (vendorRunner) Exec(_ context.Context, c proc.Cmd) (proc.Exit, error) {
 
 type vendorRows struct{ rows []wire.EventDraft }
 
-func (r *vendorRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (r *vendorRows) Add(_ context.Context, d wire.EventDraft) {
 	r.rows = append(r.rows, d)
 }
 
@@ -65,7 +66,7 @@ func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) 
 		Run: vendorRunner{}, Install: vendors.NewInstaller(vendors.InstallerOptions{Run: vendorRunner{}, Root: t.TempDir()}),
 		Rows: rows, Machine: "mbp", Environ: func(string) string { return "" }, Paths: []string{dir}, Now: time.Now})
 	book = action.NewBook(action.Options{Machine: "mbp", Log: log})
-	book.Add(calls.Actions()...)
+	book.Add(webserver.VendorCLIActions(calls)...)
 	return book, rows, bin
 }
 

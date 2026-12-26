@@ -78,13 +78,6 @@ const (
 	SessionSourceWire = "wire"
 )
 
-// Values of DaemonSession.Runtime. Open set.
-const (
-	RuntimeOrca     = "orca"
-	RuntimeOversire = "oversire"
-	RuntimeCLI      = "cli"
-)
-
 // DaemonSession is one agent session on the machine, merged from all sources.
 type DaemonSession struct {
 	ID             string        `json:"id"`
@@ -129,30 +122,6 @@ func (s DaemonSession) ForSchema(n int) DaemonSession {
 	return s
 }
 
-// AgentModel is one model of an agent CLI, as agent-wire ModelInfo or Orca gives it.
-type AgentModel struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name,omitempty"`
-	Description string   `json:"description,omitempty"`
-	IsDefault   bool     `json:"isDefault"`
-	Efforts     []string `json:"efforts,omitempty"` // the reasoning efforts of the model, as Orca lists them
-}
-
-// Values of AgentModels.Source. Open set.
-const (
-	ModelSourceWire = "wire"
-	ModelSourceNone = "none"
-	ModelSourceOrca = "orca" // GET /v1/runtimes/{id}/agents/{agent}/models
-)
-
-// AgentModels is the answer of GET /v1/agents/{agent}/models and of GET /v1/runtimes/{id}/agents/{agent}/models.
-type AgentModels struct {
-	Agent  string       `json:"agent"`
-	Models []AgentModel `json:"models"`
-	Source string       `json:"source"`
-	Reason string       `json:"reason,omitempty"` // why the list is empty
-}
-
 // RuntimeAgent is an agent kind that a runtime detects and can start, for example opencode in Orca.
 type RuntimeAgent struct {
 	ID      string `json:"id"`
@@ -172,22 +141,6 @@ const (
 	MaxSessionPrompt      = 2000
 	MaxSessionLastMessage = 4000
 )
-
-// Clip gives s, or its first n runes when s is longer.
-func Clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
-// ClipWithEllipsis gives s, or its first n-1 runes and "…" when s is longer than n runes. n must be 1 or more.
-func ClipWithEllipsis(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
-}
 
 // Ref is the runtime reference of the session. The account is the local machine.
 func (s DaemonSession) Ref() SessionRef {

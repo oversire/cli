@@ -6,8 +6,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-
-	"github.com/oversire/cli/provider"
 )
 
 // childPath is the PATH of each child. CallsOptions.Paths is only where the daemon looks for a binary.
@@ -46,7 +44,7 @@ func summaryWords(args []string) []string {
 }
 
 // refusal tells why OverSire does not run args, or "". project: the call has --project.
-func refusal(cli *provider.VendorCLI, args []string, project bool) string {
+func refusal(cli *VendorCLI, args []string, project bool) string {
 	switch {
 	case len(args) == 0:
 		return "Give the vendor command after --."
@@ -78,7 +76,7 @@ func refusal(cli *provider.VendorCLI, args []string, project bool) string {
 }
 
 // managedEnv is the fixed part of each environment. The version probe and the skill command get nothing else.
-func managedEnv(cli *provider.VendorCLI, environ func(string) string) map[string]string {
+func managedEnv(cli *VendorCLI, environ func(string) string) map[string]string {
 	env := map[string]string{
 		"PATH":     childPath,
 		"HOME":     environ("HOME"),
@@ -94,7 +92,7 @@ func managedEnv(cli *provider.VendorCLI, environ func(string) string) map[string
 }
 
 // runEnv is the environment of one run of an account.
-func runEnv(cli *provider.VendorCLI, r Record, project, token string, environ func(string) string) map[string]string {
+func runEnv(cli *VendorCLI, r Record, project, token string, environ func(string) string) map[string]string {
 	env := managedEnv(cli, environ)
 	for _, name := range cli.PassEnv {
 		if v := environ(name); v != "" {

@@ -197,14 +197,11 @@ const (
 	KindSnapSent                  = "snap.sent"
 )
 
-// The agent and account kinds. Contract: event-kinds.json. The app writes agent.changed from its own edits too.
+// The kinds of a vendor account and of a price. Contract: event-kinds.json. The agent kinds are in agent.go.
 const (
-	KindAgentChanged     = "agent.changed"
-	KindAgentRemoved     = "agent.removed"
-	KindAccountChanged   = vendors.KindAccountChanged
-	KindAccountRemoved   = vendors.KindAccountRemoved
-	KindAccountSecretSet = "account.secret_set"
-	KindPriceChanged     = "price.changed"
+	KindAccountChanged = vendors.KindAccountChanged
+	KindAccountRemoved = vendors.KindAccountRemoved
+	KindPriceChanged   = "price.changed"
 )
 
 // The approval and Keep going kinds. Contract: approvals.json.
@@ -223,14 +220,6 @@ const (
 	KindAlertChannelRemoved = "alert.channel_removed"
 	KindAlertChannelTested  = "alert.channel_tested"
 	KindAlertChannelPaused  = "alert.channel_paused"
-)
-
-// The agent account limit kinds. Contract: agent-account.json.
-const (
-	KindLimitsWarned       = "limits.warned"
-	KindLimitsReached      = "limits.reached"
-	KindLimitsReset        = "limits.reset"
-	KindLimitsAcknowledged = "limits.acknowledged"
 )
 
 // The pace kinds. Contract: pace.json.
