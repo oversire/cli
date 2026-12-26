@@ -103,9 +103,26 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := config.LoadState(c.paths.State())
+	r, err := c.statusRead(ctx, cfg)
 	if err != nil {
 		return err
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(r, "", "  ")
+		fmt.Fprintln(c.out, string(b))
+		return nil
+	}
+	c.printStatus(r, cfg.Name)
+	c.printStatusDaemon(r)
+	c.printStatusReports(r.Serve)
+	return nil
+}
+
+// statusRead reads the state of this machine and, when the daemon answers, of the daemon.
+func (c *cli) statusRead(ctx context.Context, cfg config.Config) (statusReport, error) {
+	st, err := config.LoadState(c.paths.State())
+	if err != nil {
+		return statusReport{}, err
 	}
 	r := statusReport{
 		Version: version, Roles: cfg.Roles, Paired: cfg.Paired(), Device: cfg.Device, Hub: cfg.Hub,
@@ -124,17 +141,16 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if l, ok, _ := c.loadClientLink(); ok {
 		r.Client = &statusClient{Target: l.Target, Device: l.Device}
 	}
-	if *asJSON {
-		b, _ := json.MarshalIndent(r, "", "  ")
-		fmt.Fprintln(c.out, string(b))
-		return nil
-	}
-	yesNo := map[bool]string{true: "yes", false: "no"}
+	return r, nil
+}
+
+// printStatus prints the pairing and the service of this machine. name is the name of the machine.
+func (c *cli) printStatus(r statusReport, name string) {
 	fmt.Fprintf(c.out, "version:   %s\n", r.Version)
 	fmt.Fprintf(c.out, "roles:     %v\n", r.Roles)
-	fmt.Fprintf(c.out, "paired:    %s\n", yesNo[r.Paired])
+	fmt.Fprintf(c.out, "paired:    %s\n", yesNo(r.Paired))
 	if r.Paired {
-		fmt.Fprintf(c.out, "device:    %s (%s)\n", r.Device, cfg.Name)
+		fmt.Fprintf(c.out, "device:    %s (%s)\n", r.Device, name)
 		fmt.Fprintf(c.out, "hub:       %s\n", r.Hub)
 	}
 	if r.Connected {
@@ -145,8 +161,12 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if r.LastError != "" {
 		fmt.Fprintf(c.out, "error:     %s\n", r.LastError)
 	}
-	fmt.Fprintf(c.out, "service:   installed %s, running %s\n", yesNo[r.Service.Installed], yesNo[r.Service.Running])
+	fmt.Fprintf(c.out, "service:   installed %s, running %s\n", yesNo(r.Service.Installed), yesNo(r.Service.Running))
 	fmt.Fprintf(c.out, "runtimes:  %v\n", r.Runtimes)
+}
+
+// printStatusDaemon prints what the daemon says about its listeners, its group and this client.
+func (c *cli) printStatusDaemon(r statusReport) {
 	if r.Serve.Loopback != "" {
 		fmt.Fprintf(c.out, "serve:     %s", r.Serve.Loopback)
 		if r.Serve.Tailscale != "" {
@@ -166,7 +186,11 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if r.Client != nil {
 		fmt.Fprintf(c.out, "client:    %s (device %s)\n", r.Client.Target, r.Client.Device)
 	}
-	if a := r.Serve.Alerts; a != nil {
+}
+
+// printStatusReports prints the last alerts report and update check of the daemon.
+func (c *cli) printStatusReports(s serveStatus) {
+	if a := s.Alerts; a != nil {
 		line := a.State
 		if a.LastReportAt != nil {
 			line += " (last report " + time.Since(*a.LastReportAt).Round(time.Second).String() + " ago)"
@@ -176,7 +200,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(c.out, "alerts:    %s\n", line)
 	}
-	if u := r.Serve.Update; u != nil {
+	if u := s.Update; u != nil {
 		line := "latest " + u.Latest
 		if u.Error != "" {
 			line = "failed: " + u.Error
@@ -186,7 +210,6 @@ func (c *cli) status(ctx context.Context, args []string) error {
 			fmt.Fprintln(c.out, "fix:       open OverSire, or run: oversire update (it moves the binary to ~/.local/bin)")
 		}
 	}
-	return nil
 }
 
 func (c *cli) install(ctx context.Context, args []string) error {
@@ -220,13 +243,13 @@ func (c *cli) install(ctx context.Context, args []string) error {
 func (c *cli) moveService(ctx context.Context, r fleet.Result) error {
 	repairs, err := hooks.NewInstaller(c.home, r.Exe).Adopt(r.From)
 	if err != nil {
-		c.log.Warn("hooks not moved to the new binary", "err", err)
+		c.log.WarnContext(ctx, "hooks not moved to the new binary", "err", err)
 	}
 	for _, rp := range repairs {
-		c.log.Info("hooks moved to the new binary", "harness", rp.Harness, "exe", r.Exe)
+		c.log.InfoContext(ctx, "hooks moved to the new binary", "harness", rp.Harness, "exe", r.Exe)
 	}
 	if err := c.service.At(r.Exe).Reload(ctx); err != nil {
-		c.log.Warn("service not moved to the new binary", "err", err)
+		c.log.WarnContext(ctx, "service not moved to the new binary", "err", err)
 	}
 	return c.restartTo(r.Exe)
 }
