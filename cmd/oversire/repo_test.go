@@ -44,7 +44,8 @@ func TestCatalogCommands(t *testing.T) {
 	}
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: fakeVendors{}, Settings: set,
-		Put: func(context.Context, json.RawMessage) error { return nil }, Log: c.log}).Actions()...)
+		Capabilities: provider.Capabilities,
+		Put:          func(context.Context, json.RawMessage) error { return nil }, Log: c.log}).Actions()...)
 	appDaemon(t, c, acts.Routes()...)
 	for _, tc := range []struct {
 		args string

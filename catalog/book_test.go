@@ -153,7 +153,8 @@ func TestCatalog(t *testing.T) {
 	puts := make(chan json.RawMessage, 10)
 	newBook := func() *catalog.Book {
 		return catalog.New(catalog.Options{Path: path, Vendors: v, Settings: set, Now: func() time.Time { return now },
-			Put: func(_ context.Context, body json.RawMessage) error { puts <- body; return nil }})
+			Capabilities: provider.Capabilities,
+			Put:          func(_ context.Context, body json.RawMessage) error { puts <- body; return nil }})
 	}
 	// pass takes the docs of one Run: the first one is that of the cache.
 	pass := func(change func(*catalog.Book)) shown {
@@ -232,7 +233,7 @@ func TestTrack(t *testing.T) {
 	v.tracker("b", project("b", "p9", "FAKE"))
 	set := newSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
-		Put: func(context.Context, json.RawMessage) error { return nil }})
+		Capabilities: provider.Capabilities, Put: func(context.Context, json.RawMessage) error { return nil }})
 	if err := book.Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +289,7 @@ func TestRunReadsTheBuiltinList(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.json")
 	open := func() *catalog.Book {
 		return catalog.New(catalog.Options{Path: path, Vendors: v, Settings: set,
-			Put: func(_ context.Context, body json.RawMessage) error { puts <- body; return nil }})
+			Capabilities: provider.Capabilities, Put: func(_ context.Context, body json.RawMessage) error { puts <- body; return nil }})
 	}
 	if err := open().Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
@@ -313,7 +314,7 @@ func TestTrackBuiltin(t *testing.T) {
 	v.add(builtintest.Account, b)
 	set := newSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
-		Put: func(context.Context, json.RawMessage) error { return nil }})
+		Capabilities: provider.Capabilities, Put: func(context.Context, json.RawMessage) error { return nil }})
 	if err := book.Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestCreateProject(t *testing.T) {
 	v.add(builtintest.Account, b)
 	set := newSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
-		Put: func(context.Context, json.RawMessage) error { return nil }})
+		Capabilities: provider.Capabilities, Put: func(context.Context, json.RawMessage) error { return nil }})
 	if err := book.Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +399,8 @@ func TestDocMatchesApp(t *testing.T) {
 	v.add(wire.AccountID{Provider: "fake-tracker", ID: "fake"}, providertest.NewFakeTracker())
 	v.add(wire.AccountID{Provider: "fake-ci", ID: "fake"}, providertest.NewFakeCI())
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v,
-		Settings: newSettings(t, settings.Projects, map[string]any{"picked": []any{"fake/p1"}})})
+		Capabilities: provider.Capabilities,
+		Settings:     newSettings(t, settings.Projects, map[string]any{"picked": []any{"fake/p1"}})})
 	book.Import(recorded)
 	var want, got any
 	// Go writes a whole second with no fraction.
