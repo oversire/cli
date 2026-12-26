@@ -22,8 +22,8 @@ func NormalProject(p string) (string, error) {
 	return n, nil
 }
 
-// GroomKey is the start key of the Groom of a project (StartKey.groom in the app).
-func GroomKey(project string) string { return "groom:" + project }
+// groomKey is the start key of the Groom of a project (StartKey.groom in the app).
+func groomKey(project string) string { return "groom:" + project }
 
 // GroomCheck tells if a Groom of the project runs, and which items have a live session.
 type GroomCheck struct {
@@ -36,7 +36,7 @@ type GroomCheck struct {
 
 // CheckGroom reads the sessions of the daemon. The session of the caller does not hold the key.
 func CheckGroom(ctx context.Context, d session.SessionLister, project, self string) (GroomCheck, error) {
-	g := GroomCheck{Project: project, Key: GroomKey(project), Busy: map[string][]session.DaemonSession{}}
+	g := GroomCheck{Project: project, Key: groomKey(project), Busy: map[string][]session.DaemonSession{}}
 	list, err := d.Sessions(ctx)
 	if errors.Is(err, session.ErrNoDaemon) {
 		return g, nil
