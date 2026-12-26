@@ -30,7 +30,9 @@ func comparePulls(t *testing.T) folder {
 				"<p><code>![a label](https://example.com/p.png)</code></p>"+
 				// The fence of an inline code, entities as words and an address with no host.
 				"<p><code></code><code></code> <code></code><code>t-chart </code><code></code>`</p><ul><li><p>a</p></li></ul>"+
-				"<p><code>&amp;#x20; &amp;amp; &amp;lt;b&amp;gt;</code> ?a=1&amp;note=2 <code>https://</code></p>")},
+				"<p><code>&amp;#x20; &amp;amp; &amp;lt;b&amp;gt;</code> ?a=1&amp;note=2 <code>https://</code></p>"+
+				// A fence in an inline code.
+				"<p><code>```kotlin</code> and <code>a ```go`</code></p>")},
 	))
 	f.put("FRITZ/item/"+fid(3)+"/relations.json", obj{"duplicate": []any{fid(4)}, "relates_to": []any{tid}})
 	f.project("TREBI", pidX, v1Item(tid, 1, "TREBI-backlog"))

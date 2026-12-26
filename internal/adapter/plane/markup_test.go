@@ -25,6 +25,10 @@ func TestMarkdownExport(t *testing.T) {
 			"- a\n\n  | h |\n  | --- |\n  | c |\n\n  - b"},
 		{"text after code in a list item", "<ul><li><p>a</p><pre><code>b</code></pre>c <strong>d</strong></li><li><pre><code>e</code></pre><code>f</code></li></ul>",
 			"- a\n  ```\n  b\n  ```\n\n  c **d**\n- ```\n  e\n  ```\n\n  `f`"},
+		{"a code with backticks", "<p><code>```word</code> <code>a``b</code><br><code>`x<br><br>y</code></p>" +
+			"<ul><li><p><code>``</code></p></li></ul><table><tr><th><p><code>a`|b</code></p></th></tr></table><h2><code> z` </code></h2>",
+			"```` ```word ```` ```a``b```  \n`` `x  y ``\n\n- ``` `` ```\n\n| ``a`\\|b`` |\n| --- |\n\n## ``  z`  ``"},
+		{"a code with no end tag or a quote in it", "<p><code>a`b</p><blockquote><code>`c</blockquote></code>", "`a`b\n\n> ``c\n\n`"},
 	} {
 		if got := plane.Markdown(c.html, func(string) string { return "Ann" }); got != c.want {
 			t.Errorf("%s: Markdown = %q, want %q", c.name, got, c.want)
