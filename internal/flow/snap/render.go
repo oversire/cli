@@ -11,8 +11,6 @@ import (
 	"image/png"
 	"math"
 	"strconv"
-
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -32,7 +30,7 @@ type picture struct {
 }
 
 // zooms gives the indexes of the marks of s that get a zoom.
-func zooms(s wire.SnapShot) (out []int) {
+func zooms(s SnapShot) (out []int) {
 	whole := area(s)
 	for i, m := range s.Marks {
 		if float64(m.Rect.W*m.Rect.H) < zoomBelow*float64(whole.W*whole.H) {
@@ -43,7 +41,7 @@ func zooms(s wire.SnapShot) (out []int) {
 }
 
 // pictures gives the files of the screenshot number n: the marked one first.
-func pictures(n int, img image.Image, s wire.SnapShot) ([]picture, error) {
+func pictures(n int, img image.Image, s SnapShot) ([]picture, error) {
 	var out []picture
 	add := func(name string, of image.Image) error {
 		data, err := encode(of)
@@ -58,7 +56,7 @@ func pictures(n int, img image.Image, s wire.SnapShot) ([]picture, error) {
 	}
 	for _, i := range zooms(s) {
 		m := s.Marks[i].Rect
-		around, _ := within(wire.SnapRect{X: m.X - zoomMargin, Y: m.Y - zoomMargin, W: m.W + 2*zoomMargin, H: m.H + 2*zoomMargin}, area(s))
+		around, _ := within(SnapRect{X: m.X - zoomMargin, Y: m.Y - zoomMargin, W: m.W + 2*zoomMargin, H: m.H + 2*zoomMargin}, area(s))
 		z := double(cut(img, around))
 		frame(z, image.Rect((m.X-around.X)*2, (m.Y-around.Y)*2, (m.X-around.X+m.W)*2, (m.Y-around.Y+m.H)*2), 1, vermillion())
 		if err := add(fmt.Sprintf("snap-%d-mark-%d.png", n, i+1), z); err != nil {
@@ -75,14 +73,14 @@ func encode(img image.Image) ([]byte, error) {
 }
 
 // cut copies the area r of img to a picture that starts at 0,0.
-func cut(img image.Image, r wire.SnapRect) *image.NRGBA {
+func cut(img image.Image, r SnapRect) *image.NRGBA {
 	out := image.NewNRGBA(image.Rect(0, 0, r.W, r.H))
 	draw.Draw(out, out.Bounds(), img, img.Bounds().Min.Add(image.Pt(r.X, r.Y)), draw.Src)
 	return out
 }
 
 // marked gives the crop of img with a numbered box for each mark.
-func marked(img image.Image, s wire.SnapShot) *image.NRGBA {
+func marked(img image.Image, s SnapShot) *image.NRGBA {
 	whole := area(s)
 	out := cut(img, whole)
 	k := math.Max(1, float64(max(whole.W, whole.H))/800)

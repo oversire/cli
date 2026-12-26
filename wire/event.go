@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session"
@@ -165,8 +166,8 @@ const (
 	KindVendorCall             = vendors.KindVendorCall
 	KindVendorInstalled        = vendors.KindVendorInstalled
 	KindVendorRemoved          = vendors.KindVendorRemoved
-	KindSnapAdded              = "snap.added"
-	KindSnapSent               = "snap.sent"
+	KindSnapAdded              = snap.KindSnapAdded
+	KindSnapSent               = snap.KindSnapSent
 )
 
 // The kinds of a vendor account and of a price. Contract: event-kinds.json. The agent kinds are in agent.go.

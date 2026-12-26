@@ -1,4 +1,3 @@
-// Package snap holds the types of the screenshot baskets of the home (contract/schema/snap.json).
 package snap
 
 import (

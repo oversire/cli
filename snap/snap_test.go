@@ -27,6 +27,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/launch"
@@ -183,7 +184,7 @@ func newRig(t *testing.T) *rig {
 		},
 		Rows: func(_ context.Context, _ string, d wire.EventDraft) { r.rows = append(r.rows, d) }, Vendor: vendors{}.Name, Now: clock})
 	mux := http.NewServeMux()
-	for _, route := range r.book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range webserver.SnapRoutes(r.book, "mbp", func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		if route.Access != server.Member {
 			t.Errorf("%s: access %v", route.Pattern, route.Access)
 		}
