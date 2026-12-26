@@ -48,7 +48,7 @@ func (p *fakePeers) Call(_ context.Context, machine, method, path string, body, 
 	return nil
 }
 
-// fakeBook runs an action by its ID, as action.Book does.
+// fakeBook runs an action by its ID, as server.ActionBook does.
 type fakeBook map[string]app.Action
 
 func (b fakeBook) Run(ctx context.Context, id string, c app.Call) (app.Answer, error) {

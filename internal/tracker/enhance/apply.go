@@ -19,7 +19,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// Runner runs one write of the action table (action.Book).
+// Runner runs one write of the action table (server.ActionBook).
 type Runner interface {
 	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }

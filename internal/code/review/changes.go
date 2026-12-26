@@ -45,7 +45,7 @@ func NewChanges(o ChangeOptions) *Changes {
 	return &Changes{o: o}
 }
 
-// actionRunner runs an action of the table (action.Book).
+// actionRunner runs an action of the table (server.ActionBook).
 type actionRunner interface {
 	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }

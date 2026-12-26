@@ -954,7 +954,7 @@ The session book keeps the env keys (not the values) and the defined account of 
 
 ### Actions
 
-The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The table has the `vendor.*` actions (see "Vendor commands") the reads of items, activity, intake, projects, epics and plans (see "Work reads"), the writes of one item (see "Item writes"), the writes of epics and project facts (see "Epic and project writes"), and the writes of the intake (see "Intake writes").
+The daemon has one table of actions (OVERSIRE-1252, `ActionBook` in `internal/server`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The table has the `vendor.*` actions (see "Vendor commands") the reads of items, activity, intake, projects, epics and plans (see "Work reads"), the writes of one item (see "Item writes"), the writes of epics and project facts (see "Epic and project writes"), and the writes of the intake (see "Intake writes").
 
 | Route | Access | What it does |
 |---|---|---|

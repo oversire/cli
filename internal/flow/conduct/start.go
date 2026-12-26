@@ -186,7 +186,7 @@ func (s *Starter) Launch(ctx context.Context, start ConductStart) (out ConductLa
 	return ConductLaunched{Scope: start.Scope, Machine: s.self, Session: cmp.Or(st.PaneKey, st.Session.ID), Key: "conduct:" + id}, 0, nil
 }
 
-// ActionRunner runs an action of the daemon (action.Book).
+// ActionRunner runs an action of the daemon (server.ActionBook).
 type ActionRunner interface {
 	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }

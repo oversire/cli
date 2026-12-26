@@ -45,7 +45,7 @@ type Options struct {
 	Files    string  // the folder of the files of POST /v1/files
 }
 
-// Invoker runs an action of the table of the daemon for who, and reads its data into out (action.Book).
+// Invoker runs an action of the table of the daemon for who, and reads its data into out (server.ActionBook).
 type Invoker interface {
 	Invoke(ctx context.Context, who event.Actor, id string, args map[string]any, out any) error
 }
