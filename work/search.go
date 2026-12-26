@@ -99,7 +99,7 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		}
 	}
 	owners, hosts := []string{}, map[string]provider.CodeHost{}
-	for _, repo := range TrackedRepos(s.b, s.docs) {
+	for _, repo := range s.docs.TrackedRepos(s.b.Options().Settings.Now()) {
 		owner, _, _ := strings.Cut(repo, "/")
 		if h, ok := s.repos.Host(repo); ok && hosts[strings.ToLower(owner)] == nil {
 			owners, hosts[strings.ToLower(owner)] = append(owners, owner), h
