@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
-func sessionsAnswer(openIn string, root any) func(appCall) wire.AppCallResult {
-	return func(call appCall) wire.AppCallResult {
+func sessionsAnswer(openIn string, root any) func(appCall) coreapp.AppCallResult {
+	return func(call appCall) coreapp.AppCallResult {
 		b, _ := json.Marshal(map[string]any{"project": "CAR", "openIn": openIn, "root": root, "group": ".wt/{key}"})
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "line", Data: b}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "line", Data: b}
 	}
 }
 
@@ -112,10 +112,10 @@ func TestProjectSessionsAgentModel(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.wd = "/w/sub"
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		b, _ := json.Marshal(map[string]any{"project": "CAR", "openIn": "tab", "root": "/w/car", "group": ".wt/{key}",
 			"agent": "orca:opencode", "model": "opencode-go/deepseek-v4.1-flash"})
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "line", Data: b}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "line", Data: b}
 	}
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"project", "sessions", "car", "--agent", "orca:opencode", "--model", "opencode-go/deepseek-v4.1-flash"}); err != nil {

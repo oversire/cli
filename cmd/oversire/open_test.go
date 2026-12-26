@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
@@ -49,8 +50,8 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan fleet.OpenRoute {
 		t.Fatal(err)
 	}
 	events := vendors.NewHints(10)
-	info := func() wire.DaemonInfo {
-		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract, Features: []string{wire.FeatureLinks}}
+	info := func() notify.DaemonInfo {
+		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract, Features: []string{fleet.FeatureLinks}}
 	}
 	srv := server.NewServer(cfg, info, nil, events, session.NewBook("mbp", "", events, nil), nil)
 	srv.Log = c.log

@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
@@ -19,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -33,18 +33,18 @@ import (
 )
 
 // ciCalls gives the CI the app calls of the action table.
-type ciCalls struct{ book *action.Book }
+type ciCalls struct{ book *webserver.ActionBook }
 
 func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string, args json.RawMessage) (ci.CallResult, error) {
-	res, err := c.book.Command(ctx, who, id, wire.ActionRequest{Args: args, Agent: agent})
-	var refused *action.CallError
+	res, err := c.book.Command(ctx, who, id, app.ActionRequest{Args: args, Agent: agent})
+	var refused *webserver.CallError
 	if errors.As(err, &refused) {
 		return ci.CallResult{}, &ci.CallError{Status: refused.Status, Text: refused.Text}
 	}
 	if err != nil {
 		return ci.CallResult{}, err
 	}
-	return ci.CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, nil
+	return ci.CallResult{OK: res.Status == app.AppCallOK, NotAllowed: res.Status == app.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, nil
 }
 
 // ciFeed gives the CI index the documents of the mirror.

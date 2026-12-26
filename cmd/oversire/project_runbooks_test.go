@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/flow/runbook"
-	"github.com/oversire/cli/wire"
 )
 
-func runbooksAnswer(call appCall) wire.AppCallResult {
+func runbooksAnswer(call appCall) app.AppCallResult {
 	b, _ := json.Marshal(runbook.ProjectRunbooks{Project: "CAR", Plan: "plan", Ship: "ship", NoSpec: "plan"})
-	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "CAR plans with Plan and ships with Ship. An item with no spec: plan it first.", Data: b}
+	return app.AppCallResult{ID: call.ID, Status: app.AppCallOK, Summary: "CAR plans with Plan and ships with Ship. An item with no spec: plan it first.", Data: b}
 }
 
 func TestProjectRunbooksShow(t *testing.T) {

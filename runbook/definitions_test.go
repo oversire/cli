@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -81,7 +80,7 @@ type defRig struct {
 	path   string
 	set    *settings.Book
 	books  *runbook.Definitions
-	acts   *action.Book
+	acts   *webserver.ActionBook
 	rows   *eventRows
 	agents []string
 	open   string // the runbook of an open run
@@ -119,7 +118,7 @@ func (r *defRig) reopen() {
 			return nil
 		},
 	})
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.books.Actions()...)
 }
 
@@ -382,7 +381,7 @@ func TestCheck(t *testing.T) {
 			if tc.agents != nil {
 				r.agents = tc.agents
 			}
-			a, err := r.acts.Run(t.Context(), "runbook.validate", action.Call{Who: byPerson, Args: json.RawMessage(tc.args)})
+			a, err := r.acts.Run(t.Context(), "runbook.validate", webserver.Call{Who: byPerson, Args: json.RawMessage(tc.args)})
 			summary := a.Summary
 			if err != nil {
 				summary = err.Error()

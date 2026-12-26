@@ -16,7 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 const (
@@ -116,7 +116,7 @@ func (c *cli) itemBatch(ctx context.Context, f *appFlags, path, id string, dryRu
 // sendBatch sends the calls as one item.batch, again while the daemon has more, and prints what each call did.
 func (c *cli) sendBatch(ctx context.Context, f *appFlags, id string, calls []batchCall, dryRun bool) (batchData, error) {
 	args := map[string]any{"id": id, "calls": calls, "dryRun": dryRun}
-	var res wire.AppCallResult
+	var res app.AppCallResult
 	var d batchData
 	for {
 		var err error
@@ -138,7 +138,7 @@ func (c *cli) sendBatch(ctx context.Context, f *appFlags, id string, calls []bat
 	}
 	if d.Replayed {
 		fmt.Fprintln(c.out, "This batch was made before. Nothing changed.")
-	} else if res.Status == wire.AppCallOK {
+	} else if res.Status == app.AppCallOK {
 		fmt.Fprintln(c.out, res.Summary)
 	}
 	if len(d.Results) > 0 {
@@ -162,7 +162,7 @@ func (c *cli) sendBatch(ctx context.Context, f *appFlags, id string, calls []bat
 			return d, err
 		}
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return d, &exitError{1, errors.New(res.Summary)}
 	}
 	return d, nil
@@ -189,9 +189,9 @@ func (c *cli) showMany(ctx context.Context, f *appFlags, keys []string, full boo
 			Missing, More []string
 		}
 		switch {
-		case res.Status != wire.AppCallOK && strings.HasPrefix(res.Summary, "Give the key"):
+		case res.Status != app.AppCallOK && strings.HasPrefix(res.Summary, "Give the key"):
 			return &exitError{1, errors.New(oldHome)}
-		case res.Status != wire.AppCallOK:
+		case res.Status != app.AppCallOK:
 			return &exitError{1, errors.New(res.Summary)}
 		case json.Unmarshal(res.Data, &d) != nil || d.Items == nil:
 			return &exitError{1, errors.New(oldHome)}

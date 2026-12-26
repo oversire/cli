@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
-func linksAnswer(call appCall) wire.AppCallResult {
+func linksAnswer(call appCall) coreapp.AppCallResult {
 	b, _ := json.Marshal(settings.ProjectLinks{Project: "TREBI", Github: []string{"trebi-ai", "oversire/cli"}, Root: "/w",
 		BranchTemplate: "{key}/{slug}", Missing: []string{"x/y"}})
-	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "TREBI links: trebi-ai, oversire/cli.", Data: b}
+	return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "TREBI links: trebi-ai, oversire/cli.", Data: b}
 }
 
 func TestProjectLinksShow(t *testing.T) {
@@ -138,7 +138,7 @@ func TestProjectLinksNoProjectReadsFirst(t *testing.T) {
 	}
 	// An app that refuses the read stops the change.
 	app.calls = nil
-	answerWith(app, wire.AppCallFailed, "No project matches here. Pass --project.", "")
+	answerWith(app, coreapp.AppCallFailed, "No project matches here. Pass --project.", "")
 	err := c.dispatch(context.Background(), []string{"project", "links", "--add", "org"})
 	if exitCode(err) != 1 || app.count() != 1 {
 		t.Fatal(err, app.count())

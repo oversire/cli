@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestItemPartCommands(t *testing.T) {
@@ -46,7 +46,7 @@ func TestItemPartCommands(t *testing.T) {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			c, out, _ := testCLI(t, "notes")
 			app := appDaemon(t, c)
-			answerWith(app, wire.AppCallOK, "ok.", tc.data)
+			answerWith(app, coreapp.AppCallOK, "ok.", tc.data)
 			if err := c.dispatch(context.Background(), tc.args); err != nil {
 				t.Fatal(err)
 			}
@@ -62,11 +62,11 @@ func TestItemPartCommands(t *testing.T) {
 func TestItemPartsManyKeys(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		if strings.Contains(string(call.Args), "FAKE-1") {
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "FAKE-1 has a live session."}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallNotAllowed, Summary: "FAKE-1 has a live session."}
 		}
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "FAKE-2 is deleted."}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "FAKE-2 is deleted."}
 	}
 	err := c.dispatch(context.Background(), []string{"item", "delete", "fake-1", "fake-2"})
 	if err == nil || err.Error() != "FAKE-1 has a live session." || app.count() != 2 || !strings.Contains(out.String(), "FAKE-2 is deleted.") {
@@ -80,9 +80,9 @@ func TestItemOldAddress(t *testing.T) {
 		c, _, _ := testCLI(t, "")
 		app := appDaemon(t, c)
 		var calls []string
-		app.answer = func(call appCall) wire.AppCallResult {
+		app.answer = func(call appCall) coreapp.AppCallResult {
 			calls = append(calls, call.Action+" "+string(call.Args))
-			res := wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok."}
+			res := coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok."}
 			if call.Action == "item.find" {
 				res.Data = []byte(`{"key":"ABC-1"}`)
 			}

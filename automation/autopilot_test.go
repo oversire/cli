@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review"
@@ -111,7 +110,7 @@ type pilotRig struct {
 	both     []*sessionsMachine
 	queue    *queue.Queue
 	ap       *queue.Autopilot
-	acts     *action.Book
+	acts     *webserver.ActionBook
 	parts    automation.PilotDeps
 	pilot    *automation.Pilot
 	limits   []automation.Limit
@@ -273,7 +272,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		Items:   fleet.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
 		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
 		Rows:    func(context.Context, string) ([]wire.Event, error) { return nil, nil }, Now: clock})
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.ap.Actions()...)
 	r.acts.Add(r.queue.Actions()...)
 
@@ -313,7 +312,7 @@ func (r *pilotRig) turnOn(s queue.Scope) {
 
 func (r *pilotRig) act(id, args string) {
 	r.t.Helper()
-	_, err := r.acts.Run(r.t.Context(), id, action.Call{Who: person, Args: json.RawMessage(args)})
+	_, err := r.acts.Run(r.t.Context(), id, webserver.Call{Who: person, Args: json.RawMessage(args)})
 	r.must(err)
 }
 

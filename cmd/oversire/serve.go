@@ -23,7 +23,6 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
@@ -214,7 +213,7 @@ type parts struct {
 	alertPairing *alerts.Pairing
 
 	// buildActions
-	acts *action.Book
+	acts *webserver.ActionBook
 
 	// buildVendors
 	queued          *queueJob

@@ -12,9 +12,9 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const accountsUsage = `usage:
@@ -102,7 +102,7 @@ func (c *cli) appData(ctx context.Context, f *appFlags, action string) (json.Raw
 	if err != nil {
 		return nil, err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return nil, errors.New(res.Summary)
 	}
 	return res.Data, nil

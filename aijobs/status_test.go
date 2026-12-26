@@ -15,10 +15,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -277,10 +277,10 @@ func TestStatus(t *testing.T) {
 			r := h.record()
 			r.Ticks, r.SnoozedUntil = []bool{false, true}, &until
 			h.write(r)
-			book := action.NewBook(action.Options{Machine: "mbp", Log: h.Log})
+			book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: h.Log})
 			book.Add(h.job.Actions()...)
 			refresh := func(args string) aijobs.Record {
-				a, err := book.Run(context.Background(), "status.refresh", action.Call{Args: json.RawMessage(args)})
+				a, err := book.Run(context.Background(), "status.refresh", webserver.Call{Args: json.RawMessage(args)})
 				records, _ := a.Data.([]aijobs.Record)
 				if err != nil || len(records) != 1 || a.Summary != "Read the status of 1 sessions." {
 					t.Fatal(a, err)
@@ -401,7 +401,7 @@ func TestResultActions(t *testing.T) {
 		{name: "ask names the open steps", action: "status.ask", args: `{"key":"A-1"}`, state: "unfinished",
 			sent: []string{"A-1: The goal of A-1 is not met yet. Continue with:\n- Add the test"}, want: func(r *aijobs.Record) { r.Handled = "approved" }},
 		{name: "a failed send keeps the result open", action: "status.ask", args: `{"key":"A-1"}`, state: "unfinished",
-			sendErr: action.NotAllowed("A-1 has no session."), fail: "Could not send to the session of A-1: A-1 has no session."},
+			sendErr: webserver.NotAllowed("A-1 has no session."), fail: "Could not send to the session of A-1: A-1 has no session."},
 		{name: "hold", action: "status.hold", args: `{"key":"A-1"}`, state: "done", want: func(r *aijobs.Record) { r.Handled = "held" }},
 		{name: "mark blocked takes the next steps", action: "status.markBlocked", args: `{"key":"A-1"}`, state: "unfinished",
 			want: func(r *aijobs.Record) {
@@ -433,9 +433,9 @@ func TestResultActions(t *testing.T) {
 					},
 					Release: func(key string) { released = append(released, key) },
 				})
-				book := action.NewBook(action.Options{Machine: "mbp", Log: h.Log})
+				book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: h.Log})
 				book.Add(h.job.Actions()...)
-				_, err := book.Run(context.Background(), tc.action, action.Call{Args: json.RawMessage(tc.args)})
+				_, err := book.Run(context.Background(), tc.action, webserver.Call{Args: json.RawMessage(tc.args)})
 				if tc.fail == "" && err != nil || tc.fail != "" && (err == nil || err.Error() != tc.fail) {
 					t.Fatal(err)
 				}

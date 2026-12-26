@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify"
 	"golang.org/x/term"
 )
 
@@ -98,8 +98,8 @@ func (d daemonClient) Open(ctx context.Context, r fleet.OpenRequest) (fleet.Open
 
 // WebBase gives the base of the /go/ links of the daemon. An old daemon or an error gives "".
 func (d daemonClient) WebBase(ctx context.Context) string {
-	var info wire.DaemonInfo
-	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &info); err != nil || !slices.Contains(info.Features, wire.FeatureLinks) {
+	var info notify.DaemonInfo
+	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &info); err != nil || !slices.Contains(info.Features, fleet.FeatureLinks) {
 		return ""
 	}
 	return info.Listen.Web

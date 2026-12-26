@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
@@ -164,7 +163,7 @@ type deskWorld struct {
 	onCheck   func(wire.AccountID)
 	live      func(wire.AccountID) string
 	desk      *vendors.Desk
-	book      *action.Book
+	book      *webserver.ActionBook
 	rows      *fakeRows
 	probe     error    // the answer of each tracker probe
 	made      []string // the token of each tracker adapter
@@ -232,7 +231,7 @@ func (w *deskWorld) openDesk(providers *provider.Registry) {
 			return ""
 		},
 	})
-	w.book = action.NewBook(action.Options{Machine: "mba", Log: log})
+	w.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mba", Log: log})
 	w.book.Add(webserver.VendorAccountActions(w.desk)...)
 }
 
@@ -243,7 +242,7 @@ type vcall struct {
 	agent        string
 }
 
-func (c vcall) send(ctx context.Context, book *action.Book) (wire.AppCallResult, error) {
+func (c vcall) send(ctx context.Context, book *webserver.ActionBook) (wire.AppCallResult, error) {
 	via := "cli"
 	if c.from != "mba" {
 		via = "cli@" + c.from

@@ -15,14 +15,15 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // bookLauncher is a runtime that starts each session in the book at once, with the start key, as orders.Runner does.
@@ -66,8 +67,8 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan runbook.RunbookR
 	}
 	events := vendors.NewHints(10)
 	book := session.NewBook("mbp", "", events, nil)
-	info := func() wire.DaemonInfo {
-		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
+	info := func() notify.DaemonInfo {
+		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract}
 	}
 	srv := server.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log

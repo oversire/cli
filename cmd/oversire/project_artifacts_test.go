@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
-func artifactsAnswer(call appCall) wire.AppCallResult {
+func artifactsAnswer(call appCall) coreapp.AppCallResult {
 	target := "claude:btd"
 	b, _ := json.Marshal(map[string]any{"project": "ACME", "target": target, "label": "Claude · BTD"})
-	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "New artifacts of ACME go to Claude · BTD.", Data: b}
+	return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "New artifacts of ACME go to Claude · BTD.", Data: b}
 }
 
 func TestProjectArtifactsCommand(t *testing.T) {
@@ -47,7 +47,7 @@ func TestProjectArtifactsCommand(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	// An app that refuses stops with exit 1.
-	answerWith(app, wire.AppCallFailed, "to is mac, claude:<name> or none.", "")
+	answerWith(app, coreapp.AppCallFailed, "to is mac, claude:<name> or none.", "")
 	err := c.dispatch(context.Background(), []string{"project", "artifacts", "ACME", "--to", "claude:btd"})
 	if exitCode(err) != 1 {
 		t.Fatal(err)

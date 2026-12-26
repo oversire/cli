@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 // projectRunbooks runs `oversire project runbooks`: it shows or sets the runbooks of a project.
@@ -83,7 +83,7 @@ func (c *cli) projectRunbooks(ctx context.Context, args []string) error {
 			return err
 		}
 		var cur runbook.ProjectRunbooks
-		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
 		project = cur.Project

@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
@@ -209,7 +208,7 @@ type rig struct {
 	set              *settings.Book
 	links            fleet.Collection[wire.AgentLink]
 	bindings         fleet.Collection[wire.WorktreeBinding]
-	acts             *action.Book
+	acts             *webserver.ActionBook
 	rows             *rows
 	writer           *sessionbook.Writer
 	noPlan           bool
@@ -305,7 +304,7 @@ func newRig(t *testing.T) *rig {
 		}})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock, Records: r.bindings,
 		Rows: func(context.Context, server.Who, wire.EventDraft) error { return nil }})
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Agents: catalog, Binder: binder, Bindings: index, Group: machines, Links: r.links,
 		Acts: r.acts, Files: r.files, Now: clock, PlanBook: func(string) (wire.Runbook, error) {
 			if r.noPlan {

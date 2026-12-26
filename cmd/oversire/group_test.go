@@ -15,12 +15,13 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type memSecrets struct {
@@ -82,7 +83,7 @@ func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*fleet.Roster, *f
 		})
 	}
 	mux.HandleFunc("POST /v1/actions/vendorAccount.list", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{Status: wire.AppCallOK, Data: json.RawMessage(`[
+		server.WriteJSON(w, http.StatusOK, app.AppCallResult{Status: app.AppCallOK, Data: json.RawMessage(`[
 			{"id":"plane:acme","provider":"plane","values":{"workspace":"acme"},"secret":"missing"},
 			{"id":"github:flarco","provider":"github","secret":"gh"}]`)})
 	})
@@ -120,7 +121,7 @@ func TestGroupCommands(t *testing.T) {
 		caller, ok := webserver.Devices{DeviceRoster: store}.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{fleet.FeatureActions}})
+			server.WriteJSON(w, http.StatusOK, notify.DaemonInfo{Machine: "mba", Group: id, Features: []string{fleet.FeatureActions}})
 		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
 			http.NotFound(w, r)
 		case mbaWindows:
@@ -200,7 +201,7 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	daemonOS := "windows"
 	store, joins, book := groupDaemon(t, c, server.Route{Pattern: "GET /v1/whoami", Handle: func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", OS: daemonOS})
+		server.WriteJSON(w, http.StatusOK, notify.DaemonInfo{Machine: "mbp", OS: daemonOS})
 	}})
 	ctx := context.Background()
 	show := func(args ...string) string {
@@ -352,7 +353,7 @@ func TestGroupRecoverHomeCommand(t *testing.T) {
 					{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.2"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen}},
 				Devices: []fleet.GroupDevice{}})
 		case "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home, OS: daemonOS})
+			server.WriteJSON(w, http.StatusOK, notify.DaemonInfo{Machine: "mini", Group: "g1", Home: home, OS: daemonOS})
 		case "/v1/group/recover-home":
 			calls++
 			_ = json.NewDecoder(r.Body).Decode(&sent)

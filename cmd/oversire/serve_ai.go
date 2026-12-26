@@ -21,7 +21,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -64,7 +63,7 @@ type aiServe struct {
 	jobs       *ci.VendorReader
 	logs       *ci.Logs
 	keeper     *fleet.Keeper
-	acts       *action.Book
+	acts       *webserver.ActionBook
 	srv        *server.Server
 }
 
@@ -126,7 +125,7 @@ type jobsServe struct {
 	explain  func(ctx context.Context, repo string, run checks.CIRun) error
 	findings *finding.Store
 	changed  func(checks.VerifyFinding)
-	acts     *action.Book
+	acts     *webserver.ActionBook
 	board    *work.Board
 	rows     *events.Store
 }

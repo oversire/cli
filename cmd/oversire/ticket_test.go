@@ -27,10 +27,13 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/code/review"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/worker"
+	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -792,8 +795,8 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 		t.Fatal(err)
 	}
 	book := session.NewBook("mbp", "", nil, nil)
-	info := func() wire.DaemonInfo {
-		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
+	info := func() notify.DaemonInfo {
+		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract}
 	}
 	srv := server.NewServer(cfg, info, nil, vendors.NewHints(10), book, nil)
 	srv.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1039,9 +1042,9 @@ func TestTicketSkillOldAppAnswer(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.home, c.wd = t.TempDir(), "/w"
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		b := []byte(`{"project":"BIG","mode":"pr","effective":"pr","detected":"","repos":[],"merge":"squash","landMerges":true,"cleanup":true,"line":"x"}`)
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "x", Data: b}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "x", Data: b}
 	}
 	if err := c.ticket([]string{"skill", "ship"}); err != nil {
 		t.Fatal(err)
@@ -1057,10 +1060,10 @@ func TestTicketSkillReviewLine(t *testing.T) {
 	c.home, c.wd = t.TempDir(), "/w"
 	app := appDaemon(t, c)
 	line := "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes."
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		b, _ := json.Marshal(settings.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", ShipMerges: true, Cleanup: true,
 			Repos: []settings.ProjectReviewRepo{{Folder: "big-timer", Base: "dev"}}, Line: line})
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: line, Data: b}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: line, Data: b}
 	}
 	if err := c.ticket([]string{"new", "BIG-3", "--session", "s1"}); err != nil {
 		t.Fatal(err)

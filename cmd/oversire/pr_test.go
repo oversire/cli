@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
 func prRun(t *testing.T, c *cli, args ...string) error {
@@ -17,7 +17,7 @@ func prRun(t *testing.T, c *cli, args ...string) error {
 func TestPRMergeMethod(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "o/r#5 is merged (rebase).", `null`)
+	answerWith(app, coreapp.AppCallOK, "o/r#5 is merged (rebase).", `null`)
 	if err := prRun(t, c, "merge", "5", "--repo", "o/r", "--method", "rebase"); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestPRMergeMethod(t *testing.T) {
 func TestPRAgentRefusal(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "Agents may not merge pull requests. Turn it on in Settings › Agents › Pull requests.", `null`)
+	answerWith(app, coreapp.AppCallNotAllowed, "Agents may not merge pull requests. Turn it on in Settings › Agents › Pull requests.", `null`)
 	err := prRun(t, c, "merge", "5", "--repo", "o/r", "--harness", "codex", "--session", "s1")
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Agents may not merge") {
 		t.Fatalf("exit %d: %v", exitCode(err), err)
@@ -72,7 +72,7 @@ func TestPRAgentRefusal(t *testing.T) {
 func TestPRCommentBodyFile(t *testing.T) {
 	c, _, _ := testCLI(t, "Looks good.\n\nShip it.\n")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Comment added to o/r#5.", `null`)
+	answerWith(app, coreapp.AppCallOK, "Comment added to o/r#5.", `null`)
 	if err := prRun(t, c, "comment", "5", "--repo", "o/r", "--body-file", "-"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestPRCommentBodyFile(t *testing.T) {
 func TestPRCloseAndDeleteBranch(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Done.", `null`)
+	answerWith(app, coreapp.AppCallOK, "Done.", `null`)
 	for sub, action := range map[string]string{"close": "pr.close", "delete-branch": "pr.deleteBranch"} {
 		if err := prRun(t, c, sub, "9", "--repo", "o/r"); err != nil {
 			t.Fatal(err)
@@ -125,7 +125,7 @@ func TestPRDefaultRepoFromGit(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	c.git = gitFake("git@github.com:ocral/app.git", "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Done.", `null`)
+	answerWith(app, coreapp.AppCallOK, "Done.", `null`)
 	if err := prRun(t, c, "close", "3"); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestPRDefaultRepoFromGit(t *testing.T) {
 func TestPRLsAndShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "2 PRs.", `{"total":2,"prs":[
+	answerWith(app, coreapp.AppCallOK, "2 PRs.", `{"total":2,"prs":[
 		{"repo":"o/r","number":5,"title":"Add pr","state":"OPEN","review":"APPROVED","draft":false,"author":"me","item":"OVERSIRE-660"},
 		{"repo":"o/r","number":4,"title":"Wip","state":"OPEN","review":"","draft":true,"author":"me"}]}`)
 	if err := prRun(t, c, "ls", "--repo", "o/r", "--state", "open", "--mine", "--limit", "10"); err != nil {
@@ -166,7 +166,7 @@ func TestPRLsAndShow(t *testing.T) {
 	}
 
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "o/r#5 Add pr (open).", `{"url":"https://github.com/o/r/pull/5","head":"OVERSIRE-660/pr","base":"main","review":"APPROVED",
+	answerWith(app, coreapp.AppCallOK, "o/r#5 Add pr (open).", `{"url":"https://github.com/o/r/pull/5","head":"OVERSIRE-660/pr","base":"main","review":"APPROVED",
 		"author":"me","item":"OVERSIRE-660","additions":10,"deletions":2,"labels":["agent"],"body":"The text.",
 		"runs":[{"workflow":"CI","status":"completed","conclusion":"success"}]}`)
 	if err := prRun(t, c, "show", "5", "--repo", "o/r"); err != nil {

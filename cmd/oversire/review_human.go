@@ -13,8 +13,9 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/notify"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // reviewHumanUsage is the usage of the review commands of the user.
@@ -103,7 +104,7 @@ func (c *cli) reviewClient(session string) (daemonClient, error) {
 // whoami gives the machine of the daemon d, and whether that daemon writes to the tracker: it is the home,
 // or it has no group. With no answer it counts as the home, and the next call gives the error.
 func whoami(ctx context.Context, d daemonClient) (machine string, home bool) {
-	var me wire.DaemonInfo
+	var me notify.DaemonInfo
 	_ = d.call(ctx, "GET", "/v1/whoami", nil, &me)
 	return me.Machine, me.Home == "" || me.Home == me.Machine
 }
@@ -113,7 +114,7 @@ func (c *cli) trackerWrites(ctx context.Context, command string, writes []review
 	f := c.newAppFlags(command)
 	return review.Apply(writes, func(w review.Write) error {
 		res, err := c.callAction(ctx, f, w.Action, w.Args)
-		if err == nil && res.Status != wire.AppCallOK {
+		if err == nil && res.Status != app.AppCallOK {
 			err = errors.New(res.Summary)
 		}
 		return err

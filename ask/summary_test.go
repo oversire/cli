@@ -13,7 +13,6 @@ import (
 
 	"github.com/oversire/cli/internal/flow/aijobs"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
@@ -99,7 +98,7 @@ func TestSessionSummary(t *testing.T) {
 	for _, route := range webserver.SummaryRoutes(s, r) {
 		r.mux.HandleFunc(route.Pattern, route.Handle)
 	}
-	book := action.NewBook(action.Options{Machine: "mbp"})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	book.Add(s.Actions()...)
 
 	for _, tc := range []struct {
@@ -127,7 +126,7 @@ func TestSessionSummary(t *testing.T) {
 			tc.setup()
 		}
 		r.ran = nil
-		a, err := book.Run(context.Background(), tc.id, action.Call{Args: json.RawMessage(tc.args)})
+		a, err := book.Run(context.Background(), tc.id, webserver.Call{Args: json.RawMessage(tc.args)})
 		if tc.refused != "" {
 			if err == nil || err.Error() != tc.refused {
 				t.Errorf("%s: %v", tc.name, err)

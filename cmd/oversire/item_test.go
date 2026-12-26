@@ -14,14 +14,14 @@ import (
 	"strings"
 	"testing"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
-func answerWith(app *fakeApp, status wire.AppCallStatus, summary, data string) {
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: status, Summary: summary, Data: json.RawMessage(data)}
+func answerWith(app *fakeApp, status coreapp.AppCallStatus, summary, data string) {
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: status, Summary: summary, Data: json.RawMessage(data)}
 	}
 }
 
@@ -35,7 +35,7 @@ func exitCode(err error) int {
 func TestItemShowText(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ACME-12: Fix login", `{"key":"ACME-12","markdown":"# Fix login\n\nBody\n"}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-12: Fix login", `{"key":"ACME-12","markdown":"# Fix login\n\nBody\n"}`)
 	if err := c.dispatch(context.Background(), []string{"item", "show", "acme-12"}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestItemShowText(t *testing.T) {
 func TestItemShowCommentsNote(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ACME-12: Fix login", `{"key":"ACME-12","markdown":"# Fix login\n","commentsNote":"Big Timer did not answer. The comments are missing."}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-12: Fix login", `{"key":"ACME-12","markdown":"# Fix login\n","commentsNote":"Big Timer did not answer. The comments are missing."}`)
 	if err := c.dispatch(context.Background(), []string{"item", "show", "ACME-12"}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestItemShowJSON(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	data := `{"key":"ACME-12","title":"Fix login","commentCount":2}`
-	answerWith(app, wire.AppCallOK, "ACME-12: Fix login", data)
+	answerWith(app, coreapp.AppCallOK, "ACME-12: Fix login", data)
 	if err := c.dispatch(context.Background(), []string{"item", "show", "ACME-12", "--json"}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestItemShowJSON(t *testing.T) {
 func TestItemShowJSONNotOK(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "The app does not run item.get from the CLI.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "The app does not run item.get from the CLI.", "")
 	err := c.dispatch(context.Background(), []string{"item", "show", "ACME-12", "--json"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "does not run item.get") || out.Len() != 0 {
 		t.Fatalf("%v %q", err, out)
@@ -166,7 +166,7 @@ func wantArgs(t *testing.T, action string, want map[string]any, call appCall, go
 func TestItemListArgsAndTable(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "9 items.", `{"total":9,"items":[
+	answerWith(app, coreapp.AppCallOK, "9 items.", `{"total":9,"items":[
 		{"key":"ACME-1","title":"Fix login","status":"In Progress","assignees":["Ann","Bo"]},
 		{"key":"ACME-2","title":"Docs","status":"Todo","assignees":[]}]}`)
 	call, got, err := runItem(t, c, app, "item", "list", "--project", "acme", "--group", "progress,review", "--mine", "--label", "bug", "--limit", "5")
@@ -184,7 +184,7 @@ func TestItemListArgsAndTable(t *testing.T) {
 func TestItemSearch(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "3 results.", `{"items":[{"key":"ACME-1","title":"Fix login","status":"Todo"},{"key":"ACME-7","title":"Login page"}],"prs":[{"number":4,"title":"PR title"}],"runs":[],"sessions":[]}`)
+	answerWith(app, coreapp.AppCallOK, "3 results.", `{"items":[{"key":"ACME-1","title":"Fix login","status":"Todo"},{"key":"ACME-7","title":"Login page"}],"prs":[{"number":4,"title":"PR title"}],"runs":[],"sessions":[]}`)
 	call, got, err := runItem(t, c, app, "item", "search", "login", "--project", "acme")
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestItemSearch(t *testing.T) {
 func TestItemCreateBodyFromStdin(t *testing.T) {
 	c, out, _ := testCLI(t, "# Spec\n")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ACME-9 is made.", `{"key":"ACME-9"}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-9 is made.", `{"key":"ACME-9"}`)
 	call, got, err := runItem(t, c, app, "item", "create", "--project", "acme", "--title", "New", "--body-file", "-", "--status", "todo",
 		"--priority", "high", "--parent", "3", "--label", "a", "--label", "b", "--epic", "Plan")
 	if err != nil {
@@ -216,7 +216,7 @@ func TestItemCreateWorktreeFlags(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	c.wd = t.TempDir()
-	answerWith(app, wire.AppCallOK, "ACME-9 is made.", `{"key":"ACME-9"}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-9 is made.", `{"key":"ACME-9"}`)
 	call, got, err := runItem(t, c, app, "item", "create", "--project", "acme", "--title", "New", "--parent", "3", "--worktree", "here", "--share-parent-group")
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func TestItemCreatePrintsWorktree(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), ".wt", "acme-9")
 	data, _ := json.Marshal(map[string]any{"key": "ACME-9", "worktree": map[string]any{"group": ".wt/acme-9", "machine": c.machine(), "branch": "acme-9",
 		"parent": "ACME-3", "dir": dir, "root": "/w", "mode": "own"}})
-	answerWith(app, wire.AppCallOK, "ACME-9 is made.", string(data))
+	answerWith(app, coreapp.AppCallOK, "ACME-9 is made.", string(data))
 	if _, _, err := runItem(t, c, app, "item", "create", "--project", "acme", "--title", "New", "--make-group"); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestItemCreatePrintsWorktree(t *testing.T) {
 func TestItemBind(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ACME-4 works in /x on mbp.", `{"worktree":{"group":"/x","machine":"mbp","branch":""}}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-4 works in /x on mbp.", `{"worktree":{"group":"/x","machine":"mbp","branch":""}}`)
 	dir := t.TempDir()
 	call, got, err := runItem(t, c, app, "item", "bind", "acme-4", "--worktree", dir)
 	if err != nil {
@@ -427,7 +427,7 @@ func TestItemAttachTooLarge(t *testing.T) {
 func TestItemNotSupportedExit1(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "Big Timer has no links.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Big Timer has no links.", "")
 	err := c.dispatch(context.Background(), []string{"item", "link", "BT-1", "https://example.com"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Big Timer has no links.") || out.Len() != 0 {
 		t.Fatalf("%v %q", err, out)
@@ -500,19 +500,19 @@ func TestItemBatchCommand(t *testing.T) {
 			sent = r.PathValue("sha256") + " " + string(b)
 			w.WriteHeader(http.StatusCreated)
 		}})
-	run := func(status wire.AppCallStatus, data ...string) (string, []string, error) {
+	run := func(status coreapp.AppCallStatus, data ...string) (string, []string, error) {
 		out.Reset()
 		var args []string
-		app.answer = func(call appCall) wire.AppCallResult {
+		app.answer = func(call appCall) coreapp.AppCallResult {
 			args = append(args, string(call.Args))
-			return wire.AppCallResult{ID: call.ID, Status: status, Summary: "1 call is not done.", Data: json.RawMessage(data[len(args)-1])}
+			return coreapp.AppCallResult{ID: call.ID, Status: status, Summary: "1 call is not done.", Data: json.RawMessage(data[len(args)-1])}
 		}
 		err := c.dispatch(context.Background(), []string{"item", "batch", file})
 		return out.String(), args, err
 	}
 
 	// The command sends again while the daemon has more, with the same id and calls.
-	text, first, err := run(wire.AppCallOK, `{"more":true,"results":[{"action":"item.create","status":"ok","key":"ACME-1"}]}`,
+	text, first, err := run(coreapp.AppCallOK, `{"more":true,"results":[{"action":"item.create","status":"ok","key":"ACME-1"}]}`,
 		`{"results":[{"as":"a","action":"item.create","status":"ok","key":"ACME-1"},{"action":"item.attach","status":"ok"}]}`)
 	if err != nil || len(first) != 2 || first[0] != first[1] || !strings.Contains(text, "ACME-1") || !strings.Contains(text, "@a") {
 		t.Fatalf("%v %v\n%s", err, first, text)
@@ -531,13 +531,13 @@ func TestItemBatchCommand(t *testing.T) {
 	}
 
 	// The same command again has the same id.
-	text, again, err := run(wire.AppCallOK, `{"atomic":true,"replayed":true,"results":[]}`)
+	text, again, err := run(coreapp.AppCallOK, `{"atomic":true,"replayed":true,"results":[]}`)
 	if err != nil || again[0] != first[0] || text != "This batch was made before. Nothing changed.\n" {
 		t.Fatalf("%v %q %s", err, text, again)
 	}
 
 	// A call that is not done: exit 1, and at a linked tracker the calls that are done.
-	text, _, err = run(wire.AppCallFailed, `{"results":[{"action":"item.create","status":"ok","key":"ACME-1"},
+	text, _, err = run(coreapp.AppCallFailed, `{"results":[{"action":"item.create","status":"ok","key":"ACME-1"},
 		{"action":"item.attach","status":"failed","error":"No access."}]}`)
 	if exitCode(err) != 1 || !strings.Contains(text, "No access.") || !strings.Contains(text, "These calls are done: 1.") {
 		t.Fatalf("%v\n%s", err, text)
@@ -580,7 +580,7 @@ func TestItemManyKeys(t *testing.T) {
 	}
 
 	// An old home does not know keys, and has no route for file bytes.
-	answerWith(app, wire.AppCallNotAllowed, "Give the key of an item, for example OVERSIRE-12.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Give the key of an item, for example OVERSIRE-12.", "")
 	big := filepath.Join(t.TempDir(), "note.txt")
 	if err := os.WriteFile(big, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
@@ -726,7 +726,7 @@ func TestItemEditBadDateExit2(t *testing.T) {
 func TestItemListCreatedSince(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "1 item.", `{"total":1,"items":[{"key":"ACME-1","title":"Fix","status":"Todo","dueDate":"2026-12-15","estimate":"M"}]}`)
+	answerWith(app, coreapp.AppCallOK, "1 item.", `{"total":1,"items":[{"key":"ACME-1","title":"Fix","status":"Todo","dueDate":"2026-12-15","estimate":"M"}]}`)
 	call, got, err := runItem(t, c, app, "item", "list", "--created-since", "2026-11-01")
 	if err != nil {
 		t.Fatal(err)
@@ -742,7 +742,7 @@ func TestItemListCreatedSince(t *testing.T) {
 func TestItemHistoryText(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "2 entries.", `{"entries":[
+	answerWith(app, coreapp.AppCallOK, "2 entries.", `{"entries":[
 		{"at":"2026-11-20T14:05:00Z","actor":"alice","kind":"status","text":"Status: Open → In progress","itemKey":"ACME-1"},
 		{"at":"2026-11-20T15:00:00Z","actor":"","kind":"field","text":"Due: none → 2026-12-15","itemKey":"ACME-1"}]}`)
 	call, got, err := runItem(t, c, app, "item", "history", "acme-1", "--limit", "5")

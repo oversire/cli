@@ -1,4 +1,4 @@
-package action
+package server
 
 import (
 	"cmp"
@@ -14,12 +14,10 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // mcpVersions are the versions of MCP that the route speaks. The first one is the default.
-var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
+var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"} //nolint:gochecknoglobals // a constant list
 
 const mcpSession = "Mcp-Session-Id"
 
@@ -30,7 +28,7 @@ const mcpInstructions = "OverSire runs the work of a developer: tickets, epics, 
 
 // mcp serves the table to AI clients (MCP over HTTP): one tool for each family of ids. It has no state between two
 // calls, so a restart of the daemon does not disturb a client.
-type mcp struct{ book *Book }
+type mcp struct{ book *ActionBook }
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -83,17 +81,17 @@ func toolResult(text string, failed bool) mcpResult {
 func (m *mcp) serve(w http.ResponseWriter, r *http.Request) {
 	// The Tailscale listener has no check for web pages, so the handler refuses them itself.
 	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
-		server.WriteError(w, http.StatusForbidden, "browser fetch not allowed")
+		WriteError(w, http.StatusForbidden, "browser fetch not allowed")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxCallBody))
 	if err != nil {
-		server.WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
+		WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
 		return
 	}
 	var q rpcRequest
 	if json.Unmarshal(body, &q) != nil || q.JSONRPC != "2.0" || q.Method == "" && q.Result == nil && q.Error == nil {
-		server.WriteJSON(w, http.StatusBadRequest, rpcResponse{JSONRPC: "2.0", Error: &rpcError{rpcInvalidRequest, "Invalid request."}})
+		WriteJSON(w, http.StatusBadRequest, rpcResponse{JSONRPC: "2.0", Error: &rpcError{rpcInvalidRequest, "Invalid request."}})
 		return
 	}
 	// A notification has no id. A response has no method.
@@ -114,7 +112,7 @@ func (m *mcp) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		res.Error = &rpcError{rpcNoMethod, "Method not found: " + q.Method}
 	}
-	server.WriteJSON(w, http.StatusOK, res)
+	WriteJSON(w, http.StatusOK, res)
 }
 
 // initialize gives a session id that starts with the name of the client. The id is a name only: it gives no access,
@@ -131,7 +129,7 @@ func (m *mcp) initialize(w http.ResponseWriter, params json.RawMessage) any {
 	if slices.Contains(mcpVersions, in.ProtocolVersion) {
 		version = in.ProtocolVersion
 	}
-	w.Header().Set(mcpSession, cmp.Or(clientName(in.ClientInfo.Name), "mcp")+"."+wire.RandomHex(8))
+	w.Header().Set(mcpSession, cmp.Or(clientName(in.ClientInfo.Name), "mcp")+"."+app.RandomHex(8))
 	return map[string]any{
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": struct{}{}},
@@ -152,8 +150,8 @@ func clientName(s string) string {
 }
 
 // families gives the entries that MCP shows, by the first part of the id.
-func (m *mcp) families() map[string][]Spec {
-	out := map[string][]Spec{}
+func (m *mcp) families() map[string][]Action {
+	out := map[string][]Action{}
 	for _, s := range m.book.Specs() {
 		if s.AppOnly == "" {
 			family, _, _ := strings.Cut(s.ID, ".")
@@ -163,13 +161,13 @@ func (m *mcp) families() map[string][]Spec {
 	return out
 }
 
-func actionName(s Spec) string {
+func actionName(s Action) string {
 	_, name, _ := strings.Cut(s.ID, ".")
 	return name
 }
 
 // actionNames gives docs and each action of the family that an agent can run.
-func actionNames(specs []Spec) []string {
+func actionNames(specs []Action) []string {
 	names := []string{"docs"}
 	for _, s := range specs {
 		if !s.HumanOnly {
@@ -190,7 +188,7 @@ func (m *mcp) tools() []mcpTool {
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("%s (%s): %s", actionName(s), s.Kind, s.Title))
-			read, outward = read && s.Kind == Read, outward || s.Kind == Outward
+			read, outward = read && s.Kind == ActionRead, outward || s.Kind == ActionOutward
 		}
 		tools = append(tools, mcpTool{
 			Name:        family,
@@ -231,7 +229,7 @@ func (m *mcp) call(r *http.Request, params json.RawMessage) (any, *rpcError) {
 		}
 		return toolResult(strings.Join(texts, "\n\n"), false), nil
 	}
-	i := slices.IndexFunc(specs, func(s Spec) bool { return actionName(s) == in.Arguments.Action })
+	i := slices.IndexFunc(specs, func(s Action) bool { return actionName(s) == in.Arguments.Action })
 	if i < 0 {
 		return toolResult(fmt.Sprintf("The tool %s has no action %q. Its actions: %s.",
 			in.Name, in.Arguments.Action, strings.Join(actionNames(specs), ", ")), true), nil
@@ -241,7 +239,7 @@ func (m *mcp) call(r *http.Request, params json.RawMessage) (any, *rpcError) {
 
 // run sends the call to the table as a command does, so it gets the rules of a command. A caller by MCP is always an
 // agent: the daemon cannot see who approved a call in the client.
-func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
+func (m *mcp) run(r *http.Request, s Action, input json.RawMessage) mcpResult {
 	if len(input) == 0 || string(input) == "null" {
 		input = json.RawMessage("{}")
 	}
@@ -252,8 +250,8 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 		}
 	}
 	session, _, _ := strings.Cut(r.Header.Get(mcpSession), ".")
-	who := server.WhoCalls(r, m.book.o.Machine)
-	in := wire.ActionRequest{Args: input, Agent: cmp.Or(server.WhoCalls(r, "").Name, clientName(session), "mcp")}
+	who := WhoCalls(r, m.book.o.Machine)
+	in := app.ActionRequest{Args: input, Agent: cmp.Or(WhoCalls(r, "").Name, clientName(session), "mcp")}
 	res, err := m.book.command(r.Context(), s, who, mayHop(r), in, obs.Current(r.Context()))
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -263,7 +261,7 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	}
 	text := res.Summary
 	if len(res.Data) > 0 && string(res.Data) != "null" {
-		text += "\n" + string(app.JSONText(Clip(res.Data, ReadLimit)))
+		text += "\n" + string(app.JSONText(app.ClipData(res.Data, app.ReadLimit)))
 	}
-	return toolResult(text, res.Status != wire.AppCallOK)
+	return toolResult(text, res.Status != app.AppCallOK)
 }

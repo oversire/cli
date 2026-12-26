@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 const settingsUsage = `  oversire settings show [SECTION] [--json]
@@ -70,7 +70,7 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 			return err
 		}
 		var now shownSections
-		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &now) != nil {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &now) != nil {
 			return c.showAction(f, res, nil)
 		}
 		return c.runAction(ctx, f, "settings.patch",

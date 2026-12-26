@@ -16,12 +16,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 const autopilotUsage = `usage:
@@ -285,7 +285,7 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 	if err != nil {
 		return err
 	}
-	if *f.json || res.Status != wire.AppCallOK {
+	if *f.json || res.Status != app.AppCallOK {
 		return c.showAction(f, res, nil)
 	}
 	var st queue.AutopilotStatus
@@ -308,7 +308,7 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 		if err != nil {
 			return err
 		}
-		if res.Status != wire.AppCallOK {
+		if res.Status != app.AppCallOK {
 			return &exitError{1, errors.New(res.Summary)}
 		}
 		st = queue.AutopilotStatus{}
@@ -349,7 +349,7 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 			return err
 		}
 		var st queue.AutopilotStatus
-		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &st) != nil || st.Project == "" {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &st) != nil || st.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
 		project = st.Project

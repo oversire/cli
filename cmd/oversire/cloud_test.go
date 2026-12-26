@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
@@ -34,7 +34,6 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const loginAnswer = `{"url":"https://c.example","device":"0A1B2C3D4E5F6071","role":"client"}`
@@ -49,7 +48,7 @@ func cloudCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *bytes.Buffer, *
 
 func TestCloudLoginStdin(t *testing.T) {
 	c, out, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	answerWith(app, wire.AppCallOK, "Connected to the cloud at https://c.example as device 0A1B2C3D4E5F6071 (client).", loginAnswer)
+	answerWith(app, coreapp.AppCallOK, "Connected to the cloud at https://c.example as device 0A1B2C3D4E5F6071 (client).", loginAnswer)
 	if err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example"}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,11 +62,11 @@ func TestCloudLoginStdin(t *testing.T) {
 
 func TestCloudLoginJSONHasNoCode(t *testing.T) {
 	c, out, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	answerWith(app, wire.AppCallOK, "Connected.", loginAnswer)
+	answerWith(app, coreapp.AppCallOK, "Connected.", loginAnswer)
 	if err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.AppCallResult
+	var res coreapp.AppCallResult
 	var got vendors.CloudLoginResult
 	if json.Unmarshal(out.Bytes(), &res) != nil || json.Unmarshal(res.Data, &got) != nil || got.Device != "0A1B2C3D4E5F6071" || strings.Contains(out.String(), "ABCD-EFGH") {
 		t.Fatalf("out %q", out)
@@ -76,12 +75,12 @@ func TestCloudLoginJSONHasNoCode(t *testing.T) {
 
 func TestCloudLoginURLFromStatus(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		data := `{}`
 		if call.Action == "cloud.status" {
 			data = `{"url":"https://hub.example.com/"}`
 		}
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(data)}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok.", Data: json.RawMessage(data)}
 	}
 	if err := c.dispatch(context.Background(), []string{"cloud", "login"}); err != nil {
 		t.Fatal(err)
@@ -93,7 +92,7 @@ func TestCloudLoginURLFromStatus(t *testing.T) {
 
 func TestCloudLoginNoURL(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	answerWith(app, wire.AppCallOK, "ok.", `{"enabled":false,"connected":false,"state":"off"}`)
+	answerWith(app, coreapp.AppCallOK, "ok.", `{"enabled":false,"connected":false,"state":"off"}`)
 	err := c.dispatch(context.Background(), []string{"cloud", "login"})
 	if exitCode(err) != 2 || !strings.Contains(err.Error(), "Give --url") {
 		t.Fatal(err)
@@ -109,7 +108,7 @@ func TestCloudLoginOpen(t *testing.T) {
 	openBrowser = func(_ context.Context, url string) error { opened = append(opened, url); return nil }
 	t.Cleanup(func() { openBrowser = old })
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	answerWith(app, wire.AppCallOK, "ok.", loginAnswer)
+	answerWith(app, coreapp.AppCallOK, "ok.", loginAnswer)
 	if err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example/", "--open"}); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +122,7 @@ func TestCloudLoginOpenFailureContinues(t *testing.T) {
 	openBrowser = func(context.Context, string) error { return errors.New("no browser") }
 	t.Cleanup(func() { openBrowser = old })
 	c, _, errOut, app := cloudCLI(t, "ABCD-EFGH\n")
-	answerWith(app, wire.AppCallOK, "ok.", loginAnswer)
+	answerWith(app, coreapp.AppCallOK, "ok.", loginAnswer)
 	if err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example", "--open"}); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +149,7 @@ func TestCloudLoginEmptyStdin(t *testing.T) {
 func TestCloudLoginFailureShowsReason(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "BAD\n")
 	why := "The pairing code is not valid or is too old. Get a new one in the console."
-	answerWith(app, wire.AppCallFailed, why, ``)
+	answerWith(app, coreapp.AppCallFailed, why, ``)
 	err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example"})
 	if exitCode(err) != 1 || err.Error() != why {
 		t.Fatal(err)
@@ -178,7 +177,7 @@ func TestCloudAgentRefused(t *testing.T) {
 	if app.count() != 0 {
 		t.Fatal("the CLI called the app")
 	}
-	answerWith(app, wire.AppCallOK, "ok.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "ok.", `{}`)
 	if err := c.dispatch(context.Background(), []string{"cloud", "status"}); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +185,7 @@ func TestCloudAgentRefused(t *testing.T) {
 
 func TestCloudAppRefusesAnAgentCall(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "")
-	answerWith(app, wire.AppCallNotAllowed, "Only a person changes the cloud connection. Ask the user to run it.", ``)
+	answerWith(app, coreapp.AppCallNotAllowed, "Only a person changes the cloud connection. Ask the user to run it.", ``)
 	err := c.dispatch(context.Background(), []string{"cloud", "logout"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Only a person") {
 		t.Fatal(err)
@@ -195,7 +194,7 @@ func TestCloudAppRefusesAnAgentCall(t *testing.T) {
 
 func TestCloudLogout(t *testing.T) {
 	c, out, _, app := cloudCLI(t, "")
-	answerWith(app, wire.AppCallOK, "Disconnected from the cloud. This Mac polls.", ``)
+	answerWith(app, coreapp.AppCallOK, "Disconnected from the cloud. This Mac polls.", ``)
 	if err := c.dispatch(context.Background(), []string{"cloud", "logout"}); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +303,7 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	var paired map[string]string
 	runnerHub := fakePair(t, "runner", &paired)
 	c, out, _ := testCLI(t, "ABCD-EFGH\n")
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
 	account := testAccount(t, cloud.URL, cloud.Client())
 	acts.Add(webserver.CloudActions(account)...)
 	acts.Add(webserver.HookActions(account, vendors.NewHooks(vendors.HooksOptions{Cloud: account, Vendors: oneHost{providertest.NewFakeCodeHost()}, Now: time.Now,
@@ -350,7 +349,7 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 		"cloud.repairHooks":  "cloud.repairHooks runs only from a CLI on mbp.",
 		"cloud.setRetention": "This Mac is not connected to the cloud.",
 	} {
-		res, err := acts.Command(context.Background(), server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
+		res, err := acts.Command(context.Background(), server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mba"}, id, coreapp.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
 		if err != nil || !strings.HasPrefix(res.Summary, want) {
 			t.Error(id, res.Summary, err)
 		}

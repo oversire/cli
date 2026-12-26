@@ -8,15 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 type settingsDrafts []event.Draft
@@ -31,7 +30,7 @@ func TestSettingsCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(webserver.SettingsActions(book)...)
 	appDaemon(t, c, acts.Routes()...)
 	file := filepath.Join(t.TempDir(), "ci.json")
@@ -74,7 +73,7 @@ func TestSettingsCommand(t *testing.T) {
 	// A client reads a conflict from the data of the failed call.
 	res, err := c.callAction(context.Background(), c.newAppFlags("settings"), "settings.patch",
 		map[string]any{"section": "ci", "value": map[string]any{}, "baseHash": "old"})
-	if err != nil || res.Status != wire.AppCallFailed || string(res.Data) != `{"conflict":true}` {
+	if err != nil || res.Status != app.AppCallFailed || string(res.Data) != `{"conflict":true}` {
 		t.Errorf("stale hash: %+v %v", res, err)
 	}
 }
@@ -88,7 +87,7 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(webserver.NewProjectActions(book, webserver.ProjectSources{
 		Projects: func() []settings.Project { return []settings.Project{{Identifier: "ACME", ID: "p1"}} },
 		Accounts: func() []webserver.AccountLabel { return nil },

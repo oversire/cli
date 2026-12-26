@@ -13,9 +13,10 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // reviewReadyGroup makes the group APP-1 and hands it off, so that the daemon knows its review.
@@ -282,7 +283,7 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 	calls := &[]string{}
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/whoami" {
-			json.NewEncoder(w).Encode(wire.DaemonInfo{Machine: "mbp", Home: home})
+			json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mbp", Home: home})
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/v1/reviews") && !strings.HasPrefix(r.URL.Path, "/v1/actions/") {
@@ -309,9 +310,9 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 		case strings.HasSuffix(path, "/merge"):
 			out = review.MergeResult{Merged: true, Repos: []review.RepoMerge{{Name: "app", Result: review.MergeMerged, Head: "abc1234"}}}
 		case strings.HasSuffix(path, "/item.setStatus"):
-			out = wire.AppCallResult{Status: "failed", Summary: "No right."}
+			out = app.AppCallResult{Status: "failed", Summary: "No right."}
 		case strings.HasPrefix(path, "/v1/actions/"):
-			out = wire.AppCallResult{Status: wire.AppCallOK}
+			out = app.AppCallResult{Status: app.AppCallOK}
 		case r.Method != http.MethodGet:
 			out = review.ReviewRound{N: 1, Verdict: review.VerdictApprove}
 		}

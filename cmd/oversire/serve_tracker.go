@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/webimage"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/catalog"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
@@ -44,7 +44,6 @@ import (
 
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // buildWork builds the work board, Enhance and Groom.
@@ -55,7 +54,7 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 	polled := p.polled
 	var relations *work.Relations
 	var binder *binding.Binder
-	var reads []action.Spec
+	var reads []webserver.Action
 	p.board, relations, binder, reads = openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
@@ -118,7 +117,7 @@ const contextWait = 15 * time.Second
 
 // openWork makes the board of the loaded work, the relations of its items in the folder data, and the actions that
 // read and change them (OVERSIRE-1259, 1264, 1266).
-func openWork(o work.Options, data string, signals func() work.Signals, bindings *binding.Index, receipts work.Receipts) (*work.Board, *work.Relations, *binding.Binder, []action.Spec) {
+func openWork(o work.Options, data string, signals func() work.Signals, bindings *binding.Index, receipts work.Receipts) (*work.Board, *work.Relations, *binding.Binder, []webserver.Action) {
 	b := work.NewBoard(o)
 	rel := work.NewRelations(b, filepath.Join(data, "relations.json"))
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: o.Settings, Now: time.Now,
@@ -204,17 +203,17 @@ func followBindings(x *binding.Index, changed func()) func([]fleet.StoreOp) {
 }
 
 // ticketLink adds the link of an artifact with item.link. The book runs it at home.
-func ticketLink(acts *action.Book, machine string) func(ctx context.Context, agent, key, url, title string) error {
+func ticketLink(acts *webserver.ActionBook, machine string) func(ctx context.Context, agent, key, url, title string) error {
 	return func(ctx context.Context, agent, key, url, title string) error {
 		args, err := json.Marshal(map[string]string{"key": key, "url": url, "title": title})
 		if err != nil {
 			return err
 		}
-		res, err := acts.Command(ctx, server.Who{Type: event.ActorHuman, Via: "cli", Machine: machine}, "item.link", wire.ActionRequest{Args: args, Agent: agent})
+		res, err := acts.Command(ctx, server.Who{Type: event.ActorHuman, Via: "cli", Machine: machine}, "item.link", app.ActionRequest{Args: args, Agent: agent})
 		switch {
 		case err != nil:
 			return err
-		case res.Status != wire.AppCallOK:
+		case res.Status != app.AppCallOK:
 			return errors.New(res.Summary)
 		}
 		return nil
@@ -222,7 +221,7 @@ func ticketLink(acts *action.Book, machine string) func(ctx context.Context, age
 }
 
 // findingFixer gives the Fixer of the findings: the item through the item create, the run through the runbook start.
-func findingFixer(o finding.FixOptions, acts *action.Book, creates *work.Creates, starter *runbook.Starter, books *runbook.Definitions) *finding.Fixer {
+func findingFixer(o finding.FixOptions, acts *webserver.ActionBook, creates *work.Creates, starter *runbook.Starter, books *runbook.Definitions) *finding.Fixer {
 	o.Runbook = func(id string) error {
 		_, err := books.Find(id)
 		return err
@@ -232,7 +231,7 @@ func findingFixer(o finding.FixOptions, acts *action.Book, creates *work.Creates
 		if err != nil {
 			return ""
 		}
-		a, err := acts.Run(ctx, "project.review", action.Call{Who: who, Args: args})
+		a, err := acts.Run(ctx, "project.review", webserver.Call{Who: who, Args: args})
 		if err != nil {
 			return ""
 		}

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/backup"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 const backupUsage = `  oversire backup now|ls|status [--json]                copy the tickets to the home's backup folder, list or show the state
@@ -68,7 +68,7 @@ func (c *cli) backupFolder(ctx context.Context, f *appFlags) error {
 	if err != nil {
 		return err
 	}
-	if *f.json || res.Status != wire.AppCallOK {
+	if *f.json || res.Status != app.AppCallOK {
 		return c.showAction(f, res, nil)
 	}
 	var out struct {

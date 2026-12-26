@@ -11,11 +11,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 const runbookUsage = `usage:
@@ -290,12 +290,12 @@ func (c *cli) runbookCheck(ctx context.Context, f *appFlags, args map[string]any
 		if err := c.printJSON(res); err != nil {
 			return err
 		}
-		if res.Status != wire.AppCallOK {
+		if res.Status != app.AppCallOK {
 			return &exitError{1, errSilent}
 		}
 		return nil
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return &exitError{1, errors.New(res.Summary)}
 	}
 	var r struct {

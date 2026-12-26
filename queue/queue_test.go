@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
@@ -213,7 +212,7 @@ type rig struct {
 	rows      *rows
 	oplog     *fleet.Records
 	q         *queue.Queue
-	acts      *action.Book
+	acts      *webserver.ActionBook
 	at        time.Time // the clock of the queue
 	areaHolds bool
 	live      bool // the link to the cloud
@@ -332,7 +331,7 @@ func (r *rig) open() {
 		AreaHolds: func() bool { return r.areaHolds },
 		Cloud:     func(context.Context) (string, bool) { return "d-cloud", r.live },
 		Now:       func() time.Time { return r.at }, Log: slog.New(slog.DiscardHandler)})
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.q.Actions()...)
 }
 

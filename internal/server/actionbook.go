@@ -1,6 +1,4 @@
-// Package action keeps the table of actions of the daemon. One entry is one operation. Commands, clicks on each
-// Mac and old versions all come to this table (OVERSIRE-1252).
-package action
+package server
 
 import (
 	"cmp"
@@ -15,67 +13,14 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
-
-// The types of the table are in internal/core/app, because the action rows of the new tree use them.
-type (
-	Kind    = app.ActionKind
-	Arg     = app.ActionArg
-	ArgType = app.ActionArgType
-	Spec    = app.Action
-	Call    = app.Call
-	Answer  = app.Answer
-)
-
-const (
-	Read     = app.ActionRead
-	Change   = app.ActionChange
-	Outward  = app.ActionOutward // other people see the change
-	Settings = app.ActionSettings
-)
-
-const (
-	String  = app.ArgString
-	Int     = app.ArgInt
-	Bool    = app.ArgBool
-	Strings = app.ArgStrings
-	Object  = app.ArgObject
-	Objects = app.ArgObjects
-)
-
-// NotAllowed is app.NotAllowed. It is a function, so go vet checks the format of each caller.
-func NotAllowed(format string, a ...any) error { return app.NotAllowed(format, a...) }
-
-// ReadLimit and Clip are in internal/core/app, because the new tree uses them.
-const ReadLimit = app.ReadLimit
-
-var Clip = app.ClipData
-
-// Refused tells if err is the error of a call that did not run.
-var Refused = app.Refused
-
-// Set changes a field of a record when a call gives a value.
-func Set[T any](field, given *T) {
-	if given != nil {
-		*field = *given
-	}
-}
-
-// Refuse makes an error of one of the kinds a call that did not run. Each other error stays.
-func Refuse(err error, kinds ...error) error {
-	if slices.ContainsFunc(kinds, func(k error) bool { return errors.Is(err, k) }) {
-		return NotAllowed("%s", err)
-	}
-	return err
-}
 
 var (
-	ErrUnknown = errors.New("no such action")
-	ErrNotHome = errors.New("This machine is not home.")
+	errUnknownAction = errors.New("no such action")
+	errActionNotHome = errors.New("This machine is not home.") //nolint:staticcheck // ST1005: a person reads the text
 )
 
 // Owner tells who has the state of the automatic work (lease.Keeper).
@@ -85,9 +30,9 @@ type Owner interface {
 	Hint() string
 }
 
-type Options struct {
-	Keeper Owner    // nil: the daemon always owns
-	Home   *Forward // nil: this machine is home
+type ActionOptions struct {
+	Keeper Owner          // nil: the daemon always owns
+	Home   *ActionForward // nil: this machine is home
 	// NoHome is why this machine runs no action as home (Windows). Empty: it can.
 	NoHome  string
 	Machine string
@@ -97,18 +42,20 @@ type Options struct {
 	Human string
 }
 
-type Book struct {
-	o     Options
-	specs map[string]Spec
+// ActionBook is the table of actions of the daemon. One entry is one operation. Commands, clicks on each Mac and old
+// versions all come to this table (OVERSIRE-1252).
+type ActionBook struct {
+	o     ActionOptions
+	specs map[string]Action
 }
 
-func NewBook(o Options) *Book {
+func NewActionBook(o ActionOptions) *ActionBook {
 	o.Log = cmp.Or(o.Log, slog.Default())
-	return &Book{o: o, specs: map[string]Spec{}}
+	return &ActionBook{o: o, specs: map[string]Action{}}
 }
 
 // Add puts entries in the table. A bad entry is a panic, so the daemon does not start with it.
-func (b *Book) Add(specs ...Spec) {
+func (b *ActionBook) Add(specs ...Action) {
 	for _, s := range specs {
 		_, double := b.specs[s.ID]
 		switch {
@@ -124,13 +71,13 @@ func (b *Book) Add(specs ...Spec) {
 	}
 }
 
-func checkArgs(s Spec, args []Arg) {
+func checkArgs(s Action, args []ActionArg) {
 	names := map[string]bool{}
 	for _, a := range args {
 		switch {
 		case a.Help == "" || names[a.Name]:
 			panic("action: " + s.ID + ": the arg " + a.Name + " needs a help and one name")
-		case a.Fields != nil && a.Type != Object && a.Type != Objects:
+		case a.Fields != nil && a.Type != ArgObject && a.Type != ArgObjects:
 			panic("action: " + s.ID + ": the arg " + a.Name + " has fields and is no object")
 		case a.Secret && !s.HumanOnly:
 			panic("action: " + s.ID + ": the secret arg " + a.Name + " needs HumanOnly")
@@ -141,8 +88,8 @@ func checkArgs(s Spec, args []Arg) {
 }
 
 // Specs gives the entries sorted by id.
-func (b *Book) Specs() []Spec {
-	out := make([]Spec, 0, len(b.specs))
+func (b *ActionBook) Specs() []Action {
+	out := make([]Action, 0, len(b.specs))
 	for _, id := range slices.Sorted(maps.Keys(b.specs)) {
 		out = append(out, b.specs[id])
 	}
@@ -150,14 +97,14 @@ func (b *Book) Specs() []Spec {
 }
 
 // Run runs one action for a Go caller, with no access check. It has a log line of its own.
-func (b *Book) Run(ctx context.Context, id string, c Call) (a Answer, err error) {
+func (b *ActionBook) Run(ctx context.Context, id string, c Call) (a Answer, err error) {
 	s, ok := b.specs[id]
 	if !ok {
-		return Answer{}, ErrUnknown
+		return Answer{}, errUnknownAction
 	}
 	ctx, line := obs.Unit(obs.WithLogger(ctx, b.o.Log), "op", s.ID)
 	line.Add(slog.String("actor", string(c.Who.Type)), slog.String("via", c.Who.Via))
-	if s.Kind == Read {
+	if s.Kind == ActionRead {
 		line.Read()
 	}
 	defer func() { line.End(err) }()
@@ -165,7 +112,7 @@ func (b *Book) Run(ctx context.Context, id string, c Call) (a Answer, err error)
 }
 
 // Invoke runs the action id for who from Go code, with args as its arguments, and reads its data into out.
-func (b *Book) Invoke(ctx context.Context, who server.Who, id string, args map[string]any, out any) error {
+func (b *ActionBook) Invoke(ctx context.Context, who event.Actor, id string, args map[string]any, out any) error {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return err
@@ -181,10 +128,10 @@ func (b *Book) Invoke(ctx context.Context, who server.Who, id string, args map[s
 }
 
 // Command runs an action for who from Go code, as a command does.
-func (b *Book) Command(ctx context.Context, who server.Who, id string, in wire.ActionRequest) (wire.AppCallResult, error) {
+func (b *ActionBook) Command(ctx context.Context, who event.Actor, id string, in app.ActionRequest) (app.AppCallResult, error) {
 	s, ok := b.specs[id]
 	if !ok {
-		return wire.AppCallResult{}, ErrUnknown
+		return app.AppCallResult{}, errUnknownAction
 	}
 	return b.command(ctx, s, who, true, in, nil)
 }
@@ -192,9 +139,9 @@ func (b *Book) Command(ctx context.Context, who server.Who, id string, in wire.A
 // command runs the call of a command: here on home, else on home by the forward. hop is false for a call that came
 // from another machine. line is the log line of the request that is the call; nil: the call has a line of its own. An
 // error is a CallError or the end of the context.
-func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in wire.ActionRequest, line *obs.Work) (wire.AppCallResult, error) {
-	var none wire.AppCallResult
-	id := "a-" + wire.RandomHex(8)
+func (b *ActionBook) command(ctx context.Context, s Action, who event.Actor, hop bool, in app.ActionRequest, line *obs.Work) (app.AppCallResult, error) {
+	var none app.AppCallResult
+	id := "a-" + app.RandomHex(8)
 	away := b.away()
 	switch {
 	case away == "" && b.o.NoHome != "":
@@ -204,7 +151,7 @@ func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in
 	case s.HostOnly:
 		return none, &CallError{http.StatusConflict, hostOnly(s, away).Error()}
 	case !hop:
-		return none, &CallError{http.StatusConflict, ErrNotHome.Error()}
+		return none, &CallError{http.StatusConflict, errActionNotHome.Error()}
 	default:
 		res, err := b.o.Home.Do(ctx, s.ID, in)
 		if errors.Is(err, errNoAnswer) {
@@ -216,13 +163,13 @@ func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in
 		return none, err
 	}
 	if in.Agent != "" {
-		who.Type, who.Name = wire.ActorAgent, in.Agent
+		who.Type, who.Name = event.ActorAgent, in.Agent
 	}
 	return b.answer(ctx, id, s, Call{Who: who, Args: in.Args}, line)
 }
 
 // away gives the home machine when it is not this machine, else "".
-func (b *Book) away() string {
+func (b *ActionBook) away() string {
 	if b.o.Home == nil {
 		return ""
 	}
@@ -233,20 +180,20 @@ func (b *Book) away() string {
 }
 
 // owned gives nil when the daemon has the state of the automatic work. It runs no action without it.
-func (b *Book) owned() error {
+func (b *ActionBook) owned() error {
 	if k := b.o.Keeper; k != nil && !k.Owns() {
 		return &CallError{http.StatusServiceUnavailable, k.Hint()}
 	}
 	return nil
 }
 
-func hostOnly(s Spec, home string) error {
+func hostOnly(s Action, home string) error {
 	return NotAllowed("%s runs only from a CLI on %s.", s.ID, home)
 }
 
 // answer checks the access and runs the method, at most Wait. The end of the context is an error of the
 // call, not an answer. The log never holds the args.
-func (b *Book) answer(ctx context.Context, id string, s Spec, c Call, line *obs.Work) (wire.AppCallResult, error) {
+func (b *ActionBook) answer(ctx context.Context, id string, s Action, c Call, line *obs.Work) (app.AppCallResult, error) {
 	own := line == nil
 	if own {
 		ctx, line = obs.Unit(obs.WithLogger(ctx, b.o.Log), "op", s.ID)
@@ -254,14 +201,14 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call, line *obs.
 		line.Rename("op", s.ID)
 	}
 	line.Add(slog.String("actor", string(c.Who.Type)), slog.String("via", c.Who.Via))
-	ctx, cancel := context.WithTimeout(ctx, Wait)
+	ctx, cancel := context.WithTimeout(ctx, actionWait)
 	defer cancel()
 	var a Answer
 	var err error
 	switch {
 	case s.AppOnly != "":
 		err = NotAllowed("%s does not run from the CLI (%s).", s.ID, s.AppOnly)
-	case s.HumanOnly && c.Who.Type == wire.ActorAgent:
+	case s.HumanOnly && c.Who.Type == event.ActorAgent:
 		err = NotAllowed("An agent cannot run %s. Ask the user to run it.", s.ID)
 	case s.HostOnly && c.Who.Machine != b.o.Machine:
 		err = hostOnly(s, b.o.Machine)
@@ -274,12 +221,12 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call, line *obs.
 		if own {
 			line.End(ctx.Err())
 		}
-		return wire.AppCallResult{}, ctx.Err()
+		return app.AppCallResult{}, ctx.Err()
 	}
 	res := result(id, a, err)
 	line.Add(slog.String("status", string(res.Status)))
-	if s.Kind == Read && res.Status == wire.AppCallOK {
-		server.MarkRead(ctx)
+	if s.Kind == ActionRead && res.Status == app.AppCallOK {
+		obs.Current(ctx).Read()
 	}
 	if own {
 		line.End(err)
@@ -287,112 +234,112 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call, line *obs.
 	return res, nil
 }
 
-func result(id string, a Answer, err error) wire.AppCallResult {
-	res := wire.AppCallResult{ID: id, Status: wire.AppCallOK, Summary: a.Summary}
+func result(id string, a Answer, err error) app.AppCallResult {
+	res := app.AppCallResult{ID: id, Status: app.AppCallOK, Summary: a.Summary}
 	if a.Data != nil {
 		var bad error
 		res.Data, bad = json.Marshal(a.Data)
 		err = cmp.Or(err, bad)
 	}
 	if err != nil {
-		res.Status, res.Summary = wire.AppCallFailed, err.Error()
+		res.Status, res.Summary = app.AppCallFailed, err.Error()
 		if Refused(err) {
-			res.Status = wire.AppCallNotAllowed
+			res.Status = app.AppCallNotAllowed
 		}
 	}
 	return res
 }
 
 // info is the entry as the list, the help and MCP show it.
-func info(s Spec) wire.ActionInfo {
-	return wire.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind, Command: s.Command,
-		Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly}
+func info(s Action) app.ActionInfo {
+	return app.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind, Command: s.Command,
+		Args: append([]ActionArg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly}
 }
 
 // Routes gives the route of one action, the list of the table, MCP, and the answers to an older oversire and app.
-func (b *Book) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "POST /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
-		{Pattern: "GET /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
-		{Pattern: "GET /v1/actions", Access: server.Member, Handle: b.serveList},
-		{Pattern: "POST /v1/mcp", Access: server.Member, Handle: server.LocalOrForwarded((&mcp{book: b}).serve)},
-		{Pattern: "POST /v1/member-calls", Access: server.Member, Handle: serveOldApp},
-		{Pattern: "POST /v1/app-calls", Access: server.Member, Handle: serveOld},
-		{Pattern: "PUT /v1/app/settings", Access: server.LoopbackOnly, Handle: serveOld},
+func (b *ActionBook) Routes() []Route {
+	return []Route{
+		{Pattern: "POST /v1/actions/{id}", Access: Member, Handle: LocalOrForwarded(b.serveRun)},
+		{Pattern: "GET /v1/actions/{id}", Access: Member, Handle: LocalOrForwarded(b.serveRun)},
+		{Pattern: "GET /v1/actions", Access: Member, Handle: b.serveList},
+		{Pattern: "POST /v1/mcp", Access: Member, Handle: LocalOrForwarded((&mcp{book: b}).serve)},
+		{Pattern: "POST /v1/member-calls", Access: Member, Handle: serveOldApp},
+		{Pattern: "POST /v1/app-calls", Access: Member, Handle: serveOld},
+		{Pattern: "PUT /v1/app/settings", Access: LoopbackOnly, Handle: serveOld},
 	}
 }
 
 // serveOld answers the routes that an older oversire calls. It shows the text and stops.
 func serveOld(w http.ResponseWriter, _ *http.Request) {
-	server.WriteError(w, http.StatusServiceUnavailable, "This oversire is older than the daemon. Run: oversire update")
+	WriteError(w, http.StatusServiceUnavailable, "This oversire is older than the daemon. Run: oversire update")
 }
 
 // serveOldApp answers the clicks of an older OverSire app.
 func serveOldApp(w http.ResponseWriter, _ *http.Request) {
-	server.WriteError(w, http.StatusServiceUnavailable, "Update OverSire on this Mac.")
+	WriteError(w, http.StatusServiceUnavailable, "Update OverSire on this Mac.")
 }
 
 // serveRun runs one action. A GET has the args in the query, and runs only a read: a browser with no full access
 // reads with it.
-func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
+func (b *ActionBook) serveRun(w http.ResponseWriter, r *http.Request) {
 	s, ok := b.specs[r.PathValue("id")]
 	if !ok {
-		server.WriteError(w, http.StatusNotFound, ErrUnknown.Error())
+		WriteError(w, http.StatusNotFound, errUnknownAction.Error())
 		return
 	}
-	var in wire.ActionRequest
+	var in app.ActionRequest
 	var err error
 	switch {
 	case r.Method == http.MethodPost:
-		err = server.ReadJSON(r, MaxCallBody, &in)
-	case s.Kind != Read:
+		err = ReadJSON(r, MaxCallBody, &in)
+	case s.Kind != ActionRead:
 		w.Header().Set("Allow", http.MethodPost)
-		server.WriteError(w, http.StatusMethodNotAllowed, "Only a read runs with GET.")
+		WriteError(w, http.StatusMethodNotAllowed, "Only a read runs with GET.")
 		return
 	default:
 		if args := r.URL.Query().Get("args"); args != "" {
 			if in.Args = json.RawMessage(args); !json.Valid(in.Args) {
-				server.WriteError(w, http.StatusBadRequest, "args: bad json")
+				WriteError(w, http.StatusBadRequest, "args: bad json")
 				return
 			}
 		}
 	}
 	switch {
-	case errors.Is(err, server.ErrTooLarge):
-		server.WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
+	case errors.Is(err, ErrTooLarge):
+		WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
 		return
 	case err != nil:
-		server.WriteError(w, http.StatusBadRequest, "bad json")
+		WriteError(w, http.StatusBadRequest, "bad json")
 		return
 	}
-	res, err := b.command(r.Context(), s, server.WhoCalls(r, b.o.Machine), mayHop(r), in, obs.Current(r.Context()))
+	res, err := b.command(r.Context(), s, WhoCalls(r, b.o.Machine), mayHop(r), in, obs.Current(r.Context()))
 	var refused *CallError
 	switch {
 	case errors.As(err, &refused):
-		server.WriteError(w, refused.Status, refused.Text)
+		WriteError(w, refused.Status, refused.Text)
 	case errors.Is(err, context.DeadlineExceeded):
-		server.WriteError(w, http.StatusGatewayTimeout, timeoutText(s, "The daemon", in.Args))
+		WriteError(w, http.StatusGatewayTimeout, timeoutText(s, "The daemon", in.Args))
 	case err != nil:
-		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
+		WriteError(w, http.StatusServiceUnavailable, err.Error())
 	default:
-		server.WriteJSON(w, http.StatusOK, res)
+		WriteJSON(w, http.StatusOK, res)
 	}
 }
 
 // mayHop is false for the call of a paired CLI and of a member: it does not go on to home.
 func mayHop(r *http.Request) bool {
-	c, _ := server.CallerFrom(r.Context())
-	return !c.IsCLI() && server.ForwardedVia(r) == ""
+	c, _ := CallerFrom(r.Context())
+	return !c.IsCLI() && ForwardedVia(r) == ""
 }
 
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`")
+var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`") //nolint:gochecknoglobals // a constant table
 
 // timeoutText is the text of a call with no answer in time. who is the subject of the sentence. A change can be made
 // after the timeout, so the text tells the caller to check first.
-func timeoutText(s Spec, who string, args json.RawMessage) string {
-	if s.Kind == Read {
+func timeoutText(s Action, who string, args json.RawMessage) string {
+	if s.Kind == ActionRead {
 		return who + " did not answer in time. Try again."
 	}
 	if s.ID == "item.batch" {
@@ -403,7 +350,7 @@ func timeoutText(s Spec, who string, args json.RawMessage) string {
 }
 
 // checkHint is a command that shows if the change of the call is there.
-func checkHint(s Spec, raw json.RawMessage) string {
+func checkHint(s Action, raw json.RawMessage) string {
 	var args struct {
 		Project string `json:"project"`
 		Title   string `json:"title"`
@@ -436,10 +383,10 @@ func checkHint(s Spec, raw json.RawMessage) string {
 }
 
 // serveList answers also while the daemon does not own: the table has no secret and no data of the user.
-func (b *Book) serveList(w http.ResponseWriter, _ *http.Request) {
-	page := wire.ActionsPage{Actions: []wire.ActionInfo{}}
+func (b *ActionBook) serveList(w http.ResponseWriter, _ *http.Request) {
+	page := app.ActionsPage{Actions: []app.ActionInfo{}}
 	for _, s := range b.Specs() {
 		page.Actions = append(page.Actions, info(s))
 	}
-	server.WriteJSON(w, http.StatusOK, page)
+	WriteJSON(w, http.StatusOK, page)
 }

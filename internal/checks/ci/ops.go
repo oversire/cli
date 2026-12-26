@@ -27,7 +27,7 @@ const (
 	dispatchWindow = 30 * time.Second
 	maxInputs      = 25 // GitHub takes at most 25 inputs of a workflow_dispatch
 	maxIgnored     = 500
-	writeWait      = 60 * time.Second // the most that a write takes (action.Wait)
+	writeWait      = 60 * time.Second // the most that a write takes (server.actionWait)
 )
 
 // OpsOptions are functions where the type of the daemon makes an import cycle.

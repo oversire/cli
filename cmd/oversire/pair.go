@@ -14,10 +14,10 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // pair accepts flags before and after the code. The code "-" reads one line from stdin.
@@ -129,7 +129,7 @@ func (c *cli) accountCode(ctx context.Context) (code, hubURL string, err error) 
 	if err != nil {
 		return "", "", err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return "", "", &exitError{1, errors.New(res.Summary)}
 	}
 	var d struct{ Code, Hub string }

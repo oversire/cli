@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/binding"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	webserver "github.com/oversire/cli/internal/server"
@@ -127,7 +127,7 @@ s3  -            claude   orca      working             -         -
 func TestSessionLsMachineAsksTheApp(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "2 sessions.", `{"sessions":[{"machine":"studio","key":"OVERSIRE-3","agent":"claude","state":"working","repo":"r"},{"machine":"mbp","key":"X-1","agent":"codex","state":"done"}]}`)
+	answerWith(app, coreapp.AppCallOK, "2 sessions.", `{"sessions":[{"machine":"studio","key":"OVERSIRE-3","agent":"claude","state":"working","repo":"r"},{"machine":"mbp","key":"X-1","agent":"codex","state":"done"}]}`)
 	if err := c.dispatch(context.Background(), []string{"session", "ls", "--machine", "studio"}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 		return func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(v) }
 	}
 	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
-		"GET /v1/actions/session.list":  answer(wire.AppCallResult{Status: wire.AppCallOK, Data: data}),
+		"GET /v1/actions/session.list":  answer(coreapp.AppCallResult{Status: coreapp.AppCallOK, Data: data}),
 		"GET /v1/sessions/b/turns":      answer(session.SessionTurnsPage{Turns: []session.SessionTurn{}}),
 		"POST /v1/sessions/b/handover":  answer(struct{}{}),
 		"PUT /v1/sessions/b/keep-going": answer(session.SessionAuto{KeepGoing: true}),
@@ -199,7 +199,7 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 	for _, id := range []string{"session.stop", "session.summary", "session.summarize", "session.about"} {
 		d.routes["POST /v1/actions/"+id] = func(w http.ResponseWriter, r *http.Request) {
 			ran = append(ran, d.last())
-			json.NewEncoder(w).Encode(wire.AppCallResult{Status: wire.AppCallOK, Summary: "Done it.",
+			json.NewEncoder(w).Encode(coreapp.AppCallResult{Status: coreapp.AppCallOK, Summary: "Done it.",
 				Data: json.RawMessage(`{"done":["a fix"],"files":[],"decisions":[],"questions":["why?"],"at":"2026-10-22T09:33:20Z"}`)})
 		}
 	}
@@ -575,7 +575,7 @@ func TestSessionWatchTerminalAcks(t *testing.T) {
 func TestSessionResultApprove(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Approve result: OVERSIRE-12.", `null`)
+	answerWith(app, coreapp.AppCallOK, "Approve result: OVERSIRE-12.", `null`)
 	if err := c.dispatch(context.Background(), []string{"session", "result", "approve", "oversire-12", "--harness", "claude", "--session", "s1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +607,7 @@ func TestSessionResultApprove(t *testing.T) {
 func TestSessionRefresh(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Read the status of 1 sessions.", `[{"key":"OVERSIRE-12","reply":{"state":"done","headline":"Shipped."}}]`)
+	answerWith(app, coreapp.AppCallOK, "Read the status of 1 sessions.", `[{"key":"OVERSIRE-12","reply":{"state":"done","headline":"Shipped."}}]`)
 	for args, want := range map[string]string{
 		"oversire-12": `{"all":false,"keys":["OVERSIRE-12"]}`,
 		"--all":       `{"all":true,"keys":[]}`,
@@ -639,7 +639,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 	}
 	t.Cleanup(func() { m.Close() })
 	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Log: c.log})
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Board: board}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 	for _, args := range []string{"session start OVERSIRE-12", "session plan OVERSIRE-12"} {
@@ -659,7 +659,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	}
 	t.Cleanup(func() { ops.Close() })
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
 		Links: fleet.NewCollection[launch.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
@@ -690,11 +690,11 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 func TestSessionStartAgentRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		if call.Agent != "" {
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "An agent cannot run " + call.Action + ". Ask the user to run it."}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallNotAllowed, Summary: "An agent cannot run " + call.Action + ". Ask the user to run it."}
 		}
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	if err := c.dispatch(context.Background(), []string{"session", "start", "OVERSIRE-12", "--root", "/work/repo", "--agent", "codex"}); err != nil {
 		t.Fatal(err)
@@ -715,14 +715,14 @@ func TestSessionStartAgentRefused(t *testing.T) {
 func TestSessionAppReadsAndReveal(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Orca shows the terminal of OVERSIRE-12.", `null`)
+	answerWith(app, coreapp.AppCallOK, "Orca shows the terminal of OVERSIRE-12.", `null`)
 	if err := c.dispatch(context.Background(), []string{"session", "reveal", "oversire-12"}); err != nil {
 		t.Fatal(err)
 	}
 	if app.last(t).Action != "session.reveal" || string(app.last(t).Args) != `{"key":"OVERSIRE-12"}` {
 		t.Fatal(app.last(t))
 	}
-	answerWith(app, wire.AppCallOK, "line 1\nline 2", `null`)
+	answerWith(app, coreapp.AppCallOK, "line 1\nline 2", `null`)
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"session", "tail", "OVERSIRE-12", "--lines", "2"}); err != nil {
 		t.Fatal(err)
@@ -730,7 +730,7 @@ func TestSessionAppReadsAndReveal(t *testing.T) {
 	if string(app.last(t).Args) != `{"key":"OVERSIRE-12","lines":2}` || out.String() != "line 1\nline 2\n" {
 		t.Fatal(string(app.last(t).Args), out)
 	}
-	answerWith(app, wire.AppCallOK, "3 turns.", `{"turns":3}`)
+	answerWith(app, coreapp.AppCallOK, "3 turns.", `{"turns":3}`)
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"session", "history", "OVERSIRE-12"}); err != nil {
 		t.Fatal(err)
@@ -877,8 +877,8 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 func TestSessionStartIn(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	ctx := context.Background()
 	for _, place := range []string{"tab", "workspace"} {
@@ -902,8 +902,8 @@ func TestSessionStartIn(t *testing.T) {
 func TestSessionStartModel(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	ctx := context.Background()
 	args := []string{"session", "start", "OVERSIRE-12", "--agent", "orca:opencode", "--model", "opencode-go/deepseek-v4.1-flash"}
@@ -938,8 +938,8 @@ func TestSessionNewCommand(t *testing.T) {
 	app := appDaemon(t, c, server.Route{Pattern: "POST /v1/files", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, session.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
 	}})
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session starts in repo."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "A session starts in repo."}
 	}
 	file := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(file, []byte("notes"), 0o600); err != nil {
@@ -971,8 +971,8 @@ func TestSessionNewCommand(t *testing.T) {
 func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo."}
 	}
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"session", "plan", "oversire-12", "OVERSIRE-13", "--why", "They ship together."}); err != nil {
@@ -992,8 +992,8 @@ func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 		t.Fatal(string(app.last(t).Args))
 	}
 	// A refusal of the app is a failure of the command.
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "OVERSIRE-13 is not an item of the same project."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallNotAllowed, Summary: "OVERSIRE-13 is not an item of the same project."}
 	}
 	err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12", "OVERSIRE-13"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "not an item of the same project") {
@@ -1005,7 +1005,7 @@ func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 func TestSessionPlanUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "One Plan session for OVERSIRE-12 starts in repo.", `null`)
+	answerWith(app, coreapp.AppCallOK, "One Plan session for OVERSIRE-12 starts in repo.", `null`)
 	ctx := context.Background()
 	n := app.count()
 	many := []string{"session", "plan"}

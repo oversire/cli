@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 func vendorOut(t *testing.T, o vendors.VendorRunOutput) string {
@@ -34,7 +34,7 @@ func vendorCLI(t *testing.T) (*cli, *bytes.Buffer, *bytes.Buffer, *fakeApp) {
 
 func TestVendorRunSendsArgs(t *testing.T) {
 	c, _, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:ocral"}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:ocral"}))
 	args := []string{"vendor", "run", "--project", "oversire", "--", "wi", "attachment", "list", "OVERSIRE-12", "--json"}
 	if err := c.dispatch(context.Background(), args); err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestVendorRunSendsArgs(t *testing.T) {
 
 func TestVendorRunAccount(t *testing.T) {
 	c, _, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:oversire"}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:oversire"}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "run", "--account", "github:oversire", "--", "pr", "list"}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestVendorRunAccount(t *testing.T) {
 
 func TestVendorRunWritesStdoutAndStderr(t *testing.T) {
 	c, out, errOut, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:ocral", Stdout: "[1]\n", Stderr: "warn\n"}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:ocral", Stdout: "[1]\n", Stderr: "warn\n"}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "run", "--project", "X", "--", "wi", "list"}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestVendorRunWritesStdoutAndStderr(t *testing.T) {
 
 func TestVendorRunVendorExitIsExit1(t *testing.T) {
 	c, out, errOut, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Exit: 4, Stdout: "x", Stderr: "bad\n"}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Exit: 4, Stdout: "x", Stderr: "bad\n"}))
 	err := c.dispatch(context.Background(), []string{"vendor", "run", "--account", "o", "--", "pr", "view"})
 	if exitCode(err) != 1 || err.Error() != "gh exited with 4" {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestVendorRunVendorExitIsExit1(t *testing.T) {
 
 func TestVendorRunTruncatedNote(t *testing.T) {
 	c, _, errOut, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Stdout: "x", Truncated: true}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Stdout: "x", Truncated: true}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "run", "--account", "o", "--", "api", "/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,20 +104,20 @@ func TestVendorRunTruncatedNote(t *testing.T) {
 func TestVendorRunJSON(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
 	data := vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Stdout: "x"})
-	answerWith(app, wire.AppCallOK, "ok.", data)
+	answerWith(app, coreapp.AppCallOK, "ok.", data)
 	if err := c.dispatch(context.Background(), []string{"vendor", "run", "--account", "o", "--json", "--", "api", "/x"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.AppCallResult
+	var res coreapp.AppCallResult
 	err := json.Unmarshal(out.Bytes(), &res)
 	var want, got any
 	json.Unmarshal([]byte(data), &want)
 	json.Unmarshal(res.Data, &got)
-	if err != nil || res.Status != wire.AppCallOK || !jsonEqual(want, got) {
+	if err != nil || res.Status != coreapp.AppCallOK || !jsonEqual(want, got) {
 		t.Fatalf("%s %v", out, err)
 	}
 
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Exit: 2}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Exit: 2}))
 	out.Reset()
 	err = c.dispatch(context.Background(), []string{"vendor", "run", "--account", "o", "--json", "--", "api", "/x"})
 	if exitCode(err) != 1 || !strings.Contains(out.String(), `"exit": 2`) {
@@ -153,7 +153,7 @@ func TestVendorRunUsage(t *testing.T) {
 
 func TestVendorRunRefusedExit1(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallNotAllowed, "The app refuses the flag --token.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "The app refuses the flag --token.", "")
 	err := c.dispatch(context.Background(), []string{"vendor", "run", "--project", "X", "--", "wi", "list", "--token", "x"})
 	if exitCode(err) != 1 || err.Error() != "The app refuses the flag --token." || out.Len() != 0 {
 		t.Fatal(err, out)
@@ -162,7 +162,7 @@ func TestVendorRunRefusedExit1(t *testing.T) {
 
 func TestVendorRunTimeoutPartial(t *testing.T) {
 	c, out, errOut, app := vendorCLI(t)
-	answerWith(app, wire.AppCallFailed, "plane-cli did not end in 45 s.",
+	answerWith(app, coreapp.AppCallFailed, "plane-cli did not end in 45 s.",
 		vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:o", Exit: -1, Stdout: "part", Stderr: "slow\n", TimedOut: true}))
 	err := c.dispatch(context.Background(), []string{"vendor", "run", "--project", "X", "--", "wi", "list"})
 	if exitCode(err) != 1 || err.Error() != "plane-cli did not end in 45 s." {
@@ -175,7 +175,7 @@ func TestVendorRunTimeoutPartial(t *testing.T) {
 
 func TestVendorRunHelpFirst(t *testing.T) {
 	c, _, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:ocral"}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "plane-cli", Account: "plane:ocral"}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "run", "--project", "X", "--", "--help"}); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func skillOut(t *testing.T, o vendors.VendorSkillOutput) string {
 func TestVendorSkillPrintsMarkdown(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
 	md := "# Plane (plane): plane-cli through OverSire\n\n## plane-cli reference\n\n# plane-cli\n"
-	answerWith(app, wire.AppCallOK, "The skill of plane-cli.",
+	answerWith(app, coreapp.AppCallOK, "The skill of plane-cli.",
 		skillOut(t, vendors.VendorSkillOutput{Vendor: "plane", Binary: "plane-cli", Path: "/usr/local/bin/plane-cli", Reference: "skill", Markdown: md}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "skill", "plane"}); err != nil {
 		t.Fatal(err)
@@ -213,23 +213,23 @@ func TestVendorSkillPrintsMarkdown(t *testing.T) {
 func TestVendorSkillJSON(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
 	data := skillOut(t, vendors.VendorSkillOutput{Vendor: "github", Binary: "gh", Reference: "help", Markdown: "# GitHub\n"})
-	answerWith(app, wire.AppCallOK, "gh has no skill text. Read its help.", data)
+	answerWith(app, coreapp.AppCallOK, "gh has no skill text. Read its help.", data)
 	if err := c.dispatch(context.Background(), []string{"vendor", "skill", "github", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.AppCallResult
+	var res coreapp.AppCallResult
 	err := json.Unmarshal(out.Bytes(), &res)
 	var want, got any
 	json.Unmarshal([]byte(data), &want)
 	json.Unmarshal(res.Data, &got)
-	if err != nil || res.Status != wire.AppCallOK || !jsonEqual(want, got) {
+	if err != nil || res.Status != coreapp.AppCallOK || !jsonEqual(want, got) {
 		t.Fatalf("%s %v", out, err)
 	}
 }
 
 func TestVendorSkillNotAllowedExit1(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallNotAllowed, "OverSire has no vendor linear. Give bigtimer, github or plane.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "OverSire has no vendor linear. Give bigtimer, github or plane.", "")
 	err := c.dispatch(context.Background(), []string{"vendor", "skill", "linear"})
 	if exitCode(err) != 1 || err.Error() != "OverSire has no vendor linear. Give bigtimer, github or plane." || out.Len() != 0 {
 		t.Fatal(err, out)
@@ -244,7 +244,7 @@ func TestVendorListTable(t *testing.T) {
 		{Provider: "github", Vendor: "GitHub", Binary: "gh", State: "missing", Accounts: []string{}, Projects: []string{}},
 	}
 	b, _ := json.Marshal(rows)
-	answerWith(app, wire.AppCallOK, "2 vendor CLIs.", string(b))
+	answerWith(app, coreapp.AppCallOK, "2 vendor CLIs.", string(b))
 	if err := c.dispatch(context.Background(), []string{"vendor", "ls"}); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ github: gh is not installed. Install gh with Homebrew: ` + "`brew install gh`." 
 		t.Fatal(app.last(t))
 	}
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "1 vendor.", `{"vendors":[{"provider":"plane","layer":"tracker","name":"Plane","fields":[{"key":"workspace"},{"key":"token"}]}]}`)
+	answerWith(app, coreapp.AppCallOK, "1 vendor.", `{"vendors":[{"provider":"plane","layer":"tracker","name":"Plane","fields":[{"key":"workspace"},{"key":"token"}]}]}`)
 	if err := c.dispatch(context.Background(), []string{"vendor", "ls", "--available"}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestVendorListOldHint(t *testing.T) {
 			Source: "path", State: "old", Accounts: []string{"plane:ocral"}, Projects: []string{}},
 	}
 	b, _ := json.Marshal(rows)
-	answerWith(app, wire.AppCallOK, "2 vendor CLIs.", string(b))
+	answerWith(app, coreapp.AppCallOK, "2 vendor CLIs.", string(b))
 	if err := c.dispatch(context.Background(), []string{"vendor", "ls"}); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestVendorListOldApp(t *testing.T) {
 		{Provider: "plane", Vendor: "Plane", Binary: "plane-cli", Path: "/usr/local/bin/plane-cli", Accounts: []string{"plane:ocral"}, Projects: []string{}},
 	}
 	b, _ := json.Marshal(rows)
-	answerWith(app, wire.AppCallOK, "1 vendor CLI.", string(b))
+	answerWith(app, coreapp.AppCallOK, "1 vendor CLI.", string(b))
 	if err := c.dispatch(context.Background(), []string{"vendor", "ls"}); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestVendorNoAppExit3(t *testing.T) {
 func TestAppCallReadsLargeAnswer(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
 	big := strings.Repeat("a", 3<<20)
-	answerWith(app, wire.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Stdout: big}))
+	answerWith(app, coreapp.AppCallOK, "ok.", vendorOut(t, vendors.VendorRunOutput{Vendor: "gh", Account: "github:o", Stdout: big}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "run", "--account", "o", "--", "api", "/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func changeOut(t *testing.T, ch vendors.VendorChange) string {
 
 func TestVendorInstallSendsVendor(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "Installed plane-cli 0.2.2 in ~/.config/oversire/vendors/plane/0.2.2.",
+	answerWith(app, coreapp.AppCallOK, "Installed plane-cli 0.2.2 in ~/.config/oversire/vendors/plane/0.2.2.",
 		changeOut(t, vendors.VendorChange{Vendor: "plane", Binary: "plane-cli", Action: "installed", Version: "0.2.2"}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "install", "Plane"}); err != nil {
 		t.Fatal(err)
@@ -374,7 +374,7 @@ func TestVendorInstallSendsVendor(t *testing.T) {
 
 func TestVendorRemoveSendsVendor(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "OverSire has no copy of plane-cli. Nothing to remove.",
+	answerWith(app, coreapp.AppCallOK, "OverSire has no copy of plane-cli. Nothing to remove.",
 		changeOut(t, vendors.VendorChange{Vendor: "plane", Binary: "plane-cli", Action: "unchanged"}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "remove", "plane"}); err != nil {
 		t.Fatal(err)
@@ -402,12 +402,12 @@ func TestVendorInstallUsage(t *testing.T) {
 func TestVendorInstallFailedExit1(t *testing.T) {
 	c, _, _, app := vendorCLI(t)
 	msg := "The install of plane-cli goes on. Run `oversire vendor ls` in one minute."
-	answerWith(app, wire.AppCallFailed, msg, "")
+	answerWith(app, coreapp.AppCallFailed, msg, "")
 	err := c.dispatch(context.Background(), []string{"vendor", "install", "plane"})
 	if exitCode(err) != 1 || err.Error() != msg {
 		t.Fatal(err)
 	}
-	answerWith(app, wire.AppCallNotAllowed, "OverSire does not install gh. Install it with Homebrew: `brew install gh`. gh keeps its own login.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "OverSire does not install gh. Install it with Homebrew: `brew install gh`. gh keeps its own login.", "")
 	if err := c.dispatch(context.Background(), []string{"vendor", "install", "github"}); exitCode(err) != 1 {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestVendorInstallFailedExit1(t *testing.T) {
 
 func TestVendorInstallJSON(t *testing.T) {
 	c, out, _, app := vendorCLI(t)
-	answerWith(app, wire.AppCallOK, "Updated plane-cli from 0.2.1 to 0.2.2.",
+	answerWith(app, coreapp.AppCallOK, "Updated plane-cli from 0.2.1 to 0.2.2.",
 		changeOut(t, vendors.VendorChange{Vendor: "plane", Binary: "plane-cli", Action: "updated", Version: "0.2.2", Previous: "0.2.1"}))
 	if err := c.dispatch(context.Background(), []string{"vendor", "install", "plane", "--json"}); err != nil {
 		t.Fatal(err)
@@ -441,7 +441,7 @@ func TestVendorListShowsJob(t *testing.T) {
 			Source: "path", State: "ok", OwnVersion: "0.2.1", Accounts: []string{"plane:ocral"}, Projects: []string{}},
 	}
 	b, _ := json.Marshal(rows)
-	answerWith(app, wire.AppCallOK, "2 vendor CLIs.", string(b))
+	answerWith(app, coreapp.AppCallOK, "2 vendor CLIs.", string(b))
 	if err := c.dispatch(context.Background(), []string{"vendor", "ls"}); err != nil {
 		t.Fatal(err)
 	}

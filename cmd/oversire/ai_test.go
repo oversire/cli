@@ -11,9 +11,9 @@ import (
 
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/ai"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestAICommand(t *testing.T) {
@@ -54,7 +54,7 @@ func TestAICommand(t *testing.T) {
 				keys = append(keys, string(b))
 				w.WriteHeader(http.StatusNoContent)
 			}})
-			answerWith(app, wire.AppCallOK, "ok.", tc.data)
+			answerWith(app, coreapp.AppCallOK, "ok.", tc.data)
 			err := c.dispatch(context.Background(), append([]string{"ai"}, tc.args...))
 			if tc.code == 0 && err != nil || tc.code != 0 && exitCode(err) != tc.code {
 				t.Fatal(err)

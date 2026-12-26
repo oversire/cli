@@ -15,8 +15,8 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 // ciDaemon serves the CI routes. It calls h for each request and records the queries.
@@ -1087,7 +1087,7 @@ func TestCIStats(t *testing.T) {
 func TestCIIgnore(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "OverSire ignores the failure of run 123.", "")
+	answerWith(app, coreapp.AppCallOK, "OverSire ignores the failure of run 123.", "")
 	if err := c.ci(context.Background(), []string{"ignore", "https://github.com/o/r/actions/runs/123"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1111,7 +1111,7 @@ func TestCIIgnore(t *testing.T) {
 	if err := c.ci(context.Background(), []string{"ignore"}); exitCode(err) != 2 || app.count() != n {
 		t.Errorf("no run: %v", err)
 	}
-	answerWith(app, wire.AppCallNotAllowed, "OverSire has no loaded run 9 in x/y.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "OverSire has no loaded run 9 in x/y.", "")
 	if err := c.ci(context.Background(), []string{"ignore", "9", "--repo", "x/y"}); exitCode(err) != 1 {
 		t.Errorf("refusal: %v", err)
 	}

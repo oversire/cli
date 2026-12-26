@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestItemPageActions(t *testing.T) {
@@ -35,7 +35,7 @@ func TestItemPageActions(t *testing.T) {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			c, out, _ := testCLI(t, "notes")
 			app := appDaemon(t, c)
-			answerWith(app, wire.AppCallOK, "done", tc.data)
+			answerWith(app, coreapp.AppCallOK, "done", tc.data)
 			if err := c.dispatch(context.Background(), tc.args); err != nil {
 				t.Fatal(err)
 			}

@@ -14,9 +14,9 @@ import (
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
 )
 
 type statusReport struct {
@@ -68,7 +68,7 @@ func getLocal(ctx context.Context, cfg config.Config, path string, out any) bool
 }
 
 func readServe(ctx context.Context, cfg config.Config) serveStatus {
-	var d wire.DaemonInfo
+	var d notify.DaemonInfo
 	if !cfg.Has(config.RoleServe) || !getLocal(ctx, cfg, "/v1/whoami", &d) {
 		return serveStatus{}
 	}

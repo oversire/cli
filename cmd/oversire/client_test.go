@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 
@@ -26,7 +28,6 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeTarget is a daemon of the group on the tailnet, as a paired CLI sees it.
@@ -43,7 +44,7 @@ type fakeTarget struct {
 
 func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 	t.Helper()
-	ft := &fakeTarget{requests: make(chan string, 4), features: []string{wire.FeatureCLIClients}}
+	ft := &fakeTarget{requests: make(chan string, 4), features: []string{fleet.FeatureCLIClients}}
 	mux := http.NewServeMux()
 	ft.srv = httptest.NewServer(mux)
 	t.Cleanup(ft.srv.Close)
@@ -65,7 +66,7 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 			c, _ := server.CallerFrom(r.Context())
 			ft.mu.Lock()
 			defer ft.mu.Unlock()
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", Version: "9.9.9", Group: id, Device: c.DeviceID, Features: ft.features})
+			server.WriteJSON(w, http.StatusOK, notify.DaemonInfo{Machine: "mbp", Version: "9.9.9", Group: id, Device: c.DeviceID, Features: ft.features})
 		}},
 		server.Route{Pattern: "GET /v1/health", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 			server.WriteJSON(w, http.StatusOK, server.Health{OK: true})
@@ -254,7 +255,7 @@ func TestClientPairRefusesWithALocalDaemon(t *testing.T) {
 	ft := newFakeTarget(t)
 	c, _ := clientCLI(t, "")
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba"})
+		server.WriteJSON(w, http.StatusOK, notify.DaemonInfo{Machine: "mba"})
 	}))
 	t.Cleanup(local.Close)
 	port := local.Listener.Addr().(*net.TCPAddr).Port
@@ -420,14 +421,14 @@ func TestClientModeRefusesLocalFolderCommands(t *testing.T) {
 func appCallTarget(t *testing.T, got *[]appCall) *fakeTarget {
 	var mu sync.Mutex
 	return newFakeTarget(t, server.Route{Pattern: "POST /v1/actions/{id}", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-		var in wire.ActionRequest
+		var in app.ActionRequest
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		call := appCall{ID: "a-1", Action: r.PathValue("id"), Args: in.Args, Agent: in.Agent, Command: in.Command}
 		mu.Lock()
 		*got = append(*got, call)
 		mu.Unlock()
 		data, _ := json.Marshal(vendors.VendorRunOutput{Vendor: "plane", Stdout: "hi\n"})
-		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: data})
+		server.WriteJSON(w, http.StatusOK, app.AppCallResult{ID: call.ID, Status: app.AppCallOK, Summary: "ok.", Data: data})
 	}})
 }
 

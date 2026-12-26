@@ -27,11 +27,11 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type noRepos struct{}
@@ -61,8 +61,8 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	}
 	events := vendors.NewHints(10)
 	book := session.NewBook("mbp", "", events, nil)
-	info := func() wire.DaemonInfo {
-		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract, Features: []string{wire.FeatureLinks}}
+	info := func() notify.DaemonInfo {
+		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract, Features: []string{fleet.FeatureLinks}}
 	}
 	srv := server.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log

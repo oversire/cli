@@ -9,8 +9,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 const aiUsage = `usage:
@@ -108,7 +108,7 @@ func (c *cli) aiKey(ctx context.Context, args []string) error {
 		text = "The daemon deleted the AI key."
 	}
 	if *f.json {
-		return json.NewEncoder(c.out).Encode(wire.AppCallResult{Status: wire.AppCallOK, Summary: text})
+		return json.NewEncoder(c.out).Encode(app.AppCallResult{Status: app.AppCallOK, Summary: text})
 	}
 	fmt.Fprintln(c.out, text)
 	return nil

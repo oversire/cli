@@ -8,9 +8,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const vendorUsage = `usage:
@@ -177,7 +177,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 		if err := enc.Encode(res); err != nil {
 			return err
 		}
-		if res.Status != wire.AppCallOK || (hasOut && out.Exit != 0) {
+		if res.Status != app.AppCallOK || (hasOut && out.Exit != 0) {
 			return &exitError{1, errSilent}
 		}
 		return nil
@@ -189,7 +189,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 			fmt.Fprintln(c.stderr(), "oversire: the output is cut at 1 MB.")
 		}
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return &exitError{1, errors.New(res.Summary)}
 	}
 	if !hasOut {

@@ -11,9 +11,9 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 // projectLinks runs `oversire project links`: it shows or sets the Links card of a project.
@@ -135,7 +135,7 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 			return err
 		}
 		var cur settings.ProjectLinks
-		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
 		project = cur.Project

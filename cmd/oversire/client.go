@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 
 	goruntime "runtime"
 	"slices"
@@ -26,7 +27,6 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
-	"github.com/oversire/cli/wire"
 )
 
 const clientUsage = `Usage:
@@ -302,13 +302,13 @@ func (c *cli) localDaemonAnswers(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	var info wire.DaemonInfo
+	var info notify.DaemonInfo
 	return getLocal(ctx, cfg, "/v1/whoami", &info)
 }
 
 // pairTarget reads whoami of the daemon at base and checks that it takes CLI clients.
-func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string) (wire.DaemonInfo, error) {
-	var info wire.DaemonInfo
+func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string) (notify.DaemonInfo, error) {
+	var info notify.DaemonInfo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/whoami", nil)
 	if err != nil {
 		return info, err
@@ -321,7 +321,7 @@ func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info) != nil || info.Machine == "" {
 		return info, fmt.Errorf("The answer at %s is not of an oversire daemon.", strings.TrimPrefix(base, "http://"))
 	}
-	if !slices.Contains(info.Features, wire.FeatureCLIClients) {
+	if !slices.Contains(info.Features, fleet.FeatureCLIClients) {
 		return info, fmt.Errorf("oversire %s on %s does not take CLI clients. Update it on %s: oversire update", info.Version, host, host)
 	}
 	if info.Group == "" {
@@ -394,7 +394,7 @@ func (c *cli) clientStatus(ctx context.Context, args []string) error {
 		r.Paired, r.Target, r.Host, r.Bases, r.Device, r.Name, r.Group = true, l.Target, l.Host, l.Bases, l.Device, l.Name, l.Group
 		r.PairedAt, r.RenewedAt = &l.PairedAt, &l.RenewedAt
 		d := daemonClient{base: l.Bases[0], alts: l.Bases[1:], http: &http.Client{Timeout: 10 * time.Second}, token: token, target: l.Target, host: l.Host}
-		var info wire.DaemonInfo
+		var info notify.DaemonInfo
 		if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &info); err != nil {
 			r.Error = err.Error()
 		} else {

@@ -70,7 +70,6 @@ var (
 	writes     = webserver.Writes
 	WithCaller = webserver.WithCaller
 	CallerFrom = webserver.CallerFrom
-	WhoCalls   = webserver.WhoCalls
 
 	WriteJSON   = webserver.WriteJSON
 	WriteError  = webserver.WriteError
@@ -81,5 +80,4 @@ var (
 	Fail        = webserver.Fail
 
 	LocalOrForwarded = webserver.LocalOrForwarded
-	ForwardedVia     = webserver.ForwardedVia
 )

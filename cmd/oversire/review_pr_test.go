@@ -19,17 +19,17 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // prDaemon is a fake daemon for the pull request mode: the actions, the review routes and the CI wait.
 type prDaemon struct {
 	t       *testing.T
 	mu      sync.Mutex
-	app     func(appCall) wire.AppCallResult // nil: no app answers
-	actions map[string]wire.AppCallResult    // the actions that the daemon runs
+	app     func(appCall) app.AppCallResult // nil: no app answers
+	actions map[string]app.AppCallResult    // the actions that the daemon runs
 	details map[string]review.ReviewDetail
 	folded  map[string]review.ReviewDetail // the answer with fold=1
 	ci      func(repo, ref string) checks.CIRollup
@@ -55,7 +55,7 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		json.NewEncoder(w).Encode(map[string]string{"error": msg})
 	}
 	mux.HandleFunc("POST /v1/actions/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var in wire.ActionRequest
+		var in app.ActionRequest
 		json.NewDecoder(r.Body).Decode(&in)
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -156,9 +156,9 @@ func (d *prDaemon) callsOf(action string) []map[string]any {
 	return out
 }
 
-func appOK(summary string, data any) wire.AppCallResult {
+func appOK(summary string, data any) app.AppCallResult {
 	b, _ := json.Marshal(data)
-	return wire.AppCallResult{Status: wire.AppCallOK, Summary: summary, Data: b}
+	return app.AppCallResult{Status: app.AppCallOK, Summary: summary, Data: b}
 }
 
 func rollup(repo string, state checks.CIRollupState, done bool) checks.CIRollup {
@@ -187,8 +187,8 @@ func prSetup(t *testing.T) (root, wt, origin string) {
 	return root, wt, origin
 }
 
-func modeAnswer(effective string) func(appCall) wire.AppCallResult {
-	return func(call appCall) wire.AppCallResult {
+func modeAnswer(effective string) func(appCall) app.AppCallResult {
+	return func(call appCall) app.AppCallResult {
 		switch call.Action {
 		case "project.review":
 			return appOK("line", settings.ProjectReview{Project: "APP", Mode: "auto", Effective: effective, Merge: "squash", ShipMerges: true, Cleanup: true,
@@ -201,7 +201,7 @@ func modeAnswer(effective string) func(appCall) wire.AppCallResult {
 			return appOK("opened", review.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
 				Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: review.PROpen})
 		}
-		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "unexpected " + call.Action}
+		return app.AppCallResult{Status: app.AppCallFailed, Summary: "unexpected " + call.Action}
 	}
 }
 
@@ -230,7 +230,7 @@ func TestReadyPRSaysMergedAlready(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := newPRDaemon(t, c)
 	base := modeAnswer("pr")
-	d.app = func(call appCall) wire.AppCallResult {
+	d.app = func(call appCall) app.AppCallResult {
 		if call.Action != "review.openPR" {
 			return base(call)
 		}
@@ -346,9 +346,9 @@ func TestReadyOpenFailsAndOldDaemon(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := newPRDaemon(t, c)
 	base := modeAnswer("pr")
-	d.app = func(call appCall) wire.AppCallResult {
+	d.app = func(call appCall) app.AppCallResult {
 		if call.Action == "review.openPR" {
-			return wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Add o/app in Project settings › Links › GitHub, or run: oversire project links APP --add o/app"}
+			return app.AppCallResult{Status: app.AppCallNotAllowed, Summary: "Add o/app in Project settings › Links › GitHub, or run: oversire project links APP --add o/app"}
 		}
 		return base(call)
 	}
@@ -396,15 +396,15 @@ func mergeClient(t *testing.T) (*cli, *bytes.Buffer, *prDaemon) {
 	return c, out, d
 }
 
-func mergeApp(refuse string) func(appCall) wire.AppCallResult {
-	return func(call appCall) wire.AppCallResult {
+func mergeApp(refuse string) func(appCall) app.AppCallResult {
+	return func(call appCall) app.AppCallResult {
 		if call.Action == "review.mergePR" && refuse != "" {
-			return wire.AppCallResult{Status: wire.AppCallFailed, Summary: refuse}
+			return app.AppCallResult{Status: app.AppCallFailed, Summary: refuse}
 		}
 		if call.Action == "review.mergePR" {
 			return appOK("merged", nil)
 		}
-		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "no app data"}
+		return app.AppCallResult{Status: app.AppCallFailed, Summary: "no app data"}
 	}
 }
 
@@ -414,7 +414,7 @@ func TestMergePRExitCodes(t *testing.T) {
 		prs     []review.ReviewPR
 		state   review.PRState
 		ci      checks.CIRollup
-		app     func(appCall) wire.AppCallResult
+		app     func(appCall) app.AppCallResult
 		args    []string
 		code    int
 		want    string
@@ -510,7 +510,7 @@ func TestMergePRSendsTheCallAndRemovesTheGroup(t *testing.T) {
 // The daemon runs review.mergePR itself (OVERSIRE-1269).
 func TestMergePRWithNoApp(t *testing.T) {
 	c, out, d := mergeClient(t)
-	d.actions = map[string]wire.AppCallResult{"review.mergePR": appOK("merged", nil)}
+	d.actions = map[string]app.AppCallResult{"review.mergePR": appOK("merged", nil)}
 	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/app", 1))
 	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {

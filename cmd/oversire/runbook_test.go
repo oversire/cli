@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks/finding"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -24,7 +24,6 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/wire"
 )
 
 func writeTemp(t *testing.T, name, text string) string {
@@ -43,7 +42,7 @@ func TestRunbookOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewDefinitions(runbook.DefOptions{Settings: book, Tracked: func() []settings.Project { return nil },
 		Agents: func() []string { return []string{"claude"} }, Machine: "mbp", Rows: noRows{}}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
@@ -61,7 +60,7 @@ func TestRunbookOfTheDaemon(t *testing.T) {
 func TestRunbookLs(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Ship, Plan", `[
+	answerWith(app, coreapp.AppCallOK, "Ship, Plan", `[
 		{"id":"ship","name":"Ship","steps":["Plan","Build","Review"],"defaultOf":["OVERSIRE","TREBI"]},
 		{"id":"plan","name":"Plan","steps":["Plan"],"defaultOf":[]}]`)
 	if err := c.dispatch(context.Background(), []string{"runbook", "ls"}); err != nil {
@@ -76,7 +75,7 @@ func TestRunbookLs(t *testing.T) {
 	}
 
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "Ship: Plan", `{"id":"ship","name":"Ship","agents":["claude","codex"],"steps":[
+	answerWith(app, coreapp.AppCallOK, "Ship: Plan", `{"id":"ship","name":"Ship","agents":["claude","codex"],"steps":[
 		{"id":"plan","name":"Plan","agent":"claude","prompt":"Plan {key}. {done}"},
 		{"id":"review","name":"Review","agent":"codex","prompt":"Review. {done}","pauseBefore":true,"review":{"fix":"plan","rounds":2}}]}`)
 	if err := c.dispatch(context.Background(), []string{"runbook", "show", "ship"}); err != nil {
@@ -93,7 +92,7 @@ func TestRunbookLs(t *testing.T) {
 func TestRunbookCheck(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Step Build has no {done}.", `{"valid":false,"problems":[{"step":"build","text":"no {done}"}]}`)
+	answerWith(app, coreapp.AppCallOK, "Step Build has no {done}.", `{"valid":false,"problems":[{"step":"build","text":"no {done}"}]}`)
 	err := c.dispatch(context.Background(), []string{"runbook", "check", "--file", writeTemp(t, "r.json", `{"name":"X","steps":[]}`)})
 	if exitCode(err) != 1 {
 		t.Fatalf("exit %d: %v", exitCode(err), err)
@@ -104,7 +103,7 @@ func TestRunbookCheck(t *testing.T) {
 	if !strings.Contains(out.String(), "no {done}") {
 		t.Fatal(out.String())
 	}
-	answerWith(app, wire.AppCallOK, "Valid.", `{"valid":true,"problems":[]}`)
+	answerWith(app, coreapp.AppCallOK, "Valid.", `{"valid":true,"problems":[]}`)
 	if err := c.dispatch(context.Background(), []string{"runbook", "check", "ship"}); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +121,7 @@ func TestRunbookCheck(t *testing.T) {
 func TestRunbookCreateFromFile(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Mine is saved (id mine).", `{"id":"mine","name":"Mine"}`)
+	answerWith(app, coreapp.AppCallOK, "Mine is saved (id mine).", `{"id":"mine","name":"Mine"}`)
 	file := writeTemp(t, "r.json", `{"name":"Mine","steps":[{"name":"Do","agent":"claude","prompt":"Do {key}. {done}"}]}`)
 	if err := c.dispatch(context.Background(), []string{"runbook", "create", "--file", file}); err != nil {
 		t.Fatal(err)
@@ -210,7 +209,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	book := docs.New(docs.Config{Store: m})
 	board := work.NewBoard(work.Options{Docs: book, Log: c.log})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
 	acts.Add(webserver.NewCleanupActions(cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Log: c.log})).Actions()...)
 	findings, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), time.Now)
@@ -268,7 +267,7 @@ func TestRunbookStartStatus(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	ctx := context.Background()
-	answerWith(app, wire.AppCallOK, "Ship on OVERSIRE-12: Plan (step 1 of 2), running.", `{"id":"rb_1","key":"OVERSIRE-12","runbook":"Ship","state":"running","current":"plan","steps":[
+	answerWith(app, coreapp.AppCallOK, "Ship on OVERSIRE-12: Plan (step 1 of 2), running.", `{"id":"rb_1","key":"OVERSIRE-12","runbook":"Ship","state":"running","current":"plan","steps":[
 		{"id":"plan","name":"Plan","agent":"claude","state":"working"},
 		{"id":"build","name":"Build","agent":"codex","state":"waits"}]}`)
 	if err := c.dispatch(ctx, []string{"runbook", "start", "oversire-12", "--runbook", "ship", "--at", "plan", "--root", "/code/x"}); err != nil {
@@ -327,7 +326,7 @@ func TestRunbookRetryStep(t *testing.T) {
 	if app.last(t).Action != "runbook.skip" || app.args(t)["step"] != nil {
 		t.Fatalf("%s", app.last(t).Args)
 	}
-	answerWith(app, wire.AppCallNotAllowed, "OVERSIRE-12 has no open runbook run.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "OVERSIRE-12 has no open runbook run.", "")
 	if err := c.dispatch(ctx, []string{"runbook", "retry", "OVERSIRE-12"}); exitCode(err) != 1 {
 		t.Fatalf("exit %d", exitCode(err))
 	}
@@ -336,7 +335,7 @@ func TestRunbookRetryStep(t *testing.T) {
 func TestRunbookStopHumanOnly(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run runbook.stop.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "An agent cannot run runbook.stop.", "")
 	for _, args := range [][]string{{"runbook", "stop", "OVERSIRE-12"}, {"runbook", "start", "OVERSIRE-12"}, {"runbook", "rm", "ship"}} {
 		err := c.dispatch(context.Background(), args)
 		if exitCode(err) != 1 || !strings.Contains(err.Error(), "cannot run") {
@@ -436,7 +435,7 @@ func TestRunbookStartIn(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	ctx := context.Background()
-	answerWith(app, wire.AppCallOK, "Ship on OVERSIRE-12: Plan (step 1 of 2), running.", `{"id":"rb_1","key":"OVERSIRE-12","runbook":"Ship","state":"running","current":"plan","steps":[
+	answerWith(app, coreapp.AppCallOK, "Ship on OVERSIRE-12: Plan (step 1 of 2), running.", `{"id":"rb_1","key":"OVERSIRE-12","runbook":"Ship","state":"running","current":"plan","steps":[
 		{"id":"plan","name":"Plan","agent":"claude","state":"working"}]}`)
 	for _, place := range []string{"tab", "workspace"} {
 		if err := c.dispatch(ctx, []string{"runbook", "start", "oversire-12", "--in", place}); err != nil {
@@ -461,7 +460,7 @@ func TestRunbookFix(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	ctx := context.Background()
-	answerWith(app, wire.AppCallOK, "Ship fixed: Use claude-sonnet.", `{"fixed":["Use claude-sonnet"],"problems":[]}`)
+	answerWith(app, coreapp.AppCallOK, "Ship fixed: Use claude-sonnet.", `{"fixed":["Use claude-sonnet"],"problems":[]}`)
 	for _, args := range [][]string{
 		{"runbook", "fix", "ship", "--step", "implement"},
 		{"runbook", "fix", "--step", "implement", "ship"},
@@ -516,7 +515,7 @@ func TestRunbookFix(t *testing.T) {
 	if !strings.Contains(runbookUsage, "oversire runbook fix ID [--step STEP [--pick N] | --all]") || !usageHas("runbook", "fix") {
 		t.Fatal("the usage does not name runbook fix")
 	}
-	answerWith(app, wire.AppCallNotAllowed, "review has no problem with a fix.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "review has no problem with a fix.", "")
 	out.Reset()
 	if err := c.dispatch(ctx, []string{"runbook", "fix", "ship", "--step", "review"}); exitCode(err) != 1 || !strings.Contains(err.Error(), "review has no problem with a fix.") {
 		t.Fatalf("exit %d, %v", exitCode(err), err)
@@ -528,7 +527,7 @@ func TestRunbookCheckPrintsWarningsAndFixes(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	ctx := context.Background()
-	answerWith(app, wire.AppCallOK, "▲ Implement: there is no agent clause-sonnet. The step runs claude, the default.", `{"valid":true,"problems":[
+	answerWith(app, coreapp.AppCallOK, "▲ Implement: there is no agent clause-sonnet. The step runs claude, the default.", `{"valid":true,"problems":[
 		{"step":"implement","level":"warning","agent":"clause-sonnet","fallback":"claude","fixes":["Use claude-sonnet"],
 		 "text":"Implement: there is no agent clause-sonnet. The step runs claude, the default."}]}`)
 	if err := c.dispatch(ctx, []string{"runbook", "check", "ship"}); err != nil {
@@ -545,7 +544,7 @@ func TestRunbookCheckPrintsWarningsAndFixes(t *testing.T) {
 
 	// Two fixes: the second one names --pick 1. An error prints with "!" and exits with 1.
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "x", `{"valid":false,"problems":[
+	answerWith(app, coreapp.AppCallOK, "x", `{"valid":false,"problems":[
 		{"step":"review","level":"warning","agent":"claude-max","fallback":"claude","fixes":["Make claude-max (opus · max)","Use claude"],
 		 "text":"Review: there is no agent claude-max. The step runs claude, the default."},
 		{"step":"implement","level":"error","fixes":[],"text":"Implement: the prompt has no {done}."}]}`)
@@ -563,12 +562,12 @@ func TestRunbookCheckPrintsWarningsAndFixes(t *testing.T) {
 
 	// A file has no id: the fix prints with no command. A whole-runbook error has no fix line.
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "! The runbook has no steps.", `{"valid":false,"problems":[{"level":"error","fixes":[],"text":"The runbook has no steps."}]}`)
+	answerWith(app, coreapp.AppCallOK, "! The runbook has no steps.", `{"valid":false,"problems":[{"level":"error","fixes":[],"text":"The runbook has no steps."}]}`)
 	if err := c.dispatch(ctx, []string{"runbook", "check", "--file", writeTemp(t, "r.json", `{"name":"X","steps":[]}`)}); exitCode(err) != 1 || out.String() != "! The runbook has no steps.\n" {
 		t.Fatalf("exit %d, %q", exitCode(err), out.String())
 	}
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "▲ Implement: there is no agent clause. The step runs claude, the default.", `{"valid":true,"problems":[
+	answerWith(app, coreapp.AppCallOK, "▲ Implement: there is no agent clause. The step runs claude, the default.", `{"valid":true,"problems":[
 		{"step":"implement","level":"warning","fixes":["Use claude"],"text":"Implement: there is no agent clause. The step runs claude, the default."}]}`)
 	if err := c.dispatch(ctx, []string{"runbook", "check", "--file", writeTemp(t, "r2.json", `{"name":"X","steps":[]}`)}); err != nil ||
 		out.String() != "▲ Implement: there is no agent clause. The step runs claude, the default.\n  fix: Use claude\n" {
@@ -577,7 +576,7 @@ func TestRunbookCheckPrintsWarningsAndFixes(t *testing.T) {
 
 	// A valid runbook prints its summary. --json prints the whole answer.
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "✓ Valid: Plan → Review.", `{"valid":true,"problems":[]}`)
+	answerWith(app, coreapp.AppCallOK, "✓ Valid: Plan → Review.", `{"valid":true,"problems":[]}`)
 	if err := c.dispatch(ctx, []string{"runbook", "check", "ship"}); err != nil || out.String() != "✓ Valid: Plan → Review.\n" {
 		t.Fatalf("%v %q", err, out.String())
 	}

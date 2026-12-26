@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // OVERSIRE-1102: the autopilot commands run the autopilot actions.
@@ -33,8 +33,8 @@ func autopilotFixture(t *testing.T, name string) string {
 
 // autopilotAnswer makes the fake app answer the fixture for one action, and "ok." with no data for the others.
 func autopilotAnswer(app *fakeApp, action, fixture string) {
-	app.answer = func(call appCall) wire.AppCallResult {
-		res := wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		res := coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok."}
 		if call.Action == action {
 			res.Data = json.RawMessage(fixture)
 		}
@@ -100,7 +100,7 @@ func TestAutopilotShowsTheState(t *testing.T) {
 	}
 	autopilotHas(t, out.String(), `‖ All paused until Tue 09:00 · resume: oversire autopilot resume --all`, `○ Autopilot off · OverSire`, `on: oversire autopilot on --slots N`)
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "Odd.", `{"x":1}`)
+	answerWith(app, coreapp.AppCallOK, "Odd.", `{"x":1}`)
 	if err := c.dispatch(context.Background(), []string{"autopilot", "--project", "oversire"}); err != nil || !strings.Contains(out.String(), `"x": 1`) {
 		t.Fatal(err, out.String())
 	}
@@ -143,7 +143,7 @@ func TestAutopilotWithNoProjectShowsAll(t *testing.T) {
 	autopilotHas(t, out.String(), `‖ All paused until Tue 09:00 · resume: oversire autopilot resume --all`,
 		`PROJECT\s+STATE\s+SLOTS\s+NEEDS YOU\s+MERGED TODAY`, `OVERSIRE\s+‖ all paused\s+1 of 2\s+2\s+1`, `CAR\s+○ off\s+0 of 1\s+-\s+-`)
 	// A project with its own pause names its end.
-	answerWith(app, wire.AppCallOK, "ok.", `{"projects":[{"project":"CAR","state":"paused","pausedBy":"project","until":"2026-12-21T16:45:00Z","slots":2,"busy":2},{"project":"SLING","state":"on","slots":1,"busy":1,"mergedToday":3}]}`)
+	answerWith(app, coreapp.AppCallOK, "ok.", `{"projects":[{"project":"CAR","state":"paused","pausedBy":"project","until":"2026-12-21T16:45:00Z","slots":2,"busy":2},{"project":"SLING","state":"on","slots":1,"busy":1,"mergedToday":3}]}`)
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"autopilot"}); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestAutopilotWithNoProjectShowsAll(t *testing.T) {
 		t.Fatal("--json printed text:", out.String())
 	}
 	// No project has a switch.
-	answerWith(app, wire.AppCallOK, "ok.", `{"projects":[]}`)
+	answerWith(app, coreapp.AppCallOK, "ok.", `{"projects":[]}`)
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"autopilot"}); err != nil {
 		t.Fatal(err)
@@ -320,12 +320,12 @@ func TestAutopilotOnWaitsForTheConfirm(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.clock, c.zone = autopilotNow, time.UTC
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		data := asks
 		if call.Action == "autopilot.get" {
 			data = confirmed
 		}
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "asks.", Data: json.RawMessage(data)}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "asks.", Data: json.RawMessage(data)}
 	}
 	autopilotPoll, autopilotAskWait = 2*time.Millisecond, time.Second
 	t.Cleanup(func() { autopilotPoll, autopilotAskWait = 2*time.Second, 10*time.Minute })
@@ -355,12 +355,12 @@ func TestAutopilotOnDeclined(t *testing.T) {
 	declined := strings.Replace(asks, `"waits"`, `"declined"`, 1)
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		data := asks
 		if call.Action == "autopilot.get" {
 			data = declined
 		}
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "asks.", Data: json.RawMessage(data)}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "asks.", Data: json.RawMessage(data)}
 	}
 	autopilotPoll, autopilotAskWait = 2*time.Millisecond, time.Second
 	t.Cleanup(func() { autopilotPoll, autopilotAskWait = 2*time.Second, 10*time.Minute })
@@ -376,7 +376,7 @@ func TestAutopilotOnDeclined(t *testing.T) {
 func TestAutopilotOnAskTimesOut(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "asks.", autopilotFixture(t, "autopilot-status/asks.json"))
+	answerWith(app, coreapp.AppCallOK, "asks.", autopilotFixture(t, "autopilot-status/asks.json"))
 	autopilotPoll, autopilotAskWait = 2*time.Millisecond, 30*time.Millisecond
 	t.Cleanup(func() { autopilotPoll, autopilotAskWait = 2*time.Second, 10*time.Minute })
 	err := c.dispatch(context.Background(), []string{"autopilot", "on", "--project", "oversire"})
@@ -599,7 +599,7 @@ func TestAutopilotLogTakesTheProjectOfTheFolder(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	// No project has the folder: the answer of the app ends the command with exit 1.
-	answerWith(app, wire.AppCallNotAllowed, "Give --project. No project has this folder as your workspace.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Give --project. No project has this folder as your workspace.", "")
 	err := c.dispatch(context.Background(), []string{"autopilot", "log"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "No project has this folder") {
 		t.Fatal(err)

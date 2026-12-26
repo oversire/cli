@@ -20,8 +20,8 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // The pull request mode of the review gate (OVERSIRE-615).
@@ -52,7 +52,7 @@ func (c *cli) reviewMode(ctx context.Context, f *appFlags, key, wd string) setti
 	}
 	unknown := settings.ProjectReview{Effective: "unknown"}
 	res, err := c.callAction(ctx, f, "project.review", args)
-	if err != nil || res.Status != wire.AppCallOK {
+	if err != nil || res.Status != app.AppCallOK {
 		return unknown
 	}
 	var pr settings.ProjectReview
@@ -138,7 +138,7 @@ func (h prHandoff) one(ctx context.Context, folder, title string) (review.Review
 	if err != nil {
 		return review.ReviewPR{}, err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return review.ReviewPR{}, &exitError{1, errors.New(res.Summary)}
 	}
 	var pr review.ReviewPR
@@ -198,7 +198,7 @@ func (h prHandoff) bodyOf(ctx context.Context, folder, base string) string {
 // itemTitle gives the title of the item from the app. A failure gives the key.
 func (h prHandoff) itemTitle(ctx context.Context) string {
 	res, err := h.c.callAction(ctx, h.f, "item.get", map[string]any{"key": h.key})
-	if err != nil || res.Status != wire.AppCallOK {
+	if err != nil || res.Status != app.AppCallOK {
 		return h.key
 	}
 	var it struct{ Title string }
@@ -467,7 +467,7 @@ func (c *cli) mergeOnePR(ctx context.Context, f *appFlags, j prJob, o mergeOpts)
 	if err != nil {
 		return err
 	}
-	if res.Status == wire.AppCallOK {
+	if res.Status == app.AppCallOK {
 		return nil
 	}
 	code := 1

@@ -11,7 +11,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify"
 )
 
 func TestStatusShowsHealth(t *testing.T) {
@@ -48,8 +48,8 @@ func TestStatusServe(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(wire.DaemonInfo{Machine: "mbp", Group: "g1", Home: "mba",
-			Listen: wire.DaemonListen{Loopback: "127.0.0.1:7690", Tailscale: "100.97.81.23:7690"}})
+		json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mbp", Group: "g1", Home: "mba",
+			Listen: fleet.DaemonListen{Loopback: "127.0.0.1:7690", Tailscale: "100.97.81.23:7690"}})
 	}))
 	defer srv.Close()
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
@@ -74,7 +74,7 @@ func TestStatusShowsTheUpdateFix(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(wire.DaemonInfo{Machine: "mini", Listen: wire.DaemonListen{Loopback: "127.0.0.1:7690"},
+		json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mini", Listen: fleet.DaemonListen{Loopback: "127.0.0.1:7690"},
 			Update: &fleet.UpdateStatus{Latest: "0.3.53", Error: "update: no write access to /usr/local/bin", Fix: fleet.UpdateFixMove}})
 	}))
 	defer srv.Close()

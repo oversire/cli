@@ -14,8 +14,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const cloudUsage = `usage:
@@ -212,7 +212,7 @@ func (c *cli) cloudURL(ctx context.Context, f *appFlags) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return "", &exitError{1, errors.New(res.Summary)}
 	}
 	var d struct{ URL string }

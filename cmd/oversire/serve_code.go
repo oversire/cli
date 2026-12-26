@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/arbor"
@@ -108,7 +107,7 @@ type reviewServe struct {
 	board    *work.Board
 	docs     *docs.Book
 	settings *settings.Book
-	acts     *action.Book
+	acts     *webserver.ActionBook
 	itemOf   func(repo string, r code.ChangeRequest) string
 	landing  *review.Landing
 	log      *slog.Logger

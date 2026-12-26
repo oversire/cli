@@ -13,7 +13,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -234,7 +233,7 @@ func TestAreaScanAction(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, cmp.Or(tc.app, app), cmp.Or(tc.tree, tree), "work:FAKE-2", tc.canPlan, true, nil)
-			a, err := r.signals.Actions()[0].Run(t.Context(), action.Call{Args: json.RawMessage(tc.args)})
+			a, err := r.signals.Actions()[0].Run(t.Context(), webserver.Call{Args: json.RawMessage(tc.args)})
 			got := a.Summary
 			if err != nil {
 				got = err.Error()

@@ -17,7 +17,7 @@ const (
 	CallApprove  = "ci.approve"
 )
 
-// Calls runs the app calls of the daemon (action.Book).
+// Calls runs the app calls of the daemon (server.ActionBook).
 type Calls interface {
 	// Command runs one app call for who. agent is empty when a human asked. An error means that the call did not
 	// run or that ctx ended.

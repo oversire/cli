@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/session"
 
 	goruntime "runtime"
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/accountimport"
@@ -24,7 +24,6 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // buildWebBase builds the web base of the links.
@@ -41,11 +40,11 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	updates, book, hints, rows, ingest, installer := p.updates, p.book, p.hints, p.rows, p.ingest, p.installer
 	watcher, joins, store, syncer, tailnet, web := p.watcher, p.joins, p.store, p.syncer, p.tailnet, p.web
 	alertReporter := p.alertReporter
-	info := func() wire.DaemonInfo {
-		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
+	info := func() notify.DaemonInfo {
+		d := notify.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: fleet.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, fleet.FeatureActions, fleet.FeatureTickets}
+		d.Features = []string{fleet.FeatureLaunchEnv, fleet.FeatureLaunchTabs, fleet.FeatureAgentSecrets, fleet.FeatureMirror, fleet.FeatureMirrorCI, fleet.FeatureCI, fleet.FeatureCIRedirect, fleet.FeatureCIActions, fleet.FeatureLinks, fleet.FeatureVerify, fleet.FeatureCIHistory, fleet.FeatureVerifyFindings, fleet.FeatureVerifyFindingsAI, fleet.FeatureTestMaps, fleet.FeatureVerifyAttest, fleet.FeatureCIStats, fleet.FeatureVerifyPlacement, fleet.FeatureCloudAlerts, fleet.FeatureAgentAccounts, fleet.FeatureApprovals, fleet.FeatureKeepGoing, fleet.FeatureUsageLimit, fleet.FeatureUsage, fleet.FeatureAgentDefs, fleet.FeaturePrices, fleet.FeatureAgentTime, fleet.FeatureAgentTimeTie, fleet.FeatureCLIClients, fleet.FeatureArtifacts, fleet.FeatureArbor, fleet.FeatureVendorData, fleet.FeatureActions, fleet.FeatureTickets}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if p.arborKeeper != nil {
@@ -72,7 +71,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	}
 	srv.Handle(webserver.JoinRoutes(joins, store.Self)...)
 	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []server.Peer) any {
-		return fleet.Discover(ctx, syncer, peers, func(i wire.DaemonInfo) string { return i.Machine })
+		return fleet.Discover(ctx, syncer, peers, func(i notify.DaemonInfo) string { return i.Machine })
 	})...)
 	browsers := webserver.NewWebSessions(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
 		*fleet.Roster
@@ -134,7 +133,7 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
 	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
-	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
+	acts := webserver.NewActionBook(webserver.ActionOptions{Keeper: keeper, Home: webserver.NewActionForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importer, pricesBook, p.usageRoutes)
 	acts.Add(webserver.SettingsActions(prefs.book)...)

@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
 func TestQueueAddMove(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING-3 is in the queue of SLING.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING-3 is in the queue of SLING.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-3", "--runbook", "ship"}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestQueueAddMove(t *testing.T) {
 func TestQueueAddManyKeys(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING-2, SLING-3 and SLING-1 are in the queue of SLING with Ship.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING-2, SLING-3 and SLING-1 are in the queue of SLING with Ship.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-2", "--runbook", "ship", "SLING-3", "SLING-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestQueueAddManyKeys(t *testing.T) {
 func TestQueueAddOneKeySendsKey(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING-1 is in the queue of SLING.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING-1 is in the queue of SLING.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestQueueAddOneKeySendsKey(t *testing.T) {
 func TestQueueRmTakesOneKey(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING-1 is out of the queue.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING-1 is out of the queue.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "rm", "sling-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestQueueRmTakesOneKey(t *testing.T) {
 func TestQueueLs(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "2 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":["SLING-1"],"entries":[
+	answerWith(app, coreapp.AppCallOK, "2 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":["SLING-1"],"entries":[
 		{"key":"SLING-2","title":"Fix sync","condition":"ready","source":"user","position":1},
 		{"key":"SLING-3","title":"Docs","condition":"waits","source":"user","waits":"Waits for SLING-1"}]}],"plans":[{"id":"s1","lane":"p1"}]}`)
 	if err := c.dispatch(context.Background(), []string{"queue", "ls", "--project", "sling"}); err != nil {
@@ -142,7 +142,7 @@ func TestQueueLs(t *testing.T) {
 		}
 	}
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "1 project.", `{"projects":[{"key":"SLING","slots":2,"autopilot":{"state":"on"},
+	answerWith(app, coreapp.AppCallOK, "1 project.", `{"projects":[{"key":"SLING","slots":2,"autopilot":{"state":"on"},
 		"lane":{"running":[{"key":"SLING-1"}],"entries":[{"key":"SLING-2"}]},"needs":[{"key":"SLING-4"}]}]}`)
 	if err := c.dispatch(context.Background(), []string{"queue", "show", "sling"}); err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestQueueLs(t *testing.T) {
 func TestQueuePin(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING-3 is first in the queue of SLING.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING-3 is first in the queue of SLING.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "pin", "sling-3"}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestQueuePin(t *testing.T) {
 	if !strings.Contains(out.String(), "is first in the queue") {
 		t.Fatal(out)
 	}
-	answerWith(app, wire.AppCallOK, "SLING-3 is not pinned.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING-3 is not pinned.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "pin", "--off", "SLING-3"}); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestQueuePin(t *testing.T) {
 		t.Fatal("a usage error called the app")
 	}
 	// A move of an entry with no pin gets the hint of the app.
-	answerWith(app, wire.AppCallNotAllowed, "SLING-3 follows the map order. Pin it first: oversire queue pin SLING-3.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "SLING-3 follows the map order. Pin it first: oversire queue pin SLING-3.", "")
 	err := c.dispatch(context.Background(), []string{"queue", "move", "SLING-3"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Pin it first: oversire queue pin SLING-3.") {
 		t.Fatal(err, out)
@@ -204,7 +204,7 @@ func TestQueuePin(t *testing.T) {
 func TestQueueListPrintsPinAndWhy(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "3 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":[],"startWhen":"slot","afterPlan":"ship",
+	answerWith(app, coreapp.AppCallOK, "3 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":[],"startWhen":"slot","afterPlan":"ship",
 		"pins":["SLING-5","SLING-2"],"ready":["SLING-2"],"entries":[
 		{"key":"SLING-2","title":"Store schema","condition":"slot","source":"you","pinned":true,"why":"pinned"},
 		{"key":"SLING-1","title":"Fix sync","condition":"slot","source":"you","pinned":false,"why":"critical"},
@@ -227,7 +227,7 @@ func TestQueueListPrintsPinAndWhy(t *testing.T) {
 func TestQueueSlots(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING runs 2 sessions at a time.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING runs 2 sessions at a time.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "slots", "sling", "2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestQueueSlots(t *testing.T) {
 		t.Fatal("a usage error called the app")
 	}
 	// The daemon refuses the start of an agent.
-	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.start. Ask the user to run it.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "An agent cannot run queue.start. Ask the user to run it.", "")
 	err := c.dispatch(context.Background(), []string{"queue", "start", "SLING-2", "--root", "/work/sling"})
 	if exitCode(err) != 1 || app.last(t).Action != "queue.start" || app.args(t)["root"] != "/work/sling" {
 		t.Fatal(err, app.last(t))
@@ -256,7 +256,7 @@ func TestQueueSlots(t *testing.T) {
 func TestQueueRules(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "SLING starts the next item after the one above passes CI. A plan that passes its review goes on to Ship.", "")
+	answerWith(app, coreapp.AppCallOK, "SLING starts the next item after the one above passes CI. A plan that passes its review goes on to Ship.", "")
 	if err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--start", "ci"}); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestQueueRules(t *testing.T) {
 func TestPlanAcceptDrop(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "The plan change is applied.", "")
+	answerWith(app, coreapp.AppCallOK, "The plan change is applied.", "")
 	if err := c.dispatch(context.Background(), []string{"plan", "accept", "s1", "--drop", "1, 3"}); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestPlanAcceptDrop(t *testing.T) {
 func TestPlanLs(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "1 open plan change.", `{"plans":[{"id":"s1","project":"SLING","title":"Plan change for SLING","overlaps":"lower the overlaps from 3 to 0",
+	answerWith(app, coreapp.AppCallOK, "1 open plan change.", `{"plans":[{"id":"s1","project":"SLING","title":"Plan change for SLING","overlaps":"lower the overlaps from 3 to 0",
 		"lines":[{"index":0,"kind":"order","key":"SLING-3","text":"Move SLING-3 to the start.","reason":"Same area as SLING-1."},
 		{"index":1,"kind":"area","key":"SLING-2","text":"Add area api on SLING-2.","reason":"Touches api."}]}]}`)
 	if err := c.dispatch(context.Background(), []string{"plan", "ls"}); err != nil {
@@ -347,7 +347,7 @@ func TestPlanLs(t *testing.T) {
 	// --json prints the raw result.
 	c2, out2, _ := testCLI(t, "")
 	app2 := appDaemon(t, c2)
-	answerWith(app2, wire.AppCallOK, "0 open plan changes.", `{"plans":[]}`)
+	answerWith(app2, coreapp.AppCallOK, "0 open plan changes.", `{"plans":[]}`)
 	if err := c2.dispatch(context.Background(), []string{"plan", "ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ type ReviewDeps struct {
 	Arbor    func() *arbor.ArborInfo // the Arbor hub of this machine, or nil
 }
 
-// actionRunner runs one action of the daemon (action.Book).
+// actionRunner runs one action of the daemon (server.ActionBook).
 type actionRunner interface {
 	Run(ctx context.Context, id string, c Call) (Answer, error)
 }

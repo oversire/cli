@@ -20,7 +20,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
@@ -94,7 +93,7 @@ type hooksRig struct {
 	rows    hookRows
 	account *vendors.Cloud
 	hooks   *vendors.Hooks
-	acts    *action.Book
+	acts    *webserver.ActionBook
 }
 
 func (r *hooksRig) Accounts() []wire.AccountID {
@@ -224,7 +223,7 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 		Unset: func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.unset },
 		Plan:  func() (vendors.HookPlan, bool) { r.mu.Lock(); defer r.mu.Unlock(); return r.plan, !r.unknown },
 	})
-	r.acts = action.NewBook(action.Options{Machine: "mbp", Log: quiet})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: quiet})
 	r.acts.Add(webserver.CloudActions(r.account)...)
 	r.acts.Add(webserver.HookActions(r.account, r.hooks)...)
 	return r

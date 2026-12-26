@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const groupUsage = `Usage:
@@ -268,7 +268,7 @@ func (c *cli) groupPeers(ctx context.Context, d daemonClient, args []string) err
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return &exitError{2, errors.New("usage: oversire group peers [--json]")}
 	}
-	var peers []wire.DaemonInfo
+	var peers []notify.DaemonInfo
 	if err := d.call(ctx, http.MethodGet, "/v1/group/peers", nil, &peers); err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	if *yes && *from == "" {
 		return &exitError{2, errors.New("usage: oversire group recover-home --yes needs --from <machine>")}
 	}
-	var me wire.DaemonInfo
+	var me notify.DaemonInfo
 	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me); err != nil {
 		return err
 	}
@@ -418,7 +418,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 	}
 	fmt.Fprintln(c.out, c.automationsLine(ctx, d, g.Home))
 	// "This machine" is right only with no target: a paired CLI shows the group of another machine.
-	var me wire.DaemonInfo
+	var me notify.DaemonInfo
 	if d.target == "" && len(g.Members) == 1 && d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me) == nil && me.OS == "windows" {
 		fmt.Fprintln(c.out, "This machine is alone. The automations do not run on Windows. Join a macOS or a Linux home: oversire join <host> <code>.")
 	}

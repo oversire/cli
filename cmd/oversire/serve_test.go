@@ -30,11 +30,11 @@ import (
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
+	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/wire"
 )
 
 // TestServeFeatures starts a test daemon with its own folder and port. whoami lists the CI features,
@@ -96,7 +96,7 @@ func TestServeFeatures(t *testing.T) {
 	t.Cleanup(func() { cancel(); _ = cmd.Wait() })
 
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	var info wire.DaemonInfo
+	var info notify.DaemonInfo
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		resp, err := http.Get(base + "/v1/whoami")
@@ -122,7 +122,7 @@ func TestServeFeatures(t *testing.T) {
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs, fleet.FeatureActions, fleet.FeatureTickets} {
+	for _, f := range []string{fleet.FeatureMirrorCI, fleet.FeatureCI, fleet.FeatureLinks, fleet.FeatureCIHistory, fleet.FeatureVerifyFindings, fleet.FeatureVerifyFindingsAI, fleet.FeatureTestMaps, fleet.FeatureCIStats, fleet.FeatureAgentAccounts, fleet.FeatureAgentTime, fleet.FeatureAgentTimeTie, fleet.FeatureArtifacts, fleet.FeatureLaunchTabs, fleet.FeatureActions, fleet.FeatureTickets} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}
@@ -152,7 +152,7 @@ func TestServeFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var actions wire.ActionsPage
+	var actions app.ActionsPage
 	err = json.NewDecoder(ar.Body).Decode(&actions)
 	ar.Body.Close()
 	if ar.StatusCode != http.StatusOK || err != nil || actions.Actions == nil {

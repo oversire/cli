@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -23,7 +23,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const accountRows = `[
@@ -40,7 +39,7 @@ func accountCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *fakeApp) {
 
 func TestVendorAccountLs(t *testing.T) {
 	c, out, app := accountCLI(t, "")
-	answerWith(app, wire.AppCallOK, "2 vendor accounts.", accountRows)
+	answerWith(app, coreapp.AppCallOK, "2 vendor accounts.", accountRows)
 	if err := c.dispatch(context.Background(), []string{"vendor", "account", "ls"}); err != nil {
 		t.Fatal(err)
 	}
@@ -66,11 +65,11 @@ func TestVendorAccountLsShowsMissingTokenAndFeed(t *testing.T) {
 
 func TestVendorAccountLsJSON(t *testing.T) {
 	c, out, app := accountCLI(t, "")
-	answerWith(app, wire.AppCallOK, "2 vendor accounts.", accountRows)
+	answerWith(app, coreapp.AppCallOK, "2 vendor accounts.", accountRows)
 	if err := c.dispatch(context.Background(), []string{"vendor", "account", "ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.AppCallResult
+	var res coreapp.AppCallResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.Summary != "2 vendor accounts." {
 		t.Fatal(err, out)
 	}
@@ -82,7 +81,7 @@ func TestVendorAccountLsJSON(t *testing.T) {
 
 func TestVendorAccountAddTokenOnStdin(t *testing.T) {
 	c, out, app := accountCLI(t, "tok\n")
-	answerWith(app, wire.AppCallOK, "Account plane:acme added. Connected as Ada.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Account plane:acme added. Connected as Ada.", `{}`)
 	if err := c.dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +172,7 @@ func TestVendorAccountAddFieldForms(t *testing.T) {
 
 func TestVendorAccountCheckFailed(t *testing.T) {
 	c, _, app := accountCLI(t, "")
-	answerWith(app, wire.AppCallFailed, "Account acme failed: The token is not valid.", ``)
+	answerWith(app, coreapp.AppCallFailed, "Account acme failed: The token is not valid.", ``)
 	err := c.dispatch(context.Background(), []string{"vendor", "account", "check", "acme"})
 	if exitCode(err) != 1 || err.Error() != "Account acme failed: The token is not valid." {
 		t.Fatal(err)
@@ -185,7 +184,7 @@ func TestVendorAccountCheckFailed(t *testing.T) {
 
 func TestVendorAccountRm(t *testing.T) {
 	c, out, app := accountCLI(t, "")
-	answerWith(app, wire.AppCallOK, "Account plane:acme removed.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Account plane:acme removed.", `{}`)
 	if err := c.dispatch(context.Background(), []string{"vendor", "account", "rm", "plane:acme"}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +216,7 @@ func TestVendorAccountAgentRefused(t *testing.T) {
 		t.Fatal("the CLI called the app")
 	}
 	// An agent can list and check.
-	answerWith(app2, wire.AppCallOK, "ok.", `[]`)
+	answerWith(app2, coreapp.AppCallOK, "ok.", `[]`)
 	for _, args := range [][]string{{"ls"}, {"check", "acme"}} {
 		if err := c2.dispatch(context.Background(), append([]string{"vendor", "account"}, args...)); err != nil {
 			t.Fatal(args, err)
@@ -230,7 +229,7 @@ func TestVendorAccountAgentRefused(t *testing.T) {
 
 func TestVendorAccountAppRefusesAddFromAnAgentCall(t *testing.T) {
 	c, _, app := accountCLI(t, "tok\n")
-	answerWith(app, wire.AppCallNotAllowed, "Only a person changes a vendor account. Ask the user to run it.", ``)
+	answerWith(app, coreapp.AppCallNotAllowed, "Only a person changes a vendor account. Ask the user to run it.", ``)
 	err := c.dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Only a person") {
 		t.Fatal(err)
@@ -280,7 +279,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	env := provider.Env{HTTP: answers, Gates: vendors.NewGates(vendors.GatesOptions{}), Now: time.Now, Log: c.log}
 	book.Add(webserver.VendorAccountActions(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
 		Rows: session.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,

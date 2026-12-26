@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/finding"
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 type findingDaemon struct {
@@ -170,7 +170,7 @@ func TestVerifyFindingsUsageErrors(t *testing.T) {
 func TestFindingFix(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "TREBI-412 · Fix runbook started", "")
+	answerWith(app, coreapp.AppCallOK, "TREBI-412 · Fix runbook started", "")
 	if err := c.verify(context.Background(), []string{"findings", "fix", "vf_1", "--project", "TREBI"}); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestFindingFix(t *testing.T) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
-	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run this action.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "An agent cannot run this action.", "")
 	if err := c.verify(context.Background(), []string{"findings", "fix", "vf_1"}); exitCode(err) != 1 {
 		t.Errorf("refusal: %v", err)
 	}
@@ -204,10 +204,10 @@ func TestFindingFix(t *testing.T) {
 
 func TestVerifyFindingsRank(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	book.Add(action.Spec{ID: "finding.rank", Title: "Rank findings again", Help: "Ranks.", Kind: action.Change, Command: "verify findings rank",
-		Run: func(context.Context, action.Call) (action.Answer, error) {
-			return action.Answer{Summary: "Ranked 2 findings."}, nil
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
+	book.Add(webserver.Action{ID: "finding.rank", Title: "Rank findings again", Help: "Ranks.", Kind: webserver.ActionChange, Command: "verify findings rank",
+		Run: func(context.Context, webserver.Call) (webserver.Answer, error) {
+			return webserver.Answer{Summary: "Ranked 2 findings."}, nil
 		}})
 	appDaemon(t, c, book.Routes()...)
 	if err := c.verify(context.Background(), []string{"findings", "rank"}); err != nil || out.String() != "Ranked 2 findings.\n" {

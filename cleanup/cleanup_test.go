@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/code/review"
@@ -273,7 +272,7 @@ func TestWorktreeList(t *testing.T) {
 			r := newRig(t)
 			r.mbp.trees, r.mbp.bound = []wire.WorktreeInfo{tree}, bound(".wt/fake-1", at)
 			tc.mini(r.mini)
-			book := action.NewBook(action.Options{Machine: "mbp"})
+			book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 			book.Add(webserver.NewCleanupActions(r.cleaner).Actions()...)
 			res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.list", wire.ActionRequest{Args: json.RawMessage(`{}`)})
 			r.must(err)
@@ -293,7 +292,7 @@ func TestRemove(t *testing.T) {
 	r.leftovers(r.mbp)
 	dirty := r.worktree(r.mbp, "dirty", "fake-1/dirty")
 	r.write(dirty, "new.txt")
-	book := action.NewBook(action.Options{Machine: "mbp"})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	book.Add(webserver.NewCleanupActions(r.cleaner).Actions()...)
 	call := func(id, args, agent string) wire.AppCallResult {
 		t.Helper()

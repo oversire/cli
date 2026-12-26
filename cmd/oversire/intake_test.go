@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
 func TestIntakeCreate(t *testing.T) {
 	c, out, _ := testCLI(t, "# Details\n")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ACME-9 is in the intake.", `{"key":"ACME-9","id":"w1","url":"u","intake":{}}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-9 is in the intake.", `{"key":"ACME-9","id":"w1","url":"u","intake":{}}`)
 	call, got, err := runItem(t, c, app, "intake", "create", "--project", "acme", "--title", "Idea", "--body-file", "-", "--priority", "high")
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestIntakeCreateUsage(t *testing.T) {
 func TestIntakeCreateNoIntakeExit1(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "Big Timer has no intake.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Big Timer has no intake.", "")
 	err := c.dispatch(context.Background(), []string{"intake", "create", "--project", "bt", "--title", "T"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Big Timer has no intake.") || out.Len() != 0 {
 		t.Fatalf("%v %q", err, out)
@@ -55,7 +55,7 @@ const intakeListData = `{"items":[{"project":"ACME","key":"ACME-7","id":"i1","wo
 func TestIntakeListArgsAndTable(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "3 intake items.", intakeListData)
+	answerWith(app, coreapp.AppCallOK, "3 intake items.", intakeListData)
 	call, got, err := runItem(t, c, app, "intake", "list", "--project", "acme", "--status", "ALL", "--detail", "--limit", "2")
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestIntakeListBadStatus(t *testing.T) {
 func TestIntakeShowKeyAndNumber(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "1 intake item.", `{"items":[{"project":"ACME","key":"ACME-7","id":"i1","title":"Add export","priority":"high","author":"Ann","createdAt":"2026-11-18T10:00:00Z","status":"pending","body":"Why.\n","labels":["bug"]}],"total":1}`)
+	answerWith(app, coreapp.AppCallOK, "1 intake item.", `{"items":[{"project":"ACME","key":"ACME-7","id":"i1","title":"Add export","priority":"high","author":"Ann","createdAt":"2026-11-18T10:00:00Z","status":"pending","body":"Why.\n","labels":["bug"]}],"total":1}`)
 	call, got, err := runItem(t, c, app, "intake", "show", "acme-7")
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestIntakeShowIdNeedsProject(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
-	answerWith(app, wire.AppCallOK, "1 intake item.", `{"items":[],"total":0}`)
+	answerWith(app, coreapp.AppCallOK, "1 intake item.", `{"items":[],"total":0}`)
 	call, got, err := runItem(t, c, app, "intake", "show", "3a9f", "--project", "acme")
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestIntakeShowIdNeedsProject(t *testing.T) {
 func TestIntakeAcceptAndQueue(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Accept ACME-7: Add export.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Accept ACME-7: Add export.", `{}`)
 	call, got, err := runItem(t, c, app, "intake", "accept", "ACME-7", "--queue")
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestIntakeAcceptAndQueue(t *testing.T) {
 func TestIntakeEnhanceShowAndApply(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Enhance of ACME-7: ready.", `{"target":"ACME-7","state":"ready","result":{"verdict":"clear","findings":["No test."]},`+
+	answerWith(app, coreapp.AppCallOK, "Enhance of ACME-7: ready.", `{"target":"ACME-7","state":"ready","result":{"verdict":"clear","findings":["No test."]},`+
 		`"changes":[{"id":"description","kind":"description","value":"New."},{"id":"priority","kind":"priority","value":"high","old":"low"},`+
 		`{"id":"relation:ACME-1","kind":"relation","value":"ACME-1","relation":"blockedBy"}]}`)
 	call, got, err := runItem(t, c, app, "intake", "enhance", "acme-7", "--show")
@@ -146,7 +146,7 @@ func TestIntakeEnhanceShowAndApply(t *testing.T) {
 	if out.String() != want {
 		t.Errorf("got %q", out)
 	}
-	answerWith(app, wire.AppCallOK, "OverSire wrote the changes of ACME-7.", "")
+	answerWith(app, coreapp.AppCallOK, "OverSire wrote the changes of ACME-7.", "")
 	call, got, err = runItem(t, c, app, "intake", "apply", "7", "--project", "acme", "--skip", "priority", "--skip", "label:bug", "--queue")
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestIntakeEnhanceShowAndApply(t *testing.T) {
 func TestIntakeAcceptWithComment(t *testing.T) {
 	c, out, _ := testCLI(t, "Looks good.\n")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ACME-7 is accepted.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "ACME-7 is accepted.", `{}`)
 	call, got, err := runItem(t, c, app, "intake", "accept", "ACME-7", "--comment-file", "-")
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestIntakeAcceptWithComment(t *testing.T) {
 func TestIntakeSnoozeDateToNine(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Snoozed.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Snoozed.", `{}`)
 	day := time.Now().AddDate(0, 0, 3)
 	_, got, err := runItem(t, c, app, "intake", "snooze", "ACME-7", "--until", day.Format("2006-01-02"))
 	if err != nil {
@@ -216,7 +216,7 @@ func TestIntakeDuplicateNeedsOf(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"intake", "duplicate", "ACME-7"}); exitCode(err) != 2 {
 		t.Fatal(err)
 	}
-	answerWith(app, wire.AppCallOK, "Closed as a duplicate.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Closed as a duplicate.", `{}`)
 	call, got, err := runItem(t, c, app, "intake", "duplicate", "ACME-7", "--of", "3")
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestIntakeDuplicateNeedsOf(t *testing.T) {
 func TestIntakeEditParentAndRelation(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Edited.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Edited.", `{}`)
 	call, got, err := runItem(t, c, app, "intake", "edit", "ACME-7", "--priority", "high", "--parent", "ACME-2", "--blocked-by", "ACME-5")
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestIntakeEditParentAndRelation(t *testing.T) {
 func TestIntakeEditTitle(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Edited.", `{}`)
+	answerWith(app, coreapp.AppCallOK, "Edited.", `{}`)
 	call, got, err := runItem(t, c, app, "intake", "edit", "ACME-7", "--title", "Better title")
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func TestIntakeEditTitle(t *testing.T) {
 func TestIntakeNoIntakeExit1(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "Big Timer has no intake.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Big Timer has no intake.", "")
 	err := c.dispatch(context.Background(), []string{"intake", "list", "--project", "bt"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Big Timer has no intake.") || out.Len() != 0 {
 		t.Fatalf("%v %q", err, out)

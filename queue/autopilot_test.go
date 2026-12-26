@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/queue"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -39,7 +39,7 @@ func (r *rig) pilot(change ...func(*queue.AutopilotOptions)) *queue.Autopilot {
 		f(&o)
 	}
 	a := queue.NewAutopilot(o)
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.q.Actions()...)
 	r.acts.Add(a.Actions()...)
 	return a

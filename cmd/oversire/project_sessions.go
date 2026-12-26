@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 // projectSessions runs `oversire project sessions`: it shows or sets where the sessions of a project open, and with
@@ -82,7 +82,7 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 			return err
 		}
 		var cur projectSessionsData
-		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
 		project = cur.Project

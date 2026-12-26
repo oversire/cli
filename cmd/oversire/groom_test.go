@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/agent"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/tracker/groom"
@@ -16,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type oneTracker struct{ p vendors.Adapter }
@@ -98,13 +97,13 @@ func TestGroomCommands(t *testing.T) {
 		Agents: agents.NewCatalog(oplog, nil, nil, func() string { return "mbp" }, nil), Sessions: held, Questions: noQuestions{},
 		Reviews: reviews, Files: filepath.Join(dir, "files"), Busy: func(context.Context, string) bool { return false },
 		Owns: func() bool { return true }, Now: time.Now, Log: c.log})
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(grooms.Actions()...)
 	acts.Add(runs.Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 
 	// The Groom page applies one line. Later the user changes the item.
-	_, err = acts.Run(ctx, "groom.apply", action.Call{Who: server.Who{Type: event.ActorHuman},
+	_, err = acts.Run(ctx, "groom.apply", webserver.Call{Who: server.Who{Type: event.ActorHuman},
 		Args: json.RawMessage(`{"project":"FAKE","lines":[{"kind":"done","keys":["FAKE-2"],"reason":"r"}]}`)})
 	must(err)
 	ref, err := f.ItemByKey(ctx, "FAKE-2")
@@ -154,7 +153,7 @@ func TestGroomCommands(t *testing.T) {
 			t.Errorf("groom %s: %q", tc.args, got)
 		}
 	}
-	res, err := acts.Command(ctx, server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, "groom.apply", wire.ActionRequest{Args: json.RawMessage(`{"project":"FAKE","lines":[]}`), Agent: "claude"})
+	res, err := acts.Command(ctx, server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, "groom.apply", coreapp.ActionRequest{Args: json.RawMessage(`{"project":"FAKE","lines":[]}`), Agent: "claude"})
 	must(err)
 	if res.Summary != "An agent cannot run groom.apply. Ask the user to run it." {
 		t.Errorf("an agent: %q", res.Summary)

@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // help prints the usage text, or the usage lines of a command and its operations in the table of the daemon.
@@ -38,7 +38,7 @@ func (c *cli) help(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.ActionsPage
+	var page app.ActionsPage
 	err = d.call(ctx, http.MethodGet, "/v1/actions", nil, &page)
 	// No daemon, or a daemon with no table.
 	de, ok := errors.AsType[*daemonError](err)
@@ -51,7 +51,7 @@ func (c *cli) help(ctx context.Context, args []string) error {
 		ops = operationsOf(page.Actions, words[:1])
 	}
 	if *asJSON {
-		return c.printJSON(wire.ActionsPage{Actions: ops})
+		return c.printJSON(app.ActionsPage{Actions: ops})
 	}
 	fmt.Fprint(c.out, usage)
 	if old {
@@ -64,9 +64,9 @@ func (c *cli) help(ctx context.Context, args []string) error {
 }
 
 // operationsOf gives the operations whose command starts with the words. No word gives all.
-func operationsOf(all []wire.ActionInfo, words []string) []wire.ActionInfo {
+func operationsOf(all []app.ActionInfo, words []string) []app.ActionInfo {
 	prefix := strings.Join(words, " ")
-	return slices.DeleteFunc(append([]wire.ActionInfo{}, all...), func(a wire.ActionInfo) bool {
+	return slices.DeleteFunc(append([]app.ActionInfo{}, all...), func(a app.ActionInfo) bool {
 		return prefix != "" && a.Command != prefix && !strings.HasPrefix(a.Command, prefix+" ")
 	})
 }

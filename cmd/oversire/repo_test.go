@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/catalog"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
@@ -42,7 +42,7 @@ func TestCatalogCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: fakeVendors{}, Settings: set,
 		Capabilities: provider.Capabilities,
 		Put:          func(context.Context, json.RawMessage) error { return nil }, Log: c.log}).Actions()...)

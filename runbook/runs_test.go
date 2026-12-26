@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/flow/runbook"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -27,7 +27,7 @@ func TestRuns(t *testing.T) {
 		runtime["runbooks"] = append(list, plain([]wire.Runbook{gated})...)
 	})
 	runs := runbook.NewRuns(g.machines, g.starter, g.books)
-	book := action.NewBook(action.Options{Machine: "mbp"})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	book.Add(runs.Actions()...)
 
 	sessionsOn := func(machine string) func() {
@@ -97,7 +97,7 @@ func TestRuns(t *testing.T) {
 			if err := runs.InUse(t.Context(), tc.id); err != nil {
 				got = err.Error()
 			}
-		} else if a, err := book.Run(t.Context(), "runbook."+tc.verb, action.Call{Who: byPerson, Args: json.RawMessage(tc.ask)}); err != nil {
+		} else if a, err := book.Run(t.Context(), "runbook."+tc.verb, webserver.Call{Who: byPerson, Args: json.RawMessage(tc.ask)}); err != nil {
 			got = err.Error()
 		} else {
 			data, _ := json.Marshal(a.Data)

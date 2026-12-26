@@ -14,7 +14,7 @@ Rules for coding agents in this repository. Also read the AGENTS.md of the works
 Each operation that a user or an agent does must have an `oversire` command. The rule is in the root `AGENTS.md`, section "CLI parity". Its text is here too:
 
 - Each route of the daemon `/v1` API has a command, or it is internal. An internal route is a protocol between the daemons, the hub and the shim: the group handshake, the mirror, the store, the ledger, the ingest of hooks and events.
-- A new operation is one entry of the action table (`action`) and one command by hand. The entry has the title, the help, the kind, the args and the command words. HTTP, MCP and `oversire help <command>` come from it. `TestServeFeatures` fails when the command is not in the usage text. An operation that only a person may do has `HumanOnly`: each agent gets a refusal. A route with no entry in the table has its command too.
+- A new operation is one entry of the action table (`server.ActionBook` in `internal/server`) and one command by hand. The entry has the title, the help, the kind, the args and the command words. HTTP, MCP and `oversire help <command>` come from it. `TestServeFeatures` fails when the command is not in the usage text. An operation that only a person may do has `HumanOnly`: each agent gets a refusal. A route with no entry in the table has its command too.
 - Add the command, its usage line and its test in the same change as the route or the action.
 - `TestRouteParity` (in `cmd/oversire/parity_test.go`) fails when a route has no command and no reason.
 

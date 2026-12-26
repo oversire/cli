@@ -15,14 +15,14 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/flow/conduct"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 const epicUsage = `usage:
@@ -83,7 +83,7 @@ icon writes the image of a project to a file, uploads a PNG or a JPEG, or remove
 memory lists the facts that OverSire keeps about a project. --add, --edit and --rm change them.
 The project is a positional argument or --project. The daemon runs the command.`
 
-// actionTimeout is longer than the wait of the daemon for the home (action.HomeWait), so the daemon answers first.
+// actionTimeout is longer than the wait of the daemon for the home (server.homeWait), so the daemon answers first.
 const actionTimeout = 100 * time.Second
 
 // appFlags are the flags of each command that runs an action.
@@ -498,20 +498,20 @@ func (c *cli) projectStore(ctx context.Context, sub string, args []string) error
 }
 
 // callAction runs the action through the daemon and gives the result.
-func (c *cli) callAction(ctx context.Context, f *appFlags, id string, args map[string]any) (wire.AppCallResult, error) {
+func (c *cli) callAction(ctx context.Context, f *appFlags, id string, args map[string]any) (app.AppCallResult, error) {
 	d, err := c.daemonClient()
 	if err != nil {
-		return wire.AppCallResult{}, err
+		return app.AppCallResult{}, err
 	}
 	b, err := json.Marshal(args)
 	if err != nil {
-		return wire.AppCallResult{}, err
+		return app.AppCallResult{}, err
 	}
 	if strings.HasPrefix(id, "item.") || strings.HasPrefix(id, "epic.") || strings.HasPrefix(id, "intake.") {
 		start := time.Now()
 		defer func() { c.reportSpan(ctx, usage.SpanRemote, "tracker", "oversire "+f.fs.Name(), "", start, time.Now()) }()
 	}
-	return d.action(ctx, id, wire.ActionRequest{Args: b, Agent: f.agent(), Command: f.fs.Name()})
+	return d.action(ctx, id, app.ActionRequest{Args: b, Agent: f.agent(), Command: f.fs.Name()})
 }
 
 // runAction runs the action and prints the result. show prints the data of an ok
@@ -525,19 +525,19 @@ func (c *cli) runAction(ctx context.Context, f *appFlags, action string, args ma
 }
 
 // showAction prints the answer of an action: the JSON, or the summary and then show.
-func (c *cli) showAction(f *appFlags, res wire.AppCallResult, show func(json.RawMessage) error) error {
+func (c *cli) showAction(f *appFlags, res app.AppCallResult, show func(json.RawMessage) error) error {
 	if *f.json {
 		enc := json.NewEncoder(c.out)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(res); err != nil {
 			return err
 		}
-		if res.Status != wire.AppCallOK {
+		if res.Status != app.AppCallOK {
 			return &exitError{1, errSilent}
 		}
 		return nil
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return &exitError{1, errors.New(res.Summary)}
 	}
 	fmt.Fprintln(c.out, res.Summary)
@@ -549,9 +549,9 @@ func (c *cli) showAction(f *appFlags, res wire.AppCallResult, show func(json.Raw
 
 // action posts to POST /v1/actions/{id}. No daemon, a daemon that is not ready, a home that cannot be reached, or
 // an older daemon gives exit code 3.
-func (d daemonClient) action(ctx context.Context, id string, r wire.ActionRequest) (res wire.AppCallResult, err error) {
+func (d daemonClient) action(ctx context.Context, id string, r app.ActionRequest) (res app.AppCallResult, err error) {
 	d.http = &http.Client{Timeout: actionTimeout}
-	d.maxBody = action.MaxCallBody
+	d.maxBody = webserver.MaxCallBody
 	err = d.call(ctx, http.MethodPost, "/v1/actions/"+url.PathEscape(id), r, &res)
 	if de, ok := errors.AsType[*daemonError](err); ok {
 		switch de.Status {
@@ -947,7 +947,7 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 			return err
 		}
 		var cur settings.ProjectReview
-		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
 		project = cur.Project

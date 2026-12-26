@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/notify/alerts"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -94,7 +94,7 @@ func (f *alertsCloud) serve(t *testing.T) *httptest.Server {
 type settingsRig struct {
 	rows  *events.Store
 	cloud *alertsCloud
-	acts  *action.Book
+	acts  *webserver.ActionBook
 	log   *bytes.Buffer
 }
 
@@ -146,7 +146,7 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	now := time.Date(2026, 12, 10, 14, 20, 20, 0, time.UTC)
 	// A reporter that reports needs no link, so Settings gets no Link.
 	s := alerts.NewSettings(alerts.SettingsOptions{Cloud: account, Reporter: reporter, Now: func() time.Time { return now }, Name: "mbp"})
-	g.acts = action.NewBook(action.Options{Machine: "mbp", Log: log})
+	g.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: log})
 	g.acts.Add(s.Actions()...)
 	return g
 }

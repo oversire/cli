@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify"
 )
 
 // macDaemon serves mux as the daemon of c on a free port of a test server. No test reaches port 7690.
@@ -29,7 +30,7 @@ func macDaemon(t *testing.T, c *cli, mux *http.ServeMux) {
 func TestMachineSessions(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "2 sessions.", `[
+	answerWith(app, coreapp.AppCallOK, "2 sessions.", `[
 		{"id":"s1","machine":"mba","runtime":"orca","harness":"claude","cwd":"/r","repo":"oversire","branch":"oversire-7","state":"working","lastMessage":"Fixing\nthe test","stateSince":"2026-11-09T09:00:00Z","updatedAt":"2026-11-09T09:00:00Z","sources":[]},
 		{"id":"s2","machine":"mba","runtime":"orca","harness":"codex","cwd":"/r","state":"waiting","reason":"question","stateSince":"2026-11-09T09:00:00Z","updatedAt":"2026-11-09T09:00:00Z","sources":[]}]`)
 	if err := c.dispatch(context.Background(), []string{"machine", "sessions", "mba"}); err != nil {
@@ -47,7 +48,7 @@ func TestMachineSessions(t *testing.T) {
 func TestMachineSessionsOffline(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "mba is offline. Last seen 2 h ago.", `{"offline":true}`)
+	answerWith(app, coreapp.AppCallOK, "mba is offline. Last seen 2 h ago.", `{"offline":true}`)
 	if err := c.dispatch(context.Background(), []string{"machine", "sessions", "mba"}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestMachineSessionsOffline(t *testing.T) {
 func TestMachineReadOrderAnswer(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "claude on mba: working.", `{"session":{"id":"s1","prompt":"Fix\nit"},"screen":["line 1","line 2"]}`)
+	answerWith(app, coreapp.AppCallOK, "claude on mba: working.", `{"session":{"id":"s1","prompt":"Fix\nit"},"screen":["line 1","line 2"]}`)
 	if err := c.dispatch(context.Background(), []string{"machine", "read", "mba", "s1", "--lines", "20"}); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestMachineReadOrderAnswer(t *testing.T) {
 	}
 
 	out.Reset()
-	answerWith(app, wire.AppCallOK, "The order is done.", `{"state":"done","result":{"paneKey":"s9","lines":["a"]}}`)
+	answerWith(app, coreapp.AppCallOK, "The order is done.", `{"state":"done","result":{"paneKey":"s9","lines":["a"]}}`)
 	if err := c.dispatch(context.Background(), []string{"machine", "order", "mba", "o1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func TestMachineReadOrderAnswer(t *testing.T) {
 		t.Fatalf("got\n%s", out)
 	}
 
-	answerWith(app, wire.AppCallOK, "The answer is sent.", `null`)
+	answerWith(app, coreapp.AppCallOK, "The answer is sent.", `null`)
 	if err := c.dispatch(context.Background(), []string{"machine", "answer", "mba", "q1", "--item", "i1", "--choice", "SQLite", "--note", "n"}); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,7 @@ func TestMachineUsageErrors(t *testing.T) {
 func TestMachineAskHumanOnly(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "It uses SQLite.", `{"reply":"It uses SQLite."}`)
+	answerWith(app, coreapp.AppCallOK, "It uses SQLite.", `{"reply":"It uses SQLite."}`)
 	if err := c.dispatch(context.Background(), []string{"machine", "ask", "mba", "s1", "Which database?", "--timeout", "30"}); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestMachineAskHumanOnly(t *testing.T) {
 		t.Fatal(string(app.last(t).Args))
 	}
 
-	answerWith(app, wire.AppCallNotAllowed, "Only a human runs session.ask.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Only a human runs session.ask.", "")
 	err := c.dispatch(context.Background(), []string{"machine", "ask", "mba", "s1", "Hi", "--harness", "claude", "--session", "x1"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Only a human") {
 		t.Fatal(err)
@@ -155,7 +156,7 @@ func TestMachineAskHumanOnly(t *testing.T) {
 func TestMachineStartHumanOnly(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Order o7 starts OVERSIRE-9 on mba. Read it with order.get.", `{"id":"o7"}`)
+	answerWith(app, coreapp.AppCallOK, "Order o7 starts OVERSIRE-9 on mba. Read it with order.get.", `{"id":"o7"}`)
 	if err := c.dispatch(context.Background(), []string{"machine", "start", "mba", "OVERSIRE-9", "--repo", "/r/oversire", "--agent", "codex"}); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestMachineStartHumanOnly(t *testing.T) {
 	if !strings.HasPrefix(out.String(), "Order o7 starts") {
 		t.Fatal(out)
 	}
-	answerWith(app, wire.AppCallNotAllowed, "Only a human runs order.start.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "Only a human runs order.start.", "")
 	err := c.dispatch(context.Background(), []string{"machine", "start", "mba", "OVERSIRE-9", "--repo", "/r", "--harness", "claude"})
 	if exitCode(err) != 1 {
 		t.Fatal(err)
@@ -178,8 +179,8 @@ func TestMachineStartHumanOnly(t *testing.T) {
 func TestGroupPeers(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	mux := http.NewServeMux()
-	peers := []wire.DaemonInfo{
-		{Machine: "mba", Version: "0.3.40", Group: "g1", Listen: wire.DaemonListen{Loopback: "127.0.0.1:7690", Tailscale: "100.64.0.2:7690"}},
+	peers := []notify.DaemonInfo{
+		{Machine: "mba", Version: "0.3.40", Group: "g1", Listen: fleet.DaemonListen{Loopback: "127.0.0.1:7690", Tailscale: "100.64.0.2:7690"}},
 		{Machine: "mini", Version: "0.3.39"},
 	}
 	status := http.StatusOK

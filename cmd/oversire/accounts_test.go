@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/agent"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // squeeze gives the lines of a table with one space between the words.
@@ -46,8 +46,8 @@ func accountsApp(t *testing.T) (*cli, *bytes.Buffer, *bytes.Buffer, *fakeApp) {
 	errOut := &bytes.Buffer{}
 	c.errOut = errOut
 	app := appDaemon(t, c, agentAccountsRoute())
-	app.answer = func(call appCall) wire.AppCallResult {
-		res := wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		res := coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok."}
 		switch call.Action {
 		case "vendorAccount.list":
 			res.Data = json.RawMessage(`[{"id":"plane:acme","provider":"plane","displayName":"Plane","layer":"tracker","values":{"workspace":"acme"},"auth":["token"],"secret":"set","state":"ok","user":"Ada","projects":["ACME"]}]`)
@@ -85,9 +85,9 @@ func TestAccountsMergesKinds(t *testing.T) {
 func TestAccountsLoggedOutCloud(t *testing.T) {
 	c, out, _, app := accountsApp(t)
 	inner := app.answer
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		if call.Action == "cloud.status" {
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(`{"enabled":false,"connected":false,"state":"off"}`)}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok.", Data: json.RawMessage(`{"enabled":false,"connected":false,"state":"off"}`)}
 		}
 		return inner(call)
 	}
@@ -101,8 +101,8 @@ func TestAccountsLoggedOutCloud(t *testing.T) {
 
 func TestAccountsAppMissing(t *testing.T) {
 	c, out, errOut, app := accountsApp(t)
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallFailed, Summary: "The app did not answer."}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallFailed, Summary: "The app did not answer."}
 	}
 	err := c.dispatch(context.Background(), []string{"accounts"})
 	if exitCode(err) != 1 {
@@ -123,7 +123,7 @@ func TestAccountsAgentRouteMissing(t *testing.T) {
 	errOut := &bytes.Buffer{}
 	c.errOut = errOut
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "ok.", `[]`)
+	answerWith(app, coreapp.AppCallOK, "ok.", `[]`)
 	err := c.dispatch(context.Background(), []string{"accounts", "--json"})
 	if exitCode(err) != 1 {
 		t.Fatal(err)

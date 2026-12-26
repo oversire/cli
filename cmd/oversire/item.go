@@ -21,10 +21,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 const itemUsage = `usage:
@@ -331,7 +331,7 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return &exitError{1, errors.New(res.Summary)}
 	}
 	return c.printData(res.Data)
@@ -483,7 +483,7 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			if err != nil {
 				return err
 			}
-			if res.Status == wire.AppCallOK {
+			if res.Status == app.AppCallOK {
 				c.makeGroup(res.Data)
 			}
 			return c.showAction(f, res, show)

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
 // runMisc runs the command against a fake app that answers ok. It gives the last call, its args as JSON, the output and the error.
@@ -16,7 +16,7 @@ func runMisc(t *testing.T, data string, args ...string) (call appCall, argJSON, 
 	t.Helper()
 	c, o, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "Done.", data)
+	answerWith(app, coreapp.AppCallOK, "Done.", data)
 	err = c.dispatch(context.Background(), args)
 	if app.count() > 0 {
 		call = app.last(t)
@@ -110,7 +110,7 @@ func TestIntakeDeleteHumanOnly(t *testing.T) {
 	}
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run intake.delete. Ask the user to run it.", "")
+	answerWith(app, coreapp.AppCallNotAllowed, "An agent cannot run intake.delete. Ask the user to run it.", "")
 	err = c.dispatch(context.Background(), []string{"intake", "delete", "ACME-7"})
 	if e, ok := err.(*exitError); !ok || e.code != 1 || !strings.Contains(err.Error(), "An agent cannot run") {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestInsights(t *testing.T) {
 		}
 	}
 	_, _, out, err = runMisc(t, data, "insights", "--json")
-	var res wire.AppCallResult
+	var res coreapp.AppCallResult
 	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !strings.Contains(string(res.Data), "passRate7d") {
 		t.Fatal(err, out)
 	}

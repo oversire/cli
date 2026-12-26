@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	coreapp "github.com/oversire/cli/internal/core/app"
 )
 
 func TestPeopleListTable(t *testing.T) {
@@ -15,7 +15,7 @@ func TestPeopleListTable(t *testing.T) {
 	app := appDaemon(t, c)
 	data := `[{"id":"u1","name":"Ann Lee","login":"ann","email":"ann@example.com","sources":["plane:acme","github:acme"],"machines":["mbp"]},
 		{"id":"u2","name":"Bo","sources":[],"machines":[]}]`
-	answerWith(app, wire.AppCallOK, "2 people.", data)
+	answerWith(app, coreapp.AppCallOK, "2 people.", data)
 	if err := c.dispatch(context.Background(), []string{"people", "list", "--project", "acme"}); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestPeopleListTable(t *testing.T) {
 	if call := app.last(t); string(call.Args) != `{}` {
 		t.Fatal(string(call.Args))
 	}
-	var res wire.AppCallResult
+	var res coreapp.AppCallResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || !strings.Contains(string(res.Data), "ann@example.com") {
 		t.Fatalf("%v %q", err, out)
 	}
@@ -60,7 +60,7 @@ func TestActivityListArgs(t *testing.T) {
 	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
 	data := `{"entries":[{"at":"` + at.Format(time.RFC3339) + `","key":"ACME-1","text":"Status:\nTodo to Done","actor":"Ann","unread":true,"url":"u"},
 		{"at":"` + at.Format(time.RFC3339) + `","key":null,"text":"Comment","actor":null,"unread":false,"url":"u"}]}`
-	answerWith(app, wire.AppCallOK, "2 entries.", data)
+	answerWith(app, coreapp.AppCallOK, "2 entries.", data)
 	if err := c.dispatch(context.Background(), []string{"activity", "list", "--project", "acme", "--unread", "--limit", "5"}); err != nil {
 		t.Fatal(err)
 	}

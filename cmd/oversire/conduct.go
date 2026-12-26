@@ -22,11 +22,11 @@ import (
 	agentdef "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // conductUsage is the usage text of `oversire conduct`.
@@ -274,7 +274,7 @@ func (c *cli) conductScope(ctx context.Context, f *appFlags, ref string) (conduc
 	if err != nil {
 		return scope, err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return scope, &exitError{1, errors.New(res.Summary)}
 	}
 	if err := json.Unmarshal(res.Data, &scope); err != nil {
@@ -300,7 +300,7 @@ func (c *cli) itemMarkdown(ctx context.Context, f *appFlags, key string) (string
 	if err != nil {
 		return "", err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return "", &exitError{1, errors.New(res.Summary)}
 	}
 	var d struct{ Markdown string }
@@ -595,7 +595,7 @@ func (c *cli) conductStartItem(ctx context.Context, kit *conduct.Kit, d daemonCl
 	switch {
 	case err != nil:
 		fmt.Fprintf(c.stderr(), "The tracker did not mark %s started: %v\n", item.Key, err)
-	case res.Status != wire.AppCallOK:
+	case res.Status != app.AppCallOK:
 		fmt.Fprintf(c.stderr(), "The tracker did not mark %s started: %s\n", item.Key, res.Summary)
 	}
 	return nil
@@ -1032,7 +1032,7 @@ func (c *cli) conductMerge(ctx context.Context, args []string) error {
 	f, failed := c.newAppFlags("conduct merge"), []string{}
 	app := func(action string, a map[string]any, done string) string {
 		res, err := c.callAction(ctx, f, action, a)
-		if err == nil && res.Status != wire.AppCallOK {
+		if err == nil && res.Status != app.AppCallOK {
 			err = errors.New(res.Summary)
 		}
 		if err != nil {
@@ -1220,7 +1220,7 @@ func (c *cli) conductFinish(ctx context.Context, args []string) error {
 		action, a = "item.setStatus", map[string]any{"key": run.Scope.Key, "status": "done"}
 	}
 	res, err := c.callAction(ctx, f, action, a)
-	if err == nil && res.Status == wire.AppCallOK {
+	if err == nil && res.Status == app.AppCallOK {
 		return nil
 	}
 	// The app also refuses to close an epic that is done already.

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
@@ -108,7 +107,7 @@ func (w *written) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event,
 
 type pulls struct {
 	t        *testing.T
-	book     *action.Book
+	book     *webserver.ActionBook
 	docs     *docs.Book
 	tracker  *providertest.FakeTracker
 	flaky    *flakyTracker
@@ -173,11 +172,11 @@ func newPulls(t *testing.T, s setup) *pulls {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	p.board = board
-	p.book = action.NewBook(action.Options{Machine: "mbp"})
+	p.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	p.book.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
-	p.book.Add(action.Spec{ID: "run.list", Title: "Runs", Help: "Runs.", Kind: action.Read, Command: "ci ls",
-		Run: func(context.Context, action.Call) (action.Answer, error) {
-			return action.Answer{Data: map[string]any{"runs": []map[string]any{
+	p.book.Add(webserver.Action{ID: "run.list", Title: "Runs", Help: "Runs.", Kind: webserver.ActionRead, Command: "ci ls",
+		Run: func(context.Context, webserver.Call) (webserver.Answer, error) {
+			return webserver.Answer{Data: map[string]any{"runs": []map[string]any{
 				{"id": "3", "workflow": "test"}, {"id": "2", "workflow": "test"}, {"id": "1", "workflow": "lint"}}}}, nil
 		}})
 	changes := review.NewChanges(review.ChangeOptions{Board: board, Docs: p.docs, Settings: set, Acts: p.book,

@@ -20,11 +20,11 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 const sessionUsage = `usage:
@@ -123,12 +123,12 @@ func (s sessionClient) at(ctx context.Context, ref, machine, self string) (sessi
 		x, err := s.lookup(ctx, ref)
 		return x, q, err
 	}
-	var res wire.AppCallResult
+	var res app.AppCallResult
 	if err := s.call(ctx, http.MethodGet, "/v1/actions/session.list", nil, &res); err != nil {
 		return session.DaemonSession{}, q, err
 	}
 	var data session.MachineSessions
-	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &data) != nil {
+	if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &data) != nil {
 		return session.DaemonSession{}, q, fmt.Errorf("The sessions of the group cannot be read: %s", res.Summary)
 	}
 	key, kerr := session.NormalKey(ref)
@@ -400,7 +400,7 @@ func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) 
 			Machine, Key, Agent, State, Repo, Branch, Message string
 		}
 	}
-	if res.Status == wire.AppCallOK && !asJSON {
+	if res.Status == app.AppCallOK && !asJSON {
 		if err := json.Unmarshal(res.Data, &data); err != nil {
 			return fmt.Errorf("The answer is not valid: %w", err)
 		}

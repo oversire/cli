@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/wire"
 )
 
 // downloadTimeout is the limit of the download of one file.
@@ -174,7 +174,7 @@ func (c *cli) keyOfAddress(ctx context.Context, f *appFlags, address string) (st
 	if err != nil {
 		return "", err
 	}
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		return "", &exitError{1, errors.New(res.Summary)}
 	}
 	var found struct{ Key string }

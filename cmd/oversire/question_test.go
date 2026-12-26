@@ -10,16 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/ai"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/questions"
-	"github.com/oversire/cli/wire"
 )
 
 func sampleQuestions() []session.DaemonQuestion {
@@ -72,7 +71,7 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	status := aijobs.NewStatus(aijobs.Options{Out: results, Now: time.Now}, aijobs.World{}).
 		WithHooks(aijobs.Hooks{Release: func(key string) { freed = append(freed, key) }})
 
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(status.Actions()...)
 	acts.Add(webserver.QuestionActions(questions.NewBoard(machines, func(session.DaemonSession) string { return "OVERSIRE-12" },
 		func(context.Context) []session.DaemonSession { return book.All() }))...)
@@ -194,7 +193,7 @@ func TestQuestionAnswerViaApp(t *testing.T) {
 func TestQuestionDismissAndShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "The question is hidden.", `null`)
+	answerWith(app, coreapp.AppCallOK, "The question is hidden.", `null`)
 	if err := c.dispatch(context.Background(), []string{"question", "dismiss", "q1", "--session", "s1"}); err != nil {
 		t.Fatal(err)
 	}

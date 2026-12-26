@@ -24,6 +24,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
@@ -33,7 +34,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 var conductT0 = time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
@@ -103,12 +103,12 @@ const scopeJSON = `{"kind":"epic","project":"OVERSIRE","epic":"4a44bd3c-1e9f-4c2
 // parents, and item.start. starts keeps the keys that the CLI marked started.
 func scopeApp(app *fakeApp, loaded, total int) *[]string {
 	var starts []string
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		var args struct{ Key string }
 		json.Unmarshal(call.Args, &args)
 		switch call.Action {
 		case "epic.scope":
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Critical path: 2 leaf tickets.", Data: json.RawMessage(strings.Replace(scopeJSON, `"loaded":3,"total":3`, fmt.Sprintf(`"loaded":%d,"total":%d`, loaded, total), 1))}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "Critical path: 2 leaf tickets.", Data: json.RawMessage(strings.Replace(scopeJSON, `"loaded":3,"total":3`, fmt.Sprintf(`"loaded":%d,"total":%d`, loaded, total), 1))}
 		case "item.markdown":
 			md := "# " + args.Key + "\n\n### Changes\n\n#### cli/conduct/kit.go\n- A change in cli.\n"
 			if args.Key == "OVERSIRE-1068" {
@@ -117,12 +117,12 @@ func scopeApp(app *fakeApp, loaded, total int) *[]string {
 			if args.Key == "OVERSIRE-1064" {
 				md = "# OVERSIRE-1064 Canvas\n\n## Overview\n\nThe canvas.\n\n---\n\n## Technical plan\n\n### Context\n\nMaps.\n\n### Changes\n\n- x\n"
 			}
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: args.Key, Data: json.RawMessage(fmt.Sprintf(`{"markdown":%q}`, md))}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: args.Key, Data: json.RawMessage(fmt.Sprintf(`{"markdown":%q}`, md))}
 		case "item.start":
 			starts = append(starts, args.Key)
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: args.Key + " started."}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: args.Key + " started."}
 		}
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok."}
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok."}
 	}
 	return &starts
 }
@@ -478,8 +478,8 @@ func TestConductStartDryRunPrintsThePlan(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	// A problem of the start shows in the plan, and the command exits with 1.
-	app.answer = func(call appCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "none.", Data: json.RawMessage(`{"kind":"epic","project":"OVERSIRE","relations":{"loaded":0,"total":0,"failed":0},"leaves":[]}`)}
+	app.answer = func(call appCall) coreapp.AppCallResult {
+		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "none.", Data: json.RawMessage(`{"kind":"epic","project":"OVERSIRE","relations":{"loaded":0,"total":0,"failed":0},"leaves":[]}`)}
 	}
 	out.Reset()
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run"}); exitCode(err) != 1 || !strings.Contains(out.String(), "  problem  The scope has no leaf ticket.") {
@@ -750,9 +750,9 @@ func TestConductNextJSON(t *testing.T) {
 	scopeApp(app, 3, 3)
 	answer := app.answer
 	// The scope read says that a blocker outside the run opened on OVERSIRE-1071: that ticket waits now.
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		if call.Action == "epic.scope" {
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "1 leaf ticket, 1 with a blocker.", Data: json.RawMessage(
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "1 leaf ticket, 1 with a blocker.", Data: json.RawMessage(
 				`{"kind":"epic","project":"OVERSIRE","relations":{"loaded":1,"total":1,"failed":0},"leaves":[{"key":"OVERSIRE-1071","title":"Queue map order",` +
 					`"state":"open","status":"To Do","parent":"OVERSIRE-1064","blockers":[],"external":["OVERSIRE-1040"],"unknown":[]}]}`)}
 		}
@@ -1453,11 +1453,11 @@ func TestConductFinishNotesAFailedClose(t *testing.T) {
 			c.errOut = errOut
 			r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
 			app, _ := gateDaemon(t, c, r)
-			app.answer = func(call appCall) wire.AppCallResult {
+			app.answer = func(call appCall) coreapp.AppCallResult {
 				if call.Action == "epic.show" {
-					return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(fmt.Sprintf(`{"state":%q}`, tc.state))}
+					return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "ok.", Data: json.RawMessage(fmt.Sprintf(`{"state":%q}`, tc.state))}
 				}
-				return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "1 item is open."}
+				return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallNotAllowed, Summary: "1 item is open."}
 			}
 			if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
 				t.Fatal(err)
@@ -1680,9 +1680,9 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 	app, _ := gateDaemon(t, c)
 	// Both tickets change cli.
 	answer := app.answer
-	app.answer = func(call appCall) wire.AppCallResult {
+	app.answer = func(call appCall) coreapp.AppCallResult {
 		if call.Action == "item.markdown" && strings.Contains(string(call.Args), "OVERSIRE-1068") {
-			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "OVERSIRE-1068", Data: json.RawMessage(`{"markdown":"# OVERSIRE-1068\n\n#### cli/canvas.go\n- x\n"}`)}
+			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "OVERSIRE-1068", Data: json.RawMessage(`{"markdown":"# OVERSIRE-1068\n\n#### cli/canvas.go\n- x\n"}`)}
 		}
 		return answer(call)
 	}

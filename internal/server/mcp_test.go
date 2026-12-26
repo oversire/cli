@@ -1,56 +1,62 @@
-package action
+package server_test
 
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/server"
 )
+
+// mcpSession is the header of the session id.
+const mcpSession = "Mcp-Session-Id"
 
 // mcpHandler gives the handler of the routes of a table with one test family for each rule.
 func mcpHandler(owner *fakeOwner, home string) http.Handler {
-	o := Options{Keeper: owner, Machine: "mbp", Version: "1.2.3",
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	o := server.ActionOptions{Keeper: owner, Machine: "mbp", Version: "1.2.3",
+		Log: slog.New(slog.DiscardHandler)}
 	if home != "" {
-		o.Home = (&fakeHome{}).forward(home, "http://"+home+":7690")
+		o.Home = (&actionHome{}).forward(home, "http://"+home+":7690")
 	}
-	b := NewBook(o)
-	arg := func(name string, t ArgType) Arg { return Arg{Name: name, Type: t, Help: "The " + name + "."} }
-	key := arg("key", String)
+	b := server.NewActionBook(o)
+	arg := func(name string, t server.ActionArgType) server.ActionArg {
+		return server.ActionArg{Name: name, Type: t, Help: "The " + name + "."}
+	}
+	key := arg("key", server.ArgString)
 	key.Required = true
-	mode := arg("mode", String)
+	mode := arg("mode", server.ArgString)
 	mode.Enum = []string{"a", "b"}
-	list := arg("list", Strings)
+	list := arg("list", server.ArgStrings)
 	list.Enum = mode.Enum
-	one := arg("one", Object)
-	one.Fields = []Arg{arg("n", Int)}
-	many := arg("many", Objects)
-	many.Fields = []Arg{key}
-	secret := arg("secret", String)
+	one := arg("one", server.ArgObject)
+	one.Fields = []server.ActionArg{arg("n", server.ArgInt)}
+	many := arg("many", server.ArgObjects)
+	many.Fields = []server.ActionArg{key}
+	secret := arg("secret", server.ArgString)
 	secret.Secret = true
-	run := func(_ context.Context, c Call) (Answer, error) {
-		return Answer{Summary: "by " + string(c.Who.Type) + " " + c.Who.Name + ".", Data: c.Args}, nil
+	run := func(_ context.Context, c server.Call) (server.Answer, error) {
+		return server.Answer{Summary: "by " + string(c.Who.Type) + " " + c.Who.Name + ".", Data: c.Args}, nil
 	}
-	spec := func(id string, kind Kind, run func(context.Context, Call) (Answer, error), args ...Arg) Spec {
-		return Spec{ID: id, Title: "Title of " + id, Help: "Help of " + id + ".", Kind: kind,
+	spec := func(id string, kind server.ActionKind, run func(context.Context, server.Call) (server.Answer, error), args ...server.ActionArg) server.Action {
+		return server.Action{ID: id, Title: "Title of " + id, Help: "Help of " + id + ".", Kind: kind,
 			Command: strings.ReplaceAll(id, ".", " "), Args: args, Run: run}
 	}
-	human := spec("t.human", Change, run, secret)
+	human := spec("t.human", server.ActionChange, run, secret)
 	human.HumanOnly, human.HostOnly = true, true
-	page := spec("t.page", Read, run)
+	page := spec("t.page", server.ActionRead, run)
 	page.Command, page.AppOnly = "", "a page"
-	b.Add(spec("t.list", Read, run, key, arg("limit", Int), arg("all", Bool), mode, list, one, many),
-		spec("t.send", Outward, run), human, page,
-		spec("u.fail", Read, func(context.Context, Call) (Answer, error) { return Answer{}, errors.New("Plane answered 503.") }),
-		spec("u.big", Read, func(context.Context, Call) (Answer, error) {
-			return Answer{Summary: "Big.", Data: []string{strings.Repeat("A", 20_000), strings.Repeat("B", 20_000)}}, nil
+	b.Add(spec("t.list", server.ActionRead, run, key, arg("limit", server.ArgInt), arg("all", server.ArgBool), mode, list, one, many),
+		spec("t.send", server.ActionOutward, run), human, page,
+		spec("u.fail", server.ActionRead, func(context.Context, server.Call) (server.Answer, error) {
+			return server.Answer{}, errors.New("Plane answered 503.")
+		}),
+		spec("u.big", server.ActionRead, func(context.Context, server.Call) (server.Answer, error) {
+			return server.Answer{Summary: "Big.", Data: []string{strings.Repeat("A", 20_000), strings.Repeat("B", 20_000)}}, nil
 		}))
 	mux := http.NewServeMux()
 	for _, r := range b.Routes() {
@@ -62,7 +68,7 @@ func mcpHandler(owner *fakeOwner, home string) http.Handler {
 func TestMCP(t *testing.T) {
 	var (
 		loop   = server.Caller{Loopback: true}
-		paired = server.Caller{Kind: string(wire.DeviceCLI), Machine: "mba", DeviceID: "D1"}
+		paired = server.Caller{Kind: string(fleet.DeviceCLI), Machine: "mba", DeviceID: "D1"}
 		owned  = fakeOwner{owns: true}
 	)
 	rpc := func(method, params string) string {
@@ -107,7 +113,7 @@ func TestMCP(t *testing.T) {
 		{name: "web page on loopback", body: rpc("ping", "{}"), header: []string{"Origin", "https://x"}, code: 403},
 		{name: "web page on Tailscale", body: rpc("ping", "{}"), header: []string{"Origin", "https://x"}, caller: paired, code: 403},
 		{name: "browser fetch", body: rpc("ping", "{}"), header: []string{"Sec-Fetch-Site", "none"}, code: 403},
-		{name: "no rights", body: rpc("ping", "{}"), caller: server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mba"}, code: 404},
+		{name: "no rights", body: rpc("ping", "{}"), caller: server.Caller{Kind: string(fleet.DeviceDaemon), Machine: "mba"}, code: 404},
 		{name: "docs", body: tool("t", "docs", "{}"), want: []string{
 			`t.list  read  oversire t list\n  Help of t.list.\n  key    string, required  The key.\n  limit  int `,
 			`mode   string            The mode. One of: a, b.`, `\n    n  int  The n.`,
