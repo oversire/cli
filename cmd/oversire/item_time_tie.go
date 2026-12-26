@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	sessionbook "github.com/oversire/cli/internal/session"
 	usagestore "github.com/oversire/cli/internal/usage"
 )
 
@@ -37,72 +36,74 @@ func (c *cli) itemTimeTie(ctx context.Context, args []string, untie bool) error 
 	if untie {
 		line = itemTimeUntieLine
 	}
-	usage := "usage:\n" + line + "\n" + itemTimeTieFlags
-	fs := flag.NewFlagSet("item time tie", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	session := fs.String("session", "", "the session id or a prefix")
-	agent := fs.String("agent", "", "main or a subagent id")
-	since := fs.String("since", "", "the start")
-	until := fs.String("until", "", "the end")
-	asJSON := fs.Bool("json", false, "print the answer as JSON")
-	bad := func(err error) error { return &exitError{2, fmt.Errorf("%w\n%s", err, usage)} }
-	var pos []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			return bad(err)
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
-	}
-	req := usagestore.AgentSpanTieRequest{Session: strings.TrimSpace(*session), Agent: strings.TrimSpace(*agent), Untie: untie}
-	switch {
-	case untie && len(pos) != 0:
-		return bad(errors.New("An untie takes no item key."))
-	case !untie && len(pos) != 1:
-		return bad(errors.New("Give one item key."))
-	case req.Session == "":
-		return bad(errors.New("Give --session."))
-	}
-	if !untie {
-		key, err := sessionbook.NormalKey(pos[0])
-		if err != nil {
-			if key, err = usageEpicKey(pos[0]); err != nil {
-				return bad(err)
-			}
-		}
-		req.Item = key
-	}
-	for _, b := range []struct {
-		v   string
-		end bool
-		dst *time.Time
-	}{{*since, false, &req.Since}, {*until, true, &req.Until}} {
-		if b.v == "" {
-			continue
-		}
-		s, err := c.timeBound(b.v, b.end)
-		if err != nil {
-			return bad(err)
-		}
-		if *b.dst, err = time.Parse(time.RFC3339, s); err != nil {
-			return bad(err)
-		}
+	req := &usagestore.AgentSpanTieRequest{Untie: untie}
+	asJSON, err := c.itemTimeTieArgs(req, args)
+	if err != nil {
+		return &exitError{2, fmt.Errorf("%w\n%s", err, "usage:\n"+line+"\n"+itemTimeTieFlags)}
 	}
 	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
 	var res usagestore.AgentSpanTieResult
-	if err := d.call(ctx, http.MethodPost, "/v1/spans/ties", req, &res); err != nil {
+	if err := d.call(ctx, http.MethodPost, "/v1/spans/ties", *req, &res); err != nil {
 		return tieErr(err)
 	}
-	if *asJSON {
+	if asJSON {
 		enc := json.NewEncoder(c.out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
 	}
+	return c.itemTimeTiePrint(req.Untie, res)
+}
+
+// itemTimeTieArgs fills req from the arguments. Each error is a usage error.
+func (c *cli) itemTimeTieArgs(req *usagestore.AgentSpanTieRequest, args []string) (asJSON bool, err error) {
+	fs := flag.NewFlagSet("item time tie", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	session := fs.String("session", "", "the session id or a prefix")
+	agent := fs.String("agent", "", "main or a subagent id")
+	since := fs.String("since", "", "the start")
+	until := fs.String("until", "", "the end")
+	fs.BoolVar(&asJSON, "json", false, "print the answer as JSON")
+	pos, err := itemTimeWords(fs, args)
+	if err != nil {
+		return asJSON, err
+	}
+	req.Session, req.Agent = strings.TrimSpace(*session), strings.TrimSpace(*agent)
+	switch {
+	case req.Untie && len(pos) != 0:
+		return asJSON, errors.New("An untie takes no item key.")
+	case !req.Untie && len(pos) != 1:
+		return asJSON, errors.New("Give one item key.")
+	case req.Session == "":
+		return asJSON, errors.New("Give --session.")
+	}
+	if !req.Untie {
+		if req.Item, err = itemTimeKey(pos[0]); err != nil {
+			return asJSON, err
+		}
+	}
+	if err := c.itemTimeTieBound(*since, false, &req.Since); err != nil {
+		return asJSON, err
+	}
+	return asJSON, c.itemTimeTieBound(*until, true, &req.Until)
+}
+
+// itemTimeTieBound sets dst from --since, or from --until when end is true. An empty value sets nothing.
+func (c *cli) itemTimeTieBound(v string, end bool, dst *time.Time) (err error) {
+	if v == "" {
+		return nil
+	}
+	s, err := c.timeBound(v, end)
+	if err != nil {
+		return err
+	}
+	*dst, err = time.Parse(time.RFC3339, s)
+	return err
+}
+
+func (c *cli) itemTimeTiePrint(untie bool, res usagestore.AgentSpanTieResult) (err error) {
 	switch {
 	case !untie:
 		_, err = fmt.Fprintf(c.out, "Tied %d spans and %d usage rows of session %s to %s.\n", res.Spans, res.Usage, res.Session, res.Item)

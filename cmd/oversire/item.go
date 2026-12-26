@@ -138,6 +138,18 @@ type itemFlags struct {
 
 func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 	switch sub {
+	case "list", "search", "history", "batch":
+		it.registerQuery(fs, sub)
+	case "create", "bind", "edit", "comment", "link", "attach":
+		it.registerContent(fs, sub)
+	default:
+		it.registerChange(fs, sub)
+	}
+}
+
+// registerQuery adds the flags of the commands that read, and of batch.
+func (it *itemFlags) registerQuery(fs *flag.FlagSet, sub string) {
+	switch sub {
 	case "list":
 		fs.StringVar(&it.group, "group", "", "todo, progress, review, blocked or done; separate with commas")
 		fs.BoolVar(&it.mine, "mine", false, "only the items that are assigned to you")
@@ -151,6 +163,15 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.IntVar(&it.limit, "limit", 0, "at most this many results")
 	case "history":
 		fs.IntVar(&it.limit, "limit", 0, "at most this many entries, the newest")
+	case "batch":
+		fs.StringVar(&it.id, "id", "", "the id of the batch, 8 to 64 characters")
+		fs.BoolVar(&it.dryRun, "dry-run", false, "do the checks and change nothing")
+	}
+}
+
+// registerContent adds the flags of the commands that send text or files.
+func (it *itemFlags) registerContent(fs *flag.FlagSet, sub string) {
+	switch sub {
 	case "create":
 		fs.StringVar(&it.title, "title", "", "the title")
 		fs.StringVar(&it.bodyFile, "body-file", "", "the Markdown description: a file, or - for stdin")
@@ -171,9 +192,16 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		it.registerSchedule(fs)
 	case "comment":
 		fs.StringVar(&it.bodyFile, "body-file", "", "the Markdown comment: a file, or - for stdin")
-	case "batch":
-		fs.StringVar(&it.id, "id", "", "the id of the batch, 8 to 64 characters")
-		fs.BoolVar(&it.dryRun, "dry-run", false, "do the checks and change nothing")
+	case "link":
+		fs.StringVar(&it.title, "title", "", "the link title")
+	case "attach":
+		fs.StringVar(&it.name, "name", "", "the file name in the tracker")
+	}
+}
+
+// registerChange adds the flags of the commands that change the state of an item.
+func (it *itemFlags) registerChange(fs *flag.FlagSet, sub string) {
+	switch sub {
 	case "status", "done":
 		fs.BoolVar(&it.force, "force", false, "close a parent that has open sub-items")
 		fs.BoolVar(&it.subItems, "sub-items", false, "set the open sub-items to the same status")
@@ -192,10 +220,6 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		for name, v := range map[string]*stringsFlag{"blocks": &it.blocks, "blocked-by": &it.blockedBy, "relates-to": &it.relatesTo, "duplicate-of": &it.duplicateOf} {
 			fs.Var(v, name, "the key of the other item; repeat for more")
 		}
-	case "link":
-		fs.StringVar(&it.title, "title", "", "the link title")
-	case "attach":
-		fs.StringVar(&it.name, "name", "", "the file name in the tracker")
 	case "favorite":
 		fs.BoolVar(&it.off, "off", false, "remove the item from Favorites")
 	case "close-sub-items":
@@ -337,492 +361,565 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 	return c.printData(res.Data)
 }
 
+// itemCall is one item command: its flags and arguments, and the action call that they make.
+type itemCall struct {
+	c       *cli
+	f       *appFlags
+	it      itemFlags
+	pos     []string
+	project string
+	a       map[string]any
+	action  string
+	show    func(json.RawMessage) error
+	calls   []batchCall
+	send    func(context.Context) error // nil sends calls as one batch, or action with a
+}
+
 // itemSub runs each item command except show.
 func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
-	f := c.newAppFlags("item " + sub)
-	var it itemFlags
-	it.register(f.fs, sub)
-	pos, err := f.parse(args)
-	if err != nil {
-		return f.usage(itemUsage, err)
+	ic := &itemCall{c: c, f: c.newAppFlags("item " + sub), a: map[string]any{}}
+	ic.it.register(ic.f.fs, sub)
+	var err error
+	if ic.pos, err = ic.f.parse(args); err != nil {
+		return ic.bad(err)
 	}
-	bad := func(err error) error { return f.usage(itemUsage, err) }
-	// want checks the count of the positional arguments.
-	want := func(min, max int) error {
-		if len(pos) < min || len(pos) > max {
-			return bad(nil)
-		}
-		return nil
-	}
-	project := ""
-	if *f.project != "" {
-		if project, err = groom.NormalProject(*f.project); err != nil {
-			return bad(err)
+	if *ic.f.project != "" {
+		if ic.project, err = groom.NormalProject(*ic.f.project); err != nil {
+			return ic.bad(err)
 		}
 	}
-	a := map[string]any{}
-	// first sets the key from the first positional argument.
-	first := func() error {
-		k, err := itemKey(pos[0], project)
-		a["key"] = k
+	if err := ic.build(ctx, sub); err != nil {
 		return err
 	}
-	var action string
-	var show func(json.RawMessage) error
-	var calls []batchCall
-	// each sets the key. With more keys, the batch has one call of the action for each key.
-	each := func(keys []string) error {
-		for _, k := range keys {
-			key, err := itemKey(k, project)
-			if err != nil {
-				return err
-			}
-			args := maps.Clone(a)
-			args["key"] = key
-			calls = append(calls, batchCall{Action: action, Args: args})
-		}
-		if len(calls) == 1 {
-			a, calls = calls[0].Args, nil
-		}
-		return nil
+	return ic.run(ctx)
+}
+
+// build makes the call of sub.
+func (ic *itemCall) build(ctx context.Context, sub string) error {
+	return map[string]func(context.Context) error{
+		"list": ic.list, "history": ic.history, "search": ic.search, "context": ic.context, "batch": ic.batch,
+		"create": ic.create, "bind": ic.bind, "edit": ic.edit, "comment": ic.comment, "link": ic.link, "attach": ic.attach,
+		"status": ic.status, "done": ic.done, "start": ic.start, "reopen": ic.reopen, "assign": ic.assign,
+		"priority": ic.priority, "label": ic.label, "areas": ic.areas, "relate": ic.relate, "parent": ic.parent,
+		"favorite": ic.favorite, "read": ic.read, "epic": ic.epic, "close-sub-items": ic.closeSubItems,
+	}[sub](ctx)
+}
+
+func (ic *itemCall) run(ctx context.Context) error {
+	switch {
+	case ic.send != nil:
+		return ic.send(ctx)
+	case ic.calls != nil:
+		// Each run is a change of its own: a new id.
+		_, err := ic.c.sendBatch(ctx, ic.f, "cli-"+rand.Text(), ic.calls, false)
+		return err
 	}
-	switch sub {
-	case "list":
-		if err := want(0, 0); err != nil {
+	return ic.c.runAction(ctx, ic.f, ic.action, ic.a, ic.show)
+}
+
+func (ic *itemCall) bad(err error) error { return ic.f.usage(itemUsage, err) }
+
+// want checks the count of the positional arguments.
+func (ic *itemCall) want(lo, hi int) error {
+	if len(ic.pos) < lo || len(ic.pos) > hi {
+		return ic.bad(nil)
+	}
+	return nil
+}
+
+// first sets the key from the first positional argument.
+func (ic *itemCall) first() error {
+	k, err := itemKey(ic.pos[0], ic.project)
+	ic.a["key"] = k
+	return err
+}
+
+// keyed checks the count of the arguments and sets the key from the first one.
+func (ic *itemCall) keyed(lo, hi int) error {
+	if err := ic.want(lo, hi); err != nil {
+		return err
+	}
+	if err := ic.first(); err != nil {
+		return ic.bad(err)
+	}
+	return nil
+}
+
+// each sets the key. With more keys, the batch has one call of the action for each key.
+func (ic *itemCall) each(keys []string) error {
+	for _, k := range keys {
+		key, err := itemKey(k, ic.project)
+		if err != nil {
+			return ic.bad(err)
+		}
+		args := maps.Clone(ic.a)
+		args["key"] = key
+		ic.calls = append(ic.calls, batchCall{Action: ic.action, Args: args})
+	}
+	if len(ic.calls) == 1 {
+		ic.a, ic.calls = ic.calls[0].Args, nil
+	}
+	return nil
+}
+
+func (ic *itemCall) list(context.Context) error {
+	if err := ic.want(0, 0); err != nil {
+		return err
+	}
+	it, a := &ic.it, ic.a
+	ic.action, ic.show = "item.list", ic.c.printItems
+	if ic.project != "" {
+		a["project"] = ic.project
+	}
+	if it.group != "" {
+		a["group"] = strings.ToLower(it.group)
+	}
+	if it.mine {
+		a["assignee"] = "me"
+	}
+	if it.label != "" {
+		a["label"] = it.label
+	}
+	if it.text != "" {
+		a["text"] = it.text
+	}
+	if it.createdSince != "" {
+		if err := day("created-since", it.createdSince, false); err != nil {
+			return ic.bad(err)
+		}
+		a["createdSince"] = it.createdSince
+	}
+	if it.updatedSince != "" {
+		a["updatedSince"] = it.updatedSince
+	}
+	if it.limit > 0 {
+		a["limit"] = it.limit
+	}
+	if it.offset > 0 {
+		a["offset"] = it.offset
+	}
+	return nil
+}
+
+func (ic *itemCall) history(context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	ic.action, ic.show = "item.history", ic.c.printHistory
+	if ic.it.limit > 0 {
+		ic.a["limit"] = ic.it.limit
+	}
+	return nil
+}
+
+func (ic *itemCall) search(context.Context) error {
+	if err := ic.want(1, 1); err != nil {
+		return err
+	}
+	ic.action, ic.show = "search.all", ic.c.printSearch
+	ic.a["query"] = ic.pos[0]
+	if ic.project != "" {
+		ic.a["project"] = ic.project
+	}
+	if ic.it.limit > 0 {
+		ic.a["limit"] = ic.it.limit
+	}
+	return nil
+}
+
+func (ic *itemCall) context(ctx context.Context) error {
+	if err := ic.want(1, 1); err != nil {
+		return err
+	}
+	var err error
+	if ic.pos[0], err = ic.c.keyOfAddress(ctx, ic.f, ic.pos[0]); err != nil {
+		return err
+	}
+	if err := ic.first(); err != nil {
+		return ic.bad(err)
+	}
+	ic.action, ic.show = "work.context", ic.c.printData
+	return nil
+}
+
+func (ic *itemCall) batch(context.Context) error {
+	if err := ic.want(0, 1); err != nil {
+		return err
+	}
+	ic.send = func(ctx context.Context) error {
+		return ic.c.itemBatch(ctx, ic.f, cmp.Or(strings.Join(ic.pos, ""), "-"), ic.it.id, ic.it.dryRun)
+	}
+	return nil
+}
+
+func (ic *itemCall) create(ctx context.Context) error {
+	if err := ic.want(0, 0); err != nil {
+		return err
+	}
+	it, a := &ic.it, ic.a
+	if ic.project == "" || it.title == "" {
+		return ic.bad(errors.New("give --project and --title"))
+	}
+	ic.action, ic.show = "item.create", func(d json.RawMessage) error { return ic.c.printMade(ctx, d) }
+	a["project"], a["title"] = ic.project, it.title
+	if err := it.worktreeArgs(ic.c, a); err != nil {
+		return err
+	}
+	var err error
+	if it.bodyFile != "" {
+		if a["body"], err = ic.c.readBody(it.bodyFile); err != nil {
 			return err
 		}
-		action, show = "item.list", c.printItems
-		if project != "" {
-			a["project"] = project
+	}
+	if it.parent != "" {
+		if a["parent"], err = itemKey(it.parent, ic.project); err != nil {
+			return ic.bad(err)
 		}
-		if it.group != "" {
-			a["group"] = strings.ToLower(it.group)
+	}
+	for k, v := range map[string]string{"status": it.status, "priority": it.priority, "epic": it.epic} {
+		if v != "" {
+			a[k] = v
 		}
-		if it.mine {
-			a["assignee"] = "me"
-		}
-		if it.label != "" {
-			a["label"] = it.label
-		}
-		if it.text != "" {
-			a["text"] = it.text
-		}
-		if it.createdSince != "" {
-			if err := day("created-since", it.createdSince, false); err != nil {
-				return bad(err)
-			}
-			a["createdSince"] = it.createdSince
-		}
-		if it.updatedSince != "" {
-			a["updatedSince"] = it.updatedSince
-		}
-		if it.limit > 0 {
-			a["limit"] = it.limit
-		}
-		if it.offset > 0 {
-			a["offset"] = it.offset
-		}
-	case "history":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action, show = "item.history", c.printHistory
-		if it.limit > 0 {
-			a["limit"] = it.limit
-		}
-	case "search":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		action, show = "search.all", c.printSearch
-		a["query"] = pos[0]
-		if project != "" {
-			a["project"] = project
-		}
-		if it.limit > 0 {
-			a["limit"] = it.limit
-		}
-	case "create":
-		if err := want(0, 0); err != nil {
-			return err
-		}
-		if project == "" || it.title == "" {
-			return bad(errors.New("give --project and --title"))
-		}
-		action, show = "item.create", func(d json.RawMessage) error { return c.printMade(ctx, d) }
-		a["project"], a["title"] = project, it.title
-		if err := it.worktreeArgs(c, a); err != nil {
-			return err
-		}
+	}
+	if len(it.labels) > 0 {
+		a["labels"] = []string(it.labels)
+	}
+	if err := it.schedule(a, false); err != nil {
+		return ic.bad(err)
+	}
+	if it.makeGroup {
+		ic.send = ic.createWithGroup
+	}
+	return nil
+}
+
+// createWithGroup makes the item, then the worktree folder of its answer.
+func (ic *itemCall) createWithGroup(ctx context.Context) error {
+	res, err := ic.c.callAction(ctx, ic.f, ic.action, ic.a)
+	if err != nil {
+		return err
+	}
+	if res.Status == app.AppCallOK {
+		ic.c.makeGroup(res.Data)
+	}
+	return ic.c.showAction(ic.f, res, ic.show)
+}
+
+func (ic *itemCall) bind(ctx context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	ic.action, ic.show = "item.bindWorktree", func(d json.RawMessage) error { return ic.c.printMade(ctx, d) }
+	return ic.it.worktreeArgs(ic.c, ic.a)
+}
+
+func (ic *itemCall) edit(context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	it, a := &ic.it, ic.a
+	if err := it.schedule(a, true); err != nil {
+		return ic.bad(err)
+	}
+	switch {
+	case it.bodyFile == "" && len(a) == 1 && it.title == "":
+		return ic.bad(errors.New("give --title, --body-file, --start, --due or --estimate"))
+	case it.bodyFile == "" && len(a) == 1:
+		// A title alone keeps the older call, which an app with no item.edit change still takes.
+		ic.action = "item.update"
+		a["title"] = it.title
+	default:
+		ic.action = "item.edit"
 		if it.bodyFile != "" {
-			if a["body"], err = c.readBody(it.bodyFile); err != nil {
+			var err error
+			if a["body"], err = ic.c.readBody(it.bodyFile); err != nil {
 				return err
 			}
 		}
-		if it.parent != "" {
-			if a["parent"], err = itemKey(it.parent, project); err != nil {
-				return bad(err)
-			}
-		}
-		for k, v := range map[string]string{"status": it.status, "priority": it.priority, "epic": it.epic} {
-			if v != "" {
-				a[k] = v
-			}
-		}
-		if len(it.labels) > 0 {
-			a["labels"] = []string(it.labels)
-		}
-		if err := it.schedule(a, false); err != nil {
-			return bad(err)
-		}
-		if it.makeGroup {
-			res, err := c.callAction(ctx, f, action, a)
-			if err != nil {
-				return err
-			}
-			if res.Status == app.AppCallOK {
-				c.makeGroup(res.Data)
-			}
-			return c.showAction(f, res, show)
-		}
-	case "bind":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action, show = "item.bindWorktree", func(d json.RawMessage) error { return c.printMade(ctx, d) }
-		if err := it.worktreeArgs(c, a); err != nil {
-			return err
-		}
-	case "edit":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		if err := it.schedule(a, true); err != nil {
-			return bad(err)
-		}
-		switch {
-		case it.bodyFile == "" && len(a) == 1 && it.title == "":
-			return bad(errors.New("give --title, --body-file, --start, --due or --estimate"))
-		case it.bodyFile == "" && len(a) == 1:
-			// A title alone keeps the older call, which an app with no item.edit change still takes.
-			action = "item.update"
-			a["title"] = it.title
-		default:
-			action = "item.edit"
-			if it.bodyFile != "" {
-				if a["body"], err = c.readBody(it.bodyFile); err != nil {
-					return err
-				}
-			}
-			if it.title != "" {
-				a["title"] = it.title
-			}
-		}
-		if it.revision > 0 {
-			a["revision"] = it.revision
-		}
-	case "status", "done":
-		keys, status := pos, "done"
-		if sub == "status" {
-			if err := want(2, 1<<10); err != nil {
-				return err
-			}
-			keys, status = pos[:len(pos)-1], pos[len(pos)-1]
-		} else if err := want(1, 1<<10); err != nil {
-			return err
-		}
-		action = "item.setStatus"
-		a["status"], a["force"] = status, it.force
-		if it.subItems {
-			a["subItems"] = true
-		}
-		if err := each(keys); err != nil {
-			return bad(err)
-		}
-	case "start":
-		if err := want(1, 1<<10); err != nil {
-			return err
-		}
-		action = "item.start"
-		if err := each(pos); err != nil {
-			return bad(err)
-		}
-	case "reopen":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.reopen"
-	case "assign":
-		if err := want(1, 1<<10); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		people := pos[1:]
-		switch {
-		case it.me && (it.none || len(people) > 0):
-			return bad(errors.New("--me does not go with --none or a person"))
-		case it.me:
-			action = "item.assignMe"
-		case it.none && len(people) > 0:
-			return bad(errors.New("--none does not go with a person"))
-		case !it.none && len(people) == 0:
-			return bad(errors.New("give --me, --none or a person"))
-		default:
-			action = "item.assign"
-			a["people"] = append([]string{}, people...)
-		}
-	case "priority":
-		if err := want(2, 2); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.setPriority"
-		a["priority"] = pos[1]
-	case "label":
-		if err := want(1, 1<<10); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		names := pos[1:]
-		mode := ""
-		for m, on := range map[string]bool{"add": it.add, "remove": it.remove, "set": it.set, "none": it.none} {
-			if !on {
-				continue
-			}
-			if mode != "" {
-				return bad(errors.New("give only one of --add, --remove, --set and --none"))
-			}
-			mode = m
-		}
-		switch {
-		case mode == "":
-			return bad(errors.New("give --add, --remove, --set or --none"))
-		case mode == "none" && len(names) > 0:
-			return bad(errors.New("--none does not go with a label"))
-		case mode != "none" && len(names) == 0:
-			return bad(errors.New("give at least one label"))
-		}
-		action = "item.setLabels"
-		switch mode {
-		case "none":
-			a["labels"] = []string{}
-		case "set":
-			a["labels"] = append([]string{}, names...)
-		default:
-			a[mode] = append([]string{}, names...)
-		}
-	case "areas":
-		if err := want(1, 1<<10); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		areas := pos[1:]
-		switch {
-		case it.none && len(areas) > 0:
-			return bad(errors.New("--none does not go with an area"))
-		case !it.none && len(areas) == 0:
-			return bad(errors.New("give an area or --none"))
-		case len(areas) > maxAreas:
-			return bad(fmt.Errorf("an item has at most %d areas", maxAreas))
-		}
-		for _, n := range areas {
-			if !areaName.MatchString(n) {
-				return bad(fmt.Errorf("the area %q is not valid: use 1 to 32 lower-case letters, digits or hyphens", n))
-			}
-		}
-		action = "item.setAreas"
-		a["areas"] = append([]string{}, areas...)
-	case "comment":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		if it.bodyFile == "" {
-			return bad(errors.New("give --body-file"))
-		}
-		action = "item.comment"
-		if a["body"], err = c.readBody(it.bodyFile); err != nil {
-			return err
-		}
-	case "batch":
-		if err := want(0, 1); err != nil {
-			return err
-		}
-		return c.itemBatch(ctx, f, cmp.Or(strings.Join(pos, ""), "-"), it.id, it.dryRun)
-	case "relate":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.relate"
-		if it.remove {
-			a["remove"] = true
-		}
-		for _, r := range []struct {
-			kind   string
-			others stringsFlag
-		}{{"blocks", it.blocks}, {"blockedBy", it.blockedBy}, {"relatesTo", it.relatesTo}, {"duplicate", it.duplicateOf}} {
-			for _, other := range r.others {
-				args := maps.Clone(a)
-				if args["other"], err = itemKey(other, project); err != nil {
-					return bad(err)
-				}
-				args["kind"] = r.kind
-				calls = append(calls, batchCall{Action: action, Args: args})
-			}
-		}
-		switch len(calls) {
-		case 0:
-			return bad(errors.New("give --blocks, --blocked-by, --relates-to or --duplicate-of"))
-		case 1:
-			a, calls = calls[0].Args, nil
-		}
-	case "parent":
-		if err := want(2, 2); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.update"
-		a["parent"] = ""
-		if strings.ToLower(pos[1]) != "none" {
-			if a["parent"], err = itemKey(pos[1], project); err != nil {
-				return bad(err)
-			}
-		}
-	case "link":
-		if err := want(2, 2); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		if u, err := url.Parse(pos[1]); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return bad(errors.New("give an http or https URL"))
-		}
-		action = "item.link"
-		a["url"] = pos[1]
 		if it.title != "" {
 			a["title"] = it.title
 		}
-	case "attach":
-		if err := want(2, 1<<10); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		if it.name != "" && len(pos) > 2 {
-			return bad(errors.New("--name goes with one file"))
-		}
-		action = "item.attach"
-		// One small file goes in the call, which each daemon takes. Else the bytes go up first.
-		if st, err := os.Stat(pos[1]); len(pos) == 2 && (err != nil || st.Size() <= maxAttachBytes) {
-			if a, err = readAttachment(a, pos[1], cmp.Or(it.name, filepath.Base(pos[1]))); err != nil {
-				return &exitError{2, err}
-			}
-			break
-		}
-		var files []map[string]any
-		for _, path := range pos[1:] {
-			file, err := c.uploadFile(ctx, path, cmp.Or(it.name, filepath.Base(path)))
-			if err != nil {
-				return err
-			}
-			files = append(files, file)
-		}
-		a["files"] = files
-	case "context":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if pos[0], err = c.keyOfAddress(ctx, f, pos[0]); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action, show = "work.context", c.printData
-	case "favorite":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.favorite"
-		a["on"] = !it.off
-	case "read":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.markRead"
-	case "epic":
-		if err := want(2, 2); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.setEpic"
-		a["epic"] = pos[1]
-	case "close-sub-items":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item.closeSubItems"
-		if len(it.only) > 0 {
-			keys := make([]string, len(it.only))
-			for i, k := range it.only {
-				if keys[i], err = itemKey(k, project); err != nil {
-					return bad(err)
-				}
-			}
-			a["keys"] = keys
-		}
 	}
-	if calls != nil {
-		// Each run is a change of its own: a new id.
-		_, err := c.sendBatch(ctx, f, "cli-"+rand.Text(), calls, false)
+	if it.revision > 0 {
+		a["revision"] = it.revision
+	}
+	return nil
+}
+
+func (ic *itemCall) status(context.Context) error {
+	if err := ic.want(2, 1<<10); err != nil {
 		return err
 	}
-	return c.runAction(ctx, f, action, a, show)
+	last := len(ic.pos) - 1
+	return ic.setStatus(ic.pos[:last], ic.pos[last])
+}
+
+func (ic *itemCall) done(context.Context) error {
+	if err := ic.want(1, 1<<10); err != nil {
+		return err
+	}
+	return ic.setStatus(ic.pos, "done")
+}
+
+func (ic *itemCall) setStatus(keys []string, status string) error {
+	ic.action = "item.setStatus"
+	ic.a["status"], ic.a["force"] = status, ic.it.force
+	if ic.it.subItems {
+		ic.a["subItems"] = true
+	}
+	return ic.each(keys)
+}
+
+func (ic *itemCall) start(context.Context) error {
+	if err := ic.want(1, 1<<10); err != nil {
+		return err
+	}
+	ic.action = "item.start"
+	return ic.each(ic.pos)
+}
+
+func (ic *itemCall) reopen(context.Context) error {
+	ic.action = "item.reopen"
+	return ic.keyed(1, 1)
+}
+
+func (ic *itemCall) assign(context.Context) error {
+	if err := ic.keyed(1, 1<<10); err != nil {
+		return err
+	}
+	it, people := &ic.it, ic.pos[1:]
+	switch {
+	case it.me && (it.none || len(people) > 0):
+		return ic.bad(errors.New("--me does not go with --none or a person"))
+	case it.me:
+		ic.action = "item.assignMe"
+	case it.none && len(people) > 0:
+		return ic.bad(errors.New("--none does not go with a person"))
+	case !it.none && len(people) == 0:
+		return ic.bad(errors.New("give --me, --none or a person"))
+	default:
+		ic.action = "item.assign"
+		ic.a["people"] = append([]string{}, people...)
+	}
+	return nil
+}
+
+func (ic *itemCall) priority(context.Context) error {
+	if err := ic.keyed(2, 2); err != nil {
+		return err
+	}
+	ic.action = "item.setPriority"
+	ic.a["priority"] = ic.pos[1]
+	return nil
+}
+
+func (ic *itemCall) label(context.Context) error {
+	if err := ic.keyed(1, 1<<10); err != nil {
+		return err
+	}
+	it, names := &ic.it, ic.pos[1:]
+	mode := ""
+	for m, on := range map[string]bool{"add": it.add, "remove": it.remove, "set": it.set, "none": it.none} {
+		if !on {
+			continue
+		}
+		if mode != "" {
+			return ic.bad(errors.New("give only one of --add, --remove, --set and --none"))
+		}
+		mode = m
+	}
+	switch {
+	case mode == "":
+		return ic.bad(errors.New("give --add, --remove, --set or --none"))
+	case mode == "none" && len(names) > 0:
+		return ic.bad(errors.New("--none does not go with a label"))
+	case mode != "none" && len(names) == 0:
+		return ic.bad(errors.New("give at least one label"))
+	}
+	ic.action = "item.setLabels"
+	switch mode {
+	case "none":
+		ic.a["labels"] = []string{}
+	case "set":
+		ic.a["labels"] = append([]string{}, names...)
+	default:
+		ic.a[mode] = append([]string{}, names...)
+	}
+	return nil
+}
+
+func (ic *itemCall) areas(context.Context) error {
+	if err := ic.keyed(1, 1<<10); err != nil {
+		return err
+	}
+	areas := ic.pos[1:]
+	switch {
+	case ic.it.none && len(areas) > 0:
+		return ic.bad(errors.New("--none does not go with an area"))
+	case !ic.it.none && len(areas) == 0:
+		return ic.bad(errors.New("give an area or --none"))
+	case len(areas) > maxAreas:
+		return ic.bad(fmt.Errorf("an item has at most %d areas", maxAreas))
+	}
+	for _, n := range areas {
+		if !areaName.MatchString(n) {
+			return ic.bad(fmt.Errorf("the area %q is not valid: use 1 to 32 lower-case letters, digits or hyphens", n))
+		}
+	}
+	ic.action = "item.setAreas"
+	ic.a["areas"] = append([]string{}, areas...)
+	return nil
+}
+
+func (ic *itemCall) comment(context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	if ic.it.bodyFile == "" {
+		return ic.bad(errors.New("give --body-file"))
+	}
+	ic.action = "item.comment"
+	var err error
+	ic.a["body"], err = ic.c.readBody(ic.it.bodyFile)
+	return err
+}
+
+func (ic *itemCall) relate(context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	it := &ic.it
+	ic.action = "item.relate"
+	if it.remove {
+		ic.a["remove"] = true
+	}
+	for _, r := range []struct {
+		kind   string
+		others stringsFlag
+	}{{"blocks", it.blocks}, {"blockedBy", it.blockedBy}, {"relatesTo", it.relatesTo}, {"duplicate", it.duplicateOf}} {
+		for _, other := range r.others {
+			args := maps.Clone(ic.a)
+			var err error
+			if args["other"], err = itemKey(other, ic.project); err != nil {
+				return ic.bad(err)
+			}
+			args["kind"] = r.kind
+			ic.calls = append(ic.calls, batchCall{Action: ic.action, Args: args})
+		}
+	}
+	switch len(ic.calls) {
+	case 0:
+		return ic.bad(errors.New("give --blocks, --blocked-by, --relates-to or --duplicate-of"))
+	case 1:
+		ic.a, ic.calls = ic.calls[0].Args, nil
+	}
+	return nil
+}
+
+func (ic *itemCall) parent(context.Context) error {
+	if err := ic.keyed(2, 2); err != nil {
+		return err
+	}
+	ic.action = "item.update"
+	ic.a["parent"] = ""
+	if strings.ToLower(ic.pos[1]) == "none" {
+		return nil
+	}
+	var err error
+	if ic.a["parent"], err = itemKey(ic.pos[1], ic.project); err != nil {
+		return ic.bad(err)
+	}
+	return nil
+}
+
+func (ic *itemCall) link(context.Context) error {
+	if err := ic.keyed(2, 2); err != nil {
+		return err
+	}
+	if u, err := url.Parse(ic.pos[1]); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ic.bad(errors.New("give an http or https URL"))
+	}
+	ic.action = "item.link"
+	ic.a["url"] = ic.pos[1]
+	if ic.it.title != "" {
+		ic.a["title"] = ic.it.title
+	}
+	return nil
+}
+
+func (ic *itemCall) attach(ctx context.Context) error {
+	if err := ic.keyed(2, 1<<10); err != nil {
+		return err
+	}
+	it, pos := &ic.it, ic.pos
+	if it.name != "" && len(pos) > 2 {
+		return ic.bad(errors.New("--name goes with one file"))
+	}
+	ic.action = "item.attach"
+	// One small file goes in the call, which each daemon takes. Else the bytes go up first.
+	if st, err := os.Stat(pos[1]); len(pos) == 2 && (err != nil || st.Size() <= maxAttachBytes) {
+		if ic.a, err = readAttachment(ic.a, pos[1], cmp.Or(it.name, filepath.Base(pos[1]))); err != nil {
+			return &exitError{2, err}
+		}
+		return nil
+	}
+	var files []map[string]any
+	for _, path := range pos[1:] {
+		file, err := ic.c.uploadFile(ctx, path, cmp.Or(it.name, filepath.Base(path)))
+		if err != nil {
+			return err
+		}
+		files = append(files, file)
+	}
+	ic.a["files"] = files
+	return nil
+}
+
+func (ic *itemCall) favorite(context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	ic.action = "item.favorite"
+	ic.a["on"] = !ic.it.off
+	return nil
+}
+
+func (ic *itemCall) read(context.Context) error {
+	ic.action = "item.markRead"
+	return ic.keyed(1, 1)
+}
+
+func (ic *itemCall) epic(context.Context) error {
+	if err := ic.keyed(2, 2); err != nil {
+		return err
+	}
+	ic.action = "item.setEpic"
+	ic.a["epic"] = ic.pos[1]
+	return nil
+}
+
+func (ic *itemCall) closeSubItems(context.Context) error {
+	if err := ic.keyed(1, 1); err != nil {
+		return err
+	}
+	ic.action = "item.closeSubItems"
+	if len(ic.it.only) == 0 {
+		return nil
+	}
+	keys := make([]string, len(ic.it.only))
+	for i, k := range ic.it.only {
+		var err error
+		if keys[i], err = itemKey(k, ic.project); err != nil {
+			return ic.bad(err)
+		}
+	}
+	ic.a["keys"] = keys
+	return nil
 }
 
 // readBody reads the text of --body-file: a file, or - for stdin.
 func (c *cli) readBody(path string) (string, error) {
-	var r io.Reader = c.in
+	r := c.in
 	if path != "-" {
 		file, err := os.Open(path)
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -62,55 +63,81 @@ func (c *cli) itemPage(ctx context.Context, sub string, args []string) error {
 }
 
 func (c *cli) printCatchUp(key string, cu work.CatchUp) {
-	line := func(format string, a ...any) { fmt.Fprintf(c.out, format+"\n", a...) }
-	when := func(t time.Time) string { return t.Local().Format("2 Jan 15:04") }
+	p := catchUpPrinter{c.out}
+	p.now(key, cu)
+	p.pending(cu)
+	p.since(cu)
+	if w := cu.LastWords; w != nil {
+		p.line("Your last words (%s, %s): %s", w.Key, p.when(w.At), w.Text)
+	}
+	p.decided(cu)
+	if s := cu.Status; s != nil {
+		p.line("Status (%s, %s): %s", s.State, p.when(s.At), s.Headline)
+		for _, step := range s.Steps {
+			p.line("  [ ] %s", step.Text)
+		}
+	}
+}
+
+// catchUpPrinter prints the parts of where an item stands.
+type catchUpPrinter struct{ w io.Writer }
+
+func (p catchUpPrinter) line(format string, a ...any) { fmt.Fprintf(p.w, format+"\n", a...) }
+
+func (p catchUpPrinter) when(t time.Time) string { return t.Local().Format("2 Jan 15:04") }
+
+// now prints what happens now, then the board.
+func (p catchUpPrinter) now(key string, cu work.CatchUp) {
 	if n := cu.Now; n != nil {
-		line("%s (%s since %s)", n.Text, n.Mark, when(n.Since))
+		p.line("%s (%s since %s)", n.Text, n.Mark, p.when(n.Since))
 	} else {
-		line("%s: nothing waits and no agent works.", key)
+		p.line("%s: nothing waits and no agent works.", key)
 	}
 	for _, r := range cu.Board {
-		line("  %-8s %s %s: %s", r.Mark, r.Key, r.Title, r.Note)
+		p.line("  %-8s %s %s: %s", r.Mark, r.Key, r.Title, r.Note)
 	}
+}
+
+func (p catchUpPrinter) pending(cu work.CatchUp) {
 	if len(cu.Pending) > 0 {
-		line("Pending:")
+		p.line("Pending:")
 	}
-	for _, p := range cu.Pending {
-		if p.Kind == work.CatchPendingChoice {
-			line("  Agent choice not confirmed [%s]: %s", p.ID, p.Text)
+	for _, x := range cu.Pending {
+		if x.Kind == work.CatchPendingChoice {
+			p.line("  Agent choice not confirmed [%s]: %s", x.ID, x.Text)
 			continue
 		}
-		line("  %s", p.Text)
+		p.line("  %s", x.Text)
 	}
-	if cu.Since != nil {
-		n := cu.Counts
-		line("Since you last looked (%s): %d commits, %d CI fails (%d fixed), %d releases, %d merges, %d questions.",
-			when(*cu.Since), n.Commits, n.CIFails, n.CIFixed, n.Releases, n.Merges, n.Questions)
-		lines := cu.Lines
-		if cu.Recap != nil && len(cu.Recap.Lines) > 0 {
-			lines = cu.Recap.Lines
-		}
-		for _, l := range lines {
-			line("  %s: %s", l.Mark, l.Text)
-		}
+}
+
+// since prints what changed after your last look, with the lines of the recap when it has some.
+func (p catchUpPrinter) since(cu work.CatchUp) {
+	if cu.Since == nil {
+		return
 	}
-	if w := cu.LastWords; w != nil {
-		line("Your last words (%s, %s): %s", w.Key, when(w.At), w.Text)
+	n := cu.Counts
+	p.line("Since you last looked (%s): %d commits, %d CI fails (%d fixed), %d releases, %d merges, %d questions.",
+		p.when(*cu.Since), n.Commits, n.CIFails, n.CIFixed, n.Releases, n.Merges, n.Questions)
+	lines := cu.Lines
+	if cu.Recap != nil && len(cu.Recap.Lines) > 0 {
+		lines = cu.Recap.Lines
 	}
+	for _, l := range lines {
+		p.line("  %s: %s", l.Mark, l.Text)
+	}
+}
+
+// decided prints your decisions, with those of the recap when it has some.
+func (p catchUpPrinter) decided(cu work.CatchUp) {
 	decided := cu.Decided
 	if cu.Recap != nil && len(cu.Recap.Decided) > 0 {
 		decided = cu.Recap.Decided
 	}
 	if len(decided) > 0 {
-		line("You decided:")
+		p.line("You decided:")
 	}
 	for _, d := range decided {
-		line("  %s", d.Text)
-	}
-	if s := cu.Status; s != nil {
-		line("Status (%s, %s): %s", s.State, when(s.At), s.Headline)
-		for _, step := range s.Steps {
-			line("  [ ] %s", step.Text)
-		}
+		p.line("  %s", d.Text)
 	}
 }

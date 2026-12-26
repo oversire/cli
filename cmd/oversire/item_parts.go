@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,14 @@ import (
 // downloadTimeout is the limit of the download of one file.
 const downloadTimeout = 10 * time.Minute
 
+// itemPart is one command on the comments, files and links of an item, or archive, delete and restore.
+type itemPart struct {
+	sub, action, second string // second is the name of the argument after the key
+	many, undo          bool   // many takes more than one key
+	bodyFile, out       string
+	show                func(json.RawMessage) error
+}
+
 // itemParts runs the commands of the comments, files and links of an item, and archive, delete and restore.
 func (c *cli) itemParts(ctx context.Context, sub string, args []string) error {
 	if sub == "attachment" || sub == "comment" {
@@ -31,81 +40,98 @@ func (c *cli) itemParts(ctx context.Context, sub string, args []string) error {
 		sub, args = sub+" "+args[0], args[1:]
 	}
 	f := c.newAppFlags("item " + sub)
-	var undo bool
-	var bodyFile, out string
-	var action string
-	var show func(json.RawMessage) error
-	// many takes more than one key. second is the name of the argument after the key.
-	many, second := false, ""
-	switch sub {
-	case "attachment ls":
-		action, show, many = "item.attachments", c.printItemFiles, true
-	case "attachment get":
-		second = "id"
-		f.fs.StringVar(&out, "out", "", "the file to write")
-	case "attachment rm":
-		action, second = "item.removeAttachment", "id"
-	case "comments":
-		action, show, many = "item.comments", c.printItemComments, true
-	case "comment edit":
-		action, second = "item.editComment", "id"
-		f.fs.StringVar(&bodyFile, "body-file", "", "the Markdown comment: a file, or - for stdin")
-	case "comment rm":
-		action, second = "item.deleteComment", "id"
-	case "links":
-		action, show, many = "item.links", c.printItemLinks, true
-	case "unlink":
-		action, second = "item.removeLink", "url"
-	case "archive":
-		action, many = "item.archive", true
-		f.fs.BoolVar(&undo, "undo", false, "bring the item back from the archive")
-	case "delete", "restore":
-		action, many = "item."+sub, true
-	default:
-		return &exitError{2, fmt.Errorf("unknown item command %q\n%s", sub, itemUsage)}
+	p := &itemPart{sub: sub}
+	if err := c.itemPartFlags(p, f.fs); err != nil {
+		return err
 	}
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(itemUsage, err)
 	}
-	keys := pos
-	if second != "" && len(pos) > 0 {
-		keys = pos[:len(pos)-1]
-	}
-	if len(keys) == 0 || !many && len(keys) != 1 || sub == "comment edit" && bodyFile == "" || sub == "attachment get" && out == "" {
-		return f.usage(itemUsage, nil)
-	}
-	project := ""
-	if *f.project != "" {
-		if project, err = groom.NormalProject(*f.project); err != nil {
-			return f.usage(itemUsage, err)
-		}
-	}
-	for n := range keys {
-		if keys[n], err = itemKey(keys[n], project); err != nil {
-			return f.usage(itemUsage, err)
-		}
+	keys, err := p.keys(f, pos)
+	if err != nil {
+		return err
 	}
 	a := map[string]any{}
-	if second != "" {
-		a[second] = pos[len(pos)-1]
+	if p.second != "" {
+		a[p.second] = pos[len(pos)-1]
 	}
-	if undo {
+	if p.undo {
 		a["on"] = false
 	}
-	if bodyFile != "" {
-		if a["body"], err = c.readBody(bodyFile); err != nil {
+	if p.bodyFile != "" {
+		if a["body"], err = c.readBody(p.bodyFile); err != nil {
 			return err
 		}
 	}
 	if sub == "attachment get" {
-		return c.itemDownload(ctx, f, keys[0], pos[1], out)
+		return c.itemDownload(ctx, f, keys[0], pos[1], p.out)
 	}
-	// A key that fails does not stop the others.
+	return c.itemPartEach(ctx, f, p, a, keys)
+}
+
+// itemPartFlags sets the action of p.sub and registers its flags.
+func (c *cli) itemPartFlags(p *itemPart, fs *flag.FlagSet) error {
+	switch p.sub {
+	case "attachment ls":
+		p.action, p.show, p.many = "item.attachments", c.printItemFiles, true
+	case "attachment get":
+		p.second = "id"
+		fs.StringVar(&p.out, "out", "", "the file to write")
+	case "attachment rm":
+		p.action, p.second = "item.removeAttachment", "id"
+	case "comments":
+		p.action, p.show, p.many = "item.comments", c.printItemComments, true
+	case "comment edit":
+		p.action, p.second = "item.editComment", "id"
+		fs.StringVar(&p.bodyFile, "body-file", "", "the Markdown comment: a file, or - for stdin")
+	case "comment rm":
+		p.action, p.second = "item.deleteComment", "id"
+	case "links":
+		p.action, p.show, p.many = "item.links", c.printItemLinks, true
+	case "unlink":
+		p.action, p.second = "item.removeLink", "url"
+	case "archive":
+		p.action, p.many = "item.archive", true
+		fs.BoolVar(&p.undo, "undo", false, "bring the item back from the archive")
+	case "delete", "restore":
+		p.action, p.many = "item."+p.sub, true
+	default:
+		return &exitError{2, fmt.Errorf("unknown item command %q\n%s", p.sub, itemUsage)}
+	}
+	return nil
+}
+
+// keys checks the arguments and gives the normal keys.
+func (p *itemPart) keys(f *appFlags, pos []string) ([]string, error) {
+	keys := pos
+	if p.second != "" && len(pos) > 0 {
+		keys = pos[:len(pos)-1]
+	}
+	if len(keys) == 0 || !p.many && len(keys) != 1 || p.sub == "comment edit" && p.bodyFile == "" || p.sub == "attachment get" && p.out == "" {
+		return nil, f.usage(itemUsage, nil)
+	}
+	project := ""
+	var err error
+	if *f.project != "" {
+		if project, err = groom.NormalProject(*f.project); err != nil {
+			return nil, f.usage(itemUsage, err)
+		}
+	}
+	for n := range keys {
+		if keys[n], err = itemKey(keys[n], project); err != nil {
+			return nil, f.usage(itemUsage, err)
+		}
+	}
+	return keys, nil
+}
+
+// itemPartEach runs the action for each key. A key that fails does not stop the others.
+func (c *cli) itemPartEach(ctx context.Context, f *appFlags, p *itemPart, a map[string]any, keys []string) error {
 	var failed []error
 	for _, key := range keys {
 		a["key"] = key
-		err := c.runAction(ctx, f, action, a, show)
+		err := c.runAction(ctx, f, p.action, a, p.show)
 		if exit, ok := errors.AsType[*exitError](err); ok && exit.code == 1 {
 			failed = append(failed, exit.err)
 		} else if err != nil {
