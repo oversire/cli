@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/peertest"
-	"github.com/oversire/cli/wire"
 )
 
 type groupSecrets map[string]string
@@ -46,16 +46,16 @@ func (r *rig) serve(t *testing.T) string {
 // TestBoard has two daemons, mbp and mini, and a member that is offline.
 func TestBoard(t *testing.T) {
 	mbp, mini := newRig(t), newRig(t)
-	mbp.session(wire.PhaseWaiting, "Bash", "")
+	mbp.session(session.PhaseWaiting, "Bash", "")
 	mbp.ch.OnHook(hookEvent(t, "PermissionRequest"))
-	mini.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0.Add(-time.Minute), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
-		Terminal: ptr(term), State: ptr(wire.PhaseDone), LastMessage: ptr("Added it.\n\nShall I go on?")})
+	mini.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0.Add(-time.Minute), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("claude"),
+		Terminal: ptr(term), State: ptr(session.PhaseDone), LastMessage: ptr("Added it.\n\nShall I go on?")})
 	mini.ch.Check(context.Background(), pane)
-	mini.book.Apply(session.Patch{ID: "cli1", Source: session.FromHook, At: t0.Add(time.Minute), Runtime: ptr(wire.RuntimeCLI),
-		Harness: ptr("claude"), State: ptr(wire.PhaseWaiting)})
+	mini.book.Apply(session.Patch{ID: "cli1", Source: session.FromHook, At: t0.Add(time.Minute), Runtime: ptr(agent.RuntimeCLI),
+		Harness: ptr("claude"), State: ptr(session.PhaseWaiting)})
 	mini.ch.Check(context.Background(), "cli1")
 
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(mbp.serve(t), "http://"))
 	if err != nil {
 		t.Fatal(err)
@@ -65,34 +65,34 @@ func TestBoard(t *testing.T) {
 	if err := g.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "mini", Host: mini.serve(t), Roles: []string{"serve"}},
+	if err := g.Adopt(fleet.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: fleet.Group{ID: "g1", Home: "mbp",
+		Members: []fleet.GroupMember{self, {Machine: "mini", Host: mini.serve(t), Roles: []string{"serve"}},
 			{Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
-		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}); err != nil {
+		Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	board := NewBoard(g, func(s wire.DaemonSession) string { return s.Key }, func(context.Context) []wire.DaemonSession {
-		return []wire.DaemonSession{{ID: pane, Machine: "mini", Key: "A-1"}}
+	board := NewBoard(g, func(s session.DaemonSession) string { return s.Key }, func(context.Context) []session.DaemonSession {
+		return []session.DaemonSession{{ID: pane, Machine: "mini", Key: "A-1"}}
 	})
 	acts := action.NewBook(action.Options{Machine: "mbp"})
 	acts.Add(board.Actions()...)
 	run := func(id, args string) (action.Answer, error) {
 		return acts.Run(context.Background(), id, action.Call{Args: json.RawMessage(args)})
 	}
-	rows := func(args string) []wire.QuestionRow {
+	rows := func(args string) []session.QuestionRow {
 		t.Helper()
 		a, err := run("question.list", args)
 		if err != nil {
 			t.Fatal(err)
 		}
 		data, _ := json.Marshal(a.Data)
-		var out struct{ Questions []wire.QuestionRow }
+		var out struct{ Questions []session.QuestionRow }
 		if err := json.Unmarshal(data, &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.Questions
 	}
-	ids := func(list []wire.QuestionRow) (out []string) {
+	ids := func(list []session.QuestionRow) (out []string) {
 		for _, r := range list {
 			out = append(out, r.ID+" "+r.State)
 		}
@@ -108,7 +108,7 @@ func TestBoard(t *testing.T) {
 	}
 	first := list[0]
 	if first.Key == nil || *first.Key != "A-1" || list[1].Key != nil || first.AskedAt.Format(time.RFC3339) != "2026-10-22T08:59:00Z" ||
-		list[2].Via != wire.ViaWaiting || !reflect.DeepEqual(list[1].Items[0].Options, []string{"Allow", "Deny"}) {
+		list[2].Via != session.ViaWaiting || !reflect.DeepEqual(list[1].Items[0].Options, []string{"Allow", "Deny"}) {
 		t.Fatalf("rows: %+v", list)
 	}
 

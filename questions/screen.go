@@ -10,7 +10,6 @@ import (
 	"github.com/trebi-ai/agent-wire/tui"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // ReviewID is the id of the item that submits or cancels the review page of a form.
@@ -19,7 +18,7 @@ const ReviewID = tui.ReviewID
 // Form is the AskUserQuestion form of Claude Code, read from the screen of a terminal as a best effort.
 type Form struct {
 	tui.Form
-	Items []wire.DaemonQuestionItem // the items of tui.Form
+	Items []session.DaemonQuestionItem // the items of tui.Form
 }
 
 // ParseForm gives false when no form is open at the bottom of the screen.
@@ -28,7 +27,7 @@ func ParseForm(screen []string) (Form, bool) {
 	if !ok {
 		return Form{}, false
 	}
-	items := make([]wire.DaemonQuestionItem, len(f.Items))
+	items := make([]session.DaemonQuestionItem, len(f.Items))
 	for i, it := range f.Items {
 		items[i] = wireItem(it)
 	}
@@ -36,7 +35,7 @@ func ParseForm(screen []string) (Form, bool) {
 }
 
 // ReviewItem is the review page as one choice, for a form from the screen only.
-func (f Form) ReviewItem() wire.DaemonQuestionItem { return wireItem(f.Form.ReviewItem()) }
+func (f Form) ReviewItem() session.DaemonQuestionItem { return wireItem(f.Form.ReviewItem()) }
 
 const PromptPlan = tui.PromptPlan
 
@@ -50,18 +49,18 @@ func ParsePrompt(screen []string) (Prompt, bool) {
 }
 
 // Item is one choice item. The header names the tool, and the text is a short form of its input: "Bash" and "git push".
-func (p Prompt) Item(id, tool, input string) wire.DaemonQuestionItem {
+func (p Prompt) Item(id, tool, input string) session.DaemonQuestionItem {
 	return wireItem(p.Prompt.Item(id, tool, input))
 }
 
 // wireItem is a question item of the screen in the wire form.
-func wireItem(it tui.Item) wire.DaemonQuestionItem {
-	opts := make([]wire.QuestionOption, len(it.Options))
+func wireItem(it tui.Item) session.DaemonQuestionItem {
+	opts := make([]session.QuestionOption, len(it.Options))
 	for i, o := range it.Options {
-		opts[i] = wire.QuestionOption{Label: o.Label, Detail: o.Detail}
+		opts[i] = session.QuestionOption{Label: o.Label, Detail: o.Detail}
 	}
-	return wire.DaemonQuestionItem{ID: it.ID, Header: it.Header, Text: it.Text, Why: it.Why,
-		Kind: wire.QuestionKind(it.Kind), Options: opts, AllowsOther: it.AllowsOther}
+	return session.DaemonQuestionItem{ID: it.ID, Header: it.Header, Text: it.Text, Why: it.Why,
+		Kind: session.QuestionKind(it.Kind), Options: opts, AllowsOther: it.AllowsOther}
 }
 
 // inputText is a short form of a tool input: its first line, and only the file name for a file tool.

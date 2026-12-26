@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // TranscriptTail is the number of transcript bytes that one read looks at.
@@ -16,7 +16,7 @@ const TranscriptTail = 512 * 1024
 // Ask is an AskUserQuestion call in a Claude transcript or hook, and its answers when it has a result.
 type Ask struct {
 	ID      string
-	Items   []wire.DaemonQuestionItem
+	Items   []session.DaemonQuestionItem
 	Answers map[string]string // question text to answer text; nil while the call is open
 	Notes   []string
 }
@@ -36,20 +36,20 @@ type askInput struct {
 	} `json:"questions"`
 }
 
-func (in askInput) items() []wire.DaemonQuestionItem {
-	out := make([]wire.DaemonQuestionItem, 0, len(in.Questions))
+func (in askInput) items() []session.DaemonQuestionItem {
+	out := make([]session.DaemonQuestionItem, 0, len(in.Questions))
 	for i, q := range in.Questions {
-		item := wire.DaemonQuestionItem{ID: "q" + strconv.Itoa(i+1), Header: q.Header, Text: q.Question, Kind: wire.QuestionFree,
-			Options: []wire.QuestionOption{}}
+		item := session.DaemonQuestionItem{ID: "q" + strconv.Itoa(i+1), Header: q.Header, Text: q.Question, Kind: session.QuestionFree,
+			Options: []session.QuestionOption{}}
 		for _, o := range q.Options {
 			if o.Label != "" {
-				item.Options = append(item.Options, wire.QuestionOption{Label: o.Label, Detail: o.Description})
+				item.Options = append(item.Options, session.QuestionOption{Label: o.Label, Detail: o.Description})
 			}
 		}
 		if len(item.Options) > 0 {
-			item.Kind, item.AllowsOther = wire.QuestionSingle, true
+			item.Kind, item.AllowsOther = session.QuestionSingle, true
 			if q.MultiSelect {
-				item.Kind = wire.QuestionMulti
+				item.Kind = session.QuestionMulti
 			}
 		}
 		out = append(out, item)
@@ -156,11 +156,11 @@ func (a Ask) Matches(f Form) bool {
 
 // Answer gives the answers of the result, or nil while the call is open.
 // Claude joins the labels with ", ". A text that is no label is the free text.
-func (a Ask) Answer(id string) *wire.QuestionAnswer {
+func (a Ask) Answer(id string) *session.QuestionAnswer {
 	if a.Answers == nil {
 		return nil
 	}
-	out := &wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{}, Note: strings.Join(a.Notes, "\n")}
+	out := &session.QuestionAnswer{ID: id, Items: []session.QuestionAnswerItem{}, Note: strings.Join(a.Notes, "\n")}
 	for _, it := range a.Items {
 		given, ok := a.Answers[it.Text]
 		if !ok {
@@ -177,11 +177,11 @@ func (a Ask) Answer(id string) *wire.QuestionAnswer {
 		}
 		switch {
 		case labels[given]:
-			out.Items = append(out.Items, wire.QuestionAnswerItem{ID: it.ID, Choices: []string{given}})
+			out.Items = append(out.Items, session.QuestionAnswerItem{ID: it.ID, Choices: []string{given}})
 		case unknown:
-			out.Items = append(out.Items, wire.QuestionAnswerItem{ID: it.ID, Choices: []string{}, Other: given})
+			out.Items = append(out.Items, session.QuestionAnswerItem{ID: it.ID, Choices: []string{}, Other: given})
 		default:
-			out.Items = append(out.Items, wire.QuestionAnswerItem{ID: it.ID, Choices: parts})
+			out.Items = append(out.Items, session.QuestionAnswerItem{ID: it.ID, Choices: parts})
 		}
 	}
 	return out

@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // fakeScreen gives frames. perSend: the next frame after each send (the flow files). Else the next frame after each read; the last frame stays.
@@ -80,10 +82,10 @@ func (f *fakeFiles) Find(_ context.Context, cwd, _, _ string) ([]string, error) 
 
 type events struct {
 	mu  sync.Mutex
-	all []wire.ProviderEvent
+	all []vendors.ProviderEvent
 }
 
-func (e *events) Append(ev wire.ProviderEvent) {
+func (e *events) Append(ev vendors.ProviderEvent) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.all = append(e.all, ev)
@@ -122,8 +124,8 @@ func newRig(t *testing.T) *rig {
 }
 
 // session puts an Orca session into the book.
-func (r *rig) session(state wire.SessionPhase, tool, message string) {
-	p := session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
+func (r *rig) session(state session.SessionPhase, tool, message string) {
+	p := session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(agent.RuntimeOrca), Harness: ptr("claude"),
 		Terminal: ptr(term), Cwd: ptr("/w"), State: &state, Tool: &tool}
 	if message != "" {
 		p.LastMessage = &message
@@ -131,7 +133,7 @@ func (r *rig) session(state wire.SessionPhase, tool, message string) {
 	r.book.Apply(p)
 }
 
-func (r *rig) open(t *testing.T) wire.DaemonQuestion {
+func (r *rig) open(t *testing.T) session.DaemonQuestion {
 	t.Helper()
 	r.ch.Check(context.Background(), pane)
 	qs := r.ch.Open()
@@ -146,13 +148,13 @@ func frame(t *testing.T, i int) []string {
 }
 
 type flowKeys struct {
-	Transcript string                    `json:"transcript"`
-	Answer     []wire.QuestionAnswerItem `json:"answer"`
-	Sends      []string                  `json:"sends"`
+	Transcript string                       `json:"transcript"`
+	Answer     []session.QuestionAnswerItem `json:"answer"`
+	Sends      []string                     `json:"sends"`
 	Pages      []struct {
 		First, Last int
-		Answer      []wire.QuestionAnswerItem `json:"answer"`
-		Sends       []string                  `json:"sends"`
+		Answer      []session.QuestionAnswerItem `json:"answer"`
+		Sends       []string                     `json:"sends"`
 	} `json:"pages"`
 }
 
@@ -172,10 +174,10 @@ func TestFormFromTheTranscriptSendsTheRecordedKeys(t *testing.T) {
 	r := newRig(t)
 	k := readKeys(t)
 	r.files.file = filepath.Join(screensDir, k.Transcript)
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
-	if q.ID != "form:"+flowTool || q.Source != wire.SourceTranscript || !q.Answerable || len(q.Items) != 2 {
+	if q.ID != "form:"+flowTool || q.Source != session.SourceTranscript || !q.Answerable || len(q.Items) != 2 {
 		t.Fatalf("question: %+v", q)
 	}
 	var frames [][]string
@@ -183,8 +185,8 @@ func TestFormFromTheTranscriptSendsTheRecordedKeys(t *testing.T) {
 		frames = append(frames, frame(t, i))
 	}
 	r.screen.show(true, frames...)
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: k.Answer})
-	if err != nil || res.Result != wire.AnswerSent {
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: k.Answer})
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("answer: %+v %v", res, err)
 	}
 	if got := r.screen.sent(); !reflect.DeepEqual(got, k.Sends) {
@@ -198,8 +200,8 @@ func TestFormFromTheTranscriptSendsTheRecordedKeys(t *testing.T) {
 	if len(r.ch.Open()) != 0 {
 		t.Error("the question is still open")
 	}
-	again, _ := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: k.Answer})
-	if again.Result != wire.AnswerAlreadyAnswered {
+	again, _ := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: k.Answer})
+	if again.Result != session.AnswerAlreadyAnswered {
 		t.Errorf("a second answer: %+v", again)
 	}
 	if g, _ := r.ch.Given(context.Background(), q.ID); g == nil || !reflect.DeepEqual(g.Items, k.Answer) {
@@ -211,11 +213,11 @@ func TestFormFromTheTranscriptSendsTheRecordedKeys(t *testing.T) {
 func TestFormFromTheScreenIsAnsweredPageByPage(t *testing.T) {
 	r := newRig(t)
 	r.ch.tr = nil
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	for _, p := range readKeys(t).Pages {
 		r.screen.show(true, frame(t, p.First))
 		q := r.open(t)
-		if q.Source != wire.SourceScreen || len(q.Items) != 1 || q.Items[0].ID != p.Answer[0].ID {
+		if q.Source != session.SourceScreen || len(q.Items) != 1 || q.Items[0].ID != p.Answer[0].ID {
 			t.Fatalf("page %d: %+v", p.First, q)
 		}
 		if !strings.HasPrefix(q.ID, "form:"+pane+":") {
@@ -227,8 +229,8 @@ func TestFormFromTheScreenIsAnsweredPageByPage(t *testing.T) {
 		}
 		r.screen.show(true, frames...)
 		before := len(r.screen.sent())
-		res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: p.Answer})
-		if err != nil || res.Result != wire.AnswerSent {
+		res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: p.Answer})
+		if err != nil || res.Result != session.AnswerSent {
 			t.Fatalf("page %d: %+v %v", p.First, res, err)
 		}
 		if got := r.screen.sent()[before:]; !reflect.DeepEqual(got, p.Sends) {
@@ -243,13 +245,13 @@ func TestFormFromTheScreenIsAnsweredPageByPage(t *testing.T) {
 func TestFormAnsweredInTheTerminalSendsNoKey(t *testing.T) {
 	r := newRig(t)
 	r.files.file = filepath.Join(screensDir, "ask-flow-open.jsonl")
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
 	r.screen.show(true, frame(t, 10))
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{
 		{ID: "q1", Choices: []string{"JSON"}}, {ID: "q2", Choices: []string{"Unit"}}}})
-	if err != nil || res.Result != wire.AnswerAlreadyAnswered {
+	if err != nil || res.Result != session.AnswerAlreadyAnswered {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if len(r.screen.sent()) != 0 {
@@ -260,13 +262,13 @@ func TestFormAnsweredInTheTerminalSendsNoKey(t *testing.T) {
 func TestFormThatChangesStopsTheKeys(t *testing.T) {
 	r := newRig(t)
 	r.files.file = filepath.Join(screensDir, "ask-flow-open.jsonl")
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
 	r.screen.show(false, frame(t, 0), screen(t, "form-single-2.1.308"))
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{
 		{ID: "q1", Choices: []string{"JSON"}}, {ID: "q2", Choices: []string{"Unit"}}}})
-	if err != nil || res.Result != wire.AnswerError || res.Code != wire.CodeFormChanged {
+	if err != nil || res.Result != session.AnswerError || res.Code != session.CodeFormChanged {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got := r.screen.sent(); !reflect.DeepEqual(got, []string{"2"}) {
@@ -277,14 +279,14 @@ func TestFormThatChangesStopsTheKeys(t *testing.T) {
 func TestBadAnswer(t *testing.T) {
 	r := newRig(t)
 	r.files.file = filepath.Join(screensDir, "ask-flow-open.jsonl")
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
-	_, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: "q1", Choices: []string{"Redis"}}}})
+	_, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: "q1", Choices: []string{"Redis"}}}})
 	if err == nil || !strings.Contains(err.Error(), ErrBadAnswer.Error()) {
 		t.Errorf("err %v", err)
 	}
-	if res, _ := r.ch.Answer(context.Background(), "form:nothing", wire.QuestionAnswer{}); res.Result != wire.AnswerGone {
+	if res, _ := r.ch.Answer(context.Background(), "form:nothing", session.QuestionAnswer{}); res.Result != session.AnswerGone {
 		t.Errorf("unknown id: %+v", res)
 	}
 }
@@ -320,14 +322,14 @@ const command = "git -C . status --short > status.txt"
 
 func TestPermissionFromTheScreen(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "Bash", "")
+	r.session(session.PhaseWaiting, "Bash", "")
 	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, ToolInput: ptr(command)})
 	r.screen.show(false, screen(t, "permission-bash-2.1.308"))
 	q := r.open(t)
-	if q.Via != wire.ViaPermission || q.Source != wire.SourceScreen || !strings.HasPrefix(q.ID, "form:"+pane+":") {
+	if q.Via != session.ViaPermission || q.Source != session.SourceScreen || !strings.HasPrefix(q.ID, "form:"+pane+":") {
 		t.Fatalf("question: %+v", q)
 	}
-	if it := q.Items[0]; it.ID != ItemPermission || it.Header != "Bash" || it.Text != command || it.Kind != wire.QuestionSingle || len(it.Options) != 4 {
+	if it := q.Items[0]; it.ID != ItemPermission || it.Header != "Bash" || it.Text != command || it.Kind != session.QuestionSingle || len(it.Options) != 4 {
 		t.Fatalf("item: %+v", it)
 	}
 
@@ -336,7 +338,7 @@ func TestPermissionFromTheScreen(t *testing.T) {
 	file := filepath.Join(dir, "s.jsonl")
 	_ = os.WriteFile(file, []byte(`{"message":{"content":[{"type":"tool_use","id":"toolu_bash","name":"Bash","input":{"command":"`+command+`"}}]}}`), 0o600)
 	r.files.file = file
-	r.ch.set(wire.DaemonSession{ID: pane}, nil, "")
+	r.ch.set(session.DaemonSession{ID: pane}, nil, "")
 	if q := r.open(t); q.ID != "form:toolu_bash" {
 		t.Errorf("id %s", q.ID)
 	}
@@ -344,14 +346,14 @@ func TestPermissionFromTheScreen(t *testing.T) {
 
 func TestTextForAPermission(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "Bash", "")
+	r.session(session.PhaseWaiting, "Bash", "")
 	bash := screen(t, "permission-bash-2.1.308")
 	r.screen.show(false, bash)
 	q := r.open(t)
 	typing := screen(t, "permission-amend-typing-2.1.308")
 	r.screen.show(false, bash, bash, cursorOn(bash, 2), cursorOn(bash, 3), cursorOn(bash, 4), typing, typing, screen(t, "turn-question-2.1.308"))
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPermission, Other: "use git status without a file"}}})
-	if err != nil || res.Result != wire.AnswerSent {
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemPermission, Other: "use git status without a file"}}})
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got := r.screen.sent(); !reflect.DeepEqual(got, []string{KeyDown, KeyDown, KeyDown, KeyTab, "use git status without a file", KeyEnter}) {
@@ -361,7 +363,7 @@ func TestTextForAPermission(t *testing.T) {
 
 func TestTextForAPlan(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "ExitPlanMode", "")
+	r.session(session.PhaseWaiting, "ExitPlanMode", "")
 	plan := screen(t, "plan-approval-2.1.308")
 	r.screen.show(false, plan)
 	q := r.open(t)
@@ -369,8 +371,8 @@ func TestTextForAPlan(t *testing.T) {
 		t.Fatalf("item: %+v", q.Items[0])
 	}
 	r.screen.show(false, plan, plan, cursorOn(plan, 4), screen(t, "plan-feedback-typing-2.1.308"), screen(t, "turn-question-2.1.308"))
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPlan, Other: "use one step only"}}})
-	if err != nil || res.Result != wire.AnswerSent {
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemPlan, Other: "use one step only"}}})
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got := r.screen.sent(); !reflect.DeepEqual(got, []string{"4", "use one step only", KeyEnter}) {
@@ -380,13 +382,13 @@ func TestTextForAPlan(t *testing.T) {
 
 func TestPromptThatMovesStopsTheKeys(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "Bash", "")
+	r.session(session.PhaseWaiting, "Bash", "")
 	bash := screen(t, "permission-bash-2.1.308")
 	r.screen.show(false, bash)
 	q := r.open(t)
 	r.screen.show(false, bash, bash, cursorOn(bash, 3))
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPermission, Other: "no"}}})
-	if err != nil || res.Code != wire.CodeFormChanged {
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemPermission, Other: "no"}}})
+	if err != nil || res.Code != session.CodeFormChanged {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got := r.screen.sent(); !reflect.DeepEqual(got, []string{KeyDown}) {
@@ -397,12 +399,12 @@ func TestPromptThatMovesStopsTheKeys(t *testing.T) {
 func TestPromptAnsweredInTheTerminalSendsNoKey(t *testing.T) {
 	for _, after := range []string{"turn-question-2.1.308", "permission-edit-2.1.308"} {
 		r := newRig(t)
-		r.session(wire.PhaseWaiting, "Bash", "")
+		r.session(session.PhaseWaiting, "Bash", "")
 		r.screen.show(false, screen(t, "permission-bash-2.1.308"))
 		q := r.open(t)
 		r.screen.show(false, screen(t, after))
-		res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPermission, Choices: []string{"Yes"}}}})
-		if err != nil || res.Result != wire.AnswerAlreadyAnswered {
+		res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemPermission, Choices: []string{"Yes"}}}})
+		if err != nil || res.Result != session.AnswerAlreadyAnswered {
 			t.Errorf("%s: %+v %v", after, res, err)
 		}
 		if len(r.screen.sent()) != 0 {
@@ -426,17 +428,17 @@ func hookEvent(t *testing.T, name string) hooks.Event {
 
 func TestHookFormOpensAndCloses(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
 	qs := r.ch.Open()
 	if len(qs) != 1 {
 		t.Fatalf("open: %+v", qs)
 	}
 	q := qs[0]
-	want := wire.DaemonQuestionItem{ID: "q1", Header: "Database", Text: "Which database?", Kind: wire.QuestionSingle, AllowsOther: true,
-		Options: []wire.QuestionOption{{Label: "Postgres", Detail: "Use Postgres"}, {Label: "SQLite", Detail: "Use SQLite"}}}
-	if q.ID != "form:toolu_01Q" || q.Source != wire.SourceHook || q.Via != wire.ViaForm || !q.Answerable || q.Terminal != term ||
-		!reflect.DeepEqual(q.Items, []wire.DaemonQuestionItem{want}) || !q.AskedAt.Equal(t0.Add(time.Second)) {
+	want := session.DaemonQuestionItem{ID: "q1", Header: "Database", Text: "Which database?", Kind: session.QuestionSingle, AllowsOther: true,
+		Options: []session.QuestionOption{{Label: "Postgres", Detail: "Use Postgres"}, {Label: "SQLite", Detail: "Use SQLite"}}}
+	if q.ID != "form:toolu_01Q" || q.Source != session.SourceHook || q.Via != session.ViaForm || !q.Answerable || q.Terminal != term ||
+		!reflect.DeepEqual(q.Items, []session.DaemonQuestionItem{want}) || !q.AskedAt.Equal(t0.Add(time.Second)) {
 		t.Fatalf("question: %+v", q)
 	}
 	if r.log.count() != 1 {
@@ -453,20 +455,20 @@ func TestHookFormOpensAndCloses(t *testing.T) {
 		t.Fatal("PostToolUse closes the form")
 	}
 	g, err := r.ch.Given(context.Background(), "form:toolu_01Q")
-	if err != nil || g == nil || !reflect.DeepEqual(g.Items, []wire.QuestionAnswerItem{{ID: "q1", Choices: []string{"Postgres"}}}) {
+	if err != nil || g == nil || !reflect.DeepEqual(g.Items, []session.QuestionAnswerItem{{ID: "q1", Choices: []string{"Postgres"}}}) {
 		t.Errorf("given: %+v %v", g, err)
 	}
 	if r.log.count() != 2 {
 		t.Errorf("events: %d", r.log.count())
 	}
-	if res, _ := r.ch.Answer(context.Background(), "form:toolu_01Q", wire.QuestionAnswer{}); res.Result != wire.AnswerAlreadyAnswered {
+	if res, _ := r.ch.Answer(context.Background(), "form:toolu_01Q", session.QuestionAnswer{}); res.Result != session.AnswerAlreadyAnswered {
 		t.Errorf("a closed question: %+v", res)
 	}
 }
 
 func TestQuestionChannelIgnoresOpenCodeQuestion(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "question", "")
+	r.session(session.PhaseWaiting, "question", "")
 	data := []byte(`{"session_id":"ses_1","cwd":"/w","hook_event_name":"PreToolUse","tool_name":"question","tool_use_id":"call_3",` +
 		`"tool_input":{"questions":[{"question":"Which database?","header":"Database","options":[{"label":"Postgres","description":""}]}]}}`)
 	r.ch.OnHook(hooks.Event{Harness: "opencode", Name: "PreToolUse", Payload: data, At: t0.Add(time.Second), Session: pane})
@@ -477,28 +479,28 @@ func TestQuestionChannelIgnoresOpenCodeQuestion(t *testing.T) {
 
 func TestHookFormStaysAfterItsPermissionRequest(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
 	r.ch.OnHook(hookEvent(t, "PermissionRequest-AskUserQuestion"))
-	if qs := r.ch.Open(); len(qs) != 1 || qs[0].ID != "form:toolu_01Q" || qs[0].Via != wire.ViaForm {
+	if qs := r.ch.Open(); len(qs) != 1 || qs[0].ID != "form:toolu_01Q" || qs[0].Via != session.ViaForm {
 		t.Fatalf("open: %+v", qs)
 	}
 }
 
 func TestHookPlanApproval(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "ExitPlanMode", "")
+	r.session(session.PhaseWaiting, "ExitPlanMode", "")
 	r.ch.OnHook(hookEvent(t, "PreToolUse-ExitPlanMode"))
 	q := r.ch.Open()[0]
-	if q.ID != "form:toolu_01P" || q.Via != wire.ViaPermission || q.Items[0].ID != ItemPlan || q.Items[0].Kind != wire.QuestionApprove ||
+	if q.ID != "form:toolu_01P" || q.Via != session.ViaPermission || q.Items[0].ID != ItemPlan || q.Items[0].Kind != session.QuestionApprove ||
 		q.Items[0].Text != "1. Add the route.\n2. Add a test." || !q.Items[0].AllowsOther {
 		t.Fatalf("question: %+v", q)
 	}
 	// The screen gives the choices. Allow picks the last "Yes" choice.
 	plan := screen(t, "plan-approval-2.1.308")
 	r.screen.show(false, plan, plan, plan, screen(t, "turn-question-2.1.308"))
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPlan, Choices: []string{wire.OptionAllow}}}})
-	if err != nil || res.Result != wire.AnswerSent {
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemPlan, Choices: []string{session.OptionAllow}}}})
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got := r.screen.sent(); !reflect.DeepEqual(got, []string{"3"}) {
@@ -508,10 +510,10 @@ func TestHookPlanApproval(t *testing.T) {
 
 func TestHookPermissionTakesTheChoicesFromTheScreen(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "Bash", "")
+	r.session(session.PhaseWaiting, "Bash", "")
 	r.ch.OnHook(hookEvent(t, "PermissionRequest"))
 	q := r.ch.Open()[0]
-	if q.Via != wire.ViaPermission || q.Source != wire.SourceHook || q.Items[0].Kind != wire.QuestionApprove || q.Items[0].Header != "Bash" ||
+	if q.Via != session.ViaPermission || q.Source != session.SourceHook || q.Items[0].Kind != session.QuestionApprove || q.Items[0].Header != "Bash" ||
 		q.Items[0].Text != "rm -rf build" || q.ID != "form:"+pane+":"+fnv("Bash\nrm -rf build") {
 		t.Fatalf("question: %+v", q)
 	}
@@ -524,20 +526,20 @@ func TestHookPermissionTakesTheChoicesFromTheScreen(t *testing.T) {
 	r.screen.show(false, screen(t, "permission-bash-2.1.308"))
 	r.ch.Check(context.Background(), pane)
 	got := r.ch.Open()[0]
-	if got.ID != q.ID || got.Items[0].Kind != wire.QuestionSingle || len(got.Items[0].Options) != 4 || got.Items[0].Text != "rm -rf build" {
+	if got.ID != q.ID || got.Items[0].Kind != session.QuestionSingle || len(got.Items[0].Options) != 4 || got.Items[0].Text != "rm -rf build" {
 		t.Fatalf("merged: %+v", got)
 	}
 	// The prompt left the screen: the user answered it in the terminal.
 	r.screen.show(false, screen(t, "no-form-answered"))
 	r.ch.Check(context.Background(), pane)
-	if open := r.ch.Open(); len(open) != 1 || open[0].Via != wire.ViaWaiting {
+	if open := r.ch.Open(); len(open) != 1 || open[0].Via != session.ViaWaiting {
 		t.Fatalf("after: %+v", open)
 	}
 }
 
 func TestHookPermissionFindsTheCallInTheTranscript(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "Bash", "")
+	r.session(session.PhaseWaiting, "Bash", "")
 	file := filepath.Join(t.TempDir(), "s.jsonl")
 	_ = os.WriteFile(file, []byte(`{"message":{"content":[{"type":"tool_use","id":"toolu_rm","name":"Bash","input":{"command":"rm -rf build"}}]}}`), 0o600)
 	ev := hookEvent(t, "PermissionRequest")
@@ -554,23 +556,23 @@ func TestHookPermissionFindsTheCallInTheTranscript(t *testing.T) {
 func TestStopGivesATurnQuestion(t *testing.T) {
 	r := newRig(t)
 	msg := "I found two options.\n\nShould I use Postgres?"
-	r.session(wire.PhaseDone, "", msg)
+	r.session(session.PhaseDone, "", msg)
 	r.ch.OnHook(hookEvent(t, "Stop-question"))
 	qs := r.ch.Open()
 	if len(qs) != 1 {
 		t.Fatalf("open: %+v", qs)
 	}
 	q := qs[0]
-	want := wire.DaemonQuestionItem{ID: session.ItemReply, Text: "Should I use Postgres?", Why: msg, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
-	if q.Via != wire.ViaTurn || q.ID != "turn:"+pane+":"+"1792659600000" || !q.Answerable || !reflect.DeepEqual(q.Items, []wire.DaemonQuestionItem{want}) {
+	want := session.DaemonQuestionItem{ID: session.ItemReply, Text: "Should I use Postgres?", Why: msg, Kind: session.QuestionFree, Options: []session.QuestionOption{}}
+	if q.Via != session.ViaTurn || q.ID != "turn:"+pane+":"+"1792659600000" || !q.Answerable || !reflect.DeepEqual(q.Items, []session.DaemonQuestionItem{want}) {
 		t.Fatalf("question: %+v", q)
 	}
 	r.ch.Check(context.Background(), pane)
 	if r.screen.reads != 0 || len(r.ch.Open()) != 1 || r.ch.Open()[0].ID != q.ID {
 		t.Fatal("a check keeps the turn question with no screen read")
 	}
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, use it"}}})
-	if err != nil || res.Result != wire.AnswerSent {
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, use it"}}})
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if !reflect.DeepEqual(r.screen.sends, []string{"Yes, use it"}) || !r.screen.enters[0] {
@@ -584,11 +586,11 @@ func TestStopGivesATurnQuestion(t *testing.T) {
 
 func TestTurnAnsweredInTheTerminal(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
+	r.session(session.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
 	q := r.open(t)
-	r.session(wire.PhaseWorking, "", "")
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}})
-	if err != nil || res.Result != wire.AnswerAlreadyAnswered || len(r.screen.sent()) != 0 {
+	r.session(session.PhaseWorking, "", "")
+	res, err := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}})
+	if err != nil || res.Result != session.AnswerAlreadyAnswered || len(r.screen.sent()) != 0 {
 		t.Fatalf("%+v %v %q", res, err, r.screen.sent())
 	}
 	r.ch.Check(context.Background(), pane)
@@ -599,21 +601,21 @@ func TestTurnAnsweredInTheTerminal(t *testing.T) {
 
 func TestWaitingWithAnEmptyScreen(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "WebFetch", "")
+	r.session(session.PhaseWaiting, "WebFetch", "")
 	q := r.open(t)
-	if q.Via != wire.ViaWaiting || q.Answerable || q.ID != "wait:"+pane+":1792659600000" || q.Items[0].Text != WaitingText {
+	if q.Via != session.ViaWaiting || q.Answerable || q.ID != "wait:"+pane+":1792659600000" || q.Items[0].Text != WaitingText {
 		t.Fatalf("question: %+v", q)
 	}
-	res, _ := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemWait, Other: "x"}}})
-	if res.Result != wire.AnswerError || res.Code != CodeNotAnswerable || len(r.screen.sent()) != 0 {
+	res, _ := r.ch.Answer(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemWait, Other: "x"}}})
+	if res.Result != session.AnswerError || res.Code != CodeNotAnswerable || len(r.screen.sent()) != 0 {
 		t.Errorf("%+v", res)
 	}
 }
 
 func TestCLISessionIsNotAnswerable(t *testing.T) {
 	r := newRig(t)
-	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("claude"),
-		Cwd: ptr("/w"), State: ptr(wire.PhaseWaiting)})
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(agent.RuntimeCLI), Harness: ptr("claude"),
+		Cwd: ptr("/w"), State: ptr(session.PhaseWaiting)})
 	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
 	q := r.ch.Open()[0]
 	if q.Answerable || q.Items[0].Why != "Answer in the terminal on mbp." {
@@ -631,15 +633,15 @@ func TestRunChecksOnBookChanges(t *testing.T) {
 	done := make(chan error)
 	go func() { done <- r.ch.Run(ctx) }()
 	time.Sleep(20 * time.Millisecond) // Run subscribes to the book
-	r.session(wire.PhaseDone, "", "Done.\n\nShould I push?")
+	r.session(session.PhaseDone, "", "Done.\n\nShould I push?")
 	deadline := time.Now().Add(2 * time.Second)
 	for len(r.ch.Open()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if qs := r.ch.Open(); len(qs) != 1 || qs[0].Via != wire.ViaTurn {
+	if qs := r.ch.Open(); len(qs) != 1 || qs[0].Via != session.ViaTurn {
 		t.Errorf("open: %+v", qs)
 	}
-	r.session(wire.PhaseWorking, "", "")
+	r.session(session.PhaseWorking, "", "")
 	deadline = time.Now().Add(2 * time.Second)
 	for len(r.ch.Open()) != 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -655,7 +657,7 @@ func TestRunChecksOnBookChanges(t *testing.T) {
 
 func TestRoutes(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
 	mux := http.NewServeMux()
 	for _, rt := range r.ch.Routes() {
@@ -668,7 +670,7 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var page wire.DaemonQuestionsPage
+	var page session.DaemonQuestionsPage
 	_ = json.NewDecoder(resp.Body).Decode(&page)
 	resp.Body.Close()
 	if len(page.Questions) != 1 || page.Questions[0].ID != "form:toolu_01Q" {
@@ -676,10 +678,10 @@ func TestRoutes(t *testing.T) {
 	}
 
 	resp, _ = http.Post(srv.URL+"/v1/questions/form:gone/answer", "application/json", strings.NewReader(`{"id":"form:gone","items":[]}`))
-	var res wire.DaemonAnswerResult
+	var res session.DaemonAnswerResult
 	_ = json.NewDecoder(resp.Body).Decode(&res)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || res.Result != wire.AnswerGone {
+	if resp.StatusCode != http.StatusOK || res.Result != session.AnswerGone {
 		t.Errorf("gone: %d %+v", resp.StatusCode, res)
 	}
 
@@ -702,7 +704,7 @@ func TestRoutes(t *testing.T) {
 func TestDismissAndRecent(t *testing.T) {
 	answer := func(t *testing.T, r *rig, id string) {
 		t.Helper()
-		a := wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}}
+		a := session.QuestionAnswer{ID: id, Items: []session.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}}
 		if _, err := r.ch.Answer(context.Background(), id, a); err != nil {
 			t.Fatal(err)
 		}
@@ -713,27 +715,27 @@ func TestDismissAndRecent(t *testing.T) {
 		close func(t *testing.T, r *rig, id string)
 		want  string
 	}{
-		{"our answer", answer, wire.QuestionAnswered},
-		{"the terminal", func(_ *testing.T, r *rig, _ string) { r.session(wire.PhaseWorking, "", ""); check(r) }, wire.QuestionAnswered},
+		{"our answer", answer, session.QuestionAnswered},
+		{"the terminal", func(_ *testing.T, r *rig, _ string) { r.session(session.PhaseWorking, "", ""); check(r) }, session.QuestionAnswered},
 		{"an answer after the terminal", func(t *testing.T, r *rig, id string) {
-			r.session(wire.PhaseWorking, "", "")
+			r.session(session.PhaseWorking, "", "")
 			answer(t, r, id)
-		}, wire.QuestionRaced},
-		{"the session failed", func(_ *testing.T, r *rig, _ string) { r.session(wire.PhaseFailed, "", ""); check(r) }, wire.QuestionGone},
+		}, session.QuestionRaced},
+		{"the session failed", func(_ *testing.T, r *rig, _ string) { r.session(session.PhaseFailed, "", ""); check(r) }, session.QuestionGone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
-			r.session(wire.PhaseDone, "", "Added it.\n\nShall I go on?")
+			r.session(session.PhaseDone, "", "Added it.\n\nShall I go on?")
 			q := r.open(t)
 			url := r.serve(t)
-			list := func(query string) []wire.QuestionView {
+			list := func(query string) []session.QuestionView {
 				t.Helper()
 				resp, err := http.Get(url + "/v1/questions" + query)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer resp.Body.Close()
-				var page struct{ Questions []wire.QuestionView }
+				var page struct{ Questions []session.QuestionView }
 				_ = json.NewDecoder(resp.Body).Decode(&page)
 				return page.Questions
 			}
@@ -750,7 +752,7 @@ func TestDismissAndRecent(t *testing.T) {
 			if got, unknown := dismiss(q.ID), dismiss("form:nope"); got != http.StatusOK || unknown != http.StatusNotFound || r.log.count() != events+1 {
 				t.Fatalf("dismiss %d, unknown %d, events %d", got, unknown, r.log.count()-events)
 			}
-			if all := list("?all=1"); len(list("")) != 0 || len(r.ch.Open()) != 1 || len(all) != 1 || !all[0].Dismissed || all[0].State != wire.QuestionOpen {
+			if all := list("?all=1"); len(list("")) != 0 || len(r.ch.Open()) != 1 || len(all) != 1 || !all[0].Dismissed || all[0].State != session.QuestionOpen {
 				t.Fatalf("list %+v, all %+v", list(""), all)
 			}
 			tc.close(t, r, q.ID)
@@ -788,11 +790,11 @@ func TestFormFromTheFileOfTheHarnessSession(t *testing.T) {
 	}
 	r := newRig(t)
 	r.ch = NewChannel(r.book, r.screen, NewFiles(projects, noHits{}), r.log, func() time.Time { return t0 })
-	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	r.session(session.PhaseWaiting, "AskUserQuestion", "")
 	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, HarnessSession: ptr("s1")})
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
-	if q.Source != wire.SourceTranscript || len(q.Items) != 2 {
+	if q.Source != session.SourceTranscript || len(q.Items) != 2 {
 		t.Fatalf("%s %d items", q.Source, len(q.Items))
 	}
 }
@@ -813,29 +815,29 @@ func option(row string) (int, string, bool) {
 
 func TestQuestionEventDefaultsToCLI(t *testing.T) {
 	r := newRig(t)
-	r.ch.event(wire.DaemonSession{ID: "s1", Machine: "mbp", Cwd: "/w/app", State: wire.PhaseWaiting}, "q1", t0)
+	r.ch.event(session.DaemonSession{ID: "s1", Machine: "mbp", Cwd: "/w/app", State: session.PhaseWaiting}, "q1", t0)
 	if r.log.count() != 1 {
 		t.Fatalf("events: %d", r.log.count())
 	}
 	ev := r.log.all[0]
-	want := wire.AccountID{Provider: wire.RuntimeCLI, ID: "mbp"}
-	if ev.Provider != wire.RuntimeCLI || ev.Account != want || ev.Kind != "session" || ev.Action != "question" {
+	want := vendors.AccountID{Provider: agent.RuntimeCLI, ID: "mbp"}
+	if ev.Provider != agent.RuntimeCLI || ev.Account != want || ev.Kind != "session" || ev.Action != "question" {
 		t.Fatalf("event: %+v", ev)
 	}
 }
 
 func TestAllowedPermissionMakesNoQuestion(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseWorking, "Bash", "")
+	r.session(session.PhaseWorking, "Bash", "")
 	ev := hookEvent(t, "PermissionRequest")
-	ev.Approval = &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash}
+	ev.Approval = &session.HookApproval{Verdict: session.VerdictAllowed, Rule: session.RuleWorktreeBash}
 	r.ch.OnHook(ev)
 	if len(r.ch.Open()) != 0 {
 		t.Fatalf("open: %+v", r.ch.Open())
 	}
 	// A held call asks as before.
-	ev.Approval = &wire.HookApproval{Verdict: wire.VerdictHeld, Group: wire.GroupPush}
-	r.session(wire.PhaseWaiting, "Bash", "")
+	ev.Approval = &session.HookApproval{Verdict: session.VerdictHeld, Group: session.GroupPush}
+	r.session(session.PhaseWaiting, "Bash", "")
 	r.ch.OnHook(ev)
 	if len(r.ch.Open()) != 1 {
 		t.Fatalf("open: %+v", r.ch.Open())
@@ -848,25 +850,25 @@ type watcher struct {
 	closed []string
 }
 
-func (w *watcher) Opened(_ wire.DaemonSession, q wire.DaemonQuestion) {
+func (w *watcher) Opened(_ session.DaemonSession, q session.DaemonQuestion) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.opened = append(w.opened, q.ID)
 }
 
-func (w *watcher) Closed(_ wire.DaemonSession, q wire.DaemonQuestion) {
+func (w *watcher) Closed(_ session.DaemonSession, q session.DaemonQuestion) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closed = append(w.closed, q.ID)
 }
 
-type planFor map[string]*wire.KeepGoingPlan
+type planFor map[string]*session.KeepGoingPlan
 
-func (p planFor) Plan(id string) *wire.KeepGoingPlan { return p[id] }
+func (p planFor) Plan(id string) *session.KeepGoingPlan { return p[id] }
 
-type rowLog struct{ rows []wire.EventDraft }
+type rowLog struct{ rows []event.Draft }
 
-func (l *rowLog) AddSession(_ context.Context, _ string, d wire.EventDraft) {
+func (l *rowLog) AddSession(_ context.Context, _ string, d event.Draft) {
 	l.rows = append(l.rows, d)
 }
 
@@ -874,13 +876,13 @@ func TestObserverSeesOpenAndClose(t *testing.T) {
 	r := newRig(t)
 	w := &watcher{}
 	r.ch.WithObserver(w)
-	r.session(wire.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
+	r.session(session.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
 	q := r.open(t)
 	r.ch.Check(context.Background(), pane)
 	if !reflect.DeepEqual(w.opened, []string{q.ID}) || len(w.closed) != 0 {
 		t.Fatalf("opened %v closed %v: a check of the same question opens it once", w.opened, w.closed)
 	}
-	r.session(wire.PhaseWorking, "", "")
+	r.session(session.PhaseWorking, "", "")
 	r.ch.Check(context.Background(), pane)
 	if !reflect.DeepEqual(w.closed, []string{q.ID}) {
 		t.Fatalf("closed %v", w.closed)
@@ -889,9 +891,9 @@ func TestObserverSeesOpenAndClose(t *testing.T) {
 
 func TestOpenCarriesThePlan(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	r.session(session.PhaseDone, "", "Added the line.\n\nShall I go on?")
 	q := r.open(t)
-	plan := &wire.KeepGoingPlan{State: wire.KeepGoingPlanned, Reply: "Yes, continue."}
+	plan := &session.KeepGoingPlan{State: session.KeepGoingPlanned, Reply: "Yes, continue."}
 	r.ch.WithPlans(planFor{q.ID: plan})
 	got := r.ch.Open()
 	if len(got) != 1 || got[0].KeepGoing != plan {
@@ -909,11 +911,11 @@ func TestAnswerSystemWritesNoHumanRow(t *testing.T) {
 	r := newRig(t)
 	rows := &rowLog{}
 	r.ch.WithEvents(rows)
-	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	r.session(session.PhaseDone, "", "Added the line.\n\nShall I go on?")
 	q := r.open(t)
-	a := wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, continue."}}}
+	a := session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, continue."}}}
 	res, err := r.ch.AnswerSystem(context.Background(), q.ID, a)
-	if err != nil || res.Result != wire.AnswerSent {
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if len(rows.rows) != 0 || !reflect.DeepEqual(r.screen.sent(), []string{"Yes, continue."}) {
@@ -922,17 +924,17 @@ func TestAnswerSystemWritesNoHumanRow(t *testing.T) {
 	h := newRig(t)
 	rows = &rowLog{}
 	h.ch.WithEvents(rows)
-	h.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	h.session(session.PhaseDone, "", "Added the line.\n\nShall I go on?")
 	q = h.open(t)
 	a.ID = q.ID
-	if _, err := h.ch.Answer(context.Background(), q.ID, a); err != nil || len(rows.rows) != 1 || rows.rows[0].Kind != wire.KindQuestionAnswered {
+	if _, err := h.ch.Answer(context.Background(), q.ID, a); err != nil || len(rows.rows) != 1 || rows.rows[0].Kind != session.KindQuestionAnswered {
 		t.Fatalf("a human answer writes its row: %+v %v", rows.rows, err)
 	}
 }
 
 func TestTouchAppendsEvent(t *testing.T) {
 	r := newRig(t)
-	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	r.session(session.PhaseDone, "", "Added the line.\n\nShall I go on?")
 	before := r.log.count()
 	r.ch.Touch(pane)
 	if r.log.count() != before+1 {
@@ -950,13 +952,13 @@ func TestChannelAnswerTellsTheDecision(t *testing.T) {
 	r := newRig(t)
 	d := &decisions{}
 	r.ch.WithDecisions(d)
-	r.session(wire.PhaseWaiting, "Bash", "")
+	r.session(session.PhaseWaiting, "Bash", "")
 	bash := screen(t, "permission-bash-2.1.308")
 	r.screen.show(false, bash)
 	q := r.open(t)
 	r.screen.show(false, bash, bash, cursorOn(bash, 2), screen(t, "turn-question-2.1.308"))
-	res, err := r.ch.AnswerSystem(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPermission, Choices: []string{"Yes"}}}})
-	if err != nil || res.Result != wire.AnswerSent {
+	res, err := r.ch.AnswerSystem(context.Background(), q.ID, session.QuestionAnswer{ID: q.ID, Items: []session.QuestionAnswerItem{{ID: ItemPermission, Choices: []string{"Yes"}}}})
+	if err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if want := pane + "@" + t0.Format(time.RFC3339Nano); len(d.got) != 1 || d.got[0] != want {
@@ -969,7 +971,7 @@ func TestChannelAnswerTellsTheDecision(t *testing.T) {
 	d.got = nil
 	k := readKeys(t)
 	f.files.file = filepath.Join(screensDir, k.Transcript)
-	f.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	f.session(session.PhaseWaiting, "AskUserQuestion", "")
 	f.screen.show(true, frame(t, 0))
 	fq := f.open(t)
 	var frames [][]string
@@ -977,7 +979,7 @@ func TestChannelAnswerTellsTheDecision(t *testing.T) {
 		frames = append(frames, frame(t, i))
 	}
 	f.screen.show(true, frames...)
-	if res, err := f.ch.Answer(context.Background(), fq.ID, wire.QuestionAnswer{ID: fq.ID, Items: k.Answer}); err != nil || res.Result != wire.AnswerSent {
+	if res, err := f.ch.Answer(context.Background(), fq.ID, session.QuestionAnswer{ID: fq.ID, Items: k.Answer}); err != nil || res.Result != session.AnswerSent {
 		t.Fatalf("form: %+v %v", res, err)
 	}
 	if len(d.got) != 0 {

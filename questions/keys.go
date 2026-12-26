@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Keys of the terminal.
@@ -54,7 +54,7 @@ func (s Step) Holds(f Form) bool {
 // Recorded on Claude Code 2.1.308: a number picks a single option, or toggles a multi option and leaves the cursor.
 // The number of "Type something" moves the cursor there in a single question. Then the text goes into that row.
 // A form with a tab bar ends on a review page. page: q is one page of a form from the screen; its review page is another question.
-func FormKeys(q wire.DaemonQuestion, a wire.QuestionAnswer, page bool) []Step {
+func FormKeys(q session.DaemonQuestion, a session.QuestionAnswer, page bool) []Step {
 	if len(q.Items) > 0 && q.Items[0].ID == ReviewID {
 		item := q.Items[0]
 		for _, g := range a.Items {
@@ -70,7 +70,7 @@ func FormKeys(q wire.DaemonQuestion, a wire.QuestionAnswer, page bool) []Step {
 	var steps []Step
 	multi := false
 	for i, item := range q.Items {
-		given := wire.QuestionAnswerItem{ID: item.ID}
+		given := session.QuestionAnswerItem{ID: item.ID}
 		for _, g := range a.Items {
 			if g.ID == item.ID {
 				given = g
@@ -91,9 +91,9 @@ func FormKeys(q wire.DaemonQuestion, a wire.QuestionAnswer, page bool) []Step {
 			}
 		}
 		switch item.Kind {
-		case wire.QuestionFree:
+		case session.QuestionFree:
 			steps = append(steps, at("", nil, other), at("", nil, KeyEnter))
-		case wire.QuestionMulti:
+		case session.QuestionMulti:
 			multi = true
 			on := picked
 			if other != "" {
@@ -158,7 +158,7 @@ func (s PromptStep) Holds(p Prompt) bool {
 
 // PromptKeys gives the keys that answer a prompt, one step for each key.
 // A text for a permission: Down to "No", Tab, the text, Enter. A text for a plan: the number moves the cursor, the text, Enter.
-func PromptKeys(p Prompt, a wire.QuestionAnswerItem) []PromptStep {
+func PromptKeys(p Prompt, a session.QuestionAnswerItem) []PromptStep {
 	no, yes := false, true
 	other := oneLine(a.Other)
 	if len(a.Choices) > 0 {
@@ -192,7 +192,7 @@ func oneLine(s string) string {
 }
 
 // labelIndex gives the 1-based number of the option with label, or 0.
-func labelIndex(item wire.DaemonQuestionItem, label string) int {
+func labelIndex(item session.DaemonQuestionItem, label string) int {
 	for i, o := range item.Options {
 		if o.Label == label {
 			return i + 1
