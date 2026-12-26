@@ -15,17 +15,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/enhance"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -44,14 +44,14 @@ const (
 	keep     = 50
 )
 
-var errTooLong = errors.New("The result is too long. Use a smaller scope.")
+var errTooLong = errors.New("The result is too long. Use a smaller scope.") //nolint:staticcheck // a person reads the text
 
 const noResult = "The agent gave no result."
 
 // Launcher starts, stops and writes to a session on a runtime of this machine (orders.Runner).
 type Launcher interface {
 	enhance.Launcher
-	Send(ctx context.Context, rt string, o runtime.Order, p wire.SendPayload) error
+	Send(ctx context.Context, rt string, o runtime.Order, p session.SendPayload) error
 }
 
 // RunOptions are the parts of Runs. All fields are necessary.
@@ -93,9 +93,9 @@ type Scope struct {
 
 // Started is a started run.
 type Started struct {
-	Session wire.SessionRef `json:"session"`
-	Items   int             `json:"items"`
-	Skipped []string        `json:"skipped"`
+	Session session.SessionRef `json:"session"`
+	Items   int                `json:"items"`
+	Skipped []string           `json:"skipped"`
 }
 
 // inputLine is one line of the input file. The fields are in the order of their names.
@@ -121,40 +121,40 @@ type input struct {
 
 // picked are the items of a scope.
 type picked struct {
-	pending []provider.IntakeItem
-	backlog []provider.Item
+	pending []source.IntakeItem
+	backlog []source.Item
 	skipped []string // the busy items
-	triager provider.IntakeTriager
+	triager source.IntakeTriager
 	numbers map[string]int // of the intake keys, by work item id
 }
 
 // Actions gives groom.start, groom.askAgain and groom.show.
-func (r *Runs) Actions() []action.Spec {
-	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE.", Required: true}
-	arg := func(name string, t action.ArgType, help string) action.Arg {
-		return action.Arg{Name: name, Type: t, Help: help}
+func (r *Runs) Actions() []app.Action {
+	project := app.ActionArg{Name: "project", Type: app.ArgString, Help: "The project identifier, for example OVERSIRE.", Required: true}
+	arg := func(name string, t app.ActionArgType, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: t, Help: help}
 	}
-	return []action.Spec{
-		{ID: "groom.start", Title: "Groom", Kind: action.Change, Command: "groom start", Run: r.start,
+	return []app.Action{
+		{ID: "groom.start", Title: "Groom", Kind: app.ActionChange, Command: "groom start", Run: r.start,
 			Help: "Starts an agent that reads the open items of a project and proposes a cleanup. It changes nothing: " +
 				"the user selects the lines on the Groom page.",
-			Args: []action.Arg{project,
-				arg("intakeOnly", action.Bool, "Read the intake only."),
-				arg("label", action.String, "Read only the backlog items with this label."),
-				arg("staleDays", action.Int, "Check the code for items older than this. 0 stops the check. Default 14."),
-				arg("note", action.String, "More text for the prompt.")}},
-		{ID: "groom.askAgain", Title: "Ask Groom again", Kind: action.Change, Command: "groom ask-again", Run: r.again,
+			Args: []app.ActionArg{project,
+				arg("intakeOnly", app.ArgBool, "Read the intake only."),
+				arg("label", app.ArgString, "Read only the backlog items with this label."),
+				arg("staleDays", app.ArgInt, "Check the code for items older than this. 0 stops the check. Default 14."),
+				arg("note", app.ArgString, "More text for the prompt.")}},
+		{ID: "groom.askAgain", Title: "Ask Groom again", Kind: app.ActionChange, Command: "groom ask-again", Run: r.again,
 			Help: "The Groom session of a project checks its lines again and asks about each line that it is not sure about.",
-			Args: []action.Arg{project}},
-		{ID: "groom.show", Title: "Show Groom", Kind: action.Read, Command: "groom show", Run: r.show,
+			Args: []app.ActionArg{project}},
+		{ID: "groom.show", Title: "Show Groom", Kind: app.ActionRead, Command: "groom show", Run: r.show,
 			Help: "Gives the projects. With a project, it also gives its review, what a run reads and the Groom to undo.",
-			Args: []action.Arg{{Name: "project", Type: action.String, Help: project.Help},
-				arg("intakeOnly", action.Bool, "Count the intake only."),
-				arg("label", action.String, "Count only the backlog items with this label.")}},
+			Args: []app.ActionArg{{Name: "project", Type: app.ArgString, Help: project.Help},
+				arg("intakeOnly", app.ArgBool, "Count the intake only."),
+				arg("label", app.ArgString, "Count only the backlog items with this label.")}},
 	}
 }
 
-func (r *Runs) start(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Runs) start(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project    string `json:"project"`
 		IntakeOnly bool   `json:"intakeOnly"`
@@ -163,33 +163,33 @@ func (r *Runs) start(ctx context.Context, c action.Call) (action.Answer, error) 
 		Note       string `json:"note"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	s := Scope{IntakeOnly: in.IntakeOnly, Label: in.Label, StaleDays: staleDays, Note: in.Note}
 	if in.StaleDays != nil {
 		s.StaleDays = max(*in.StaleDays, 0)
 	}
 	// The reads of the tracker can take more than a call waits.
-	return r.o.Board.Finish(ctx, "", func(ctx context.Context) (action.Answer, error) {
-		out, err := r.Start(provider.WithUser(ctx), in.Project, s)
+	return r.o.Board.Finish(ctx, "", func(ctx context.Context) (app.Answer, error) {
+		out, err := r.Start(vendors.WithUser(ctx), in.Project, s)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
-		return action.Answer{Summary: fmt.Sprintf("Groom starts for %s. It reads %d items.", strings.ToUpper(in.Project), out.Items), Data: out}, nil
+		return app.Answer{Summary: fmt.Sprintf("Groom starts for %s. It reads %d items.", strings.ToUpper(in.Project), out.Items), Data: out}, nil
 	})
 }
 
-func (r *Runs) again(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Runs) again(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if err := r.AskAgain(ctx, in.Project); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	return action.Answer{Summary: "Groom of " + strings.ToUpper(in.Project) + " checks its lines again."}, nil
+	return app.Answer{Summary: "Groom of " + strings.ToUpper(in.Project) + " checks its lines again."}, nil
 }
 
 // Start starts the run of a project. It replaces the review of the project.
@@ -203,13 +203,13 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	set := r.o.Settings.Now()
 	root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(ident)))
 	if root == "" {
-		return none, action.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", ident)
+		return none, app.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", ident)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := startKey(ident)
 	if !enhance.Free(ctx, r.o.Sessions, r.o.Launch, func() runtime.Order { return r.order("stop") }, r.o.Log, key) {
-		return none, action.NotAllowed("Groom runs for %s already.", ident)
+		return none, app.NotAllowed("Groom runs for %s already.", ident)
 	}
 	in, err := r.read(ctx, p, s)
 	if err != nil {
@@ -219,36 +219,12 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	if err != nil {
 		return none, err
 	}
-	rec := wire.GroomReview{Keys: []string{}, Intake: in.intake, Open: len(in.lines), Scope: "all", Skipped: in.skipped,
-		Rounds: 1, At: r.now(), State: wire.GroomRunning}
-	words := "the intake and the backlog"
-	if s.IntakeOnly {
-		rec.Scope, words = "intake", "the intake"
-	}
-	for _, l := range in.lines {
-		rec.Keys = append(rec.Keys, strings.ToUpper(l.Key))
-	}
-	note := []string{fmt.Sprintf("The file has %d items.", len(in.lines))}
-	if len(in.skipped) > 0 {
-		note = append(note, "These items are not in the file: they have a live session, wait in the queue, or are in a started state: "+
-			strings.Join(in.skipped, ", ")+".")
-	}
-	if s.StaleDays == 0 {
-		note = append(note, "Do not do step 2: the user turned off the stale check.")
-	}
-	if s.Note != "" {
-		note = append(note, s.Note)
-	}
-	values := map[string]string{"project": ident, "file": path, "scope": words, "staleDays": strconv.Itoa(cmp.Or(s.StaleDays, staleDays))}
-	vision, err := r.o.Board.Vision(p.Summary.Ref)
+	rec := r.running(s, in)
+	prompt, err := r.prompt(p, s, set.Agents.GroomPrompt, path, in)
 	if err != nil {
 		return none, err
 	}
-	if vision != "" {
-		values["vision"] = vision
-	}
-	prompt := ai.Fill("groom", strings.TrimSpace(set.Agents.GroomPrompt), wire.AIInput{Text: strings.Join(note, " "), Context: values})
-	req := wire.LaunchRequest{Repo: root, Agent: agent, InPlace: true, Title: "Groom " + ident, Key: key, Prompt: strings.TrimSpace(prompt)}
+	req := session.LaunchRequest{Repo: root, Agent: agent, InPlace: true, Title: "Groom " + ident, Key: key, Prompt: prompt}
 	vals, err := r.o.Agents.Prepare(agent, ident, req.Title)
 	if err != nil {
 		return none, err
@@ -270,42 +246,71 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	return Started{Session: st.Session, Items: len(in.lines), Skipped: in.skipped}, nil
 }
 
+// running is the record of a run that starts now.
+func (r *Runs) running(s Scope, in input) Review {
+	rec := Review{Keys: []string{}, Intake: in.intake, Open: len(in.lines), Scope: "all", Skipped: in.skipped,
+		Rounds: 1, At: r.now(), State: StateRunning}
+	if s.IntakeOnly {
+		rec.Scope = "intake"
+	}
+	for _, l := range in.lines {
+		rec.Keys = append(rec.Keys, strings.ToUpper(l.Key))
+	}
+	return rec
+}
+
+// prompt fills the Groom template for the input file.
+func (r *Runs) prompt(p work.Snap, s Scope, template, path string, in input) (string, error) {
+	ident := p.Summary.Identifier
+	words := "the intake and the backlog"
+	if s.IntakeOnly {
+		words = "the intake"
+	}
+	note := []string{fmt.Sprintf("The file has %d items.", len(in.lines))}
+	if len(in.skipped) > 0 {
+		note = append(note, "These items are not in the file: they have a live session, wait in the queue, or are in a started state: "+
+			strings.Join(in.skipped, ", ")+".")
+	}
+	if s.StaleDays == 0 {
+		note = append(note, "Do not do step 2: the user turned off the stale check.")
+	}
+	if s.Note != "" {
+		note = append(note, s.Note)
+	}
+	values := map[string]string{"project": ident, "file": path, "scope": words, "staleDays": strconv.Itoa(cmp.Or(s.StaleDays, staleDays))}
+	vision, err := r.o.Board.Vision(p.Summary.Ref)
+	if err != nil {
+		return "", err
+	}
+	if vision != "" {
+		values["vision"] = vision
+	}
+	return strings.TrimSpace(ai.Fill("groom", strings.TrimSpace(template), ai.AIInput{Text: strings.Join(note, " "), Context: values})), nil
+}
+
 // pick selects the pending intake items and the items of the category todo that are not busy.
 func (r *Runs) pick(ctx context.Context, p work.Snap, s Scope) (picked, error) {
 	ident := p.Summary.Identifier
 	out := picked{skipped: []string{}, numbers: map[string]int{}}
 	if !s.IntakeOnly {
-		for _, i := range p.Items {
-			if slices.ContainsFunc(p.Intake, func(n provider.IntakeItem) bool { return n.WorkItemID == i.ID }) {
-				continue
-			}
-			c := r.o.Board.Category(work.Item{Project: p.ProjectSnapshot, Item: i})
-			if c == provider.StatusDone || s.Label != "" && !slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, s.Label) }) {
-				continue
-			}
-			if c != provider.StatusTodo || r.o.Busy(ctx, i.Key) {
-				out.skipped = append(out.skipped, i.Key)
-				continue
-			}
-			out.backlog = append(out.backlog, i)
-		}
+		r.pickBacklog(ctx, p, s.Label, &out)
 	}
-	out.pending = slices.DeleteFunc(slices.Clone(p.Intake), func(i provider.IntakeItem) bool {
-		return i.Status != "" && i.Status != provider.IntakePending
+	out.pending = slices.DeleteFunc(slices.Clone(p.Intake), func(i source.IntakeItem) bool {
+		return i.Status != "" && i.Status != source.IntakePending
 	})
 	if len(out.pending) > 0 {
 		t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
 		if err != nil {
 			return out, err
 		}
-		if out.triager, err = work.Need[provider.IntakeTriager](r.o.Board, t, "intake"); err != nil {
+		if out.triager, err = work.Need[source.IntakeTriager](r.o.Board, t, "intake"); err != nil {
 			return out, err
 		}
 		if out.numbers, err = out.triager.IntakeNumbers(ctx, p.Summary.Ref); err != nil {
 			return out, err
 		}
 	}
-	out.pending = slices.DeleteFunc(out.pending, func(i provider.IntakeItem) bool {
+	out.pending = slices.DeleteFunc(out.pending, func(i source.IntakeItem) bool {
 		key := fmt.Sprintf("%s-%d", ident, out.numbers[i.WorkItemID])
 		if out.numbers[i.WorkItemID] == 0 || !r.o.Busy(ctx, key) {
 			return false
@@ -315,6 +320,24 @@ func (r *Runs) pick(ctx context.Context, p work.Snap, s Scope) (picked, error) {
 	})
 	slices.Sort(out.skipped)
 	return out, nil
+}
+
+// pickBacklog selects the items of the category todo that have the label and are not busy.
+func (r *Runs) pickBacklog(ctx context.Context, p work.Snap, label string, out *picked) {
+	for _, i := range p.Items {
+		if slices.ContainsFunc(p.Intake, func(n source.IntakeItem) bool { return n.WorkItemID == i.ID }) {
+			continue
+		}
+		c := r.o.Board.Category(work.Item{Project: p.ProjectSnapshot, Item: i})
+		if c == source.StatusDone || label != "" && !slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, label) }) {
+			continue
+		}
+		if c != source.StatusTodo || r.o.Busy(ctx, i.Key) {
+			out.skipped = append(out.skipped, i.Key)
+			continue
+		}
+		out.backlog = append(out.backlog, i)
+	}
 }
 
 // read gives the input of a run.
@@ -336,20 +359,20 @@ func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 	in.skipped = found.skipped
 	pending, backlog, triager, numbers := found.pending, found.backlog, found.triager, found.numbers
 	if n := len(pending) + len(backlog); n > itemsMax {
-		return in, action.NotAllowed("One Groom run holds at most %d items. The scope has %d. Select Intake only or a label to stay under %d items.",
+		return in, app.NotAllowed("One Groom run holds at most %d items. The scope has %d. Select Intake only or a label to stay under %d items.",
 			itemsMax, n, itemsMax)
 	}
 	if len(pending) > 0 {
 		// One listing, else one call for each item.
 		details, err := triager.IntakeDetails(ctx, p.Summary.Ref)
 		if err != nil {
-			r.o.Log.Debug("groom: no intake listing", "project", ident, "err", err)
+			r.o.Log.Debug("groom: no intake listing", "project", ident, "err", err) //nolint:sloglint // the line stays as it was
 		}
 		for _, i := range pending {
 			d, ok := details[i.WorkItemID]
 			if !ok {
 				if d, err = triager.IntakeDetail(ctx, p.Summary.Ref, i); err != nil {
-					r.o.Log.Warn("groom: no intake detail", "item", i.ID, "err", err)
+					r.o.Log.Warn("groom: no intake detail", "item", i.ID, "err", err) //nolint:sloglint // the line stays as it was
 				}
 			}
 			n := cmp.Or(numbers[i.WorkItemID], d.Sequence)
@@ -373,7 +396,7 @@ func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 			n = i.CommentCount
 		}
 		state := ""
-		if o := slices.IndexFunc(p.StatusOptions, func(o provider.StatusOption) bool { return o.ID == i.StatusOptionID }); o >= 0 {
+		if o := slices.IndexFunc(p.StatusOptions, func(o source.StatusOption) bool { return o.ID == i.StatusOptionID }); o >= 0 {
 			state = p.StatusOptions[o].Name
 		}
 		in.lines = append(in.lines, inputLine{Key: i.Key, Title: i.Title, Body: clip(i.Body), State: state, Labels: i.Labels,
@@ -383,11 +406,11 @@ func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 }
 
 // comments counts the comments of the items with activity that the list does not cover, the newest first.
-func (r *Runs) comments(ctx context.Context, p work.Snap, t provider.Tracker, items []provider.Item) map[string]int {
-	due := slices.DeleteFunc(slices.Clone(items), func(i provider.Item) bool {
+func (r *Runs) comments(ctx context.Context, p work.Snap, t source.Tracker, items []source.Item) map[string]int {
+	due := slices.DeleteFunc(slices.Clone(items), func(i source.Item) bool {
 		return i.CommentsAt.IsZero() || !i.CommentsAt.Before(i.ActivityAt)
 	})
-	slices.SortStableFunc(due, func(a, b provider.Item) int { return b.ActivityAt.Compare(a.ActivityAt) })
+	slices.SortStableFunc(due, func(a, b source.Item) int { return b.ActivityAt.Compare(a.ActivityAt) })
 	out := map[string]int{}
 	for _, i := range due[:min(len(due), commentsMax)] {
 		if list, err := t.Comments(ctx, i.Ref(p.Summary.Ref)); err == nil {
@@ -399,7 +422,7 @@ func (r *Runs) comments(ctx context.Context, p work.Snap, t provider.Tracker, it
 
 // clip removes the OverSire block and cuts the text.
 func clip(body string) string {
-	for _, m := range blocks {
+	for _, m := range blocks() {
 		start := strings.Index(body, m[0])
 		if start < 0 {
 			continue
@@ -430,7 +453,7 @@ func (r *Runs) file(ident string, lines []inputLine) (string, error) {
 			return "", err
 		}
 	}
-	dir := filepath.Join(r.o.Files, wire.RandomHex(8))
+	dir := filepath.Join(r.o.Files, app.RandomHex(8))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -450,25 +473,25 @@ func (r *Runs) AskAgain(ctx context.Context, project string) error {
 	rec, ok := r.review(key)
 	switch {
 	case !ok:
-		return action.NotAllowed("%s has no Groom review.", ident)
-	case rec.State == wire.GroomRunning:
-		return action.NotAllowed("Groom runs for %s already.", ident)
+		return app.NotAllowed("%s has no Groom review.", ident)
+	case rec.State == StateRunning:
+		return app.NotAllowed("Groom runs for %s already.", ident)
 	}
 	s, ok := r.turns.Session(startKey(ident), rec.At)
 	if !ok || r.o.Sessions.Ended(s.ID) {
-		return action.NotAllowed("No Groom session of %s runs. Start a new Groom.", ident)
+		return app.NotAllowed("No Groom session of %s runs. Start a new Groom.", ident)
 	}
 	ref := s.Ref()
 	ref.ID = cmp.Or(s.Terminal, s.ID)
 	at := r.now()
-	err = r.o.Launch.Send(ctx, s.Runtime, r.order("send"), wire.SendPayload{Session: ref,
+	err = r.o.Launch.Send(ctx, s.Runtime, r.order("send"), session.SendPayload{Session: ref,
 		Text: "Check your proposals again. Ask me with AskUserQuestion about each line that you are not sure about. " +
 			"Then end with a new oversire-result block that holds all lines."})
 	if err != nil {
 		return err
 	}
 	rec.Result, rec.Error, rec.Reply = nil, "", ""
-	rec.State, rec.At, rec.Rounds = wire.GroomRunning, at, rec.Rounds+1
+	rec.State, rec.At, rec.Rounds = StateRunning, at, rec.Rounds+1
 	return r.put(key, &rec)
 }
 
@@ -495,23 +518,23 @@ func (r *Runs) Check(ctx context.Context) {
 	defer r.mu.Unlock()
 	projects, err := r.o.Board.Projects()
 	if err != nil {
-		r.o.Log.Debug("groom: no projects", "err", err)
+		r.o.Log.Debug("groom: no projects", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	for _, p := range projects {
 		key := p.Summary.Ref.StoreKey()
 		rec, ok := r.review(key)
-		if !ok || rec.State != wire.GroomRunning {
+		if !ok || rec.State != StateRunning {
 			continue
 		}
 		if err := r.follow(ctx, p.Summary.Identifier, key, rec); err != nil {
-			r.o.Log.Warn("groom: save the review", "project", p.Summary.Identifier, "err", err)
+			r.o.Log.Warn("groom: save the review", "project", p.Summary.Identifier, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
 
-func (r *Runs) review(key string) (wire.GroomReview, bool) {
-	var rec wire.GroomReview
+func (r *Runs) review(key string) (Review, bool) {
+	var rec Review
 	_, ok := r.o.Reviews.Body(reviewKind, key, &rec)
 	return rec, ok
 }
@@ -519,7 +542,7 @@ func (r *Runs) review(key string) (wire.GroomReview, bool) {
 func startKey(ident string) string { return keyPrefix + strings.ToUpper(ident) }
 
 // follow ends the run of rec when its turn ends.
-func (r *Runs) follow(ctx context.Context, ident, key string, rec wire.GroomReview) error {
+func (r *Runs) follow(ctx context.Context, ident, key string, rec Review) error {
 	turn, done := r.turns.Ended(ctx, startKey(ident), rec.At, time.Duration(rec.Worked*float64(time.Second)), timeout)
 	if !done {
 		return nil
@@ -537,9 +560,9 @@ func (r *Runs) follow(ctx context.Context, ident, key string, rec wire.GroomRevi
 }
 
 // end saves the result or the failure of a run.
-func (r *Runs) end(key string, rec wire.GroomReview, result *wire.GroomResult, failure, reply string) error {
+func (r *Runs) end(key string, rec Review, result *Result, failure, reply string) error {
 	// The read of a session takes time: the user can discard the run, and the home can move.
-	if cur, ok := r.review(key); !ok || !cur.At.Equal(rec.At) || cur.State != wire.GroomRunning || !r.o.Owns() {
+	if cur, ok := r.review(key); !ok || !cur.At.Equal(rec.At) || cur.State != StateRunning || !r.o.Owns() {
 		return nil
 	}
 	rec.At, rec.Result, rec.State = r.now(), result, ""
@@ -550,12 +573,12 @@ func (r *Runs) end(key string, rec wire.GroomReview, result *wire.GroomResult, f
 		}
 		rec.Result, failure = nil, err.Error()
 	}
-	rec.State, rec.Error, rec.Reply = wire.GroomFailed, failure, wire.Clip(reply, replyMax)
+	rec.State, rec.Error, rec.Reply = StateFailed, failure, app.Clip(reply, replyMax)
 	return r.put(key, &rec)
 }
 
 // put writes the review. A record that is too long loses its optional parts, one group at a time.
-func (r *Runs) put(key string, rec *wire.GroomReview) error {
+func (r *Runs) put(key string, rec *Review) error {
 	cuts := []func(){
 		func() {
 			rec.Reply = ""
@@ -595,5 +618,5 @@ func (r *Runs) put(key string, rec *wire.GroomReview) error {
 func (r *Runs) now() time.Time { return r.o.Now().UTC().Truncate(time.Second) }
 
 func (r *Runs) order(kind string) runtime.Order {
-	return runtime.Order{ID: "groom-" + kind + "-" + wire.RandomHex(8), ExpiresAt: r.o.Now().Add(orderTTL)}
+	return runtime.Order{ID: "groom-" + kind + "-" + app.RandomHex(8), ExpiresAt: r.o.Now().Add(orderTTL)}
 }

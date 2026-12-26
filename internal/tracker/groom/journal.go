@@ -1,4 +1,3 @@
-// Package groom writes the lines of a Groom review to the tracker, and undoes them (OVERSIRE-1286).
 package groom
 
 import (
@@ -13,45 +12,49 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 )
+
+// Adopter gives the journal of the app to take when the app changed it (store.Adopter).
+type Adopter interface {
+	Take(file string, take func(data []byte) error) error
+}
 
 // Journal keeps the old values of the last Groom of each project, on this machine only. A project has one file of
 // JSON lines that only grows. Each line is on the disk before the next step.
 type Journal struct {
 	dir string
-	app *store.Adopter // the journal of the app, for the last Groom before an update
+	app Adopter // the journal of the app, for the last Groom before an update
 	now func() time.Time
 	mu  sync.Mutex
 }
 
 // NewJournal makes a Journal. dir is <data>/groom.
-func NewJournal(dir string, app *store.Adopter, now func() time.Time) *Journal {
+func NewJournal(dir string, app Adopter, now func() time.Time) *Journal {
 	return &Journal{dir: dir, app: app, now: now}
 }
 
 // line is one line of a journal file.
 type line struct {
-	Type    string           `json:"type"` // begin, entry, written
-	At      time.Time        `json:"at"`
-	Project *wire.ProjectRef `json:"project,omitempty"` // begin
-	Review  time.Time        `json:"review,omitzero"`   // begin
-	Entry   *entry           `json:"entry,omitempty"`
-	Key     string           `json:"key,omitempty"` // written
+	Type    string              `json:"type"` // begin, entry, written
+	At      time.Time           `json:"at"`
+	Project *session.ProjectRef `json:"project,omitempty"` // begin
+	Review  time.Time           `json:"review,omitzero"`   // begin
+	Entry   *entry              `json:"entry,omitempty"`
+	Key     string              `json:"key,omitempty"` // written
 }
 
 // entry is the old values of one item. A nil value did not change.
 type entry struct {
-	Key     string               `json:"key"`
-	Ref     wire.ItemRef         `json:"ref"`
-	Status  *string              `json:"status,omitempty"`
-	Body    *string              `json:"body,omitempty"`
-	Parent  *string              `json:"parent,omitempty"` // "": the item had no parent
-	Intake  *provider.IntakeItem `json:"intake,omitempty"` // the item is in the intake
-	Triaged bool                 `json:"triaged,omitempty"`
-	Added   []wire.ItemRelation  `json:"added,omitempty"`
+	Key     string                `json:"key"`
+	Ref     session.ItemRef       `json:"ref"`
+	Status  *string               `json:"status,omitempty"`
+	Body    *string               `json:"body,omitempty"`
+	Parent  *string               `json:"parent,omitempty"` // "": the item had no parent
+	Intake  *source.IntakeItem    `json:"intake,omitempty"` // the item is in the intake
+	Triaged bool                  `json:"triaged,omitempty"`
+	Added   []source.ItemRelation `json:"added,omitempty"`
 }
 
 // join adds the values of a later write. The first old value of each field stays.
@@ -78,7 +81,7 @@ func (e *entry) join(n entry) {
 
 // record is the journal of one project.
 type record struct {
-	project    wire.ProjectRef
+	project    session.ProjectRef
 	at, review time.Time
 	items      []*journaled
 }
@@ -97,7 +100,7 @@ func (r *record) item(key string) *journaled {
 }
 
 // begin starts a new journal of a project. With fresh false, or for the review of the journal, the journal stays.
-func (j *Journal) begin(p wire.ProjectRef, review time.Time, fresh bool) error {
+func (j *Journal) begin(p session.ProjectRef, review time.Time, fresh bool) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	old, err := j.load(p.Key)
@@ -251,8 +254,8 @@ func (j *Journal) takeApp() error { return j.app.Take("store/groom-journal.json"
 // adopt joins the journals of the app with those here: for each project the journal with the later start stays.
 func (j *Journal) adopt(data []byte) error {
 	var app map[string]struct {
-		Project wire.ProjectRef `json:"project"`
-		At      time.Time       `json:"at"`
+		Project session.ProjectRef `json:"project"`
+		At      time.Time          `json:"at"`
 		Entries []struct {
 			entry
 			Parent *struct {
