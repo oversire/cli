@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
+	floworders "github.com/oversire/cli/internal/flow/orders"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
@@ -92,7 +93,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	direct := orders.NewDirect(runner, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
-	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)
+	claims := orders.NewClaims(runner, floworders.NewClaimRows(capt).OnClaim)
 	claims.Log = c.log
 	srv.Handle(claims.Routes()...)
 	reports.add(book)
