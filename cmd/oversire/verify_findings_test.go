@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/wire"
 )
@@ -28,22 +29,22 @@ func (d *findingDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.reqs = append(d.reqs, r.Method+" "+r.URL.RequestURI())
 	d.body = append(d.body, string(b))
 	d.mu.Unlock()
-	f := wire.VerifyFinding{ID: "vf_1", Repo: "o/r", Title: "CI has no timeout", Severity: wire.SeverityHigh, State: wire.FindingNew, Minutes30d: 120,
-		Detector: "noTimeout", Rule: "A rule.", Evidence: wire.VerifyEvidence{Count: 2, Minutes: 120, Runs: []wire.VerifyEvidenceRun{{URL: "https://x/1", Minutes: 100}}}}
+	f := checks.VerifyFinding{ID: "vf_1", Repo: "o/r", Title: "CI has no timeout", Severity: checks.SeverityHigh, State: checks.FindingNew, Minutes30d: 120,
+		Detector: "noTimeout", Rule: "A rule.", Evidence: checks.VerifyEvidence{Count: 2, Minutes: 120, Runs: []checks.VerifyEvidenceRun{{URL: "https://x/1", Minutes: 100}}}}
 	switch {
 	case r.URL.Path == "/v1/verify/findings/run":
 		writeJSON(w, finding.Report{Detectors: 12, Candidates: 3, Opened: 2})
 	case r.URL.Path == "/v1/verify/findings/vf_ai":
 		at := time.Date(2026, 12, 7, 9, 5, 0, 0, time.UTC)
-		f.ID, f.State, f.Item, f.Run, f.Session, f.PR = "vf_ai", wire.FindingInProgress, "TREBI-412", "rb_7f3a", "s_91c2", "https://x/pull/88"
-		f.Rank, f.Why, f.Fix, f.FixShape, f.Diff, f.Steps, f.AIAt, f.AIModel = 1, "No timeout.", wire.FixWorkOrder, wire.FixShapeTimeout,
+		f.ID, f.State, f.Item, f.Run, f.Session, f.PR = "vf_ai", checks.FindingInProgress, "TREBI-412", "rb_7f3a", "s_91c2", "https://x/pull/88"
+		f.Rank, f.Why, f.Fix, f.FixShape, f.Diff, f.Steps, f.AIAt, f.AIModel = 1, "No timeout.", checks.FixWorkOrder, checks.FixShapeTimeout,
 			"+    timeout-minutes: 30\n", []string{"Add the timeout."}, &at, "m1"
 		writeJSON(w, f)
 	case strings.HasSuffix(r.URL.Path, "/state"):
-		f.State = wire.FindingIgnored
+		f.State = checks.FindingIgnored
 		writeJSON(w, f)
 	case r.URL.Path == "/v1/verify/findings":
-		writeJSON(w, wire.VerifyFindingsPage{Findings: []wire.VerifyFinding{f}, Counts: map[wire.VerifyFindingState]int{wire.FindingNew: 1}})
+		writeJSON(w, checks.VerifyFindingsPage{Findings: []checks.VerifyFinding{f}, Counts: map[checks.VerifyFindingState]int{checks.FindingNew: 1}})
 	default:
 		writeJSON(w, f)
 	}
@@ -56,7 +57,7 @@ func TestVerifyFindingsCommandJSON(t *testing.T) {
 	if err := c.verify(context.Background(), []string{"findings", "--state", "new", "--state", "open", "--repo", "o/r", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.VerifyFindingsPage
+	var page checks.VerifyFindingsPage
 	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Findings) != 1 || page.Findings[0].ID != "vf_1" {
 		t.Fatalf("%v %s", err, out.String())
 	}
@@ -103,15 +104,15 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 	if d.reqs[0] != "POST /v1/verify/findings/vf_1/state?by=human" {
 		t.Fatalf("request %q", d.reqs[0])
 	}
-	var patch wire.VerifyFindingPatch
+	var patch checks.VerifyFindingPatch
 	json.Unmarshal([]byte(d.body[0]), &patch)
-	if patch.State != wire.FindingIgnored || patch.Reason != "known" || patch.Until == nil || time.Until(*patch.Until) < 6*24*time.Hour {
+	if patch.State != checks.FindingIgnored || patch.Reason != "known" || patch.Until == nil || time.Until(*patch.Until) < 6*24*time.Hour {
 		t.Fatalf("patch %+v", patch)
 	}
 	if err := c.verify(ctx, []string{"findings", "ignore", "vf_1", "--always", "--reason", "x", "--by", "agent"}); err != nil {
 		t.Fatal(err)
 	}
-	patch = wire.VerifyFindingPatch{}
+	patch = checks.VerifyFindingPatch{}
 	json.Unmarshal([]byte(d.body[1]), &patch)
 	if d.reqs[1] != "POST /v1/verify/findings/vf_1/state?by=agent" || patch.Until != nil {
 		t.Fatalf("%q %+v", d.reqs[1], patch)
@@ -119,15 +120,15 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 	if err := c.verify(ctx, []string{"findings", "state", "vf_1", "inProgress", "--item", "OVERSIRE-7", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	patch = wire.VerifyFindingPatch{}
+	patch = checks.VerifyFindingPatch{}
 	json.Unmarshal([]byte(d.body[2]), &patch)
-	if patch.State != wire.FindingInProgress || patch.Item != "OVERSIRE-7" {
+	if patch.State != checks.FindingInProgress || patch.Item != "OVERSIRE-7" {
 		t.Fatalf("patch %+v", patch)
 	}
 	if err := c.verify(ctx, []string{"findings", "state", "vf_1", "inProgress", "--session", "s_1"}); err != nil {
 		t.Fatal(err)
 	}
-	patch = wire.VerifyFindingPatch{}
+	patch = checks.VerifyFindingPatch{}
 	json.Unmarshal([]byte(d.body[3]), &patch)
 	if patch.Session != "s_1" || patch.Item != "" {
 		t.Fatalf("patch %+v", patch)

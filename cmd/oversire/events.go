@@ -16,10 +16,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const eventsUsage = `usage:
@@ -132,7 +132,7 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.EventPage
+	var page event.EventPage
 	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
 		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}
@@ -146,7 +146,7 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printEvents(p wire.EventPage, newest bool) {
+func (c *cli) printEvents(p event.EventPage, newest bool) {
 	fmt.Fprintf(c.out, "%d rows, head %d\n", len(p.Events), p.Head)
 	c.printRows(p.Events)
 	if p.More {
@@ -158,7 +158,7 @@ func (c *cli) printEvents(p wire.EventPage, newest bool) {
 	}
 }
 
-func (c *cli) printRows(rows []wire.Event) {
+func (c *cli) printRows(rows []event.Record) {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	for _, e := range rows {
 		item := e.Item
@@ -354,7 +354,7 @@ func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 func (t *eventTail) read(ctx context.Context) error {
 	for {
 		t.query.Set("after", strconv.FormatInt(t.cursor, 10))
-		var page wire.EventPage
+		var page event.EventPage
 		if err := t.d.call(ctx, "GET", t.path+"?"+t.query.Encode(), nil, &page); err != nil {
 			if de, ok := errors.AsType[*daemonError](err); ok && de.Status >= 400 && de.Status < 500 {
 				return &exitError{1, err} // the same call fails again

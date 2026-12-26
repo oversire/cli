@@ -12,8 +12,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/finding"
-	"github.com/oversire/cli/wire"
 )
 
 const findingsUsage = `usage:
@@ -70,9 +70,9 @@ func (c *cli) findingFlags(name string, args []string, setup func(fs *flag.FlagS
 
 func (c *cli) defaultBy() string {
 	if c.agentSession().id != "" {
-		return string(wire.ByAgent)
+		return string(checks.ByAgent)
 	}
-	return string(wire.ByHuman)
+	return string(checks.ByHuman)
 }
 
 func (c *cli) findingList(ctx context.Context, args []string) error {
@@ -95,7 +95,7 @@ func (c *cli) findingList(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.VerifyFindingsPage
+	var page checks.VerifyFindingsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/verify/findings?"+q.Encode(), nil, &page); err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func (c *cli) findingList(ctx context.Context, args []string) error {
 
 // printNote prints the What changed note. A home with no note gives 404, and the list stands alone.
 func (c *cli) printNote(ctx context.Context, d daemonClient) error {
-	var n wire.VerifyNote
+	var n checks.VerifyNote
 	err := d.call(ctx, http.MethodGet, "/v1/verify/note", nil, &n)
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
 		return nil
@@ -155,7 +155,7 @@ func (c *cli) findingShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var f wire.VerifyFinding
+	var f checks.VerifyFinding
 	if err := d.call(ctx, http.MethodGet, "/v1/verify/findings/"+url.PathEscape(id), nil, &f); err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (c *cli) findingShow(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printFinding(f wire.VerifyFinding) {
+func (c *cli) printFinding(f checks.VerifyFinding) {
 	fmt.Fprintf(c.out, "%s  %s  %s\n%s\n", f.ID, f.Severity, f.State, f.Title)
 	fmt.Fprintf(c.out, "Repo: %s\nDetector: %s\nRule: %s\n", f.Repo, f.Detector, f.Rule)
 	fmt.Fprintf(c.out, "Waste: %.0f min in 30 days (%d runs)\n", f.Minutes30d, f.Evidence.Count)
@@ -219,12 +219,12 @@ func (c *cli) printFinding(f wire.VerifyFinding) {
 	}
 }
 
-func (c *cli) setFindingState(ctx context.Context, id, by string, patch wire.VerifyFindingPatch, asJSON bool) error {
+func (c *cli) setFindingState(ctx context.Context, id, by string, patch checks.VerifyFindingPatch, asJSON bool) error {
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	var f wire.VerifyFinding
+	var f checks.VerifyFinding
 	if err := d.call(ctx, http.MethodPost, "/v1/verify/findings/"+url.PathEscape(id)+"/state?by="+url.QueryEscape(by), patch, &f); err != nil {
 		return err
 	}
@@ -250,7 +250,7 @@ func (c *cli) findingIgnore(ctx context.Context, args []string) error {
 	if strings.TrimSpace(*reason) == "" || *always == (*days > 0) {
 		return &exitError{2, errors.New("Give --reason and one of --days N or --always.")}
 	}
-	patch := wire.VerifyFindingPatch{State: wire.FindingIgnored, Reason: *reason}
+	patch := checks.VerifyFindingPatch{State: checks.FindingIgnored, Reason: *reason}
 	if !*always {
 		until := time.Now().Add(time.Duration(*days) * 24 * time.Hour).UTC()
 		patch.Until = &until
@@ -267,7 +267,7 @@ func (c *cli) findingState(ctx context.Context, args []string) error {
 	if err != nil || len(pos) != 2 {
 		return findingsUsageErr()
 	}
-	patch := wire.VerifyFindingPatch{State: wire.VerifyFindingState(pos[1]), Item: *item, Session: *session}
+	patch := checks.VerifyFindingPatch{State: checks.VerifyFindingState(pos[1]), Item: *item, Session: *session}
 	return c.setFindingState(ctx, pos[0], *by, patch, *asJSON)
 }
 

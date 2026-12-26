@@ -10,25 +10,25 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 type fakeVendors struct{}
 
-func (fakeVendors) Accounts() []wire.AccountID {
-	return []wire.AccountID{{Provider: "fake-tracker", ID: "fake"}, {Provider: "fake-code", ID: "fake"}}
+func (fakeVendors) Accounts() []vendors.AccountID {
+	return []vendors.AccountID{{Provider: "fake-tracker", ID: "fake"}, {Provider: "fake-code", ID: "fake"}}
 }
 
-func (fakeVendors) Layer(id wire.AccountID) provider.Layer {
+func (fakeVendors) Layer(id vendors.AccountID) provider.Layer {
 	if id.Provider == "fake-tracker" {
 		return provider.LayerTracker
 	}
 	return provider.LayerCodeHost
 }
 
-func (fakeVendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+func (fakeVendors) Provider(_ context.Context, id vendors.AccountID) (provider.Provider, error) {
 	if id.Provider == "fake-tracker" {
 		return providertest.NewFakeTracker(), nil
 	}

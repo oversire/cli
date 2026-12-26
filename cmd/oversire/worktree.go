@@ -11,8 +11,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 const worktreeUsage = `usage:
@@ -71,7 +72,7 @@ func (c *cli) worktreeList(ctx context.Context, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	var page wire.WorktreesPage
+	var page binding.WorktreesPage
 	if err := d.call(ctx, "GET", "/v1/worktrees", nil, &page); err != nil {
 		return err
 	}
@@ -92,7 +93,7 @@ func (c *cli) worktreeList(ctx context.Context, asJSON bool) error {
 
 const worktreeHead = "REPO\tBRANCH\tBASE\tCHANGES\tAHEAD\tSESSION\tITEM\tPATH"
 
-func worktreeRow(w wire.WorktreeInfo) string {
+func worktreeRow(w binding.WorktreeInfo) string {
 	item := "-"
 	if w.Guess != nil {
 		item = w.Guess.Key + " (" + w.Guess.From + ")"
@@ -105,7 +106,7 @@ func (c *cli) worktreeListAll(ctx context.Context, asJSON bool) error {
 	f := c.newAppFlags("worktree ls")
 	*f.json = asJSON
 	return c.runAction(ctx, f, "worktree.list", map[string]any{}, func(data json.RawMessage) error {
-		var g wire.GroupWorktrees
+		var g binding.GroupWorktrees
 		if err := json.Unmarshal(data, &g); err != nil {
 			return err
 		}
@@ -155,7 +156,7 @@ func (c *cli) worktreeBindings(ctx context.Context, key, dir string, asJSON bool
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var page wire.WorktreeBindingsPage
+	var page binding.WorktreeBindingsPage
 	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
 		return err
 	}
@@ -215,7 +216,9 @@ func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 }
 
 func (c *cli) printCleanupLines(data json.RawMessage) error {
-	var page struct{ Items map[string][]wire.CleanupLine }
+	var page struct {
+		Items map[string][]cleanup.CleanupLine
+	}
 	if err := json.Unmarshal(data, &page); err != nil {
 		return err
 	}

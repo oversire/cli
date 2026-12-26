@@ -11,6 +11,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
@@ -18,9 +19,9 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-type settingsDrafts []wire.EventDraft
+type settingsDrafts []event.Draft
 
-func (d *settingsDrafts) Add(_ context.Context, row wire.EventDraft) { *d = append(*d, row) }
+func (d *settingsDrafts) Add(_ context.Context, row event.Draft) { *d = append(*d, row) }
 
 // The commands change a real settings book of the daemon.
 func TestSettingsCommand(t *testing.T) {
@@ -58,7 +59,7 @@ func TestSettingsCommand(t *testing.T) {
 			t.Errorf("%s: %s", tc.args, got)
 		}
 	}
-	catalog, err := wire.LoadEventCatalog()
+	catalog, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}

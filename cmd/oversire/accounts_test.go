@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -26,10 +27,10 @@ func squeeze(s string) []string {
 
 // agentAccountsRoute answers GET /v1/agent-accounts with one defined account.
 func agentAccountsRoute() server.Route {
-	page := wire.AgentAccountsPage{
-		Accounts: []wire.AgentAccount{{ID: "claude:obs", Level: wire.AgentLevelWarn}},
-		Defined: []wire.AgentAccountView{{
-			Def:      wire.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: "anthropic", Login: "subscription"},
+	page := agent.AgentAccountsPage{
+		Accounts: []agent.AgentAccount{{ID: "claude:obs", Level: agent.AgentLevelWarn}},
+		Defined: []agent.AgentAccountView{{
+			Def:      agent.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: "anthropic", Login: "subscription"},
 			Agents:   []string{"build"},
 			Observed: []string{"claude:obs"},
 		}},

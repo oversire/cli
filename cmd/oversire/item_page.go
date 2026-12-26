@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const itemPageUsage = `usage:
@@ -52,7 +52,7 @@ func (c *cli) itemDraft(ctx context.Context, args []string) error {
 }
 
 func (c *cli) printDraft(data json.RawMessage) error {
-	var d wire.ItemDraft
+	var d work.ItemDraft
 	if err := json.Unmarshal(data, &d); err != nil {
 		return err
 	}

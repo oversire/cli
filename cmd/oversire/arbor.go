@@ -17,9 +17,10 @@ import (
 
 	arborhub "github.com/oversire/arbor/hub"
 
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/wire"
 )
 
 const arborUsage = `usage:
@@ -80,7 +81,7 @@ func (c *cli) arborStatus(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var s wire.ArborState
+	var s arbor.ArborState
 	if err := d.call(ctx, http.MethodGet, "/v1/arbor", nil, &s); err != nil {
 		return arborErr(err)
 	}
@@ -104,8 +105,8 @@ func (c *cli) arborSet(ctx context.Context, on bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	var s wire.ArborState
-	body := wire.ArborSettings{Enabled: on, Via: "cli"}
+	var s arbor.ArborState
+	body := arbor.ArborSettings{Enabled: on, Via: "cli"}
 	if err := d.call(ctx, http.MethodPut, "/v1/arbor/settings", body, &s); err != nil {
 		return arborErr(err)
 	}
@@ -126,14 +127,14 @@ func (c *cli) arborSync(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var s wire.ArborState
+	var s arbor.ArborState
 	if err := d.call(ctx, http.MethodPost, "/v1/arbor/sync", nil, &s); err != nil {
 		return arborErr(err)
 	}
 	return c.printArbor(f, s)
 }
 
-func (c *cli) printArbor(f *appFlags, s wire.ArborState) error {
+func (c *cli) printArbor(f *appFlags, s arbor.ArborState) error {
 	if *f.json {
 		return c.printJSON(s)
 	}
@@ -153,10 +154,10 @@ func (c *cli) printArbor(f *appFlags, s wire.ArborState) error {
 	if s.Error != "" {
 		fmt.Fprintf(c.out, "error:     %s\n", s.Error)
 	}
-	if s.State == wire.ArborOld {
+	if s.State == arbor.ArborOld {
 		fmt.Fprintf(c.out, "Run arbor server restart to use Arbor %s or newer.\n", s.MinVersion)
 	}
-	if s.State == wire.ArborUnsupported {
+	if s.State == arbor.ArborUnsupported {
 		fmt.Fprintln(c.out, "Arbor does not run on Windows.")
 	}
 	if len(s.Folders) > 0 {
@@ -228,7 +229,7 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		}
 		return &exitError{1, err}
 	}
-	var links wire.ReviewLinks
+	var links review.ReviewLinks
 	if err := get("/links", &links); err != nil {
 		return err
 	}
@@ -237,7 +238,7 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 	}
 	part := strings.ToUpper(*item)
 	if len(pos) == 1 {
-		if part == key && !slices.ContainsFunc(links.Changes, func(l wire.ReviewChangesLink) bool { return l.Part == part }) {
+		if part == key && !slices.ContainsFunc(links.Changes, func(l review.ReviewChangesLink) bool { return l.Part == part }) {
 			part = "" // not a folded review: the item is the whole review
 		}
 		var out []review.ArborLink
@@ -257,7 +258,7 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		}
 		return nil
 	}
-	var matches []wire.ReviewFileLink
+	var matches []review.ReviewFileLink
 	for _, f := range links.Files {
 		if f.Repo == repo && f.Path == path && (part == "" || f.Item == part) {
 			matches = append(matches, f)
@@ -270,16 +271,16 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		return &exitError{1, fmt.Errorf("%s/%s is in more than one part of %s. Give --item SUB.", repo, path, key)}
 	}
 	// The line mark needs the state of the file.
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	if err := get("", &det); err != nil {
 		return err
 	}
 	link := matches[0].URL
-	i := slices.IndexFunc(det.Files, func(f wire.ReviewFile) bool { return f.Repo == repo && f.Path == path && f.Item == matches[0].Item })
+	i := slices.IndexFunc(det.Files, func(f review.ReviewFile) bool { return f.Repo == repo && f.Path == path && f.Item == matches[0].Item })
 	// The view of a merged range has no lines.
 	if line > 0 && i >= 0 && !det.Files[i].Binary && strings.Contains(link, "/-/diff/") {
 		side := "#L"
-		if *old || det.Files[i].Status == wire.FileDeleted {
+		if *old || det.Files[i].Status == code.FileDeleted {
 			side = "#O"
 		}
 		link += side + strconv.Itoa(line)

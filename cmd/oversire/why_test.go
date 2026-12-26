@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestWhy(t *testing.T) {
@@ -24,8 +24,8 @@ func TestWhy(t *testing.T) {
 	}
 	rows := eventstest.Open(t, time.Now)
 	const trace, other = "4bf92f3577b34da6a3ce929d0e0e4736", "4bf92f0000000000000000000000000a"
-	if _, err := rows.Append(context.Background(), []wire.EventDraft{{ID: "github:run/1", Kind: "ci.completed", At: time.Now().Add(-time.Minute),
-		ActorType: wire.ActorProvider, Actor: "github", Via: "poll", Item: "OVERSIRE-12", Summary: "Test failed", Trace: trace}}); err != nil {
+	if _, err := rows.Append(context.Background(), []event.Draft{{ID: "github:run/1", Kind: "ci.completed", At: time.Now().Add(-time.Minute),
+		ActorType: event.ActorProvider, Actor: "github", Via: "poll", Item: "OVERSIRE-12", Summary: "Test failed", Trace: trace}}); err != nil {
 		t.Fatal(err)
 	}
 	appDaemon(t, c, webserver.TraceRoute(book, rows.Log()))

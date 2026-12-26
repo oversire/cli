@@ -20,12 +20,18 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -112,11 +118,11 @@ func TestServeFeatures(t *testing.T) {
 	if b, err := os.ReadFile(settings); err != nil || !bytes.Equal(b, seed) {
 		t.Errorf("the daemon changed the hooks: %v %s", err, b)
 	}
-	want := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}
+	want := session.HarnessHooks{Name: "claude", Hooks: session.HooksOutdated, Problem: session.HookExeMissing, Exe: "/gone/oversire"}
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs, wire.FeatureActions, wire.FeatureTickets} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs, fleet.FeatureActions, fleet.FeatureTickets} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}
@@ -157,7 +163,7 @@ func TestServeFeatures(t *testing.T) {
 		if a.Command != "" && !usageCovers(a.Command) {
 			t.Errorf("%s: %q is not in the usage text", a.ID, a.Command)
 		}
-		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg wire.ActionArg) bool { return arg.Secret })
+		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg app.ActionArg) bool { return arg.Secret })
 	}
 	// A family that serve does not add is not in the table.
 	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all", "runbook.list", "runbook.create",
@@ -233,7 +239,7 @@ func TestServeFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var page wire.WorktreeBindingsPage
+	var page binding.WorktreeBindingsPage
 	json.NewDecoder(resp.Body).Decode(&page)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || page.Bindings == nil {
@@ -243,7 +249,7 @@ func TestServeFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var maps wire.TestMapsPage
+	var maps checks.TestMapsPage
 	json.NewDecoder(resp.Body).Decode(&maps)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || maps.Maps == nil {
@@ -258,12 +264,12 @@ func TestServeFeatures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(preview, "index.html"), []byte("<!doctype html><html><body><h1>Preview</h1></body></html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	putBody, _ := json.Marshal(wire.ArtifactPut{Tickets: []string{"OVERSIRE-686"}, Dir: preview, Name: "preview", Agent: "cli"})
+	putBody, _ := json.Marshal(artifact.ArtifactPut{Tickets: []string{"OVERSIRE-686"}, Dir: preview, Name: "preview", Agent: "cli"})
 	pr, err := http.Post(base+"/v1/artifacts/put", "application/json", bytes.NewReader(putBody))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ans wire.ArtifactAnswer
+	var ans artifact.ArtifactAnswer
 	json.NewDecoder(pr.Body).Decode(&ans)
 	pr.Body.Close()
 	if pr.StatusCode != http.StatusOK || ans.Next.Next != "done" || !strings.HasPrefix(ans.Artifact.Local, base+"/artifacts/") || len(ans.Artifact.Local) != len(base+"/artifacts/")+32 {
@@ -302,7 +308,7 @@ func TestServeFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var accounts wire.AgentAccountsPage
+	var accounts agent.AgentAccountsPage
 	json.NewDecoder(resp.Body).Decode(&accounts)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || accounts.Levels.WarnAt != 70 || accounts.Levels.HighAt != 90 {
@@ -320,7 +326,7 @@ func TestServeFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var trees wire.WorktreesPage
+	var trees binding.WorktreesPage
 	json.NewDecoder(resp.Body).Decode(&trees)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || trees.Worktrees == nil {
@@ -342,15 +348,15 @@ func TestOrcaHintsFanOut(t *testing.T) {
 }
 
 func TestHookHealth(t *testing.T) {
-	ok := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksInstalled}
-	stale := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksInstalled, Problem: wire.HookStale}
-	dead := wire.HarnessHooks{Name: "codex", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}
-	none := wire.HarnessHooks{Name: "codex", Hooks: wire.HooksMissing}
-	for want, st := range map[string][]wire.HarnessHooks{
+	ok := session.HarnessHooks{Name: "claude", Hooks: session.HooksInstalled}
+	stale := session.HarnessHooks{Name: "claude", Hooks: session.HooksInstalled, Problem: session.HookStale}
+	dead := session.HarnessHooks{Name: "codex", Hooks: session.HooksOutdated, Problem: session.HookExeMissing, Exe: "/gone/oversire"}
+	none := session.HarnessHooks{Name: "codex", Hooks: session.HooksMissing}
+	for want, st := range map[string][]session.HarnessHooks{
 		"broken": {stale, dead},
 		"stale":  {stale, none},
 		"live":   {none, ok},
-		"off":    {none, {Name: "claude", Hooks: wire.HooksOutdated}},
+		"off":    {none, {Name: "claude", Hooks: session.HooksOutdated}},
 	} {
 		if got := hookHealth(st); got != want {
 			t.Errorf("%+v: %s, want %s", st, got, want)
@@ -391,7 +397,7 @@ func TestKeepHooksRepairsAtStart(t *testing.T) {
 	if err != nil || bytes.Contains(b, []byte("/gone/")) {
 		t.Fatalf("%v %s", err, b)
 	}
-	if st := c.installer().Status()[0]; st.Name != "claude" || st.Hooks != wire.HooksInstalled || st.Problem != "" {
+	if st := c.installer().Status()[0]; st.Name != "claude" || st.Hooks != session.HooksInstalled || st.Problem != "" {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -402,10 +408,10 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	now := time.Now()
 	clock := func() time.Time { return now }
 	book := session.NewBook("mbp", path, nil, clock)
-	st := wire.PhaseWorking
-	book.Apply(session.Patch{ID: "A", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeOrca),
+	st := session.PhaseWorking
+	book.Apply(session.Patch{ID: "A", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
-	book.Apply(session.Patch{ID: "B", Source: session.FromOrca, At: now, Runtime: ptr(wire.RuntimeOrca),
+	book.Apply(session.Patch{ID: "B", Source: session.FromOrca, At: now, Runtime: ptr(agent.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S2"), State: &st})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := clearOpenCodePaneIDs(book, data, log); err != nil {
@@ -421,7 +427,7 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	if s, _ := reload.Get("B"); s.HarnessSession != "S2" {
 		t.Fatalf("B %+v", s)
 	}
-	reload.Apply(session.Patch{ID: "C", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeOrca),
+	reload.Apply(session.Patch{ID: "C", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S3"), State: &st})
 	if err := reload.Save(true); err != nil {
 		t.Fatal(err)
@@ -438,15 +444,15 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 func TestPaceBindMapsEachKind(t *testing.T) {
 	at := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
 	store := conduct.NewStore(t.TempDir())
-	if err := store.Save(wire.ConductRun{ID: "r-1", State: wire.ConductRunning, Started: at, Updated: at, Log: []wire.ConductLogLine{}, Tickets: []wire.ConductWorker{
-		{Key: "OVERSIRE-1", Blockers: []string{}, External: []string{}, Kind: wire.ConductSubagent, State: wire.WorkerStarting},
-		{Key: "OVERSIRE-2", Blockers: []string{}, External: []string{}, Kind: wire.ConductSubagent, State: wire.WorkerStarting},
-		{Key: "OVERSIRE-3", Blockers: []string{}, External: []string{}, Kind: wire.ConductSession, State: wire.WorkerWorking},
+	if err := store.Save(conduct.ConductRun{ID: "r-1", State: conduct.ConductRunning, Started: at, Updated: at, Log: []conduct.ConductLogLine{}, Tickets: []conduct.ConductWorker{
+		{Key: "OVERSIRE-1", Blockers: []string{}, External: []string{}, Kind: conduct.ConductSubagent, State: conduct.WorkerStarting},
+		{Key: "OVERSIRE-2", Blockers: []string{}, External: []string{}, Kind: conduct.ConductSubagent, State: conduct.WorkerStarting},
+		{Key: "OVERSIRE-3", Blockers: []string{}, External: []string{}, Kind: conduct.ConductSession, State: conduct.WorkerWorking},
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	p := paceBind{conduct.NewEngine(store, nil, nil, nil)}
-	tickets := func() []wire.ConductWorker {
+	tickets := func() []conduct.ConductWorker {
 		r, _ := p.e.Get("r-1")
 		return r.Tickets
 	}
@@ -455,21 +461,21 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 	// An OpenCode child: the session of its env is its id.
 	p.bound(pace.Bound{Entry: pace.Entry{ID: "ses_child", Kind: pace.KindSubagent, Harness: "opencode", Session: "ses_child", Key: "OVERSIRE-2"}})
 	// A session entry only moves the state: a park gives the wake time.
-	p.bound(pace.Bound{Entry: pace.Entry{ID: "os1", Kind: pace.KindSession, Harness: "claude", Session: "hs1", Book: "os1", Key: "OVERSIRE-3"}, Verdict: wire.PacePark, Until: &at})
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "os1", Kind: pace.KindSession, Harness: "claude", Session: "hs1", Book: "os1", Key: "OVERSIRE-3"}, Verdict: pace.PacePark, Until: &at})
 	got := tickets()
-	if w := got[0]; w.State != wire.WorkerWorking || w.Kind != wire.ConductSubagent || w.Session != "s1" || w.Subagent != "a1" {
+	if w := got[0]; w.State != conduct.WorkerWorking || w.Kind != conduct.ConductSubagent || w.Session != "s1" || w.Subagent != "a1" {
 		t.Fatalf("the Claude subagent: %+v", w)
 	}
-	if w := got[1]; w.State != wire.WorkerWorking || w.Kind != wire.ConductSubagent || w.Session != "" || w.Subagent != "ses_child" {
+	if w := got[1]; w.State != conduct.WorkerWorking || w.Kind != conduct.ConductSubagent || w.Session != "" || w.Subagent != "ses_child" {
 		t.Fatalf("the OpenCode child: %+v", w)
 	}
-	if w := got[2]; w.State != wire.WorkerParked || w.Kind != wire.ConductSession || w.Until == nil || !w.Until.Equal(at) || w.Subagent != "" {
+	if w := got[2]; w.State != conduct.WorkerParked || w.Kind != conduct.ConductSession || w.Until == nil || !w.Until.Equal(at) || w.Subagent != "" {
 		t.Fatalf("the session entry: %+v", w)
 	}
 	// A go wakes the parked worker. A key of no run changes nothing.
-	p.bound(pace.Bound{Entry: pace.Entry{ID: "os1", Kind: pace.KindSession, Key: "OVERSIRE-3"}, Verdict: wire.PaceGo})
-	p.bound(pace.Bound{Entry: pace.Entry{ID: "x", Kind: pace.KindSession, Key: "EPIC-4A44BD"}, Verdict: wire.PacePark, Until: &at})
-	if w := tickets()[2]; w.State != wire.WorkerWorking || w.Until != nil || len(tickets()) != 3 {
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "os1", Kind: pace.KindSession, Key: "OVERSIRE-3"}, Verdict: pace.PaceGo})
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "x", Kind: pace.KindSession, Key: "EPIC-4A44BD"}, Verdict: pace.PacePark, Until: &at})
+	if w := tickets()[2]; w.State != conduct.WorkerWorking || w.Until != nil || len(tickets()) != 3 {
 		t.Fatalf("after the go: %+v", w)
 	}
 }
@@ -490,8 +496,8 @@ func TestPaceReadsWorkersAndRuns(t *testing.T) {
 		t.Fatalf("escalation %q, %v", asks.reason, err)
 	}
 	runs := paceRuns{fakeRunbookRuns{
-		"rb_1": {Item: wire.ItemRef{Key: "OVERSIRE-5"}, Origin: wire.RunOriginAutopilot},
-		"rb_2": {Item: wire.ItemRef{Key: "OVERSIRE-6"}},
+		"rb_1": {Item: session.ItemRef{Key: "OVERSIRE-5"}, Origin: runbook.RunOriginAutopilot},
+		"rb_2": {Item: session.ItemRef{Key: "OVERSIRE-6"}},
 	}}
 	for id, want := range map[string]bool{"rb_1": true, "rb_2": false, "rb_3": false} {
 		if key, ok := runs.AutopilotItem(id); ok != want || ok && key != "OVERSIRE-5" {
@@ -510,9 +516,9 @@ func (s *spyAsks) Escalate(_ context.Context, _, _ string, reason worker.Escalat
 	return nil
 }
 
-type fakeRunbookRuns map[string]wire.RunbookRun
+type fakeRunbookRuns map[string]runbook.RunbookRun
 
-func (f fakeRunbookRuns) Get(id string) (wire.RunbookRun, bool) { run, ok := f[id]; return run, ok }
+func (f fakeRunbookRuns) Get(id string) (runbook.RunbookRun, bool) { run, ok := f[id]; return run, ok }
 
 // A bind on the home is in the index, and calls the sender of the bindings page.
 func TestFollowBindings(t *testing.T) {
@@ -523,18 +529,18 @@ func TestFollowBindings(t *testing.T) {
 	defer log.Close()
 	x, sent := binding.NewIndex("mbp", nil), 0
 	follow := followBindings(x, func() { sent++ })
-	log.OnApply(func(ops []wire.StoreOp, _ int) { follow(ops) })
+	log.OnApply(func(ops []fleet.StoreOp, _ int) { follow(ops) })
 	device := func() string { return "mbp" }
-	b := wire.WorktreeBinding{Key: "P-1", Machine: "mbp", Root: "/w", Group: ".wt/p-1", Mode: wire.WorktreeOwn, Source: "create",
+	b := binding.WorktreeBinding{Key: "P-1", Machine: "mbp", Root: "/w", Group: ".wt/p-1", Mode: binding.WorktreeOwn, Source: "create",
 		UpdatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
-	if err := fleet.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put("P-1", b); err != nil {
+	if err := fleet.NewCollection[binding.WorktreeBinding](log, binding.CollectionWorktreeBindings, device).Put("P-1", b); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := x.Get("P-1"); !ok || sent != 1 {
 		t.Errorf("index %v, sends %d", ok, sent)
 	}
-	mark := wire.ReadMark{ID: "P-1"}
-	if err := fleet.NewCollection[wire.ReadMark](log, wire.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
+	mark := work.ReadMark{ID: "P-1"}
+	if err := fleet.NewCollection[work.ReadMark](log, work.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
 		t.Errorf("another collection: sends %d, %v", sent, err)
 	}
 }

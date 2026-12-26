@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // agentCmd is one command of the family `agent`.
@@ -181,10 +181,10 @@ func splitList(v string) []string {
 }
 
 // setEnvRows changes the env rows: it drops the unset keys, then sets the plain rows and the secret rows.
-func setEnvRows(rows []wire.AgentEnvVar, plain, secret, unset []string) ([]wire.AgentEnvVar, error) {
+func setEnvRows(rows []agent.AgentEnvVar, plain, secret, unset []string) ([]agent.AgentEnvVar, error) {
 	rows = slices.Clone(rows)
 	drop := func(key string) {
-		rows = slices.DeleteFunc(rows, func(r wire.AgentEnvVar) bool { return r.Key == key })
+		rows = slices.DeleteFunc(rows, func(r agent.AgentEnvVar) bool { return r.Key == key })
 	}
 	for _, k := range unset {
 		drop(k)
@@ -195,14 +195,14 @@ func setEnvRows(rows []wire.AgentEnvVar, plain, secret, unset []string) ([]wire.
 			return nil, &exitError{2, fmt.Errorf("Give --env as KEY=VALUE, not %q.", kv)}
 		}
 		drop(k)
-		rows = append(rows, wire.AgentEnvVar{Key: k, Value: &v})
+		rows = append(rows, agent.AgentEnvVar{Key: k, Value: &v})
 	}
 	for _, k := range secret {
 		drop(k)
-		rows = append(rows, wire.AgentEnvVar{Key: k, Secret: true})
+		rows = append(rows, agent.AgentEnvVar{Key: k, Secret: true})
 	}
 	if rows == nil {
-		rows = []wire.AgentEnvVar{}
+		rows = []agent.AgentEnvVar{}
 	}
 	return rows, nil
 }

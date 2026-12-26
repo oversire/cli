@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // The timeout of feedback wait is 2 h, and 24 h at most. The daemon holds one call for 25 s. A daemon that does not
@@ -66,7 +66,7 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 		if left <= 0 {
 			break
 		}
-		in := wire.ArtifactFeedbackWait{Session: cmp.Or(*f.session, as.id), Harness: cmp.Or(*f.harness, as.harness), Max: min(left, maxDaemonWait).String()}
+		in := artifact.ArtifactFeedbackWait{Session: cmp.Or(*f.session, as.id), Harness: cmp.Or(*f.harness, as.harness), Max: min(left, maxDaemonWait).String()}
 		began := time.Now()
 		page, err := d.ArtifactFeedbackWait(ctx, pos[0], in)
 		lastErr = nil
@@ -127,7 +127,7 @@ func (c *cli) artifactFeedbackShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.ArtifactFeedbackPage
+	var page artifact.ArtifactFeedbackPage
 	if *open {
 		page, err = d.ArtifactFeedbackOpen(ctx)
 	} else {
@@ -162,7 +162,7 @@ func (c *cli) artifactFeedbackShow(ctx context.Context, args []string) error {
 // cropFiles writes the PNG of each comment of each batch to <temp>/oversire-crops/<batch>/<comment>.png and prints
 // its path. A comment with no crop prints the reason. A crop that is still in the queue says to run the command
 // again. The exit code stays 0, so the agent reads the lines.
-func (c *cli) cropFiles(ctx context.Context, d daemonClient, page wire.ArtifactFeedbackPage) error {
+func (c *cli) cropFiles(ctx context.Context, d daemonClient, page artifact.ArtifactFeedbackPage) error {
 	old := false
 	for _, fb := range page.Batches {
 		old = old || len(fb.Comments) == 0

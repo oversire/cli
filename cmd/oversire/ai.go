@@ -86,7 +86,7 @@ func (c *cli) aiKey(ctx context.Context, args []string) error {
 	if f.agent() != "" {
 		return &exitError{1, errors.New("An agent cannot run oversire ai key " + word + ". Ask the user to run it.")}
 	}
-	var key wire.AIKeySet
+	var key ai.AIKeySet
 	if word == "set" {
 		if key.Key, err = c.secretValue("the AI key"); err != nil {
 			return err

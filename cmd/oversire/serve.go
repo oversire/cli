@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/session/ask"
@@ -64,7 +66,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
 )
@@ -235,7 +236,7 @@ type parts struct {
 	// buildStarts
 	starts *launch.Desk
 	snaps  *snap.Book
-	keyOf  func(s wire.DaemonSession) string
+	keyOf  func(s session.DaemonSession) string
 	asked  *questions.Board
 
 	// buildPoller
@@ -296,7 +297,7 @@ type parts struct {
 	explainer *ci.Explainer
 
 	// buildJobs
-	findingNotify func(wire.VerifyFinding)
+	findingNotify func(checks.VerifyFinding)
 	jobsRead      jobsServe
 	status        *aijobs.Status
 	jobs          *aijobs.Runner
@@ -312,11 +313,11 @@ type parts struct {
 	scanner *binding.Scanner
 
 	// buildAutomations
-	repoRuns func() map[string][]wire.CIRun
+	repoRuns func() map[string][]checks.CIRun
 	memory   *webserver.AutomationMemory
 	flaky    *automation.Flaky
 	auto     *automation.Runner
-	watched  func(repo string, run wire.CIRun) bool
+	watched  func(repo string, run checks.CIRun) bool
 	pilot    *automation.Pilot
 
 	// buildCIWatches
@@ -347,7 +348,7 @@ type parts struct {
 	attestor      *verify.Attestor
 	hookInstaller *verify.HookInstaller
 	wrapperSync   *verify.WrapperSync
-	pushModes     func(ctx context.Context, repo string) (wire.VerifyPushCheck, error)
+	pushModes     func(ctx context.Context, repo string) (checks.VerifyPushCheck, error)
 
 	// buildFindings
 	findingRunner *finding.Runner
@@ -417,7 +418,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			if err := p.runbookBooks.Seed(ctx); err != nil {
 				c.log.Warn("runbooks: seed the defaults", "err", err)
 			}
-			if err := p.prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
+			if err := p.prefs.book.RenewPrompts(ctx, server.Who{Type: event.ActorSystem, Machine: cfg.Machine()}); err != nil {
 				c.log.Warn("settings: renew the default prompts", "err", err)
 			}
 		}}}

@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestGroupTakeState(t *testing.T) {
@@ -27,7 +27,7 @@ func TestGroupTakeState(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("POST /v1/state-owner", func(w http.ResponseWriter, _ *http.Request) {
 				calls++
-				server.WriteJSON(w, http.StatusOK, wire.StateOwner{Owner: wire.OwnerDaemon})
+				server.WriteJSON(w, http.StatusOK, fleet.StateOwner{Owner: fleet.OwnerDaemon})
 			})
 			macDaemon(t, c, mux)
 			err := c.group(context.Background(), append([]string{"take-state"}, tc.args...))

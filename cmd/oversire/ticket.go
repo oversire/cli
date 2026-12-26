@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/orders"
@@ -27,8 +29,6 @@ import (
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/wire"
 )
 
 const ticketUsage = `Usage:
@@ -382,11 +382,11 @@ func otherSessions(rs []sessionbook.TicketSession, session string) []sessionbook
 
 // printDigest prints the digest of a session as text, or how to get it when its transcript is not here.
 func (c *cli) printDigest(s sessionbook.TicketSession) {
-	b := wire.NewHistoryBudget(wire.DefaultEarlier, wire.DefaultFull, wire.DefaultMaxChars)
+	b := sessionbook.NewHistoryBudget(sessionbook.DefaultEarlier, sessionbook.DefaultFull, sessionbook.DefaultMaxChars)
 	r, err := digest.ForHarness(s.Harness, c.home)
-	var d wire.SessionDigest
+	var d sessionbook.SessionDigest
 	if err == nil {
-		d, err = r.Digest(s.Session, &b, wire.DigestFromFile)
+		d, err = r.Digest(s.Session, &b, sessionbook.DigestFromFile)
 	}
 	if err != nil {
 		fmt.Fprintf(c.out, "\nNo digest of session %s here: %v\n", s.Session, err)
@@ -551,7 +551,7 @@ func (c *cli) ticketGroom(ctx context.Context, project, session string) error {
 }
 
 // sessionRole is the start key prefix of a session, else its runtime.
-func sessionRole(s wire.DaemonSession) string {
+func sessionRole(s sessionbook.DaemonSession) string {
 	if r, _, ok := strings.Cut(s.Key, ":"); ok {
 		return r
 	}
@@ -661,7 +661,7 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 }
 
 // prCell tells the PRs of a row for the sweep table, for example "#12 merged, #13 open".
-func prCell(prs []wire.ReviewPR) string {
+func prCell(prs []review.ReviewPR) string {
 	if len(prs) == 0 {
 		return "-"
 	}
@@ -709,7 +709,7 @@ func (c *cli) ticketStop(ctx context.Context, ref, session string, force bool) e
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(list, func(s wire.DaemonSession) bool {
+	i := slices.IndexFunc(list, func(s sessionbook.DaemonSession) bool {
 		return s.ID == ref || s.HarnessSession != "" && s.HarnessSession == ref || s.Terminal != "" && s.Terminal == ref
 	})
 	if i < 0 {
@@ -719,7 +719,7 @@ func (c *cli) ticketStop(ctx context.Context, ref, session string, force bool) e
 	switch {
 	case !force && caller.Self(s):
 		return &exitError{2, fmt.Errorf("The session %s is the session of the caller. Do not stop it. Run oversire review ready to hand off.", s.ID)}
-	case s.Runtime == wire.RuntimeCLI:
+	case s.Runtime == agent.RuntimeCLI:
 		return &exitError{2, errors.New("The daemon does not own this terminal session. Close it there.")}
 	}
 	if err := d.Stop(ctx, s); err != nil {

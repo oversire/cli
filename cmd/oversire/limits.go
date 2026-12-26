@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 const limitsUsage = `usage:
@@ -71,7 +71,7 @@ func (c *cli) limits(ctx context.Context, args []string) error {
 		_, err := c.out.Write(append(bytes.TrimSpace(raw), '\n'))
 		return err
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -111,7 +111,7 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(limitsUsage)}
 	}
 	query := strings.Join(pos, "")
-	req := wire.AgentAccountAckRequest{Window: *window, Undo: *undo, Via: "cli"}
+	req := agent.AgentAccountAckRequest{Window: *window, Undo: *undo, Via: "cli"}
 	switch {
 	case *session != "":
 		req.Agent = cmp.Or(*harness, c.agentSession().harness, "claude") + "/" + *session
@@ -122,9 +122,9 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	targets := []wire.AgentAccount{{}}
+	targets := []agent.AgentAccount{{}}
 	if query != "" {
-		var page wire.AgentAccountsPage
+		var page agent.AgentAccountsPage
 		if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 			return limitsErr(err)
 		}
@@ -138,12 +138,12 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 		r.Account = a.ID
 		if w, ok := windowOf(a, *window); ok && !*undo {
 			// Acknowledge only the level that the user saw, not a higher level that comes later.
-			if w.Level.Rank() < wire.AgentLevelWarn.Rank() {
+			if w.Level.Rank() < agent.AgentLevelWarn.Rank() {
 				continue
 			}
 			r.Level = w.Level
 		}
-		var res wire.AgentAccountAckResult
+		var res agent.AgentAccountAckResult
 		if err := d.call(ctx, http.MethodPost, "/v1/agent-accounts/ack", r, &res); err != nil {
 			return limitsErr(err)
 		}
@@ -174,7 +174,7 @@ func (c *cli) limitsLevels(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 		return limitsErr(err)
 	}
@@ -211,11 +211,11 @@ func limitsErr(err error) error {
 
 // observedAccounts finds the observed accounts that q names. q is an observed account (see findAccount), or a defined account:
 // the full id or the name after the colon. A defined account gives the observed accounts that link to it.
-func observedAccounts(page wire.AgentAccountsPage, q string) ([]wire.AgentAccount, error) {
-	if i := slices.IndexFunc(page.Accounts, func(a wire.AgentAccount) bool { return a.ID == q }); i >= 0 {
+func observedAccounts(page agent.AgentAccountsPage, q string) ([]agent.AgentAccount, error) {
+	if i := slices.IndexFunc(page.Accounts, func(a agent.AgentAccount) bool { return a.ID == q }); i >= 0 {
 		return page.Accounts[i : i+1], nil
 	}
-	var defs []wire.AgentAccountView
+	var defs []agent.AgentAccountView
 	for _, v := range page.Defined {
 		if _, name, _ := strings.Cut(v.Def.ID, ":"); v.Def.ID == q || name == q {
 			defs = append(defs, v)
@@ -229,7 +229,7 @@ func observedAccounts(page wire.AgentAccountsPage, q string) ([]wire.AgentAccoun
 		}
 		return nil, &exitError{2, fmt.Errorf("%s matches more than one account: %s. Give the full id.", q, strings.Join(ids, ", "))}
 	case len(defs) == 1:
-		var out []wire.AgentAccount
+		var out []agent.AgentAccount
 		for _, a := range page.Accounts {
 			if slices.Contains(defs[0].Observed, a.ID) {
 				out = append(out, a)
@@ -244,19 +244,19 @@ func observedAccounts(page wire.AgentAccountsPage, q string) ([]wire.AgentAccoun
 	if err != nil {
 		return nil, err
 	}
-	return []wire.AgentAccount{a}, nil
+	return []agent.AgentAccount{a}, nil
 }
 
 // findAccount finds one account by its full id, the end of its id (with or without …), or a secret scope/agent/KEY.
-func findAccount(accounts []wire.AgentAccount, q string) (wire.AgentAccount, error) {
-	if i := slices.IndexFunc(accounts, func(a wire.AgentAccount) bool { return a.ID == q }); i >= 0 {
+func findAccount(accounts []agent.AgentAccount, q string) (agent.AgentAccount, error) {
+	if i := slices.IndexFunc(accounts, func(a agent.AgentAccount) bool { return a.ID == q }); i >= 0 {
 		return accounts[i], nil
 	}
-	var match []wire.AgentAccount
+	var match []agent.AgentAccount
 	if strings.Count(q, "/") == 2 {
 		for _, a := range accounts {
-			if slices.ContainsFunc(a.Origins, func(o wire.AgentAccountOrigin) bool {
-				return o.Kind == wire.OriginSecret && o.Scope+"/"+o.Agent+"/"+o.Key == q
+			if slices.ContainsFunc(a.Origins, func(o agent.AgentAccountOrigin) bool {
+				return o.Kind == agent.OriginSecret && o.Scope+"/"+o.Agent+"/"+o.Key == q
 			}) {
 				match = append(match, a)
 			}
@@ -264,7 +264,7 @@ func findAccount(accounts []wire.AgentAccount, q string) (wire.AgentAccount, err
 	} else {
 		end := strings.TrimPrefix(q, "…")
 		if len(end) < 4 {
-			return wire.AgentAccount{}, &exitError{2, fmt.Errorf("Give the account with 4 or more characters, not %q.", q)}
+			return agent.AgentAccount{}, &exitError{2, fmt.Errorf("Give the account with 4 or more characters, not %q.", q)}
 		}
 		for _, a := range accounts {
 			if strings.HasSuffix(a.ID, end) {
@@ -274,7 +274,7 @@ func findAccount(accounts []wire.AgentAccount, q string) (wire.AgentAccount, err
 	}
 	switch len(match) {
 	case 0:
-		return wire.AgentAccount{}, fmt.Errorf("No agent account %s.", q)
+		return agent.AgentAccount{}, fmt.Errorf("No agent account %s.", q)
 	case 1:
 		return match[0], nil
 	}
@@ -282,16 +282,16 @@ func findAccount(accounts []wire.AgentAccount, q string) (wire.AgentAccount, err
 	for i, a := range match {
 		ids[i] = a.ID
 	}
-	return wire.AgentAccount{}, &exitError{2, fmt.Errorf("%s matches more than one account: %s. Give more characters.", q, strings.Join(ids, ", "))}
+	return agent.AgentAccount{}, &exitError{2, fmt.Errorf("%s matches more than one account: %s. Give more characters.", q, strings.Join(ids, ", "))}
 }
 
-func windowOf(a wire.AgentAccount, ref string) (wire.AgentLimitWindow, bool) {
+func windowOf(a agent.AgentAccount, ref string) (agent.AgentLimitWindow, bool) {
 	if ref == "" || a.Limits == nil {
-		return wire.AgentLimitWindow{}, false
+		return agent.AgentLimitWindow{}, false
 	}
-	i := slices.IndexFunc(a.Limits.Windows, func(w wire.AgentLimitWindow) bool { return w.Ref() == ref })
+	i := slices.IndexFunc(a.Limits.Windows, func(w agent.AgentLimitWindow) bool { return w.Ref() == ref })
 	if i < 0 {
-		return wire.AgentLimitWindow{}, false
+		return agent.AgentLimitWindow{}, false
 	}
 	return a.Limits.Windows[i], true
 }
@@ -314,16 +314,16 @@ func (c *cli) limitsPrinter() limitsPrinter {
 	return p
 }
 
-var levelMarks = map[wire.AgentLimitLevel]string{
-	wire.AgentLevelWarn: "▲ Warn", wire.AgentLevelHigh: "◆ High", wire.AgentLevelReached: "■ Reached", wire.AgentLevelOK: "ok",
+var levelMarks = map[agent.AgentLimitLevel]string{
+	agent.AgentLevelWarn: "▲ Warn", agent.AgentLevelHigh: "◆ High", agent.AgentLevelReached: "■ Reached", agent.AgentLevelOK: "ok",
 }
 
-func (p limitsPrinter) page(page wire.AgentAccountsPage) {
+func (p limitsPrinter) page(page agent.AgentAccountsPage) {
 	if len(page.Accounts) == 0 {
 		fmt.Fprintln(p.w, "No agent accounts.")
 	}
 	for _, a := range page.Accounts {
-		p.account(a, slices.ContainsFunc(page.Acks, func(k wire.AgentAccountAck) bool { return k.Account == a.ID }))
+		p.account(a, slices.ContainsFunc(page.Acks, func(k agent.AgentAccountAck) bool { return k.Account == a.ID }))
 	}
 	text := fmt.Sprintf("Levels: Warn at %d%%, High at %d%%.", page.Levels.WarnAt, page.Levels.HighAt)
 	if page.Home != "" {
@@ -332,7 +332,7 @@ func (p limitsPrinter) page(page wire.AgentAccountsPage) {
 	fmt.Fprintln(p.w, text)
 }
 
-func (p limitsPrinter) account(a wire.AgentAccount, acked bool) {
+func (p limitsPrinter) account(a agent.AgentAccount, acked bool) {
 	mark := cmp.Or(levelMarks[a.Level], "unknown")
 	name := strings.TrimSpace(title(a.Harness) + " " + title(a.Plan))
 	head := []string{fmt.Sprintf("%-9s", mark), name + " " + shortID(a)}
@@ -362,13 +362,13 @@ func (p limitsPrinter) account(a wire.AgentAccount, acked bool) {
 	}
 }
 
-func (p limitsPrinter) window(w wire.AgentLimitWindow, width int) {
+func (p limitsPrinter) window(w agent.AgentLimitWindow, width int) {
 	used := percent(w.UsedPercent)
 	if w.Below > 0 {
 		used = "<" + percent(w.Below)
 	}
 	line := fmt.Sprintf("  %-*s  %5s", width, w.Ref(), used)
-	if mark := levelMarks[w.Level]; mark != "" && w.Level != wire.AgentLevelOK {
+	if mark := levelMarks[w.Level]; mark != "" && w.Level != agent.AgentLevelOK {
 		line += "  " + mark
 	}
 	if w.ResetsAt != nil {
@@ -416,8 +416,8 @@ func span(d time.Duration) string {
 }
 
 // shortID gives … and the last 4 characters of the id, or scope/agent/KEY for an account with only secret origins.
-func shortID(a wire.AgentAccount) string {
-	secret := len(a.Origins) > 0 && !slices.ContainsFunc(a.Origins, func(o wire.AgentAccountOrigin) bool { return o.Kind != wire.OriginSecret })
+func shortID(a agent.AgentAccount) string {
+	secret := len(a.Origins) > 0 && !slices.ContainsFunc(a.Origins, func(o agent.AgentAccountOrigin) bool { return o.Kind != agent.OriginSecret })
 	if secret {
 		o := a.Origins[0]
 		return o.Scope + "/" + o.Agent + "/" + o.Key

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/code/review"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
 
@@ -120,9 +120,9 @@ func (c *cli) trackerWrites(ctx context.Context, command string, writes []review
 	})
 }
 
-func reviewKind(kind string) (wire.ReviewKind, error) {
-	k := wire.ReviewKind(kind)
-	if k != "" && k != wire.ReviewCode && k != wire.ReviewPlan {
+func reviewKind(kind string) (review.ReviewKind, error) {
+	k := review.ReviewKind(kind)
+	if k != "" && k != review.ReviewCode && k != review.ReviewPlan {
 		return "", &exitError{2, errors.New("--kind is code or plan")}
 	}
 	return k, nil
@@ -150,7 +150,7 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery(*kind, *machine), nil, &det); err != nil {
 		return err
 	}
@@ -165,9 +165,9 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	if a := s.Approval; a != nil {
 		fmt.Fprintf(c.out, "Approved: round %d at %s\n", a.Round, a.At.Local().Format("2006-01-02 15:04"))
 		switch a.StaleBy {
-		case wire.ApprovalStaleHeads:
+		case review.ApprovalStaleHeads:
 			fmt.Fprintln(c.out, "Changed since approval: new commits")
-		case wire.ApprovalStaleWorked:
+		case review.ApprovalStaleWorked:
 			fmt.Fprintln(c.out, "Changed since approval: the agent worked")
 		}
 	}
@@ -214,7 +214,7 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	return nil
 }
 
-func anchorText(a wire.Anchor) string {
+func anchorText(a review.Anchor) string {
 	switch {
 	case a.IsPlan():
 		return "block " + a.Block
@@ -239,11 +239,11 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery("code", *machine), nil, &det); err != nil {
 		return err
 	}
-	var files []wire.ReviewFile
+	var files []review.ReviewFile
 	for _, f := range det.Files {
 		if (*repo == "" || f.Repo == *repo) && (*path == "" || f.Path == *path) {
 			files = append(files, f)
@@ -251,12 +251,12 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 	}
 	if len(files) == 0 {
 		if *asJSON {
-			return reviewJSON(c.out, []wire.FileDiff{})
+			return reviewJSON(c.out, []review.FileDiff{})
 		}
 		fmt.Fprintf(c.out, "%s has no changed files here.\n", key)
 		return nil
 	}
-	diffs := make([]wire.FileDiff, 0, len(files))
+	diffs := make([]review.FileDiff, 0, len(files))
 	for _, f := range files {
 		q := url.Values{"repo": {f.Repo}, "path": {f.Path}}
 		if *full {
@@ -265,7 +265,7 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 		if *machine != "" {
 			q.Set("machine", *machine)
 		}
-		var fd wire.FileDiff
+		var fd review.FileDiff
 		if err := d.call(ctx, "GET", reviewPath(key, "/diff?", q.Encode()), nil, &fd); err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 	return nil
 }
 
-func printFileDiff(w io.Writer, fd wire.FileDiff) {
+func printFileDiff(w io.Writer, fd review.FileDiff) {
 	old := fd.Path
 	if fd.OldPath != "" {
 		old = fd.OldPath
@@ -295,9 +295,9 @@ func printFileDiff(w io.Writer, fd wire.FileDiff) {
 		for _, l := range h.Lines {
 			mark := " "
 			switch l.Kind {
-			case wire.DiffAdd:
+			case review.DiffAdd:
 				mark = "+"
-			case wire.DiffDel:
+			case review.DiffDel:
 				mark = "-"
 			}
 			fmt.Fprintln(w, mark+l.Text)
@@ -337,9 +337,9 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 		return err
 	}
 	if k == "" && *block != "" {
-		k = wire.ReviewPlan
+		k = review.ReviewPlan
 	}
-	plan := k == wire.ReviewPlan
+	plan := k == review.ReviewPlan
 	switch {
 	case *bodyFile == "":
 		return &exitError{2, errors.New("Give --body-file.")}
@@ -360,17 +360,17 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	a := wire.Anchor{Block: *block}
+	a := review.Anchor{Block: *block}
 	if !plan {
-		a = wire.Anchor{Repo: *repo, Path: *file, Line: *line, From: *from, Side: *side}
+		a = review.Anchor{Repo: *repo, Path: *file, Line: *line, From: *from, Side: *side}
 		if a.Repo == "" {
 			if a.Repo, err = onlyRepo(ctx, d, key, *machine); err != nil {
 				return err
 			}
 		}
 	}
-	var cm wire.ReviewComment
-	if err := d.call(ctx, "POST", reviewPath(key, "/comments", reviewQuery("", *machine)), wire.CommentDraft{Kind: k, Anchor: a, Text: text}, &cm); err != nil {
+	var cm review.ReviewComment
+	if err := d.call(ctx, "POST", reviewPath(key, "/comments", reviewQuery("", *machine)), review.CommentDraft{Kind: k, Anchor: a, Text: text}, &cm); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: added to the pending batch.\n", cm.ID, key)
@@ -379,7 +379,7 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 
 // onlyRepo gives the name of the one repo of the code review of key.
 func onlyRepo(ctx context.Context, d daemonClient, key, machine string) (string, error) {
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery("code", machine), nil, &det); err != nil {
 		return "", err
 	}
@@ -408,8 +408,8 @@ func (c *cli) reviewCommentEdit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var cm wire.ReviewComment
-	if err := d.call(ctx, "PATCH", reviewPath(key, "/comments/", url.PathEscape(pos[0]), reviewQuery("", *machine)), wire.CommentEdit{Text: text}, &cm); err != nil {
+	var cm review.ReviewComment
+	if err := d.call(ctx, "PATCH", reviewPath(key, "/comments/", url.PathEscape(pos[0]), reviewQuery("", *machine)), review.CommentEdit{Text: text}, &cm); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: changed.\n", cm.ID, key)
@@ -453,12 +453,12 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	req := wire.SubmitReview{Kind: k, PostToTracker: *post}
+	req := review.SubmitReview{Kind: k, PostToTracker: *post}
 	switch *verdict {
 	case "approve":
-		req.Verdict = wire.VerdictApprove
+		req.Verdict = review.VerdictApprove
 	case "changes":
-		req.Verdict = wire.VerdictRequestChanges
+		req.Verdict = review.VerdictRequestChanges
 	default:
 		return &exitError{2, errors.New("Give --verdict approve or --verdict changes.")}
 	}
@@ -473,7 +473,7 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 	}
 	_, home := whoami(ctx, d)
 	req.WriteTracker = home
-	var round wire.ReviewRound
+	var round review.ReviewRound
 	// The home can pass the call to a different machine and then write to the tracker.
 	if err := d.slow().call(ctx, "POST", reviewPath(key, "/submit", reviewQuery("", *machine)), req, &round); err != nil {
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusBadRequest && strings.Contains(de.Msg, `unknown field "writeTracker"`) {
@@ -482,7 +482,7 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 		return err
 	}
 	if !home {
-		var det wire.ReviewDetail
+		var det review.ReviewDetail
 		if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery(string(k), *machine), nil, &det); err != nil {
 			round.TrackerError = err.Error()
 		} else {
@@ -504,7 +504,7 @@ func (c *cli) reviewFix(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var round wire.ReviewRound
+	var round review.ReviewRound
 	if err := d.call(ctx, "POST", reviewPath(key, "/fix", reviewQuery("code", *machine)), nil, &round); err != nil {
 		return err
 	}
@@ -530,7 +530,7 @@ func (c *cli) reviewUnapprove(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printRound(key string, r wire.ReviewRound) {
+func (c *cli) printRound(key string, r review.ReviewRound) {
 	fmt.Fprintf(c.out, "Round %d of %s: %s, %d comments, delivery %s.\n", r.N, key, r.Verdict, r.Count, r.Delivery)
 	if r.Error != "" {
 		fmt.Fprintf(c.out, "Delivery error: %s\n", r.Error)

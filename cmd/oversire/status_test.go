@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -74,7 +75,7 @@ func TestStatusShowsTheUpdateFix(t *testing.T) {
 			return
 		}
 		json.NewEncoder(w).Encode(wire.DaemonInfo{Machine: "mini", Listen: wire.DaemonListen{Loopback: "127.0.0.1:7690"},
-			Update: &wire.UpdateStatus{Latest: "0.3.53", Error: "update: no write access to /usr/local/bin", Fix: wire.UpdateFixMove}})
+			Update: &fleet.UpdateStatus{Latest: "0.3.53", Error: "update: no write access to /usr/local/bin", Fix: fleet.UpdateFixMove}})
 	}))
 	defer srv.Close()
 	port := srv.Listener.Addr().(*net.TCPAddr).Port

@@ -19,12 +19,11 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
-func eventRow(seq int64, kind, item, actor, summary string) wire.Event {
-	return wire.Event{Seq: seq, EventDraft: wire.EventDraft{ID: "t:" + kind, At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		Kind: kind, Item: item, Actor: actor, ActorType: wire.ActorAgent, Summary: summary}}
+func eventRow(seq int64, kind, item, actor, summary string) event.Record {
+	return event.Record{Seq: seq, EventDraft: event.Draft{ID: "t:" + kind, At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Kind: kind, Item: item, Actor: actor, ActorType: event.ActorAgent, Summary: summary}}
 }
 
 func TestEventsLsKinds(t *testing.T) {
@@ -32,7 +31,7 @@ func TestEventsLsKinds(t *testing.T) {
 	var got []string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.Path+"?"+r.URL.RawQuery)
-		writeJSON(w, wire.EventPage{Events: []wire.Event{eventRow(7, "git.commit", "X-1", "claude", "Made a commit"), eventRow(8, "turn.ended", "", "fritz", "Done")},
+		writeJSON(w, event.EventPage{Events: []event.Record{eventRow(7, "git.commit", "X-1", "claude", "Made a commit"), eventRow(8, "turn.ended", "", "fritz", "Done")},
 			Next: 8, Head: 20, More: true})
 	}))
 	if err := c.events(context.Background(), []string{"ls", "--kinds", "git.*,turn.ended", "--after", "5", "--limit", "2"}); err != nil {
@@ -58,7 +57,7 @@ func TestEventsLsKinds(t *testing.T) {
 	if err := c.events(context.Background(), []string{"ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.EventPage
+	var page event.EventPage
 	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Events) != 2 || page.Head != 20 {
 		t.Fatalf("%v %s", err, out.String())
 	}
@@ -69,7 +68,7 @@ func TestEventsLsItemTree(t *testing.T) {
 	var got string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.URL.Path + "?" + r.URL.RawQuery
-		writeJSON(w, wire.EventPage{Events: []wire.Event{eventRow(1, "item.viewed", "X-2", "fritz", "Viewed")}, Next: 1, Head: 1})
+		writeJSON(w, event.EventPage{Events: []event.Record{eventRow(1, "item.viewed", "X-2", "fritz", "Viewed")}, Next: 1, Head: 1})
 	}))
 	if err := c.events(context.Background(), []string{"ls", "--item", "X-1", "--tree"}); err != nil {
 		t.Fatal(err)
@@ -84,7 +83,7 @@ func TestEventsListProjectAndSince(t *testing.T) {
 	var got string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.URL.Path + "?" + r.URL.RawQuery
-		writeJSON(w, wire.EventPage{Events: []wire.Event{eventRow(9, "queue.picked", "SLING-3", "queue", "Queue started SLING-3")}, Next: 9, Head: 9})
+		writeJSON(w, event.EventPage{Events: []event.Record{eventRow(9, "queue.picked", "SLING-3", "queue", "Queue started SLING-3")}, Next: 9, Head: 9})
 	}))
 	args := []string{"ls", "--kinds", "queue.picked", "--project", "sling", "--since", "2026-10-30T09:00:00Z", "--limit", "10"}
 	if err := c.events(context.Background(), args); err != nil {
@@ -103,7 +102,7 @@ func TestEventsLsTrace(t *testing.T) {
 	var got string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.URL.Path + "?" + r.URL.RawQuery
-		writeJSON(w, wire.EventPage{Events: []wire.Event{eventRow(4, "item.viewed", "X-1", "fritz", "Viewed")}, Head: 9})
+		writeJSON(w, event.EventPage{Events: []event.Record{eventRow(4, "item.viewed", "X-1", "fritz", "Viewed")}, Head: 9})
 	}))
 	if err := c.events(context.Background(), []string{"ls", "--trace", "a1b2c3", "--limit", "5"}); err != nil {
 		t.Fatal(err)
@@ -188,7 +187,7 @@ func newTailHome(t *testing.T, c *cli) *tailHome {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		page := wire.EventPage{Next: p.Next, Head: p.Head, More: p.More}
+		page := event.EventPage{Next: p.Next, Head: p.Head, More: p.More}
 		for _, row := range p.Rows {
 			e := eventRow(row.Seq, row.Kind, row.Item, "claude", "")
 			page.Events = append(page.Events, e)

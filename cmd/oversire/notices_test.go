@@ -7,8 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/notify/problems"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/notify/light"
@@ -17,8 +24,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 func TestNoticeCommands(t *testing.T) {
@@ -29,29 +34,29 @@ func TestNoticeCommands(t *testing.T) {
 	srv.Handle(server.Route{Pattern: "POST /v1/sessions/{id}/resume", Access: server.Member, Handle: func(_ http.ResponseWriter, r *http.Request) {
 		sent = append(sent, r.URL.Path)
 	}})
-	needs := func(context.Context) wire.NeedsList {
-		return wire.NeedsList{Rows: []wire.NeedsRow{{ID: "needsInput|A-1|1", Kind: wire.NeedsInput, Key: "A-1", Title: "Fix it", At: now(),
-			Page: "session/s-1", Acts: []wire.NeedsAct{{Label: "Resume", Path: "/v1/sessions/s-1/resume"}}}}}
+	needs := func(context.Context) work.NeedsList {
+		return work.NeedsList{Rows: []work.NeedsRow{{ID: "needsInput|A-1|1", Kind: work.NeedsInput, Key: "A-1", Title: "Fix it", At: now(),
+			Page: "session/s-1", Acts: []work.NeedsAct{{Label: "Resume", Path: "/v1/sessions/s-1/resume"}}}}}
 	}
 	desk := notices.NewDesk(notices.Sources{
 		Home: func() bool { return true },
 		Settings: func() settings.Settings {
-			return settings.Settings{Notices: wire.NoticeSettings{Items: wire.ItemNotices{AgentWaiting: true}}}
+			return settings.Settings{Notices: settings.NoticeSettings{Items: settings.ItemNotices{AgentWaiting: true}}}
 		},
 		Needs:    needs,
-		Problems: func() []wire.Problem { return nil },
+		Problems: func() []problems.Problem { return nil },
 		Joins:    func() []fleet.Pending { return nil },
-		Runs:     func(context.Context) []wire.VerifyRun { return nil },
+		Runs:     func(context.Context) []checks.VerifyRun { return nil },
 	}, webserver.NewNotifyClients(srv), now)
-	empty := func() map[string][]wire.CIRun { return nil }
-	statusLight := light.NewLight(light.Sources{Needs: needs, Runs: empty, Ignored: func() map[string]wire.IgnoredFailure { return nil },
-		Tests:   func(context.Context) []wire.VerifyRun { return nil },
-		Limits:  func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} },
+	empty := func() map[string][]checks.CIRun { return nil }
+	statusLight := light.NewLight(light.Sources{Needs: needs, Runs: empty, Ignored: func() map[string]checks.IgnoredFailure { return nil },
+		Tests:   func(context.Context) []checks.VerifyRun { return nil },
+		Limits:  func() agent.AgentAccountsPage { return agent.AgentAccountsPage{} },
 		Problem: func() int { return 0 }, Unread: func() int { return 0 },
 		Shots: func() int { return 0 }}, webserver.NewNotifyClients(srv), now)
-	pop := popover.NewBuilder(popover.Sources{Needs: needs, Runs: empty, Sessions: func(context.Context) []wire.DaemonSession { return nil },
-		Projects: func() []work.Snap { return nil }, Lanes: func() []wire.QueueLane { return nil }, Plans: func() int { return 0 },
-		Accounts: func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} }, Pace: func() wire.PacePage { return wire.PacePage{} },
+	pop := popover.NewBuilder(popover.Sources{Needs: needs, Runs: empty, Sessions: func(context.Context) []session.DaemonSession { return nil },
+		Projects: func() []work.Snap { return nil }, Lanes: func() []queue.QueueLane { return nil }, Plans: func() int { return 0 },
+		Accounts: func() agent.AgentAccountsPage { return agent.AgentAccountsPage{} }, Pace: func() pace.PacePage { return pace.PacePage{} },
 		Keep: desk.Keep}, now)
 	same := func(h http.HandlerFunc) http.HandlerFunc { return h }
 	mux := http.NewServeMux()

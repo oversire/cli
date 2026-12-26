@@ -12,6 +12,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
@@ -22,13 +23,13 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func sampleQuestions() []wire.DaemonQuestion {
+func sampleQuestions() []session.DaemonQuestion {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	one := wire.DaemonQuestionItem{ID: "i1", Text: "Which\ndatabase?", Kind: wire.QuestionSingle, Options: []wire.QuestionOption{{Label: "SQLite"}, {Label: "Postgres"}}}
-	two := wire.DaemonQuestionItem{ID: "i2", Text: "Why?", Kind: wire.QuestionFree}
-	return []wire.DaemonQuestion{
-		{ID: "q1", Session: "s1", Harness: "claude", Via: "hook", Items: []wire.DaemonQuestionItem{one}, Answerable: true, AskedAt: at},
-		{ID: "q2", Session: "s2", Harness: "codex", Via: "terminal", Items: []wire.DaemonQuestionItem{one, two}, AskedAt: at},
+	one := session.DaemonQuestionItem{ID: "i1", Text: "Which\ndatabase?", Kind: session.QuestionSingle, Options: []session.QuestionOption{{Label: "SQLite"}, {Label: "Postgres"}}}
+	two := session.DaemonQuestionItem{ID: "i2", Text: "Why?", Kind: session.QuestionFree}
+	return []session.DaemonQuestion{
+		{ID: "q1", Session: "s1", Harness: "claude", Via: "hook", Items: []session.DaemonQuestionItem{one}, Answerable: true, AskedAt: at},
+		{ID: "q2", Session: "s2", Harness: "codex", Via: "terminal", Items: []session.DaemonQuestionItem{one, two}, AskedAt: at},
 	}
 }
 
@@ -58,13 +59,13 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	}
 	t.Cleanup(func() { ops.Close() })
 	book := session.NewBook("mbp", "", nil, time.Now)
-	runtime, state, message := wire.RuntimeCLI, wire.PhaseDone, "Added it.\n\nShall I go on?"
+	runtime, state, message := agent.RuntimeCLI, session.PhaseDone, "Added it.\n\nShall I go on?"
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Runtime: &runtime, State: &state, LastMessage: &message})
 	asks := questions.NewChannel(book, nil, nil, nil, nil)
 	asks.Check(context.Background(), "s1")
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 
-	results := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now)
+	results := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now)
 	if err := results.Put("session-status", "OVERSIRE-12", "", aijobs.Record{ID: "r1", Key: "OVERSIRE-12", Reply: aijobs.Reply{State: "done"}}, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -74,14 +75,14 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(status.Actions()...)
-	acts.Add(webserver.QuestionActions(questions.NewBoard(machines, func(wire.DaemonSession) string { return "OVERSIRE-12" },
-		func(context.Context) []wire.DaemonSession { return book.All() }))...)
+	acts.Add(webserver.QuestionActions(questions.NewBoard(machines, func(session.DaemonSession) string { return "OVERSIRE-12" },
+		func(context.Context) []session.DaemonSession { return book.All() }))...)
 	app := appDaemon(t, c, append(acts.Routes(), webserver.QuestionRoutes(asks)...)...)
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+	if err := machines.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -158,14 +159,14 @@ func TestQuestionAnswerOutcomes(t *testing.T) {
 	d := &sesDaemon{questions: sampleQuestions(), routes: map[string]func(http.ResponseWriter, *http.Request){}}
 	fakeDaemon(t, c, d)
 	// The default handler answers "sent". A route entry cannot override it, so use a second daemon for the other outcomes.
-	for result, want := range map[wire.AnswerOutcome]string{wire.AnswerAlreadyAnswered: "Another client answered", wire.AnswerGone: "The question is gone"} {
+	for result, want := range map[session.AnswerOutcome]string{session.AnswerAlreadyAnswered: "Another client answered", session.AnswerGone: "The question is gone"} {
 		res := result
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
-				json.NewEncoder(w).Encode(wire.DaemonQuestionsPage{Questions: sampleQuestions()})
+				json.NewEncoder(w).Encode(session.DaemonQuestionsPage{Questions: sampleQuestions()})
 				return
 			}
-			json.NewEncoder(w).Encode(wire.DaemonAnswerResult{Result: res})
+			json.NewEncoder(w).Encode(session.DaemonAnswerResult{Result: res})
 		}))
 		out.Reset()
 		if err := c.dispatch(context.Background(), []string{"question", "answer", "q1", "x"}); err != nil || !strings.Contains(out.String(), want) {
@@ -208,7 +209,7 @@ func TestQuestionDismissAndShow(t *testing.T) {
 	c2, out2, _ := testCLI(t, "")
 	fakeDaemon(t, c2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/questions/q1/given" {
-			json.NewEncoder(w).Encode(map[string]any{"answer": wire.QuestionAnswer{ID: "q1", Note: "n", Items: []wire.QuestionAnswerItem{{ID: "i1", Choices: []string{"SQLite"}}}}})
+			json.NewEncoder(w).Encode(map[string]any{"answer": session.QuestionAnswer{ID: "q1", Note: "n", Items: []session.QuestionAnswerItem{{ID: "i1", Choices: []string{"SQLite"}}}}})
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"answer": nil})

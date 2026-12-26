@@ -11,6 +11,7 @@ import (
 
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -96,8 +97,8 @@ func TestAISpendRow(t *testing.T) {
 		t.Fatalf("%+v %v", page, err)
 	}
 	r := page.Rows[0]
-	if r.ID != "api-key:r9" || r.Harness != "api-key" || r.Session != "ai-jobs" || r.Phase != wire.UsageOther || r.Model != "m-1" || r.Item != "ACME-1" ||
-		r.Machine != "mbp" || r.Tokens != (wire.TokenCounts{Input: 6, Output: 3, CacheRead: 4}) {
+	if r.ID != "api-key:r9" || r.Harness != "api-key" || r.Session != "ai-jobs" || r.Phase != usage.UsageOther || r.Model != "m-1" || r.Item != "ACME-1" ||
+		r.Machine != "mbp" || r.Tokens != (usage.TokenCounts{Input: 6, Output: 3, CacheRead: 4}) {
 		t.Fatalf("%+v", r)
 	}
 }

@@ -10,22 +10,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
-	"github.com/oversire/cli/wire"
 )
 
 // approvalsDaemon is a fake home with the three approvals routes.
 type approvalsDaemon struct {
 	mu       sync.Mutex
-	settings wire.ApprovalSettings
+	settings session.ApprovalSettings
 	bumpOnce bool // the first PUT answers 409, as if another client changed the settings
-	puts     []wire.ApprovalSettings
+	puts     []session.ApprovalSettings
 	queries  []string
-	activity wire.ApprovalActivity
+	activity session.ApprovalActivity
 }
 
 func newApprovalsDaemon() *approvalsDaemon {
-	return &approvalsDaemon{settings: wire.DefaultApprovalSettings(), activity: wire.ApprovalActivity{Counts: map[wire.ApprovalRule]int{}, Recent: []wire.Event{}}}
+	return &approvalsDaemon{settings: session.DefaultApprovalSettings(), activity: session.ApprovalActivity{Counts: map[session.ApprovalRule]int{}, Recent: []event.Record{}}}
 }
 
 func (d *approvalsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +37,7 @@ func (d *approvalsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /v1/approvals/settings":
 		json.NewEncoder(w).Encode(d.settings)
 	case "PUT /v1/approvals/settings":
-		var s wire.ApprovalSettings
+		var s session.ApprovalSettings
 		json.NewDecoder(r.Body).Decode(&s)
 		d.puts = append(d.puts, s)
 		d.queries = append(d.queries, r.URL.RawQuery)
@@ -76,7 +77,7 @@ func TestApprovalsShow(t *testing.T) {
 	if err := c.approvals(context.Background(), []string{"show", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var s wire.ApprovalSettings
+	var s session.ApprovalSettings
 	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.Revision != 7 {
 		t.Fatalf("json %v %s", err, out)
 	}
@@ -85,7 +86,7 @@ func TestApprovalsShow(t *testing.T) {
 func TestApprovalsShowLocal(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	closedPort(t, c)
-	s := wire.DefaultApprovalSettings()
+	s := session.DefaultApprovalSettings()
 	s.Revision, s.AutoApprove = 4, true
 	st := approve.NewStore(c.paths.Approvals(), time.Now)
 	if _, err := st.Copy(s); err != nil {
@@ -127,16 +128,16 @@ func TestApprovalsSetRule(t *testing.T) {
 func TestApprovalsSetEachField(t *testing.T) {
 	cases := []struct {
 		args  []string
-		check func(wire.ApprovalSettings) bool
+		check func(session.ApprovalSettings) bool
 	}{
-		{[]string{"auto", "on"}, func(s wire.ApprovalSettings) bool { return s.AutoApprove }},
-		{[]string{"ask", "delete-work", "off"}, func(s wire.ApprovalSettings) bool { return !s.AlwaysAsk.DeleteWork && s.AlwaysAsk.Push }},
-		{[]string{"keep-going", "on"}, func(s wire.ApprovalSettings) bool { return s.KeepGoing.On }},
-		{[]string{"answer-after", "10m"}, func(s wire.ApprovalSettings) bool { return s.KeepGoing.AfterSec == 600 }},
-		{[]string{"answer-after", "now"}, func(s wire.ApprovalSettings) bool { return s.KeepGoing.AfterSec == 0 }},
-		{[]string{"stop-after", "none"}, func(s wire.ApprovalSettings) bool { return s.KeepGoing.Limit == 0 }},
-		{[]string{"stop-after", "5"}, func(s wire.ApprovalSettings) bool { return s.KeepGoing.Limit == 5 }},
-		{[]string{"reply", "Go", "on."}, func(s wire.ApprovalSettings) bool { return s.KeepGoing.Reply == "Go on." }},
+		{[]string{"auto", "on"}, func(s session.ApprovalSettings) bool { return s.AutoApprove }},
+		{[]string{"ask", "delete-work", "off"}, func(s session.ApprovalSettings) bool { return !s.AlwaysAsk.DeleteWork && s.AlwaysAsk.Push }},
+		{[]string{"keep-going", "on"}, func(s session.ApprovalSettings) bool { return s.KeepGoing.On }},
+		{[]string{"answer-after", "10m"}, func(s session.ApprovalSettings) bool { return s.KeepGoing.AfterSec == 600 }},
+		{[]string{"answer-after", "now"}, func(s session.ApprovalSettings) bool { return s.KeepGoing.AfterSec == 0 }},
+		{[]string{"stop-after", "none"}, func(s session.ApprovalSettings) bool { return s.KeepGoing.Limit == 0 }},
+		{[]string{"stop-after", "5"}, func(s session.ApprovalSettings) bool { return s.KeepGoing.Limit == 5 }},
+		{[]string{"reply", "Go", "on."}, func(s session.ApprovalSettings) bool { return s.KeepGoing.Reply == "Go on." }},
 	}
 	for _, tc := range cases {
 		c, _, _ := testCLI(t, "")
@@ -154,16 +155,16 @@ func TestApprovalsSetEachField(t *testing.T) {
 func TestApprovalsSetLimitFields(t *testing.T) {
 	cases := []struct {
 		args []string
-		ok   func(*wire.AfterLimitSettings) bool
+		ok   func(*session.AfterLimitSettings) bool
 	}{
-		{[]string{"limit-resume", "off"}, func(a *wire.AfterLimitSettings) bool { return !a.On }},
-		{[]string{"limit-wait", "5m"}, func(a *wire.AfterLimitSettings) bool {
+		{[]string{"limit-resume", "off"}, func(a *session.AfterLimitSettings) bool { return !a.On }},
+		{[]string{"limit-wait", "5m"}, func(a *session.AfterLimitSettings) bool {
 			return a.WaitSec == 300 && a.On && a.Cap == 3 && a.Text == "continue"
 		}},
-		{[]string{"limit-wait", "30s"}, func(a *wire.AfterLimitSettings) bool { return a.WaitSec == 30 }},
-		{[]string{"limit-text", "Go", "on."}, func(a *wire.AfterLimitSettings) bool { return a.Text == "Go on." }},
-		{[]string{"limit-cap", "1"}, func(a *wire.AfterLimitSettings) bool { return a.Cap == 1 }},
-		{[]string{"limit-cap", "5"}, func(a *wire.AfterLimitSettings) bool { return a.Cap == 5 }},
+		{[]string{"limit-wait", "30s"}, func(a *session.AfterLimitSettings) bool { return a.WaitSec == 30 }},
+		{[]string{"limit-text", "Go", "on."}, func(a *session.AfterLimitSettings) bool { return a.Text == "Go on." }},
+		{[]string{"limit-cap", "1"}, func(a *session.AfterLimitSettings) bool { return a.Cap == 1 }},
+		{[]string{"limit-cap", "5"}, func(a *session.AfterLimitSettings) bool { return a.Cap == 5 }},
 	}
 	for _, tc := range cases {
 		c, out, _ := testCLI(t, "")
@@ -182,7 +183,7 @@ func TestApprovalsSetLimitFields(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := newApprovalsDaemon()
 	fakeDaemon(t, c, d)
-	d.settings.AfterLimit = &wire.AfterLimitSettings{On: false, WaitSec: 300, Text: "go on", Cap: 1}
+	d.settings.AfterLimit = &session.AfterLimitSettings{On: false, WaitSec: 300, Text: "go on", Cap: 1}
 	if err := c.approvals(context.Background(), []string{"show"}); err != nil {
 		t.Fatal(err)
 	}
@@ -268,14 +269,14 @@ func TestApprovalsRecentJSON(t *testing.T) {
 	c.zone = time.UTC
 	c.clock = func() time.Time { return time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC) }
 	d := newApprovalsDaemon()
-	d.activity = wire.ApprovalActivity{Since: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC), Counts: map[wire.ApprovalRule]int{wire.RuleWorktreeBash: 41}, Answered: 2,
-		Recent: []wire.Event{{Seq: 9, EventDraft: wire.EventDraft{Kind: wire.KindApprovalAllowed, At: time.Date(2026, 12, 13, 9, 41, 0, 0, time.UTC), Machine: "mini", Summary: "Allowed by rule: Bash commands in worktree groups"}}}}
+	d.activity = session.ApprovalActivity{Since: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC), Counts: map[session.ApprovalRule]int{session.RuleWorktreeBash: 41}, Answered: 2,
+		Recent: []event.Record{{Seq: 9, EventDraft: event.Draft{Kind: session.KindApprovalAllowed, At: time.Date(2026, 12, 13, 9, 41, 0, 0, time.UTC), Machine: "mini", Summary: "Allowed by rule: Bash commands in worktree groups"}}}}
 	fakeDaemon(t, c, d)
 	if err := c.approvals(context.Background(), []string{"recent", "--json", "--limit", "5"}); err != nil {
 		t.Fatal(err)
 	}
-	var a wire.ApprovalActivity
-	if err := json.Unmarshal(out.Bytes(), &a); err != nil || a.Answered != 2 || a.Counts[wire.RuleWorktreeBash] != 41 || len(a.Recent) != 1 {
+	var a session.ApprovalActivity
+	if err := json.Unmarshal(out.Bytes(), &a); err != nil || a.Answered != 2 || a.Counts[session.RuleWorktreeBash] != 41 || len(a.Recent) != 1 {
 		t.Fatalf("json %v %s", err, out)
 	}
 	if got := d.queries[0]; !strings.Contains(got, "since=2026-12-13T00%3A00%3A00Z") || !strings.Contains(got, "limit=5") {

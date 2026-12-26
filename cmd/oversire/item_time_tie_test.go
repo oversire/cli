@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // tieDaemon answers the tie routes of OVERSIRE-930 and keeps the calls.
 type tieDaemon struct {
 	mu     sync.Mutex
-	bodies []wire.AgentSpanTieRequest
+	bodies []usage.AgentSpanTieRequest
 	agents []string
 	query  string
-	page   wire.AgentUntiedPage
+	page   usage.AgentUntiedPage
 }
 
 func (d *tieDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -28,10 +28,10 @@ func (d *tieDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	switch r.Method + " " + r.URL.Path {
 	case "POST /v1/spans/ties":
-		var req wire.AgentSpanTieRequest
+		var req usage.AgentSpanTieRequest
 		json.NewDecoder(r.Body).Decode(&req)
 		d.bodies, d.agents = append(d.bodies, req), append(d.agents, r.Header.Get(server.AgentHeader))
-		res := wire.AgentSpanTieResult{Item: req.Item, Session: "9e4b2d61-0a7c-4f3e", Spans: 184, Usage: 61}
+		res := usage.AgentSpanTieResult{Item: req.Item, Session: "9e4b2d61-0a7c-4f3e", Spans: 184, Usage: 61}
 		if req.Untie {
 			res.Item = "OVERSIRE-901"
 		}
@@ -68,13 +68,13 @@ func TestItemTimeTie(t *testing.T) {
 	if out != "Tied 184 spans and 61 usage rows of session 9e4b2d61-0a7c-4f3e to OVERSIRE-901.\n" {
 		t.Fatalf("%q", out)
 	}
-	want := wire.AgentSpanTieRequest{Item: "OVERSIRE-901", Session: "9e4b2d61", Agent: "main",
+	want := usage.AgentSpanTieRequest{Item: "OVERSIRE-901", Session: "9e4b2d61", Agent: "main",
 		Since: time.Date(2026, 12, 11, 14, 30, 0, 0, time.UTC), Until: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}
 	if len(d.bodies) != 1 || d.bodies[0] != want || d.agents[0] != "claude/s2" {
 		t.Fatalf("%+v %v", d.bodies, d.agents)
 	}
 	out, err = run("item", "time", "tie", "OVERSIRE-901", "--session", "9e4b2d61", "--json")
-	var res wire.AgentSpanTieResult
+	var res usage.AgentSpanTieResult
 	if err != nil || json.Unmarshal([]byte(out), &res) != nil || res.Spans != 184 {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -89,16 +89,16 @@ func TestItemTimeUntie(t *testing.T) {
 	if out != "Untied 184 spans and 61 usage rows of session 9e4b2d61-0a7c-4f3e from OVERSIRE-901.\n" {
 		t.Fatalf("%q", out)
 	}
-	if len(d.bodies) != 1 || d.bodies[0] != (wire.AgentSpanTieRequest{Session: "9e4b2d61", Untie: true}) || d.agents[0] != "" {
+	if len(d.bodies) != 1 || d.bodies[0] != (usage.AgentSpanTieRequest{Session: "9e4b2d61", Untie: true}) || d.agents[0] != "" {
 		t.Fatalf("%+v %v", d.bodies, d.agents)
 	}
 }
 
 func TestItemTimeUntiedPrints(t *testing.T) {
 	d, run := newTieCLI(t, nil)
-	d.page = wire.AgentUntiedPage{ActiveMs: 3_840_000, Sessions: []wire.AgentUntiedSession{{Session: "24aa1807-55ab-4c1e", Harness: "claude",
+	d.page = usage.AgentUntiedPage{ActiveMs: 3_840_000, Sessions: []usage.AgentUntiedSession{{Session: "24aa1807-55ab-4c1e", Harness: "claude",
 		Machine: "mbp", Repo: "sling", Agents: 2, Spans: 90, First: timeT0, Last: timeT0.Add(time.Hour), ActiveMs: 3_000_000,
-		Time: wire.AgentTimeSplit{Model: 2_000_000, Machine: 1_000_000}}}}
+		Time: usage.AgentTimeSplit{Model: 2_000_000, Machine: 1_000_000}}}}
 	out, err := run("item", "time", "untied", "--project", "sling", "--days", "7", "--limit", "5")
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestItemTimeUntiedPrints(t *testing.T) {
 	if d.query != "days=7&limit=5&project=sling" {
 		t.Fatalf("%q", d.query)
 	}
-	d.page = wire.AgentUntiedPage{Sessions: []wire.AgentUntiedSession{}}
+	d.page = usage.AgentUntiedPage{Sessions: []usage.AgentUntiedSession{}}
 	if out, _ = run("item", "time", "untied"); out != "No untied agent time.\n" || d.query != "" {
 		t.Fatalf("%q %q", out, d.query)
 	}

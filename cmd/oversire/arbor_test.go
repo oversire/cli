@@ -12,14 +12,16 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type arborFake struct {
 	mu       sync.Mutex
-	state    wire.ArborState
-	puts     []wire.ArborSettings
+	state    arbor.ArborState
+	puts     []arbor.ArborSettings
 	syncs    int
 	syncCode int
 	syncErr  string
@@ -37,7 +39,7 @@ func (f *arborFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /v1/arbor":
 		reply(http.StatusOK, f.state)
 	case "PUT /v1/arbor/settings":
-		var b wire.ArborSettings
+		var b arbor.ArborSettings
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 			reply(http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -57,7 +59,7 @@ func (f *arborFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func newArborFake(t *testing.T, st wire.ArborState) (*cli, *arborFake, *bytes.Buffer) {
+func newArborFake(t *testing.T, st arbor.ArborState) (*cli, *arborFake, *bytes.Buffer) {
 	t.Helper()
 	c, out, _ := testCLI(t, "")
 	f := &arborFake{state: st}
@@ -66,26 +68,26 @@ func newArborFake(t *testing.T, st wire.ArborState) (*cli, *arborFake, *bytes.Bu
 }
 
 func TestArborStatus(t *testing.T) {
-	base := wire.ArborState{State: wire.ArborRunning, Version: "0.3.0", Loopback: "http://127.0.0.1:7691",
+	base := arbor.ArborState{State: arbor.ArborRunning, Version: "0.3.0", Loopback: "http://127.0.0.1:7691",
 		Tailnet: "http://mbp.tail1234.ts.net:7691", Enabled: true, Owner: "oversire", MinVersion: "0.3.0",
 		Workspaces: []string{"/Users/ada/w"}, Folders: []string{"/Users/ada/w", "/Users/ada/other"}}
 	tests := []struct {
 		name string
-		st   wire.ArborState
+		st   arbor.ArborState
 		want []string
 	}{
 		{"running own", base, []string{"state:     running", "owner:     oversire", "version:   0.3.0",
 			"loopback:  http://127.0.0.1:7691", "tailnet:   http://mbp.tail1234.ts.net:7691", "/Users/ada/other"}},
-		{"running other", func() wire.ArborState {
+		{"running other", func() arbor.ArborState {
 			s := base
 			s.Owner = "arbor"
 			return s
 		}(), []string{"state:     running", "owner:     arbor"}},
-		{"old", wire.ArborState{State: wire.ArborOld, Version: "0.2.1", Enabled: true, Owner: "arbor", MinVersion: "0.3.0",
+		{"old", arbor.ArborState{State: arbor.ArborOld, Version: "0.2.1", Enabled: true, Owner: "arbor", MinVersion: "0.3.0",
 			Workspaces: []string{}, Folders: []string{}}, []string{"state:     old", "Run arbor server restart to use Arbor 0.3.0 or newer."}},
-		{"unsupported", wire.ArborState{State: wire.ArborUnsupported, Enabled: true, MinVersion: "0.3.0",
+		{"unsupported", arbor.ArborState{State: arbor.ArborUnsupported, Enabled: true, MinVersion: "0.3.0",
 			Workspaces: []string{}, Folders: []string{}}, []string{"state:     unsupported", "Arbor does not run on Windows."}},
-		{"failed", wire.ArborState{State: wire.ArborFailed, Enabled: true, MinVersion: "0.3.0",
+		{"failed", arbor.ArborState{State: arbor.ArborFailed, Enabled: true, MinVersion: "0.3.0",
 			Workspaces: []string{}, Folders: []string{}, Error: "Port 7691 is in use."}, []string{"state:     failed", "error:     Port 7691 is in use."}},
 	}
 	for _, tc := range tests {
@@ -111,7 +113,7 @@ func TestArborStatus(t *testing.T) {
 			if err := c.dispatch(context.Background(), []string{"arbor", "--json"}); err != nil {
 				t.Fatal(err)
 			}
-			var got wire.ArborState
+			var got arbor.ArborState
 			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 				t.Fatal(err, out.String())
 			}
@@ -124,13 +126,13 @@ func TestArborStatus(t *testing.T) {
 }
 
 func TestArborOnOff(t *testing.T) {
-	c, f, out := newArborFake(t, wire.ArborState{State: wire.ArborRunning, Enabled: true, MinVersion: "0.3.0",
+	c, f, out := newArborFake(t, arbor.ArborState{State: arbor.ArborRunning, Enabled: true, MinVersion: "0.3.0",
 		Workspaces: []string{}, Folders: []string{}})
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"arbor", "off"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.puts) != 1 || f.puts[0] != (wire.ArborSettings{Enabled: false, Via: "cli"}) {
+	if len(f.puts) != 1 || f.puts[0] != (arbor.ArborSettings{Enabled: false, Via: "cli"}) {
 		t.Fatalf("puts = %+v", f.puts)
 	}
 	if !strings.Contains(out.String(), "Arbor: off.") {
@@ -140,17 +142,17 @@ func TestArborOnOff(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"arbor", "on", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.puts) != 2 || f.puts[1] != (wire.ArborSettings{Enabled: true, Via: "cli"}) {
+	if len(f.puts) != 2 || f.puts[1] != (arbor.ArborSettings{Enabled: true, Via: "cli"}) {
 		t.Fatalf("puts = %+v", f.puts)
 	}
-	var st wire.ArborState
+	var st arbor.ArborState
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil || !st.Enabled {
 		t.Fatalf("json %s err %v", out.String(), err)
 	}
 }
 
 func TestArborOnOffRefusesAgent(t *testing.T) {
-	c, f, _ := newArborFake(t, wire.ArborState{State: wire.ArborOff, Enabled: false, MinVersion: "0.3.0",
+	c, f, _ := newArborFake(t, arbor.ArborState{State: arbor.ArborOff, Enabled: false, MinVersion: "0.3.0",
 		Workspaces: []string{}, Folders: []string{}})
 	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 	err := c.dispatch(context.Background(), []string{"arbor", "on"})
@@ -167,7 +169,7 @@ func TestArborOnOffRefusesAgent(t *testing.T) {
 }
 
 func TestArborSync(t *testing.T) {
-	c, f, out := newArborFake(t, wire.ArborState{State: wire.ArborRunning, Enabled: true, MinVersion: "0.3.0",
+	c, f, out := newArborFake(t, arbor.ArborState{State: arbor.ArborRunning, Enabled: true, MinVersion: "0.3.0",
 		Version: "0.3.0", Owner: "oversire", Loopback: "http://127.0.0.1:7691",
 		Workspaces: []string{"/w"}, Folders: []string{"/w"}})
 	ctx := context.Background()
@@ -181,8 +183,8 @@ func TestArborSync(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"arbor", "sync", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var st wire.ArborState
-	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.State != wire.ArborRunning {
+	var st arbor.ArborState
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.State != arbor.ArborRunning {
 		t.Fatalf("json %s err %v", out.String(), err)
 	}
 	f.mu.Lock()
@@ -225,11 +227,11 @@ func TestArborNoDaemonExit3(t *testing.T) {
 
 func TestArborLink(t *testing.T) {
 	const ws = "http://127.0.0.1:7691/srv/ws"
-	detail := wire.ReviewDetail{Summary: wire.ReviewSummary{Key: "APP-1", Kind: wire.ReviewCode, Machine: "mini"}, Files: []wire.ReviewFile{
-		{Repo: "app", Path: "cmd/run.go", Status: wire.FileModified, Item: "APP-1"}, {Repo: "app", Path: "old.go", Status: wire.FileDeleted, Item: "APP-1"},
-		{Repo: "app", Path: "cmd/run.go", Status: wire.FileModified, Item: "APP-2"}}}
-	links := wire.ReviewLinks{Changes: []wire.ReviewChangesLink{{Title: "ws", URL: ws + "/-/changes"}, {Title: "ws", URL: ws + "/-/changes?part=2", Part: "APP-2"}},
-		Files: []wire.ReviewFileLink{{Repo: "app", Path: "cmd/run.go", URL: ws + "/1/-/diff/cmd/run.go", Item: "APP-1"},
+	detail := review.ReviewDetail{Summary: review.ReviewSummary{Key: "APP-1", Kind: review.ReviewCode, Machine: "mini"}, Files: []review.ReviewFile{
+		{Repo: "app", Path: "cmd/run.go", Status: code.FileModified, Item: "APP-1"}, {Repo: "app", Path: "old.go", Status: code.FileDeleted, Item: "APP-1"},
+		{Repo: "app", Path: "cmd/run.go", Status: code.FileModified, Item: "APP-2"}}}
+	links := review.ReviewLinks{Changes: []review.ReviewChangesLink{{Title: "ws", URL: ws + "/-/changes"}, {Title: "ws", URL: ws + "/-/changes?part=2", Part: "APP-2"}},
+		Files: []review.ReviewFileLink{{Repo: "app", Path: "cmd/run.go", URL: ws + "/1/-/diff/cmd/run.go", Item: "APP-1"},
 			{Repo: "app", Path: "old.go", URL: ws + "/1/-/diff/old.go", Item: "APP-1"},
 			{Repo: "app", Path: "cmd/run.go", URL: ws + "/2/-/diff/cmd/run.go", Item: "APP-2"}}}
 	var calls []string

@@ -13,19 +13,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 // agentsDaemon is a fake home daemon for the agent, account and secret routes.
 type agentsDaemon struct {
 	mu       sync.Mutex
-	agents   map[string]wire.AgentView
-	accounts map[string]wire.AgentAccountView
-	observed []wire.AgentAccount
-	secrets  []wire.AgentSecretKey
-	test     wire.AgentTestResult
-	check    wire.AgentAccountCheck
+	agents   map[string]agent.AgentView
+	accounts map[string]agent.AgentAccountView
+	observed []agent.AgentAccount
+	secrets  []agent.AgentSecretKey
+	test     agent.AgentTestResult
+	check    agent.AgentAccountCheck
 	putFails []int // the statuses of the next PUTs; 0 passes
 	calls    []string
 	agentHdr []string // the X-OverSire-Agent header of each call
@@ -35,20 +35,20 @@ type agentsDaemon struct {
 }
 
 func newAgentsDaemon() *agentsDaemon {
-	return &agentsDaemon{agents: map[string]wire.AgentView{}, accounts: map[string]wire.AgentAccountView{}}
+	return &agentsDaemon{agents: map[string]agent.AgentView{}, accounts: map[string]agent.AgentAccountView{}}
 }
 
-func (d *agentsDaemon) agent(a wire.AgentDef) {
+func (d *agentsDaemon) agent(a agent.AgentDef) {
 	a.UpdatedAt = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	d.agents[a.Name] = wire.AgentView{Def: a, Command: a.StartCommand(), UsedBy: []string{}}
+	d.agents[a.Name] = agent.AgentView{Def: a, Command: a.StartCommand(), UsedBy: []string{}}
 }
 
-func (d *agentsDaemon) account(a wire.AgentAccountDef, agents []string, secrets []wire.AgentSecretKey, observed []string) {
+func (d *agentsDaemon) account(a agent.AgentAccountDef, agents []string, secrets []agent.AgentSecretKey, observed []string) {
 	a.UpdatedAt = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	if a.Env == nil {
-		a.Env = []wire.AgentEnvVar{}
+		a.Env = []agent.AgentEnvVar{}
 	}
-	d.accounts[a.ID] = wire.AgentAccountView{Def: a, Agents: agents, Secrets: secrets, Observed: observed, Env: a.Preview()}
+	d.accounts[a.ID] = agent.AgentAccountView{Def: a, Agents: agents, Secrets: secrets, Observed: observed, Env: a.Preview()}
 }
 
 func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +64,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/agents", func(_ http.ResponseWriter, r *http.Request) {
-		list := wire.AgentList{Agents: []wire.AgentView{}}
+		list := agent.AgentList{Agents: []agent.AgentView{}}
 		for _, n := range []string{"claude", "glm", "intake"} {
 			if v, ok := d.agents[n]; ok {
 				list.Agents = append(list.Agents, v)
@@ -89,7 +89,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		d.puts = append(d.puts, body)
-		var a wire.AgentDef
+		var a agent.AgentDef
 		json.Unmarshal(body, &a)
 		d.agent(a)
 		reply(d.agents[r.PathValue("name")])
@@ -99,7 +99,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	mux.HandleFunc("POST /v1/agents/{name}/test", func(http.ResponseWriter, *http.Request) { reply(d.test) })
 	mux.HandleFunc("GET /v1/agent-accounts", func(_ http.ResponseWriter, r *http.Request) {
-		page := wire.AgentAccountsPage{Accounts: d.observed, Acks: []wire.AgentAccountAck{}, Levels: wire.DefaultAgentLimitLevels, Home: "mini"}
+		page := agent.AgentAccountsPage{Accounts: d.observed, Acks: []agent.AgentAccountAck{}, Levels: agent.DefaultAgentLimitLevels, Home: "mini"}
 		for _, v := range d.accounts {
 			page.Defined = append(page.Defined, v)
 		}
@@ -122,7 +122,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		d.puts = append(d.puts, body)
-		var a wire.AgentAccountDef
+		var a agent.AgentAccountDef
 		json.Unmarshal(body, &a)
 		d.account(a, nil, nil, nil)
 		reply(d.accounts[r.PathValue("id")])
@@ -140,12 +140,12 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	mux.HandleFunc("POST /v1/agent-accounts/ack", func(_ http.ResponseWriter, r *http.Request) {
 		d.puts = append(d.puts, body)
-		reply(wire.AgentAccountAckResult{Acks: []wire.AgentAccountAck{{Account: "obs-zai", Window: "five_hour", Level: wire.AgentLevelWarn}}})
+		reply(agent.AgentAccountAckResult{Acks: []agent.AgentAccountAck{{Account: "obs-zai", Window: "five_hour", Level: agent.AgentLevelWarn}}})
 	})
-	mux.HandleFunc("GET /v1/agent-secrets", func(http.ResponseWriter, *http.Request) { reply(wire.AgentSecretList{Secrets: d.secrets}) })
+	mux.HandleFunc("GET /v1/agent-secrets", func(http.ResponseWriter, *http.Request) { reply(agent.AgentSecretList{Secrets: d.secrets}) })
 	mux.HandleFunc("PUT /v1/agent-secrets/{scope}/{agent}/{key}", func(_ http.ResponseWriter, r *http.Request) {
 		d.puts = append(d.puts, body)
-		reply(wire.AgentSecretKey{})
+		reply(agent.AgentSecretKey{})
 	})
 	mux.HandleFunc("DELETE /v1/agent-secrets/{scope}/{agent}/{key}", func(http.ResponseWriter, *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -181,19 +181,19 @@ func runArgs(c *cli, args ...string) error { return c.dispatch(context.Backgroun
 const fakeEnvValue = "https://secret-env-value.example"
 
 func seedAgents(d *agentsDaemon) {
-	d.account(wire.AgentAccountDef{ID: "claude:zai", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey,
+	d.account(agent.AgentAccountDef{ID: "claude:zai", Harness: "claude", Provider: agent.ProviderZAI, Login: agent.AccountLoginAPIKey,
 		SecretKey: "ANTHROPIC_AUTH_TOKEN", BaseURL: "https://api.z.ai/api/anthropic", Models: map[string]string{"opus": "glm-4.6"},
-		Env: []wire.AgentEnvVar{{Key: "API_TIMEOUT_MS", Value: str("3000000")}}},
-		[]string{"glm"}, []wire.AgentSecretKey{{Scope: "account", Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: time.Date(2026, 12, 14, 11, 58, 0, 0, time.UTC)}},
+		Env: []agent.AgentEnvVar{{Key: "API_TIMEOUT_MS", Value: str("3000000")}}},
+		[]string{"glm"}, []agent.AgentSecretKey{{Scope: "account", Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: time.Date(2026, 12, 14, 11, 58, 0, 0, time.UTC)}},
 		[]string{"obs-zai"})
-	d.account(wire.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginOAuth, SecretKey: "CLAUDE_CODE_OAUTH_TOKEN"},
+	d.account(agent.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: agent.ProviderAnthropic, Login: agent.AccountLoginOAuth, SecretKey: "CLAUDE_CODE_OAUTH_TOKEN"},
 		nil, nil, nil)
-	d.account(wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, []string{"claude"}, nil, []string{"obs-p"})
-	d.agent(wire.AgentDef{Name: "claude", CLI: "claude", Account: "claude:personal", Mode: wire.ModeSkip, Env: []wire.AgentEnvVar{}})
-	d.agent(wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.6", Effort: "high", RunsOn: []string{"mbp"},
-		Flags: []string{"--verbose"}, Env: []wire.AgentEnvVar{{Key: "BASE", Value: str(fakeEnvValue)}, {Key: "OWN_SECRET", Secret: true}}})
-	d.observed = []wire.AgentAccount{{ID: "obs-zai", Harness: "claude", Level: wire.AgentLevelWarn}, {ID: "obs-p", Harness: "claude", Level: wire.AgentLevelOK}}
-	d.secrets = []wire.AgentSecretKey{{Scope: "shared", Agent: "glm", Key: "OWN_SECRET", SetAt: time.Now()}, {Scope: "shared", Agent: "*", Key: "ALL_KEY", SetAt: time.Now()}}
+	d.account(agent.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: agent.ProviderAnthropic, Login: agent.AccountLoginSubscription}, []string{"claude"}, nil, []string{"obs-p"})
+	d.agent(agent.AgentDef{Name: "claude", CLI: "claude", Account: "claude:personal", Mode: agent.ModeSkip, Env: []agent.AgentEnvVar{}})
+	d.agent(agent.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.6", Effort: "high", RunsOn: []string{"mbp"},
+		Flags: []string{"--verbose"}, Env: []agent.AgentEnvVar{{Key: "BASE", Value: str(fakeEnvValue)}, {Key: "OWN_SECRET", Secret: true}}})
+	d.observed = []agent.AgentAccount{{ID: "obs-zai", Harness: "claude", Level: agent.AgentLevelWarn}, {ID: "obs-p", Harness: "claude", Level: agent.AgentLevelOK}}
+	d.secrets = []agent.AgentSecretKey{{Scope: "shared", Agent: "glm", Key: "OWN_SECRET", SetAt: time.Now()}, {Scope: "shared", Agent: "*", Key: "ALL_KEY", SetAt: time.Now()}}
 }
 
 func TestAgentLs(t *testing.T) {
@@ -236,7 +236,7 @@ func TestAgentSetOnlyGivenFlags(t *testing.T) {
 	if err := runArgs(c, "agent", "set", "glm", "--model", "opus", "--flag", "--debug", "--env", "X=1", "--unset-env", "BASE", "--env-secret", "NEW"); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.AgentDef
+	var got agent.AgentDef
 	d.lastPut(t, &got)
 	if got.Model != "opus" || got.Effort != "high" || got.Account != "claude:zai" || got.CLI != "claude" || !strings.Contains(strings.Join(got.RunsOn, ","), "mbp") {
 		t.Fatalf("def %+v", got)
@@ -257,7 +257,7 @@ func TestAgentSetOnlyGivenFlags(t *testing.T) {
 	if err := runArgs(c, "agent", "set", "glm", "--no-account", "--any-machine", "--no-flags", "--model", ""); err != nil {
 		t.Fatal(err)
 	}
-	got = wire.AgentDef{}
+	got = agent.AgentDef{}
 	d.lastPut(t, &got)
 	if got.Account != "" || len(got.RunsOn) != 0 || len(got.Flags) != 0 || got.Model != "" {
 		t.Fatalf("cleared %+v", got)
@@ -270,9 +270,9 @@ func TestAgentSetNewAndRefusals(t *testing.T) {
 	if err := runArgs(c, "agent", "set", "fresh", "--harness", "codex", "--account", "personal", "--mode", "plan"); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.AgentDef
+	var got agent.AgentDef
 	d.lastPut(t, &got)
-	if got.Name != "fresh" || got.CLI != "codex" || got.Account != "claude:personal" || got.Mode != wire.ModePlan || got.Env == nil {
+	if got.Name != "fresh" || got.CLI != "codex" || got.Account != "claude:personal" || got.Mode != agent.ModePlan || got.Env == nil {
 		t.Fatalf("def %+v", got)
 	}
 	if !strings.Contains(out.String(), "created") {
@@ -384,7 +384,7 @@ func TestAgentCallerOpenCode(t *testing.T) {
 
 func TestAgentTest(t *testing.T) {
 	c, d, out := agentCLI(t, "", nil)
-	d.test = wire.AgentTestResult{Agent: "glm", Account: "claude:zai", Machine: "mbp", OK: true, Model: "glm-4.6", MS: 4200, Text: "ok\n"}
+	d.test = agent.AgentTestResult{Agent: "glm", Account: "claude:zai", Machine: "mbp", OK: true, Model: "glm-4.6", MS: 4200, Text: "ok\n"}
 	if err := runArgs(c, "agent", "test", "glm"); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestAgentTest(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	d.test = wire.AgentTestResult{Agent: "glm", Machine: "mbp", Error: "login failed"}
+	d.test = agent.AgentTestResult{Agent: "glm", Machine: "mbp", Error: "login failed"}
 	if err := runArgs(c, "agent", "test", "glm"); err == nil || !strings.Contains(err.Error(), "login failed") {
 		t.Fatalf("err %v", err)
 	}
@@ -449,7 +449,7 @@ func TestAccountLsShowsLinkAndLevel(t *testing.T) {
 func TestAccountShowHidesSecret(t *testing.T) {
 	c, d, out := agentCLI(t, "", nil)
 	seedAgents(d)
-	d.secrets = append(d.secrets, wire.AgentSecretKey{Scope: "account", Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN"})
+	d.secrets = append(d.secrets, agent.AgentSecretKey{Scope: "account", Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN"})
 	if err := runArgs(c, "agent", "account", "show", "zai"); err != nil {
 		t.Fatal(err)
 	}
@@ -469,9 +469,9 @@ func TestAccountSetPartial(t *testing.T) {
 	if err := runArgs(c, "agent", "account", "set", "claude:zai", "--label", "Z.ai", "--model", "haiku=glm-air", "--model", "opus=", "--env", "A=1", "--machines", "mbp,mini"); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.AgentAccountDef
+	var got agent.AgentAccountDef
 	d.lastPut(t, &got)
-	if got.Label != "Z.ai" || got.Provider != wire.ProviderZAI || got.SecretKey != "ANTHROPIC_AUTH_TOKEN" || got.Models["haiku"] != "glm-air" || got.Models["opus"] != "" || len(got.Models) != 1 {
+	if got.Label != "Z.ai" || got.Provider != agent.ProviderZAI || got.SecretKey != "ANTHROPIC_AUTH_TOKEN" || got.Models["haiku"] != "glm-air" || got.Models["opus"] != "" || len(got.Models) != 1 {
 		t.Fatalf("def %+v", got)
 	}
 	if len(got.Env) != 2 || strings.Join(got.Machines, ",") != "mbp,mini" || !got.UpdatedAt.Equal(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)) {
@@ -488,9 +488,9 @@ func TestAccountSetNew(t *testing.T) {
 	if err := runArgs(c, "agent", "account", "set", "codex:work", "--login", "api_key", "--secret-key", "OPENAI_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.AgentAccountDef
+	var got agent.AgentAccountDef
 	d.lastPut(t, &got)
-	if got.Harness != "codex" || got.Provider != wire.ProviderOpenAI || got.Login != wire.AccountLoginAPIKey {
+	if got.Harness != "codex" || got.Provider != agent.ProviderOpenAI || got.Login != agent.AccountLoginAPIKey {
 		t.Fatalf("def %+v", got)
 	}
 	if !strings.Contains(out.String(), "created") || !strings.Contains(out.String(), "oversire agent secret set OPENAI_API_KEY --account codex:work") {
@@ -519,16 +519,16 @@ func TestAccountRmInUse(t *testing.T) {
 
 func TestAccountCheck(t *testing.T) {
 	c, d, out := agentCLI(t, "", nil)
-	d.check = wire.AgentAccountCheck{Account: "claude:zai", Machine: "mbp", OK: true, Observed: &wire.AgentAccount{ID: "obs-zai", Harness: "claude", Level: wire.AgentLevelOK}}
+	d.check = agent.AgentAccountCheck{Account: "claude:zai", Machine: "mbp", OK: true, Observed: &agent.AgentAccount{ID: "obs-zai", Harness: "claude", Level: agent.AgentLevelOK}}
 	if err := runArgs(c, "agent", "account", "check", "claude:zai", "--machine", "mbp"); err != nil {
 		t.Fatal(err)
 	}
-	var body wire.AgentAccountCheckRequest
+	var body agent.AgentAccountCheckRequest
 	d.lastPut(t, &body)
 	if body.Machine != "mbp" || !strings.Contains(out.String(), "Account claude:zai on mbp is ok.") {
 		t.Fatalf("body %+v output %s", body, out)
 	}
-	d.check = wire.AgentAccountCheck{Account: "claude:zai", Machine: "mbp", Error: &wire.AgentAccountError{Code: "unavailable", Message: "No login."}}
+	d.check = agent.AgentAccountCheck{Account: "claude:zai", Machine: "mbp", Error: &agent.AgentAccountError{Code: "unavailable", Message: "No login."}}
 	if err := runArgs(c, "agent", "account", "check", "claude:zai"); err == nil || !strings.Contains(err.Error(), "unavailable: No login.") {
 		t.Fatalf("err %v", err)
 	}
@@ -540,7 +540,7 @@ func TestAccountShortName(t *testing.T) {
 	if err := runArgs(c, "agent", "account", "show", "btd"); err != nil || !strings.Contains(out.String(), "Account claude:btd") {
 		t.Fatalf("btd: %v %s", err, out)
 	}
-	d.account(wire.AgentAccountDef{ID: "codex:zai", Harness: "codex", Provider: wire.ProviderOpenAI, Login: wire.AccountLoginSubscription}, nil, nil, nil)
+	d.account(agent.AgentAccountDef{ID: "codex:zai", Harness: "codex", Provider: agent.ProviderOpenAI, Login: agent.AccountLoginSubscription}, nil, nil, nil)
 	err := runArgs(c, "agent", "account", "show", "zai")
 	if exitCode(err) != 2 || !strings.Contains(err.Error(), "claude:zai") || !strings.Contains(err.Error(), "codex:zai") {
 		t.Fatalf("zai: %v", err)
@@ -585,13 +585,13 @@ func TestAccountLimitsSameAsLimits(t *testing.T) {
 func TestAccountLimitsAckDefined(t *testing.T) {
 	c, d, out := agentCLI(t, "", nil)
 	seedAgents(d)
-	d.observed[0].Limits = &wire.AgentLimits{Windows: []wire.AgentLimitWindow{{Key: "five_hour", UsedPercent: 80, Level: wire.AgentLevelWarn}}}
+	d.observed[0].Limits = &agent.AgentLimits{Windows: []agent.AgentLimitWindow{{Key: "five_hour", UsedPercent: 80, Level: agent.AgentLevelWarn}}}
 	if err := runArgs(c, "agent", "account", "limits", "ack", "zai", "--window", "five_hour"); err != nil {
 		t.Fatal(err)
 	}
-	var req wire.AgentAccountAckRequest
+	var req agent.AgentAccountAckRequest
 	d.lastPut(t, &req)
-	if req.Account != "obs-zai" || req.Level != wire.AgentLevelWarn || !strings.Contains(out.String(), "Acknowledged 1 window.") {
+	if req.Account != "obs-zai" || req.Level != agent.AgentLevelWarn || !strings.Contains(out.String(), "Acknowledged 1 window.") {
 		t.Fatalf("req %+v out %s", req, out)
 	}
 }
@@ -634,7 +634,7 @@ func TestAgentSecretSetAccountPath(t *testing.T) {
 	if last != "PUT /v1/agent-secrets/account/claude:zai/ANTHROPIC_AUTH_TOKEN" && last != "PUT /v1/agent-secrets/account/claude%3Azai/ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("calls %v", d.calls)
 	}
-	var body wire.AgentSecretSet
+	var body agent.AgentSecretSet
 	d.lastPut(t, &body)
 	if body.Value != value || strings.Contains(out.String(), value) || !strings.Contains(out.String(), "Secret ANTHROPIC_AUTH_TOKEN of account claude:zai is set.") {
 		t.Fatalf("body %+v out %s", body, out)
@@ -655,7 +655,7 @@ func TestAgentSecretSetHumanOnly(t *testing.T) {
 func TestAgentSecretLsAccount(t *testing.T) {
 	c, d, out := agentCLI(t, "", nil)
 	seedAgents(d)
-	d.secrets = append(d.secrets, wire.AgentSecretKey{Scope: "account", Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: time.Now()})
+	d.secrets = append(d.secrets, agent.AgentSecretKey{Scope: "account", Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: time.Now()})
 	if err := runArgs(c, "agent", "secret", "ls", "--account", "claude:zai"); err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const itemCatchUpUsage = `usage:
@@ -42,11 +42,11 @@ func (c *cli) itemPage(ctx context.Context, sub string, args []string) error {
 		method, path = http.MethodPost, path+"/catch-up/recap"
 	case sub == "confirm":
 		method, path = http.MethodPost, path+"/catch-up/confirm"
-		body, done = wire.CatchConfirm{ID: words[1]}, "Confirmed the choice of "+key+"."
+		body, done = work.CatchConfirm{ID: words[1]}, "Confirmed the choice of "+key+"."
 	default:
 		method, path, body, done = http.MethodPost, path+"/seen", struct{}{}, "Marked "+key+" as seen."
 	}
-	var out wire.CatchUp
+	var out work.CatchUp
 	if err := c.daemonCall(ctx, method, path, body, &out); err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func (c *cli) itemPage(ctx context.Context, sub string, args []string) error {
 	return nil
 }
 
-func (c *cli) printCatchUp(key string, cu wire.CatchUp) {
+func (c *cli) printCatchUp(key string, cu work.CatchUp) {
 	line := func(format string, a ...any) { fmt.Fprintf(c.out, format+"\n", a...) }
 	when := func(t time.Time) string { return t.Local().Format("2 Jan 15:04") }
 	if n := cu.Now; n != nil {
@@ -76,7 +76,7 @@ func (c *cli) printCatchUp(key string, cu wire.CatchUp) {
 		line("Pending:")
 	}
 	for _, p := range cu.Pending {
-		if p.Kind == wire.CatchPendingChoice {
+		if p.Kind == work.CatchPendingChoice {
 			line("  Agent choice not confirmed [%s]: %s", p.ID, p.Text)
 			continue
 		}

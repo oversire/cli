@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 
 	goruntime "runtime"
 	"slices"
@@ -44,7 +45,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, wire.FeatureActions, wire.FeatureTickets}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, fleet.FeatureActions, fleet.FeatureTickets}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if p.arborKeeper != nil {
@@ -107,7 +108,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.SpanReportRoutes(usageCapture)...)
 	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair, hub.NewReports)
 	srv.Handle(webserver.AlertRoutes(alertPairing)...)
-	leases.OnChange = func(l wire.Lease) {
+	leases.OnChange = func(l fleet.Lease) {
 		keeper.Changed(l)
 		p.handover.Wake()
 		pageSignals.Changed(webserver.SignalGroup)
@@ -146,14 +147,14 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 
 // hookHealth is "broken" when a hook binary is missing, "stale" when no hook call comes while sessions run,
 // "live" when a harness has our hooks, else "off".
-func hookHealth(st []wire.HarnessHooks) string {
-	has := func(match func(h wire.HarnessHooks) bool) bool { return slices.ContainsFunc(st, match) }
+func hookHealth(st []session.HarnessHooks) string {
+	has := func(match func(h session.HarnessHooks) bool) bool { return slices.ContainsFunc(st, match) }
 	switch {
-	case has(func(h wire.HarnessHooks) bool { return h.Problem == wire.HookExeMissing }):
+	case has(func(h session.HarnessHooks) bool { return h.Problem == session.HookExeMissing }):
 		return "broken"
-	case has(func(h wire.HarnessHooks) bool { return h.Problem == wire.HookStale }):
+	case has(func(h session.HarnessHooks) bool { return h.Problem == session.HookStale }):
 		return "stale"
-	case has(func(h wire.HarnessHooks) bool { return h.Hooks == wire.HooksInstalled }):
+	case has(func(h session.HarnessHooks) bool { return h.Hooks == session.HooksInstalled }):
 		return "live"
 	}
 	return "off"

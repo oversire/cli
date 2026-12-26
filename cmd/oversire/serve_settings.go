@@ -106,7 +106,7 @@ func (h *homeSettings) write(ctx context.Context) {
 }
 
 // dropAccount takes a removed tracker account out of the picked projects.
-func (h *homeSettings) dropAccount(ctx context.Context, who server.Who, id wire.AccountID) error {
+func (h *homeSettings) dropAccount(ctx context.Context, who server.Who, id vendors.AccountID) error {
 	if h.book.Unset() {
 		return nil
 	}
@@ -129,7 +129,7 @@ func accountPlan(s settings.Settings, c docs.Catalog) vendors.Plan {
 	p := docs.PlanOf(s, c, nil, func(string) bool { return false })
 	out := vendors.Plan{Owners: map[string][]string{}}
 	for _, pr := range p.Projects {
-		out.Links = append(out.Links, wire.VendorProjectLink{Identifier: pr.Identifier, Account: pr.Ref.Account})
+		out.Links = append(out.Links, vendors.VendorProjectLink{Identifier: pr.Identifier, Account: pr.Ref.Account})
 	}
 	for _, r := range p.Repos {
 		owner, _, _ := strings.Cut(r.Path, "/")
@@ -260,7 +260,7 @@ func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog,
 					continue
 				}
 				if host, ok := p.(provider.ChangeOpener); ok {
-					branch, err := host.DefaultBranch(ctx, wire.RepoRef{Account: id, Path: repo, URL: "https://github.com/" + repo})
+					branch, err := host.DefaultBranch(ctx, vendors.RepoRef{Account: id, Path: repo, URL: "https://github.com/" + repo})
 					if err == nil {
 						branches[repo] = branch
 						return branch
@@ -280,7 +280,7 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *fleet.Syncer)
 		if !syncer.Home() || !h.book.Usable() {
 			return
 		}
-		targets := wire.ArtifactTargets{Projects: map[string]string{}}
+		targets := artifact.ArtifactTargets{Projects: map[string]string{}}
 		for project, s := range h.book.Now().Projects.Settings {
 			if t := s.ArtifactTarget(); t != "" {
 				targets.Projects[project] = t

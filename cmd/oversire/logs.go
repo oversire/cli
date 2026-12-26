@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/server"
 )
 
 const logsUsage = `usage:
@@ -43,7 +43,7 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.LogsPage
+	var page server.LogsPage
 	switch {
 	case len(pos) == 0:
 		q := url.Values{"level": {*level}, "source": {*source}, "trace": {*trace}, "q": {*grep}, "limit": {strconv.Itoa(*n)}}
@@ -71,7 +71,7 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 		if len(pos) == 1 {
 			err = d.call(ctx, http.MethodGet, "/v1/logs?limit=1", nil, &page)
 		} else {
-			err = d.call(ctx, http.MethodPut, "/v1/logs/settings", wire.LogsSettings{Level: pos[1]}, &page)
+			err = d.call(ctx, http.MethodPut, "/v1/logs/settings", server.LogsSettings{Level: pos[1]}, &page)
 		}
 		if err != nil {
 			return err

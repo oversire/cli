@@ -15,6 +15,8 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/notify/alerts"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -83,8 +85,8 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	reporter := res.Role == wire.DeviceRoleReporter
-	if res.Role != wire.DeviceRoleRunner && !reporter {
+	reporter := res.Role == vendors.DeviceRoleReporter
+	if res.Role != vendors.DeviceRoleRunner && !reporter {
 		return errors.New("This code is for a client. Make a runner code in the console.")
 	}
 	if res.Token == "" || res.DeviceID == "" {
@@ -112,7 +114,7 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 		return err
 	}
 	if reporter {
-		return c.handReporter(ctx, cfg, wire.AlertsLink{Hub: *hubURL, Code: code, Name: *name})
+		return c.handReporter(ctx, cfg, alerts.AlertsLink{Hub: *hubURL, Code: code, Name: *name})
 	}
 	if err := c.service.Restart(ctx); err != nil {
 		c.log.Warn("service restart failed", "err", err)
@@ -139,12 +141,12 @@ func (c *cli) accountCode(ctx context.Context) (code, hubURL string, err error) 
 
 // handReporter gives a reporter credential to the running daemon. The daemon reads it from the config.
 // When no daemon answers, it restarts the service.
-func (c *cli) handReporter(ctx context.Context, cfg config.Config, l wire.AlertsLink) error {
+func (c *cli) handReporter(ctx context.Context, cfg config.Config, l alerts.AlertsLink) error {
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	var st wire.DaemonAlerts
+	var st alerts.DaemonAlerts
 	err = d.call(ctx, http.MethodPost, "/v1/alerts/link", l, &st)
 	var de *daemonError
 	switch {
@@ -178,7 +180,7 @@ func (h hubCredentials) Load(ctx context.Context) (hub, device, token string, ok
 }
 
 // Save stores the token and sets the hub and the device. The roles and the machine name do not change.
-func (h hubCredentials) Save(ctx context.Context, hub string, r wire.PairResult) error {
+func (h hubCredentials) Save(ctx context.Context, hub string, r vendors.PairResult) error {
 	cfg, _, err := h.c.paths.LoadConfig()
 	if err != nil {
 		return err

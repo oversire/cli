@@ -24,6 +24,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -165,7 +166,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
 		verify.NewRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows.Log()
-	vledger.OnChange = func(r wire.VerifyRun) {
+	vledger.OnChange = func(r checks.VerifyRun) {
 		pageSignals.Changed(webserver.SignalVerify)
 	}
 	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
@@ -212,7 +213,7 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
 	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), c.log)
 	mapRoutes.SettingsSet = func() { hookInstaller.Poke(); wrapperSync.Poke() }
-	pushModes := func(ctx context.Context, repo string) (wire.VerifyPushCheck, error) {
+	pushModes := func(ctx context.Context, repo string) (checks.VerifyPushCheck, error) {
 		s, err := verifyHome.RepoSettings(ctx, repo)
 		return s.PushCheck, err
 	}
@@ -271,18 +272,18 @@ func ciOps(d ciServe) *ci.Ops {
 			return r.Cancel, r.Approve
 		},
 		Events: d.rows,
-		Refresh: func(ctx context.Context, repo string, marks []wire.VendorMark) error {
-			_, err := d.poller.Refresh(ctx, wire.VendorRefresh{Repos: []string{repo}, Marks: marks})
+		Refresh: func(ctx context.Context, repo string, marks []vendors.VendorMark) error {
+			_, err := d.poller.Refresh(ctx, vendors.VendorRefresh{Repos: []string{repo}, Marks: marks})
 			return err
 		},
-		ItemOf: func(repo string, r wire.CIRun) string {
+		ItemOf: func(repo string, r checks.CIRun) string {
 			links := d.plan().Links
 			open, _ := d.changes(repo)
 			links.Changes = map[string][]provider.ChangeRequest{repo: open}
 			return links.OfRun(repo, r.Linked())
 		},
 		Index: d.index, Logs: d.logs, Read: d.read, Outputs: d.oplog, Now: time.Now,
-		Ignored: fleet.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
+		Ignored: fleet.NewCollection[checks.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
 	})
 }
 
@@ -308,8 +309,8 @@ func (c *cli) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context)
 }
 
 // openVerifyRuns gives the tests of the ledger that wait or run.
-func openVerifyRuns(ctx context.Context, ledger *verify.Ledger) (out []wire.VerifyRun, _ error) {
-	for _, state := range []wire.VerifyRunState{wire.VerifyQueued, wire.VerifyRunning} {
+func openVerifyRuns(ctx context.Context, ledger *verify.Ledger) (out []checks.VerifyRun, _ error) {
+	for _, state := range []checks.VerifyRunState{checks.VerifyQueued, checks.VerifyRunning} {
 		page, err := ledger.List(ctx, verify.ListQuery{State: string(state), Limit: 200})
 		if err != nil {
 			return nil, err

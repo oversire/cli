@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/groom"
@@ -31,14 +35,16 @@ import (
 
 type oneTracker struct{ p provider.Provider }
 
-func (v oneTracker) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (v oneTracker) Provider(context.Context, vendors.AccountID) (provider.Provider, error) {
 	return v.p, nil
 }
 func (oneTracker) Name(string) string          { return "Fake" }
 func (oneTracker) Emitted(string, string) bool { return false }
 
 // Send makes the launcher of the step test a launcher of Groom.
-func (*bookLauncher) Send(context.Context, string, runtime.Order, wire.SendPayload) error { return nil }
+func (*bookLauncher) Send(context.Context, string, runtime.Order, session.SendPayload) error {
+	return nil
+}
 
 type groomRuntimes struct{ onePicker }
 
@@ -46,7 +52,7 @@ func (groomRuntimes) Get(string) (runtime.Runtime, bool) { return nil, false }
 
 type noQuestions struct{}
 
-func (noQuestions) Open() []wire.DaemonQuestion { return nil }
+func (noQuestions) Open() []session.DaemonQuestion { return nil }
 
 // The commands run on the Groom of a real daemon.
 func TestGroomCommands(t *testing.T) {
@@ -69,13 +75,13 @@ func TestGroomCommands(t *testing.T) {
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 	book := docs.New(docs.Config{Store: m})
-	must(set.EditProject(ctx, server.Who{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+	must(set.EditProject(ctx, server.Who{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = dir
 		return []string{"orcaRoot"}, nil
 	}))
 	board := work.NewBoard(work.Options{Docs: book, Vendors: oneTracker{f}, Settings: set, Store: oplog, Machine: func() string { return "mbp" },
-		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
-			return wire.VendorRefreshAnswer{}, nil
+		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
+			return vendors.VendorRefreshAnswer{}, nil
 		}})
 	projects, err := f.Projects(ctx)
 	must(err)
@@ -85,7 +91,7 @@ func TestGroomCommands(t *testing.T) {
 	must(err)
 	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []provider.IntakeItem{}, FetchedAt: now}, nil))
 	journal := groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter("", ""), func() time.Time { return now })
-	reviews := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
+	reviews := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)
 	held := session.NewBook("mbp", "", nil, nil)
 	launcher := &bookLauncher{book: held}
@@ -99,7 +105,7 @@ func TestGroomCommands(t *testing.T) {
 	app := appDaemon(t, c, acts.Routes()...)
 
 	// The Groom page applies one line. Later the user changes the item.
-	_, err = acts.Run(ctx, "groom.apply", action.Call{Who: server.Who{Type: wire.ActorHuman},
+	_, err = acts.Run(ctx, "groom.apply", action.Call{Who: server.Who{Type: event.ActorHuman},
 		Args: json.RawMessage(`{"project":"FAKE","lines":[{"kind":"done","keys":["FAKE-2"],"reason":"r"}]}`)})
 	must(err)
 	ref, err := f.ItemByKey(ctx, "FAKE-2")
@@ -108,13 +114,13 @@ func TestGroomCommands(t *testing.T) {
 	other, err := f.ItemByKey(ctx, "FAKE-1")
 	must(err)
 	for range 130 { // each change of the fake takes one second
-		must(f.Update(ctx, other, wire.ItemPatch{Title: &title}))
+		must(f.Update(ctx, other, source.ItemPatch{Title: &title}))
 	}
-	must(f.Update(ctx, ref, wire.ItemPatch{Title: &title}))
+	must(f.Update(ctx, ref, source.ItemPatch{Title: &title}))
 
 	// The agent of the start ends its turn with a result.
 	end := func() {
-		done, rt, text := wire.PhaseDone, wire.RuntimeOversire, "```oversire-result\n{\"proposals\":[]}\n```"
+		done, rt, text := session.PhaseDone, agent.RuntimeOversire, "```oversire-result\n{\"proposals\":[]}\n```"
 		held.Apply(session.Patch{ID: "s1", Source: session.FromWire, Runtime: &rt, State: &done, LastMessage: &text})
 		runs.Check(ctx)
 	}
@@ -149,7 +155,7 @@ func TestGroomCommands(t *testing.T) {
 			t.Errorf("groom %s: %q", tc.args, got)
 		}
 	}
-	res, err := acts.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "groom.apply", wire.ActionRequest{Args: json.RawMessage(`{"project":"FAKE","lines":[]}`), Agent: "claude"})
+	res, err := acts.Command(ctx, server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, "groom.apply", wire.ActionRequest{Args: json.RawMessage(`{"project":"FAKE","lines":[]}`), Agent: "claude"})
 	must(err)
 	if res.Summary != "An agent cannot run groom.apply. Ask the user to run it." {
 		t.Errorf("an agent: %q", res.Summary)

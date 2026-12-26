@@ -10,9 +10,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 const queueUsage = `usage:
@@ -355,7 +355,7 @@ func (c *cli) printPlans(data json.RawMessage) error {
 
 // printQueueView shows the queue of each project: the state, what runs, the entries and what needs you.
 func (c *cli) printQueueView(data json.RawMessage) error {
-	var v wire.QueueView
+	var v queue.QueueView
 	if err := json.Unmarshal(data, &v); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}

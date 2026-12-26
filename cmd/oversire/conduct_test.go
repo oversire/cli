@@ -21,12 +21,17 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -38,30 +43,30 @@ type homeIs struct{}
 
 func (homeIs) MirrorHome() (string, string, bool) { return "", "", true }
 func (homeIs) Info() (string, string)             { return "g", "mbp" }
-func (homeIs) Self() wire.GroupMember             { return wire.GroupMember{Machine: "mbp"} }
+func (homeIs) Self() fleet.GroupMember            { return fleet.GroupMember{Machine: "mbp"} }
 
 // conductRunOf makes a run of the epic 4a44bd with three workers and a log of n lines.
-func conductRunOf(id string, state wire.ConductState, session string, n int) wire.ConductRun {
+func conductRunOf(id string, state conduct.ConductState, session string, n int) conduct.ConductRun {
 	at := conductT0
-	r := wire.ConductRun{ID: id, Scope: wire.ConductScope{Kind: wire.ConductEpic, Project: "OVERSIRE", ShortID: "4a44bd", Item: "EPIC-7C21B1F0C2D4", Title: "Critical path, agent tabs and autopilot"},
+	r := conduct.ConductRun{ID: id, Scope: conduct.ConductScope{Kind: conduct.ConductEpic, Project: "OVERSIRE", ShortID: "4a44bd", Item: "EPIC-7C21B1F0C2D4", Title: "Critical path, agent tabs and autopilot"},
 		Machine: "mbp", Root: "/Users/fritz/Projects/oversire-workspace", Repos: []string{"oversire", "cli", "cloud"}, Branch: "epic-4a44bd", Worktree: "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd",
-		Base: map[string]string{"oversire": "1600f40"}, Files: "/data/conduct-files/" + id, Slots: 4, Workers: wire.ConductSubagent,
-		Gates: wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}}, Conductor: wire.ConductConductor{Session: session, Harness: "opencode", Model: "glm-5.4"},
-		State: state, Started: at, Updated: at, Log: []wire.ConductLogLine{},
-		Tickets: []wire.ConductWorker{
-			{Key: "OVERSIRE-1068", Title: "Map canvas", Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"oversire"}, Kind: wire.ConductSubagent, State: wire.WorkerWorking, Subagent: "ses_d69e0185", Started: &at},
-			{Key: "OVERSIRE-1091", Title: "Queue map order", Parent: "OVERSIRE-1090", Blockers: []string{}, External: []string{}, Repos: []string{"oversire"}, Kind: wire.ConductSubagent, State: wire.WorkerParked, Subagent: "ses_d69e0201", Started: &at, Until: &at},
-			{Key: "OVERSIRE-1098", Title: "Autopilot contract and events", Parent: "OVERSIRE-1097", Blockers: []string{"OVERSIRE-1091"}, External: []string{}, Repos: []string{"oversire", "cli", "cloud"}, Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+		Base: map[string]string{"oversire": "1600f40"}, Files: "/data/conduct-files/" + id, Slots: 4, Workers: conduct.ConductSubagent,
+		Gates: conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}}, Conductor: conduct.ConductConductor{Session: session, Harness: "opencode", Model: "glm-5.4"},
+		State: state, Started: at, Updated: at, Log: []conduct.ConductLogLine{},
+		Tickets: []conduct.ConductWorker{
+			{Key: "OVERSIRE-1068", Title: "Map canvas", Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"oversire"}, Kind: conduct.ConductSubagent, State: conduct.WorkerWorking, Subagent: "ses_d69e0185", Started: &at},
+			{Key: "OVERSIRE-1091", Title: "Queue map order", Parent: "OVERSIRE-1090", Blockers: []string{}, External: []string{}, Repos: []string{"oversire"}, Kind: conduct.ConductSubagent, State: conduct.WorkerParked, Subagent: "ses_d69e0201", Started: &at, Until: &at},
+			{Key: "OVERSIRE-1098", Title: "Autopilot contract and events", Parent: "OVERSIRE-1097", Blockers: []string{"OVERSIRE-1091"}, External: []string{}, Repos: []string{"oversire", "cli", "cloud"}, Kind: conduct.ConductSubagent, State: conduct.WorkerOpen},
 		}}
 	for i := range n {
-		r.Log = append(r.Log, wire.ConductLogLine{At: at.Add(time.Duration(i) * time.Minute), Text: "line " + string(rune('a'+i)), ActorType: wire.ActorSystem, Actor: "oversire"})
+		r.Log = append(r.Log, conduct.ConductLogLine{At: at.Add(time.Duration(i) * time.Minute), Text: "line " + string(rune('a'+i)), ActorType: event.ActorSystem, Actor: "oversire"})
 	}
 	return r
 }
 
 // conductRoutes makes the conduct routes on a store with the runs, with an events store for the tokens. The
 // daemon knows one agent, codex-general.
-func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []server.Route) {
+func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*events.Store, []server.Route) {
 	t.Helper()
 	rows := eventstest.Open(t, time.Now)
 	s := conduct.NewStore(filepath.Join(t.TempDir(), "conduct"))
@@ -74,14 +79,14 @@ func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []serv
 	routes := webserver.NewConductRoutes(e, conduct.NewStarter(e, "mbp"), webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.Usage().UsageSum).Routes()
 	return rows, append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
+			server.WriteJSON(w, http.StatusOK, agent.AgentView{Def: agent.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
 		}},
 	)
 }
 
 // conductDaemon runs a real daemon with the conduct routes and the runs. It points the config of c at the daemon
 // and gives the store of the usage rows and the fake app.
-func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store, *fakeApp) {
+func conductDaemon(t *testing.T, c *cli, runs ...conduct.ConductRun) (*events.Store, *fakeApp) {
 	t.Helper()
 	rows, routes := conductRoutes(t, runs...)
 	return rows, appDaemon(t, c, routes...)
@@ -135,7 +140,7 @@ func fold(s string) string { return strings.Join(strings.Fields(s), " ") }
 func TestConductStatusPrintsTheRun(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	conductDaemon(t, c, conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 12), conductRunOf("r-old", wire.ConductDone, "ses_0", 0))
+	conductDaemon(t, c, conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 12), conductRunOf("r-old", conduct.ConductDone, "ses_0", 0))
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"conduct", "status"}); err != nil {
 		t.Fatal(err)
@@ -170,8 +175,8 @@ Log
 	if err := c.dispatch(ctx, []string{"conduct", "status", "r-old", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var r wire.ConductRun
-	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.ID != "r-old" || r.State != wire.ConductDone {
+	var r conduct.ConductRun
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.ID != "r-old" || r.State != conduct.ConductDone {
 		t.Fatalf("%v %s", err, out)
 	}
 	if err := c.dispatch(ctx, []string{"conduct", "status", "r-nope"}); err == nil || err.Error() != "There is no run r-nope." {
@@ -182,13 +187,13 @@ Log
 func TestConductStatusShowsTheTokens(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	rows, _ := conductDaemon(t, c, conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0))
+	rows, _ := conductDaemon(t, c, conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0))
 	// The conductor ses_1, the subagent of OVERSIRE-1068 and the subagent of OVERSIRE-1091. A row before the start is out.
-	usage := func(id, sub string, min int, in, out int64) wire.TokenUsage {
-		return wire.TokenUsage{ID: "opencode:" + id, At: conductT0.Add(time.Duration(min) * time.Minute), Machine: "mbp", Harness: "opencode", Model: "glm-5.4",
-			Session: "ses_1", Subagent: sub, Tokens: wire.TokenCounts{Input: in, Output: out}}
+	usage := func(id, sub string, min int, in, out int64) usagestore.TokenUsage {
+		return usagestore.TokenUsage{ID: "opencode:" + id, At: conductT0.Add(time.Duration(min) * time.Minute), Machine: "mbp", Harness: "opencode", Model: "glm-5.4",
+			Session: "ses_1", Subagent: sub, Tokens: usagestore.TokenCounts{Input: in, Output: out}}
 	}
-	if _, err := rows.Usage().AppendUsage(context.Background(), []wire.TokenUsage{
+	if _, err := rows.Usage().AppendUsage(context.Background(), []usagestore.TokenUsage{
 		usage("m0", "", -60, 9_000_000, 0), usage("m1", "", 60, 1_000_000, 100_000),
 		usage("c1", "ses_d69e0185", 60, 500_000, 50_000), usage("c2", "ses_d69e0201", 60, 250_000, 25_000),
 	}); err != nil {
@@ -218,7 +223,7 @@ OVERSIRE-1098 open subagent - - - - Autopilot contract and events`)
 	if err := c.dispatch(ctx, []string{"conduct", "status", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var r wire.ConductRun
+	var r conduct.ConductRun
 	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.Tokens == nil || r.Tokens.Input != 1_750_000 || r.Tokens.Output != 175_000 ||
 		r.Tickets[0].Tokens == nil || r.Tickets[0].Tokens.Output != 50_000 || r.Tickets[2].Tokens != nil {
 		t.Fatalf("%v %s", err, out)
@@ -228,7 +233,7 @@ OVERSIRE-1098 open subagent - - - - Autopilot contract and events`)
 func TestConductStatusPicksTheRunOfTheSession(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	conductDaemon(t, c, conductRunOf("r-a", wire.ConductRunning, "ses_a", 0), conductRunOf("r-b", wire.ConductRunning, "ses_b", 0))
+	conductDaemon(t, c, conductRunOf("r-a", conduct.ConductRunning, "ses_a", 0), conductRunOf("r-b", conduct.ConductRunning, "ses_b", 0))
 	ctx := context.Background()
 	// The conductor session finds its own run among many.
 	c.getenv = func(k string) string {
@@ -240,7 +245,7 @@ func TestConductStatusPicksTheRunOfTheSession(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "status", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var r wire.ConductRun
+	var r conduct.ConductRun
 	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.ID != "r-b" {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -276,7 +281,7 @@ func TestConductStatusPicksTheRunOfTheSession(t *testing.T) {
 func TestConductStatusListsManyRuns(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	conductDaemon(t, c, conductRunOf("r-a", wire.ConductRunning, "ses_a", 0), conductRunOf("r-b", wire.ConductPaused, "ses_b", 0), conductRunOf("r-done", wire.ConductDone, "ses_c", 0))
+	conductDaemon(t, c, conductRunOf("r-a", conduct.ConductRunning, "ses_a", 0), conductRunOf("r-b", conduct.ConductPaused, "ses_b", 0), conductRunOf("r-done", conduct.ConductDone, "ses_c", 0))
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"conduct", "status"}); err != nil {
 		t.Fatal(err)
@@ -292,13 +297,13 @@ r-b epic 4a44bd "Critical path, agent tabs and autopilot" paused 2 of 4 slots 12
 	if err := c.dispatch(ctx, []string{"conduct", "status", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var runs []wire.ConductRun
+	var runs []conduct.ConductRun
 	if err := json.Unmarshal(out.Bytes(), &runs); err != nil || len(runs) != 2 {
 		t.Fatalf("%v %s", err, out)
 	}
 	// No open run: the command says so.
 	c2, _, _ := testCLI(t, "")
-	conductDaemon(t, c2, conductRunOf("r-done", wire.ConductDone, "ses_c", 0))
+	conductDaemon(t, c2, conductRunOf("r-done", conduct.ConductDone, "ses_c", 0))
 	for _, args := range [][]string{{"conduct", "status"}, {"conduct", "stop"}} {
 		if err := c2.dispatch(ctx, args); exitCode(err) != 2 || err.Error() != "No run is open." {
 			t.Errorf("%v: %v", args, err)
@@ -309,11 +314,11 @@ r-b epic 4a44bd "Critical path, agent tabs and autopilot" paused 2 of 4 slots 12
 func TestConductPauseResumeStopCallTheirRoutes(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	conductDaemon(t, c, conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0))
+	conductDaemon(t, c, conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0))
 	ctx := context.Background()
 	d, _ := c.agentClient()
-	stored := func() wire.ConductRun {
-		var r wire.ConductRun
+	stored := func() conduct.ConductRun {
+		var r conduct.ConductRun
 		if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape("r-4a44bd"), nil, &r); err != nil {
 			t.Fatal(err)
 		}
@@ -334,7 +339,7 @@ func TestConductPauseResumeStopCallTheirRoutes(t *testing.T) {
 			t.Fatalf("%s: %q", step.verb, got)
 		}
 		r := stored()
-		if l := r.Log[len(r.Log)-1]; l.Kind != step.kind || l.ActorType != wire.ActorAgent || l.Actor != "opencode/ses_child" {
+		if l := r.Log[len(r.Log)-1]; l.Kind != step.kind || l.ActorType != event.ActorAgent || l.Actor != "opencode/ses_child" {
 			t.Fatalf("%s: %+v", step.verb, l)
 		}
 	}
@@ -405,13 +410,13 @@ func fakeRoot(t *testing.T, git bool, repos ...string) string {
 }
 
 // storedRun reads the run that the daemon keeps.
-func storedRun(t *testing.T, ctx context.Context, c *cli, id string) wire.ConductRun {
+func storedRun(t *testing.T, ctx context.Context, c *cli, id string) conduct.ConductRun {
 	t.Helper()
 	d, err := c.agentClient()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var r wire.ConductRun
+	var r conduct.ConductRun
 	if err := d.call(ctx, http.MethodGet, "/v1/runs/"+id, nil, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +454,7 @@ func TestConductStartDryRunPrintsThePlan(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var here wire.ConductPreview
+	var here conduct.ConductPreview
 	if err := json.Unmarshal(out.Bytes(), &here); err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +472,7 @@ func TestConductStartDryRunPrintsThePlan(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json", "--finish-check", "cli:go test ./..."}); err != nil {
 		t.Fatal(err)
 	}
-	var p wire.ConductPreview
+	var p conduct.ConductPreview
 	if err := json.Unmarshal(out.Bytes(), &p); err != nil || p.Run.ID != "r-4a44bd" || p.Run.Slots != 4 || len(p.Run.Gates.Extra) != 1 || p.Run.Gates.Extra[0] != "cli:go test ./..." ||
 		!reflect.DeepEqual(p.Run.Repos, []string{"cli", "oversire"}) || p.Run.Tickets[0].Repos[0] != "oversire" || p.Allowed != 4 || len(p.Lines) != 7 {
 		t.Fatalf("%v %s", err, out)
@@ -514,7 +519,7 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var p wire.ConductPreview
+	var p conduct.ConductPreview
 	json.Unmarshal(out.Bytes(), &p)
 	if p.Run.Conductor.Session != "cli:ses_child" || p.Run.Conductor.Harness != "opencode" || p.Run.Conductor.Model != "glm-5.4" || p.Run.Conductor.Account != "opencode:glm" {
 		t.Fatalf("%+v", p.Run.Conductor)
@@ -527,7 +532,7 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 		return ""
 	}
 	out.Reset()
-	p = wire.ConductPreview{}
+	p = conduct.ConductPreview{}
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json"}); err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +548,7 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 		return ""
 	}
 	out.Reset()
-	p = wire.ConductPreview{}
+	p = conduct.ConductPreview{}
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json", "--conductor", "claude:opus"}); err != nil {
 		t.Fatal(err)
 	}
@@ -620,8 +625,8 @@ func TestConductStartMakesTheBranchAndPostsTheRun(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	// The tickets are open, in plan order, with the repos of their spec and the blockers of the scope.
-	if t0, t1 := r.Tickets[0], r.Tickets[1]; len(r.Tickets) != 2 || t0.State != wire.WorkerOpen || t0.Repos[0] != "oversire" || t1.Repos[0] != "cli" ||
-		!reflect.DeepEqual(t1.Blockers, []string{"OVERSIRE-1068"}) || t0.Parent != "OVERSIRE-1064" || t0.Kind != wire.ConductSubagent {
+	if t0, t1 := r.Tickets[0], r.Tickets[1]; len(r.Tickets) != 2 || t0.State != conduct.WorkerOpen || t0.Repos[0] != "oversire" || t1.Repos[0] != "cli" ||
+		!reflect.DeepEqual(t1.Blockers, []string{"OVERSIRE-1068"}) || t0.Parent != "OVERSIRE-1064" || t0.Kind != conduct.ConductSubagent {
 		t.Fatalf("%+v %+v", t0, t1)
 	}
 	// The start marks nothing in the tracker, and prints the run.
@@ -643,16 +648,16 @@ func TestConductStartMakesTheBranchAndPostsTheRun(t *testing.T) {
 	if err := c2.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json", "--workers", "session", "--agent", "codex-general"}); err != nil {
 		t.Fatal(err)
 	}
-	var p wire.ConductPreview
+	var p conduct.ConductPreview
 	json.Unmarshal(out2.Bytes(), &p)
-	if p.Run.Workers != wire.ConductSession || p.Run.Agent != "codex-general" || p.Run.AgentAccount != "codex:glm" || p.Run.Tickets[0].Kind != wire.ConductSession {
+	if p.Run.Workers != conduct.ConductSession || p.Run.Agent != "codex-general" || p.Run.AgentAccount != "codex:glm" || p.Run.Tickets[0].Kind != conduct.ConductSession {
 		t.Fatalf("%+v", p.Run)
 	}
 }
 
 // nextRun makes a run of three tickets on a real git root: OVERSIRE-1070 and OVERSIRE-1071 are ready, and
 // OVERSIRE-1072 waits for OVERSIRE-1070. The run branch is in each repo.
-func nextRun(t *testing.T, c *cli) (wire.ConductRun, string) {
+func nextRun(t *testing.T, c *cli) (conduct.ConductRun, string) {
 	t.Helper()
 	root := fakeRoot(t, true, "cli", "oversire")
 	run := filepath.Join(root, ".wt", "epic-4a44bd")
@@ -661,20 +666,20 @@ func nextRun(t *testing.T, c *cli) (wire.ConductRun, string) {
 	}
 	at := conductT0
 	files := t.TempDir()
-	r := wire.ConductRun{ID: "r-4a44bd", Scope: epicScopeOf(), Machine: c.machine(), Root: root, Repos: []string{"cli", "oversire"}, Branch: "epic-4a44bd", Worktree: run,
-		Base: map[string]string{}, Files: files, Slots: 4, Workers: wire.ConductSubagent, Gates: wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}},
-		Conductor: wire.ConductConductor{Session: "ses_1", Harness: "opencode"}, State: wire.ConductRunning, Started: at, Updated: at, Log: []wire.ConductLogLine{},
-		Tickets: []wire.ConductWorker{
-			{Key: "OVERSIRE-1070", Title: "Queue map", Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"cli"}, Kind: wire.ConductSubagent, State: wire.WorkerOpen},
-			{Key: "OVERSIRE-1071", Title: "Queue map order", Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{}, Kind: wire.ConductSubagent, State: wire.WorkerOpen},
-			{Key: "OVERSIRE-1072", Title: "Queue map filter", Parent: "OVERSIRE-1064", Blockers: []string{"OVERSIRE-1070"}, External: []string{}, Repos: []string{"cli"}, Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+	r := conduct.ConductRun{ID: "r-4a44bd", Scope: epicScopeOf(), Machine: c.machine(), Root: root, Repos: []string{"cli", "oversire"}, Branch: "epic-4a44bd", Worktree: run,
+		Base: map[string]string{}, Files: files, Slots: 4, Workers: conduct.ConductSubagent, Gates: conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}},
+		Conductor: conduct.ConductConductor{Session: "ses_1", Harness: "opencode"}, State: conduct.ConductRunning, Started: at, Updated: at, Log: []conduct.ConductLogLine{},
+		Tickets: []conduct.ConductWorker{
+			{Key: "OVERSIRE-1070", Title: "Queue map", Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"cli"}, Kind: conduct.ConductSubagent, State: conduct.WorkerOpen},
+			{Key: "OVERSIRE-1071", Title: "Queue map order", Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{}, Kind: conduct.ConductSubagent, State: conduct.WorkerOpen},
+			{Key: "OVERSIRE-1072", Title: "Queue map filter", Parent: "OVERSIRE-1064", Blockers: []string{"OVERSIRE-1070"}, External: []string{}, Repos: []string{"cli"}, Kind: conduct.ConductSubagent, State: conduct.WorkerOpen},
 		}}
 	c.wd = root
 	return r, files
 }
 
-func epicScopeOf() wire.ConductScope {
-	return wire.ConductScope{Kind: wire.ConductEpic, Project: "OVERSIRE", ShortID: "4a44bd", Item: "EPIC-7C21B1F0C2D4", Title: "Critical path"}
+func epicScopeOf() conduct.ConductScope {
+	return conduct.ConductScope{Kind: conduct.ConductEpic, Project: "OVERSIRE", ShortID: "4a44bd", Item: "EPIC-7C21B1F0C2D4", Title: "Critical path"}
 }
 
 func TestConductNextMakesTheGroupAndThePrompt(t *testing.T) {
@@ -733,7 +738,7 @@ start    OVERSIRE-1071 · ` + filepath.Join(files, "prompts", "OVERSIRE-1071.md"
 	if !reflect.DeepEqual(*starts, []string{"OVERSIRE-1070", "OVERSIRE-1071"}) {
 		t.Fatalf("%q", *starts)
 	}
-	if got := storedRun(t, ctx, c, "r-4a44bd"); got.Tickets[0].State != wire.WorkerStarting || got.Tickets[2].State != wire.WorkerOpen {
+	if got := storedRun(t, ctx, c, "r-4a44bd"); got.Tickets[0].State != conduct.WorkerStarting || got.Tickets[2].State != conduct.WorkerOpen {
 		t.Fatalf("%+v", got.Tickets)
 	}
 }
@@ -762,7 +767,7 @@ func TestConductNextJSON(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"conduct", "next", "--json", "--run", "r-4a44bd"}); err != nil {
 		t.Fatal(err)
 	}
-	var next wire.ConductNext
+	var next conduct.ConductNext
 	if err := json.Unmarshal(out.Bytes(), &next); err != nil || len(next.Start) != 1 || next.Start[0].Key != "OVERSIRE-1070" ||
 		next.Start[0].Prompt != filepath.Join(files, "prompts", "OVERSIRE-1070.md") || next.Waits != 2 || next.Running != 1 || next.Allowed != 4 || next.Slots != 4 {
 		t.Fatalf("%v %s", err, out)
@@ -809,7 +814,7 @@ func TestConductNextReleasesAFailedGroup(t *testing.T) {
 	}
 	// The failed starts are in the answer with the reason, and the tickets are open again with the reason in their note.
 	// A released ticket holds no slot.
-	var next wire.ConductNext
+	var next conduct.ConductNext
 	if err := json.Unmarshal(out.Bytes(), &next); err != nil || len(next.Start) != 2 || next.Running != 0 || len(next.Held) != 0 {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -818,7 +823,7 @@ func TestConductNextReleasesAFailedGroup(t *testing.T) {
 			t.Fatalf("%+v", item)
 		}
 	}
-	if stored := storedRun(t, context.Background(), c, "r-4a44bd"); stored.Tickets[0].State != wire.WorkerOpen || stored.Tickets[1].State != wire.WorkerOpen ||
+	if stored := storedRun(t, context.Background(), c, "r-4a44bd"); stored.Tickets[0].State != conduct.WorkerOpen || stored.Tickets[1].State != conduct.WorkerOpen ||
 		!strings.Contains(stored.Tickets[0].Note, "is open again") {
 		t.Fatalf("%+v %+v", stored.Tickets[0], stored.Tickets[1])
 	}
@@ -846,7 +851,7 @@ func TestConductNextReleasesAFailedGroup(t *testing.T) {
 func TestConductBindCallsItsRoute(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	r, _ := nextRun(t, c)
-	r.Tickets[0].State, r.Tickets[0].Group, r.Tickets[0].Branch = wire.WorkerStarting, "/w/.wt/oversire-1070", "oversire-1070"
+	r.Tickets[0].State, r.Tickets[0].Group, r.Tickets[0].Branch = conduct.WorkerStarting, "/w/.wt/oversire-1070", "oversire-1070"
 	at := conductT0
 	r.Tickets[0].Started = &at
 	conductDaemon(t, c, r)
@@ -875,7 +880,7 @@ func TestConductBindCallsItsRoute(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "bind", "OVERSIRE-1071", "--run", "r-4a44bd"}); err != nil || out.String() != "OVERSIRE-1071 is open.\n" {
 		t.Fatalf("%v %q", err, out)
 	}
-	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[1]; w.Session != "cli:ses_child" || w.State != wire.WorkerOpen || w.Subagent != "" {
+	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[1]; w.Session != "cli:ses_child" || w.State != conduct.WorkerOpen || w.Subagent != "" {
 		t.Fatalf("%+v", w)
 	}
 	// A move that the run refuses exits with 1, and a bad flag with 2.
@@ -977,20 +982,20 @@ func gitCommitFile(t *testing.T, dir, name, text string) {
 // request. fail says which requests fail. With cached, Verify answers that the pass of the same input is cached.
 type gateFake struct {
 	mu     sync.Mutex
-	maps   map[string]wire.TestMap // owner/name to the map of the repo
-	repos  map[string]wire.VerifyRepoSettings
-	fail   func(wire.VerifyRequest) bool
+	maps   map[string]checks.TestMap // owner/name to the map of the repo
+	repos  map[string]checks.VerifyRepoSettings
+	fail   func(checks.VerifyRequest) bool
 	cached bool
-	posted []wire.VerifyRequest
-	runs   map[string]wire.VerifyRun
+	posted []checks.VerifyRequest
+	runs   map[string]checks.VerifyRun
 }
 
 // newGateFake gives the fake with an active test map for the two repos of the run: go in cli, SwiftPM in oversire.
 func newGateFake() *gateFake {
-	return &gateFake{maps: map[string]wire.TestMap{
-		"oversire/cli":      {Repo: "oversire/cli", State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: "."}}},
-		"oversire/oversire": {Repo: "oversire/oversire", State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "swiftpm:.", Kind: wire.TestMapSwiftPM, Root: "."}}},
-	}, runs: map[string]wire.VerifyRun{}}
+	return &gateFake{maps: map[string]checks.TestMap{
+		"oversire/cli":      {Repo: "oversire/cli", State: checks.TestMapActive, Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: "."}}},
+		"oversire/oversire": {Repo: "oversire/oversire", State: checks.TestMapActive, Suites: []checks.TestMapSuite{{ID: "swiftpm:.", Kind: checks.TestMapSwiftPM, Root: "."}}},
+	}, runs: map[string]checks.VerifyRun{}}
 }
 
 func (g *gateFake) routes() []server.Route {
@@ -998,9 +1003,9 @@ func (g *gateFake) routes() []server.Route {
 		{Pattern: "GET /v1/test-maps", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			var page wire.TestMapsPage
+			var page checks.TestMapsPage
 			if m, ok := g.maps[r.URL.Query().Get("repo")]; ok {
-				page.Maps = []wire.TestMapView{{TestMap: m}}
+				page.Maps = []checks.TestMapView{{TestMap: m}}
 			}
 			server.WriteJSON(w, http.StatusOK, page)
 		}},
@@ -1010,23 +1015,23 @@ func (g *gateFake) routes() []server.Route {
 			server.WriteJSON(w, http.StatusOK, g.repos[r.URL.Query().Get("repo")])
 		}},
 		{Pattern: "POST /v1/verify/runs", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var req wire.VerifyRequest
+			var req checks.VerifyRequest
 			json.NewDecoder(r.Body).Decode(&req)
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			g.posted = append(g.posted, req)
 			// Each run has two test units.
-			run := wire.VerifyRun{ID: fmt.Sprintf("vr_%d", len(g.posted)), State: wire.VerifyPassed, Machine: "mbp", Full: req.Full,
-				Selection: &wire.VerifySelection{Units: []wire.UnitState{{Name: "TestA", State: wire.UnitPassed}, {Name: "TestB", State: wire.UnitPassed}}}}
-			answer := wire.VerifyRan
+			run := checks.VerifyRun{ID: fmt.Sprintf("vr_%d", len(g.posted)), State: checks.VerifyPassed, Machine: "mbp", Full: req.Full,
+				Selection: &checks.VerifySelection{Units: []checks.UnitState{{Name: "TestA", State: checks.UnitPassed}, {Name: "TestB", State: checks.UnitPassed}}}}
+			answer := checks.VerifyRan
 			if g.cached {
-				run.State, answer = wire.VerifyPassed, wire.VerifyCached
+				run.State, answer = checks.VerifyPassed, checks.VerifyCached
 			}
 			if g.fail != nil && g.fail(req) {
-				run.State, run.FailedTests, run.Selection.Units[1].State = wire.VerifyFailed, []string{"TestB"}, wire.UnitFailed
+				run.State, run.FailedTests, run.Selection.Units[1].State = checks.VerifyFailed, []string{"TestB"}, checks.UnitFailed
 			}
 			g.runs[run.ID] = run
-			server.WriteJSON(w, http.StatusOK, wire.VerifyRunAnswer{Run: run, Answer: answer, Waiter: "w1"})
+			server.WriteJSON(w, http.StatusOK, checks.VerifyRunAnswer{Run: run, Answer: answer, Waiter: "w1"})
 		}},
 		{Pattern: "GET /v1/verify/runs/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			g.mu.Lock()
@@ -1037,7 +1042,7 @@ func (g *gateFake) routes() []server.Route {
 }
 
 // requests gives the requests that the gates posted to Verify.
-func (g *gateFake) requests() []wire.VerifyRequest {
+func (g *gateFake) requests() []checks.VerifyRequest {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.posted)
@@ -1046,23 +1051,23 @@ func (g *gateFake) requests() []wire.VerifyRequest {
 // mergeRun makes a run of the epic 4a44bd on a real git root, with two tickets that reported: the group of each
 // is there, and its branch holds one commit in cli. Both have the parent OVERSIRE-1064. The folder of the run
 // files has one UI shot of the first ticket. It sets the working folder of c and gives the run.
-func mergeRun(t *testing.T, c *cli, gates wire.ConductGates) wire.ConductRun {
+func mergeRun(t *testing.T, c *cli, gates conduct.ConductGates) conduct.ConductRun {
 	t.Helper()
 	ctx := context.Background()
 	root := fakeRoot(t, true, "cli", "oversire")
 	kit := conduct.NewKit(proc.Local{}, verify.NewGit())
-	r := wire.ConductRun{ID: "r-4a44bd", Scope: epicScopeOf(), Machine: c.machine(), Root: root, Repos: []string{"cli", "oversire"}, Branch: "epic-4a44bd",
-		Worktree: filepath.Join(root, ".wt", "epic-4a44bd"), Files: t.TempDir(), Slots: 4, Workers: wire.ConductSubagent, Gates: gates,
-		Conductor: wire.ConductConductor{Session: "ses_1", Harness: "opencode"}, State: wire.ConductRunning, Started: conductT0, Updated: conductT0, Log: []wire.ConductLogLine{}}
+	r := conduct.ConductRun{ID: "r-4a44bd", Scope: epicScopeOf(), Machine: c.machine(), Root: root, Repos: []string{"cli", "oversire"}, Branch: "epic-4a44bd",
+		Worktree: filepath.Join(root, ".wt", "epic-4a44bd"), Files: t.TempDir(), Slots: 4, Workers: conduct.ConductSubagent, Gates: gates,
+		Conductor: conduct.ConductConductor{Session: "ses_1", Harness: "opencode"}, State: conduct.ConductRunning, Started: conductT0, Updated: conductT0, Log: []conduct.ConductLogLine{}}
 	var err error
 	if r.Base, err = kit.Branch(ctx, root, r.Branch, r.Repos); err != nil {
 		t.Fatal(err)
 	}
 	for i, key := range []string{"OVERSIRE-1070", "OVERSIRE-1071"} {
-		w := wire.ConductWorker{Key: key, Title: "Ticket " + key, Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"cli"},
-			Kind: wire.ConductSubagent, State: wire.WorkerReported, Branch: strings.ToLower(key),
-			Report: &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": "0fb933f"}, Tests: []wire.ConductTest{{Cmd: "go test ./conduct/", Passed: 5}},
-				Differs: []wire.ConductDiffer{}, Open: []string{}}}
+		w := conduct.ConductWorker{Key: key, Title: "Ticket " + key, Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"cli"},
+			Kind: conduct.ConductSubagent, State: conduct.WorkerReported, Branch: strings.ToLower(key),
+			Report: &conduct.ConductReport{Verdict: "done", Commits: map[string]string{"cli": "0fb933f"}, Tests: []conduct.ConductTest{{Cmd: "go test ./conduct/", Passed: 5}},
+				Differs: []conduct.ConductDiffer{}, Open: []string{}}}
 		if _, err := kit.Group(ctx, r, w); err != nil {
 			t.Fatal(err)
 		}
@@ -1101,7 +1106,7 @@ func appArgs(t *testing.T, call appCall) map[string]any {
 }
 
 // logKinds gives the kind of each line of the log of a run, and "" for a line with no kind.
-func logKinds(r wire.ConductRun) string {
+func logKinds(r conduct.ConductRun) string {
 	kinds := make([]string, len(r.Log))
 	for i, l := range r.Log {
 		kinds[i] = l.Kind
@@ -1117,7 +1122,7 @@ func branchIsGone(repo, branch string) bool {
 
 // gateDaemon runs the daemon on the routes of the run routes and the fake Verify and test-map routes of a gate
 // (gateFake). The app answers the calls of the conduct commands, as scopeApp does.
-func gateDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*fakeApp, *gateFake) {
+func gateDaemon(t *testing.T, c *cli, runs ...conduct.ConductRun) (*fakeApp, *gateFake) {
 	t.Helper()
 	g := newGateFake()
 	_, routes := conductRoutes(t, runs...)
@@ -1130,13 +1135,13 @@ func TestConductMergeSkipsGate2WhenTreesDoNotCombine(t *testing.T) {
 	// With the mode touched, gate 2 runs only when the run branch moved since the fork of the branch. With the
 	// mode each it runs after each merge, and with the mode off never.
 	for _, mode := range []struct {
-		gate  wire.ConductMergeGate
+		gate  conduct.ConductMergeGate
 		gates int
 	}{
-		{wire.MergeGateTouched, 0}, {wire.MergeGateEach, 1}, {wire.MergeGateOff, 0},
+		{conduct.MergeGateTouched, 0}, {conduct.MergeGateEach, 1}, {conduct.MergeGateOff, 0},
 	} {
 		c, out, _ := testCLI(t, "")
-		r := mergeRun(t, c, wire.ConductGates{Merge: mode.gate, Finish: wire.FinishMerge, Extra: []string{}})
+		r := mergeRun(t, c, conduct.ConductGates{Merge: mode.gate, Finish: conduct.FinishMerge, Extra: []string{}})
 		_, g := gateDaemon(t, c, r)
 		dir, cli := filepath.Join(r.Worktree, "cli"), filepath.Join(r.Root, "cli")
 		// The group of the worker goes with its branch at the merge: read the tip of the branch before.
@@ -1145,9 +1150,9 @@ func TestConductMergeSkipsGate2WhenTreesDoNotCombine(t *testing.T) {
 			t.Fatal(err)
 		}
 		sha, gate := short(gitOut(t, dir, "rev-parse", "HEAD")), "skipped · the run branch did not move since the fork of oversire-1070"
-		if mode.gate == wire.MergeGateOff {
+		if mode.gate == conduct.MergeGateOff {
 			gate = "skipped · off"
-		} else if mode.gate == wire.MergeGateEach {
+		} else if mode.gate == conduct.MergeGateEach {
 			gate = "cli · go test ./... · passed (2 tests)"
 		}
 		want := fold(fmt.Sprintf(`merged   cli %s
@@ -1176,7 +1181,7 @@ tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group 
 
 func TestConductMergeMergesCommentsAndRemovesTheGroup(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+	r := mergeRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
 	app, g := gateDaemon(t, c, r)
 	ctx := context.Background()
 	cli := filepath.Join(r.Root, "cli")
@@ -1207,13 +1212,13 @@ func TestConductMergeMergesCommentsAndRemovesTheGroup(t *testing.T) {
 	// The record: both tickets merged, the second with gate 2 and its tree.
 	stored := storedRun(t, ctx, c, r.ID)
 	a, b := stored.Tickets[0], stored.Tickets[1]
-	if stored.State != wire.ConductRunning || a.State != wire.WorkerMerged || a.Merged == nil || a.Merge.Gate != nil || a.Merge.Commits["cli"] != shas[0] ||
-		b.State != wire.WorkerMerged || b.Merge == nil || b.Merge.Gate == nil || b.Merge.Gate.State != "passed" || len(b.Merge.Gate.Runs) != 1 ||
+	if stored.State != conduct.ConductRunning || a.State != conduct.WorkerMerged || a.Merged == nil || a.Merge.Gate != nil || a.Merge.Commits["cli"] != shas[0] ||
+		b.State != conduct.WorkerMerged || b.Merge == nil || b.Merge.Gate == nil || b.Merge.Gate.State != "passed" || len(b.Merge.Gate.Runs) != 1 ||
 		b.Merge.Gate.Runs[0].Verify != "vr_1" || b.Merge.Gate.Trees["cli"] == "" || b.Merge.Commits["cli"] != shas[1] {
 		t.Fatalf("%+v\n%+v", a, b)
 	}
 	if k := logKinds(stored); k != "conduct.merged,conduct.merged" || stored.Log[0].Key != "OVERSIRE-1070" || stored.Log[1].Key != "OVERSIRE-1071" ||
-		stored.Log[0].ActorType != wire.ActorHuman {
+		stored.Log[0].ActorType != event.ActorHuman {
 		t.Fatalf("%s %+v", k, stored.Log)
 	}
 	// The tracker got a comment with the commits and gate 1, the shot of the ticket, and Done.
@@ -1249,7 +1254,7 @@ func TestConductMergeMergesCommentsAndRemovesTheGroup(t *testing.T) {
 
 func TestConductMergeClosesTheParentAfterItsLastChild(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateOff, Finish: wire.FinishMerge, Extra: []string{}})
+	r := mergeRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateOff, Finish: conduct.FinishMerge, Extra: []string{}})
 	app, _ := gateDaemon(t, c, r)
 	ctx, parent := context.Background(), 0
 	for _, key := range []string{"oversire-1070", "oversire-1071"} {
@@ -1271,7 +1276,7 @@ func TestConductMergeClosesTheParentAfterItsLastChild(t *testing.T) {
 
 func TestConductMergeExits4OnConflict(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+	r := mergeRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
 	// The run branch moves the file of the first worker after its fork.
 	dir := filepath.Join(r.Worktree, "cli")
 	gitCommitFile(t, dir, "conduct/t0.go", "package main\n")
@@ -1286,12 +1291,12 @@ func TestConductMergeExits4OnConflict(t *testing.T) {
 	}
 	// The ticket stays reported with its merge in conflict, and the merge stays open. The tracker heard nothing.
 	stored := storedRun(t, ctx, c, r.ID)
-	if w := stored.Tickets[0]; stored.State != wire.ConductRunning || w.State != wire.WorkerReported || w.Merge == nil || w.Merge.State != "conflict" ||
+	if w := stored.Tickets[0]; stored.State != conduct.ConductRunning || w.State != conduct.WorkerReported || w.Merge == nil || w.Merge.State != "conflict" ||
 		!reflect.DeepEqual(w.Merge.Conflicts, []string{"conduct/t0.go"}) {
 		t.Fatalf("%+v", w)
 	}
 	if l := stored.Log[len(stored.Log)-1]; logKinds(stored) != "" || l.Text != "OVERSIRE-1070: merge conflict in conduct/t0.go. Fix the run worktree, then merge OVERSIRE-1070 again." ||
-		l.ActorType != wire.ActorHuman || gitOut(t, dir, "rev-parse", "-q", "--verify", "MERGE_HEAD") == "" || app.count() != 0 || len(g.requests()) != 0 {
+		l.ActorType != event.ActorHuman || gitOut(t, dir, "rev-parse", "-q", "--verify", "MERGE_HEAD") == "" || app.count() != 0 || len(g.requests()) != 0 {
 		t.Fatalf("%+v %d app calls", l, app.count())
 	}
 	// A person resolves the file. The command again commits the merge and runs gate 2 on the files of the run
@@ -1310,16 +1315,16 @@ tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group 
 	if got := fold(out.String()); got != want {
 		t.Fatalf("got\n%s", out)
 	}
-	if stored := storedRun(t, ctx, c, r.ID); stored.Tickets[0].State != wire.WorkerMerged || len(g.requests()) != 1 {
+	if stored := storedRun(t, ctx, c, r.ID); stored.Tickets[0].State != conduct.WorkerMerged || len(g.requests()) != 1 {
 		t.Fatalf("%+v %d requests", stored.Tickets[0], len(g.requests()))
 	}
 }
 
 func TestConductMergeExits5OnAFailedGate(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateEach, Finish: wire.FinishMerge, Extra: []string{}})
+	r := mergeRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateEach, Finish: conduct.FinishMerge, Extra: []string{}})
 	app, g := gateDaemon(t, c, r)
-	g.fail = func(wire.VerifyRequest) bool { return true }
+	g.fail = func(checks.VerifyRequest) bool { return true }
 	ctx := context.Background()
 	dir := filepath.Join(r.Worktree, "cli")
 	err := c.dispatch(ctx, []string{"conduct", "merge", "oversire-1070", "--run", "r-4a44bd"})
@@ -1336,8 +1341,8 @@ The run is paused: gate 2 failed after OVERSIRE-1070. Fix the run branch, then r
 	// The merge commit stays on the run branch and on the ticket. The ticket stays reported, the run is paused,
 	// and the tracker heard nothing.
 	stored := storedRun(t, ctx, c, r.ID)
-	if w := stored.Tickets[0]; stored.State != wire.ConductPaused || stored.Reason != "Gate 2 failed after OVERSIRE-1070. Fix the run branch, then merge OVERSIRE-1070 again." ||
-		w.State != wire.WorkerReported || w.Merged != nil || w.Merge == nil || w.Merge.State != "gateFailed" || w.Merge.Commits["cli"] != gitOut(t, dir, "rev-parse", "HEAD") ||
+	if w := stored.Tickets[0]; stored.State != conduct.ConductPaused || stored.Reason != "Gate 2 failed after OVERSIRE-1070. Fix the run branch, then merge OVERSIRE-1070 again." ||
+		w.State != conduct.WorkerReported || w.Merged != nil || w.Merge == nil || w.Merge.State != "gateFailed" || w.Merge.Commits["cli"] != gitOut(t, dir, "rev-parse", "HEAD") ||
 		w.Merge.Gate.State != "failed" || w.Merge.Gate.Runs[0].Failed != 1 {
 		t.Fatalf("%s %s %+v", stored.State, stored.Reason, w)
 	}
@@ -1362,7 +1367,7 @@ tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group 
 	if got := fold(out.String()); got != want {
 		t.Fatalf("got\n%s", out)
 	}
-	if stored := storedRun(t, ctx, c, r.ID); stored.State != wire.ConductRunning || stored.Reason != "" || stored.Tickets[0].State != wire.WorkerMerged || stored.Tickets[0].Merge.Commits["cli"] != merge ||
+	if stored := storedRun(t, ctx, c, r.ID); stored.State != conduct.ConductRunning || stored.Reason != "" || stored.Tickets[0].State != conduct.WorkerMerged || stored.Tickets[0].Merge.Commits["cli"] != merge ||
 		logKinds(stored) != "conduct.paused,conduct.merged,conduct.resumed" {
 		t.Fatalf("%s %s %s", stored.State, stored.Reason, logKinds(stored))
 	}
@@ -1372,18 +1377,18 @@ tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group 
 }
 
 // finishRun makes a run whose two tickets merged, for the finish.
-func finishRun(t *testing.T, c *cli, gates wire.ConductGates) wire.ConductRun {
+func finishRun(t *testing.T, c *cli, gates conduct.ConductGates) conduct.ConductRun {
 	t.Helper()
 	r := mergeRun(t, c, gates)
 	for i := range r.Tickets {
-		r.Tickets[i].State = wire.WorkerMerged
+		r.Tickets[i].State = conduct.WorkerMerged
 	}
 	return r
 }
 
 func TestConductFinishMergesMainFirst(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{"cli:echo selftest"}})
+	r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{"cli:echo selftest"}})
 	// Main moves in cli after the fork of the run.
 	gitCommitFile(t, filepath.Join(r.Root, "cli"), "main.go", "package main\n")
 	app, g := gateDaemon(t, c, r)
@@ -1418,7 +1423,7 @@ merged   epic-4a44bd → main in cli, oversire (local, not pushed)`, short(gitOu
 	}
 	// The record: done, with gate 3 and the merges to main.
 	stored := storedRun(t, context.Background(), c, r.ID)
-	if f := stored.Finish; stored.State != wire.ConductDone || stored.Ended == nil || f == nil || f.Gate.Gate != 3 || len(f.Gate.Runs) != 3 || len(f.Gate.Trees) != 2 ||
+	if f := stored.Finish; stored.State != conduct.ConductDone || stored.Ended == nil || f == nil || f.Gate.Gate != 3 || len(f.Gate.Runs) != 3 || len(f.Gate.Trees) != 2 ||
 		f.Main["cli"] != gitOut(t, cli, "rev-parse", "main") || f.Main["oversire"] != gitOut(t, over, "rev-parse", "main") || f.Stopped {
 		t.Fatalf("%s %+v", stored.State, f)
 	}
@@ -1446,7 +1451,7 @@ func TestConductFinishNotesAFailedClose(t *testing.T) {
 			c, _, _ := testCLI(t, "")
 			errOut := &bytes.Buffer{}
 			c.errOut = errOut
-			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+			r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
 			app, _ := gateDaemon(t, c, r)
 			app.answer = func(call appCall) wire.AppCallResult {
 				if call.Action == "epic.show" {
@@ -1470,7 +1475,7 @@ func TestConductFinishNotesAFailedClose(t *testing.T) {
 
 func TestConductFinishStopsForTheUser(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishStop, Extra: []string{}})
+	r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishStop, Extra: []string{}})
 	app, g := gateDaemon(t, c, r)
 	ctx := context.Background()
 	// The setting stop: gate 3 runs, and the run waits for the user. Nothing merges to main.
@@ -1481,7 +1486,7 @@ func TestConductFinishStopsForTheUser(t *testing.T) {
 	if got := out.String(); !strings.HasSuffix(got, "gate 3   passed · the run waits for you: oversire conduct finish r-4a44bd --merge\n") || app.count() != 0 {
 		t.Fatalf("got\n%s", out)
 	}
-	if stored := storedRun(t, ctx, c, r.ID); stored.State != wire.ConductWaiting || stored.Reason != "Gate 3 passed. Merge to main with conduct finish --merge." || stored.Ended != nil ||
+	if stored := storedRun(t, ctx, c, r.ID); stored.State != conduct.ConductWaiting || stored.Reason != "Gate 3 passed. Merge to main with conduct finish --merge." || stored.Ended != nil ||
 		!stored.Finish.Stopped || stored.Finish.Gate.State != "passed" || stored.Finish.Main == nil || gitOut(t, cli, "rev-parse", "main") != before {
 		t.Fatalf("%s %s %+v", stored.State, stored.Reason, stored.Finish)
 	}
@@ -1494,7 +1499,7 @@ func TestConductFinishStopsForTheUser(t *testing.T) {
 		t.Fatalf("got\n%s\n%+v", out, g.requests())
 	}
 	// main holds the run branch of cli. The run branch did not move, so main is at the same commit.
-	if stored := storedRun(t, ctx, c, r.ID); stored.State != wire.ConductDone || stored.Finish.Stopped || len(stored.Finish.Main) != 2 ||
+	if stored := storedRun(t, ctx, c, r.ID); stored.State != conduct.ConductDone || stored.Finish.Stopped || len(stored.Finish.Main) != 2 ||
 		gitOut(t, cli, "rev-parse", "main") != gitOut(t, filepath.Join(r.Worktree, "cli"), "rev-parse", "HEAD") || app.count() != 1 {
 		t.Fatalf("%s %+v %d app calls", stored.State, stored.Finish, app.count())
 	}
@@ -1502,7 +1507,7 @@ func TestConductFinishStopsForTheUser(t *testing.T) {
 
 func TestConductFinishMergeReusesAPassedGate(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishStop, Extra: []string{}})
+	r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishStop, Extra: []string{}})
 	_, g := gateDaemon(t, c, r)
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
@@ -1514,7 +1519,7 @@ func TestConductFinishMergeReusesAPassedGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	posted := g.requests()
-	if len(posted) != 4 || storedRun(t, ctx, c, r.ID).State != wire.ConductDone {
+	if len(posted) != 4 || storedRun(t, ctx, c, r.ID).State != conduct.ConductDone {
 		t.Fatalf("%d requests", len(posted))
 	}
 }
@@ -1522,18 +1527,18 @@ func TestConductFinishMergeReusesAPassedGate(t *testing.T) {
 func TestConductFinishRunsAFullPassWhereItHasAUse(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		cli  wire.VerifyRepoSettings
+		cli  checks.VerifyRepoSettings
 		full bool
 	}{
-		{"the push check warns", wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn}, false},
-		{"the push check blocks", wire.VerifyRepoSettings{PushCheck: wire.PushCheckBlock}, true},
-		{"a pass covers a CI job", wire.VerifyRepoSettings{Jobs: []wire.VerifyJobCover{{}}}, true},
+		{"the push check warns", checks.VerifyRepoSettings{PushCheck: checks.PushCheckWarn}, false},
+		{"the push check blocks", checks.VerifyRepoSettings{PushCheck: checks.PushCheckBlock}, true},
+		{"a pass covers a CI job", checks.VerifyRepoSettings{Jobs: []checks.VerifyJobCover{{}}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _, _ := testCLI(t, "")
-			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+			r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
 			_, g := gateDaemon(t, c, r)
-			g.repos = map[string]wire.VerifyRepoSettings{"oversire/cli": tc.cli}
+			g.repos = map[string]checks.VerifyRepoSettings{"oversire/cli": tc.cli}
 			if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
 				t.Fatal(err)
 			}
@@ -1547,8 +1552,8 @@ func TestConductFinishRunsAFullPassWhereItHasAUse(t *testing.T) {
 func TestConductFinishStopsOnAProblem(t *testing.T) {
 	// A ticket that is not merged or skipped refuses before anything runs.
 	c, _, _ := testCLI(t, "")
-	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
-	r.Tickets[1].State = wire.WorkerReported
+	r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
+	r.Tickets[1].State = conduct.WorkerReported
 	_, g := gateDaemon(t, c, r)
 	ctx := context.Background()
 	err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"})
@@ -1557,33 +1562,33 @@ func TestConductFinishStopsOnAProblem(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		set   func(t *testing.T, r wire.ConductRun, g *gateFake)
+		set   func(t *testing.T, r conduct.ConductRun, g *gateFake)
 		code  int
 		line  string
-		state wire.ConductState
-		fix   func(t *testing.T, r wire.ConductRun) // what makes the finish able to go on; nil: nothing goes on
+		state conduct.ConductState
+		fix   func(t *testing.T, r conduct.ConductRun) // what makes the finish able to go on; nil: nothing goes on
 	}{
 		// Main moves a file that the run branch has: the conflict stays open in the run worktree.
-		{"a conflict with main", func(t *testing.T, r wire.ConductRun, _ *gateFake) {
+		{"a conflict with main", func(t *testing.T, r conduct.ConductRun, _ *gateFake) {
 			// The run branch holds the file of the first worker.
 			gitOut(t, filepath.Join(r.Worktree, "cli"), "merge", "--no-ff", "--no-edit", "oversire-1070")
 			gitCommitFile(t, filepath.Join(r.Root, "cli"), "conduct/t0.go", "package main\n")
-		}, 4, "conflict cli · conduct/t0.go", wire.ConductWaiting, nil},
-		{"a failed gate 3", func(_ *testing.T, _ wire.ConductRun, g *gateFake) {
-			g.fail = func(wire.VerifyRequest) bool { return true }
+		}, 4, "conflict cli · conduct/t0.go", conduct.ConductWaiting, nil},
+		{"a failed gate 3", func(_ *testing.T, _ conduct.ConductRun, g *gateFake) {
+			g.fail = func(checks.VerifyRequest) bool { return true }
 		},
-			5, "The run waits: gate 3 failed. Fix the run branch, then run the command again.", wire.ConductWaiting, nil},
+			5, "The run waits: gate 3 failed. Fix the run branch, then run the command again.", conduct.ConductWaiting, nil},
 		// Gate 3 passed, and cli merged to main, but the primary checkout of oversire is not on main: the run
 		// stays finishing.
-		{"a checkout that is not on main", func(t *testing.T, r wire.ConductRun, _ *gateFake) {
+		{"a checkout that is not on main", func(t *testing.T, r conduct.ConductRun, _ *gateFake) {
 			gitOut(t, filepath.Join(r.Root, "oversire"), "checkout", "-q", "-b", "other")
-		}, 1, "", wire.ConductFinishing, func(t *testing.T, r wire.ConductRun) {
+		}, 1, "", conduct.ConductFinishing, func(t *testing.T, r conduct.ConductRun) {
 			gitOut(t, filepath.Join(r.Root, "oversire"), "checkout", "-q", "main")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, out, _ := testCLI(t, "")
-			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+			r := finishRun(t, c, conduct.ConductGates{Merge: conduct.MergeGateTouched, Finish: conduct.FinishMerge, Extra: []string{}})
 			app, g := gateDaemon(t, c, r)
 			tc.set(t, r, g)
 			ctx := context.Background()
@@ -1604,11 +1609,11 @@ func TestConductFinishStopsOnAProblem(t *testing.T) {
 			// The run waits or stays finishing. The log has the line of the outcome, or only the start of gate 3.
 			stored := storedRun(t, ctx, c, r.ID)
 			want := ",conduct.finished"
-			if tc.state == wire.ConductFinishing {
+			if tc.state == conduct.ConductFinishing {
 				want = "" // only the line of the start of gate 3, with no kind
 			}
-			if stored.State != tc.state || logKinds(stored) != want || stored.Ended != nil || stored.Finish == nil && tc.state == wire.ConductWaiting ||
-				tc.state == wire.ConductWaiting && stored.Reason == "" {
+			if stored.State != tc.state || logKinds(stored) != want || stored.Ended != nil || stored.Finish == nil && tc.state == conduct.ConductWaiting ||
+				tc.state == conduct.ConductWaiting && stored.Reason == "" {
 				t.Fatalf("%s %s %s", stored.State, stored.Reason, logKinds(stored))
 			}
 			if tc.fix == nil {
@@ -1616,7 +1621,7 @@ func TestConductFinishStopsOnAProblem(t *testing.T) {
 			}
 			// The finish again ends the run: main holds the run branch of each repo.
 			tc.fix(t, r)
-			if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil || storedRun(t, ctx, c, r.ID).State != wire.ConductDone {
+			if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil || storedRun(t, ctx, c, r.ID).State != conduct.ConductDone {
 				t.Fatalf("%v", err)
 			}
 			for _, repo := range r.Repos {
@@ -1651,12 +1656,12 @@ func noRemoteGit(t *testing.T) string {
 
 // workerDone makes the work of the worker of ticket i, as `worker done` reports it (OVERSIRE-1156): a commit in
 // the worktree of cli of its group, then the state reported with the report of the worker.
-func workerDone(t *testing.T, r *wire.ConductRun, i int) {
+func workerDone(t *testing.T, r *conduct.ConductRun, i int) {
 	t.Helper()
 	w := &r.Tickets[i]
 	dir := filepath.Join(w.Group, "cli")
 	gitCommitFile(t, dir, strings.ToLower(w.Key)+".txt", "done\n")
-	w.State, w.Report = wire.WorkerReported, &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": gitOut(t, dir, "rev-parse", "HEAD")}}
+	w.State, w.Report = conduct.WorkerReported, &conduct.ConductReport{Verdict: "done", Commits: map[string]string{"cli": gitOut(t, dir, "rev-parse", "HEAD")}}
 }
 
 func TestConductLoopOnTwoTickets(t *testing.T) {
@@ -1686,7 +1691,7 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 	var gates []*gateFake
 	for i, key := range []string{"OVERSIRE-1068", "OVERSIRE-1072"} {
 		r := storedRun(t, ctx, c, "r-4a44bd")
-		if r.Tickets[i].State != wire.WorkerStarting || r.Tickets[i].Group == "" {
+		if r.Tickets[i].State != conduct.WorkerStarting || r.Tickets[i].Group == "" {
 			t.Fatalf("%s is %s", key, r.Tickets[i].State)
 		}
 		workerDone(t, &r, i)
@@ -1717,7 +1722,7 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 		}
 	}
 	// Gate 2 ran after each merge, then gate 3 on the two repos. The run is done and the epic closed.
-	if stored.State != wire.ConductDone || len(stored.Finish.Main) != 2 || len(gates[0].requests()) != 1 || len(gates[1].requests()) != 3 ||
+	if stored.State != conduct.ConductDone || len(stored.Finish.Main) != 2 || len(gates[0].requests()) != 1 || len(gates[1].requests()) != 3 ||
 		!strings.HasSuffix(out.String(), "merged   epic-4a44bd → main in cli, oversire (local, not pushed)\n") {
 		t.Fatalf("%s %d %d requests\n%s", stored.State, len(gates[0].requests()), len(gates[1].requests()), out.String())
 	}
@@ -1733,11 +1738,11 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 // groupRoute answers GET /v1/group with the machines of the group of a test. The first one is home.
 func groupRoute(machines ...string) server.Route {
 	return server.Route{Pattern: "GET /v1/group", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		var members []wire.GroupMember
+		var members []fleet.GroupMember
 		for _, m := range machines {
-			members = append(members, wire.GroupMember{Machine: m})
+			members = append(members, fleet.GroupMember{Machine: m})
 		}
-		server.WriteJSON(w, http.StatusOK, wire.Group{ID: "g", Home: machines[0], Members: members})
+		server.WriteJSON(w, http.StatusOK, fleet.Group{ID: "g", Home: machines[0], Members: members})
 	}}
 }
 
@@ -1763,7 +1768,7 @@ func TestConductStartChecksTheWorkerMachines(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json", "--worker-machines", "mac-mini"}); err != nil {
 		t.Fatal(err)
 	}
-	var p wire.ConductPreview
+	var p conduct.ConductPreview
 	if err := json.Unmarshal(out.Bytes(), &p); err != nil || !reflect.DeepEqual(p.Run.WorkerMachines, []string{"mac-mini"}) {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -1789,7 +1794,7 @@ func TestConductStartChecksTheWorkerMachines(t *testing.T) {
 // with OVERSIRE-1155. Its two lines are the calls below, before Kit.Merge and in place of Kit.RemoveGroup.
 func TestConductMergeFetchesARemoteWorkerFirst(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run := conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0)
 	run.Tickets[0].Machine, run.Tickets[0].Root = "mac-mini", "/Users/fritz/Projects/oversire-workspace"
 	rec := &recorder{}
 	rec.answer = func(w http.ResponseWriter, x call) bool {
@@ -1828,7 +1833,7 @@ func TestConductMergeFetchesARemoteWorkerFirst(t *testing.T) {
 func TestConductStatusShowsTheMachine(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run := conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0)
 	run.WorkerMachines, run.Tickets[0].Machine = []string{"mac-mini"}, "mac-mini"
 	conductDaemon(t, c, run)
 	if err := c.dispatch(context.Background(), []string{"conduct", "status"}); err != nil {

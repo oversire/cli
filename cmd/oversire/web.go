@@ -9,7 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const webHelp = `  oversire web pair [--json]                           show a code that pairs one browser with this home
@@ -33,7 +33,7 @@ func (c *cli) web(ctx context.Context, args []string) error {
 	}
 	switch {
 	case args[0] == "pair" && len(pos) == 0:
-		var code wire.WebCode
+		var code fleet.WebCode
 		if err := d.call(ctx, http.MethodPost, "/v1/web/codes", struct{}{}, &code); err != nil {
 			return err
 		}
@@ -44,7 +44,7 @@ func (c *cli) web(ctx context.Context, args []string) error {
 			code.Code, code.URL, code.ExpiresAt.Local().Format(time.TimeOnly))
 		return nil
 	case args[0] == "ls" && len(pos) == 0:
-		var page wire.WebDevicesPage
+		var page fleet.WebDevicesPage
 		if err := d.call(ctx, http.MethodGet, "/v1/web/devices", nil, &page); err != nil {
 			return err
 		}
@@ -53,8 +53,8 @@ func (c *cli) web(ctx context.Context, args []string) error {
 		}
 		return c.printBrowsers(page.Devices)
 	case args[0] == "access" && len(pos) == 2:
-		in := wire.WebDeviceAccess{Access: wire.WebAccess(pos[1])}
-		if in.Access != wire.WebFull && in.Access != wire.WebAnswer {
+		in := fleet.WebDeviceAccess{Access: fleet.WebAccess(pos[1])}
+		if in.Access != fleet.WebFull && in.Access != fleet.WebAnswer {
 			return wrong
 		}
 		if err := d.call(ctx, http.MethodPut, "/v1/web/devices/"+url.PathEscape(pos[0]), in, nil); err != nil {
@@ -71,10 +71,10 @@ func (c *cli) web(ctx context.Context, args []string) error {
 func (c *cli) webHTTPS(ctx context.Context, d daemonClient, pos []string, asJSON bool) error {
 	method, body := http.MethodGet, any(nil)
 	if len(pos) > 0 {
-		method, body = http.MethodPut, wire.WebHTTPSSet{On: pos[0] == "on"}
+		method, body = http.MethodPut, fleet.WebHTTPSSet{On: pos[0] == "on"}
 	}
 	d.http.Timeout = time.Minute // `tailscale serve` can take 30 s
-	var state wire.WebHTTPS
+	var state fleet.WebHTTPS
 	if err := d.call(ctx, method, "/v1/web/https", body, &state); err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (c *cli) webHTTPS(ctx context.Context, d daemonClient, pos []string, asJSON
 	return nil
 }
 
-func (c *cli) printBrowsers(list []wire.WebDevice) error {
+func (c *cli) printBrowsers(list []fleet.WebDevice) error {
 	if len(list) == 0 {
 		fmt.Fprintln(c.out, "No paired browser. Pair one: oversire web pair")
 		return nil

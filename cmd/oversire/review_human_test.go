@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -90,8 +92,8 @@ func TestReviewCommentAddEditRm(t *testing.T) {
 	reviewReadyGroup(t, c)
 	ctx := context.Background()
 	d, _ := c.daemonClient()
-	detail := func() wire.ReviewDetail {
-		var det wire.ReviewDetail
+	detail := func() review.ReviewDetail {
+		var det review.ReviewDetail
 		if err := d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +105,7 @@ func TestReviewCommentAddEditRm(t *testing.T) {
 		t.Fatal(err)
 	}
 	cms := detail().Comments
-	if len(cms) != 1 || cms[0].Text != "Rename N.\n" && cms[0].Text != "Rename N." || cms[0].Anchor != (wire.Anchor{Repo: "app", Path: "n.go", Line: 3}) || cms[0].State != wire.CommentPending {
+	if len(cms) != 1 || cms[0].Text != "Rename N.\n" && cms[0].Text != "Rename N." || cms[0].Anchor != (review.Anchor{Repo: "app", Path: "n.go", Line: 3}) || cms[0].State != review.CommentPending {
 		t.Fatalf("%+v", cms)
 	}
 	id := cms[0].ID
@@ -195,7 +197,7 @@ func TestReviewSubmitVerdict(t *testing.T) {
 	if s := out.String(); !strings.HasPrefix(s, "Round 1 of APP-1: requestChanges, 0 comments, delivery ") {
 		t.Fatal(s)
 	}
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det)
 	if len(det.Rounds) != 1 || det.Rounds[0].Summary != "Looks wrong." {
 		t.Fatalf("%+v", det.Rounds)
@@ -293,25 +295,25 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 			call += " [" + r.Header.Get(server.AgentHeader) + "] " + strings.TrimSpace(string(body))
 		}
 		*calls = append(*calls, call)
-		var out any = wire.ReviewDetail{
-			Summary: wire.ReviewSummary{Key: "APP-1", Kind: wire.ReviewCode, Machine: "mini", Repos: []wire.ReviewRepo{{Name: "app", Base: "main"}}},
-			Files:   []wire.ReviewFile{{Repo: "app", Path: "n.go"}},
+		var out any = review.ReviewDetail{
+			Summary: review.ReviewSummary{Key: "APP-1", Kind: review.ReviewCode, Machine: "mini", Repos: []review.ReviewRepo{{Name: "app", Base: "main"}}},
+			Files:   []review.ReviewFile{{Repo: "app", Path: "n.go"}},
 		}
 		switch path := r.URL.Path; {
 		case path == "/v1/reviews":
-			out = wire.ReviewsPage{
-				Reviews:   []wire.ReviewSummary{{Key: "APP-1", Kind: wire.ReviewCode, Machine: "mini", Title: "Adds N"}},
-				NotPushed: []wire.NotPushed{{Root: "r", Repo: "app", Base: "main", Ahead: 2, Machine: "mini"}},
-				Machines:  []wire.ReviewMachine{{Machine: "mbp"}, {Machine: "studio", Error: "studio does not answer."}},
+			out = review.ReviewsPage{
+				Reviews:   []review.ReviewSummary{{Key: "APP-1", Kind: review.ReviewCode, Machine: "mini", Title: "Adds N"}},
+				NotPushed: []work.NotPushed{{Root: "r", Repo: "app", Base: "main", Ahead: 2, Machine: "mini"}},
+				Machines:  []review.ReviewMachine{{Machine: "mbp"}, {Machine: "studio", Error: "studio does not answer."}},
 			}
 		case strings.HasSuffix(path, "/merge"):
-			out = wire.MergeResult{Merged: true, Repos: []wire.RepoMerge{{Name: "app", Result: wire.MergeMerged, Head: "abc1234"}}}
+			out = review.MergeResult{Merged: true, Repos: []review.RepoMerge{{Name: "app", Result: review.MergeMerged, Head: "abc1234"}}}
 		case strings.HasSuffix(path, "/item.setStatus"):
 			out = wire.AppCallResult{Status: "failed", Summary: "No right."}
 		case strings.HasPrefix(path, "/v1/actions/"):
 			out = wire.AppCallResult{Status: wire.AppCallOK}
 		case r.Method != http.MethodGet:
-			out = wire.ReviewRound{N: 1, Verdict: wire.VerdictApprove}
+			out = review.ReviewRound{N: 1, Verdict: review.VerdictApprove}
 		}
 		json.NewEncoder(w).Encode(out)
 	}))

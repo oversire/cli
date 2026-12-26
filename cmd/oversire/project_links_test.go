@@ -8,11 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 
 func linksAnswer(call appCall) wire.AppCallResult {
-	b, _ := json.Marshal(wire.ProjectLinks{Project: "TREBI", Github: []string{"trebi-ai", "oversire/cli"}, Root: "/w",
+	b, _ := json.Marshal(settings.ProjectLinks{Project: "TREBI", Github: []string{"trebi-ai", "oversire/cli"}, Root: "/w",
 		BranchTemplate: "{key}/{slug}", Missing: []string{"x/y"}})
 	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "TREBI links: trebi-ai, oversire/cli.", Data: b}
 }

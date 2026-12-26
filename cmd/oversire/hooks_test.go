@@ -14,7 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // testExe sets c.exe to an executable file, so that the hooks of the tests are not outdated.
@@ -45,8 +45,8 @@ func TestHooksCommands(t *testing.T) {
 	if err := c.hooks(context.Background(), []string{"status", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var st []wire.HarnessHooks
-	if err := json.Unmarshal(out.Bytes(), &st); err != nil || len(st) != 2 || st[0].Hooks != wire.HooksInstalled || st[1].Hooks != wire.HooksMissing {
+	var st []session.HarnessHooks
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || len(st) != 2 || st[0].Hooks != session.HooksInstalled || st[1].Hooks != session.HooksMissing {
 		t.Fatalf("%v %s", err, out)
 	}
 	if err := c.hooks(context.Background(), []string{"remove"}); err != nil {
@@ -202,8 +202,8 @@ func TestHooksStatusShowsDeadBinary(t *testing.T) {
 	if err := c.hooks(context.Background(), []string{"status", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var st []wire.HarnessHooks
-	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st[0].Problem != wire.HookExeMissing || st[0].Exe != "/gone/oversire" {
+	var st []session.HarnessHooks
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st[0].Problem != session.HookExeMissing || st[0].Exe != "/gone/oversire" {
 		t.Fatalf("%v %s", err, out)
 	}
 }
@@ -220,7 +220,7 @@ func TestHooksStatusAsksTheDaemon(t *testing.T) {
 			return
 		}
 		calls++
-		json.NewEncoder(w).Encode([]wire.HarnessHooks{{Name: "claude", Hooks: wire.HooksInstalled, Problem: wire.HookStale, LastCall: &last}})
+		json.NewEncoder(w).Encode([]session.HarnessHooks{{Name: "claude", Hooks: session.HooksInstalled, Problem: session.HookStale, LastCall: &last}})
 	}))
 	if err := c.hooks(context.Background(), []string{"status"}); err != nil {
 		t.Fatal(err)

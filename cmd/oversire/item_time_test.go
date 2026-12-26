@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 // timeDaemon answers the two time routes of OVERSIRE-862 and keeps the queries.
@@ -19,7 +19,7 @@ type timeDaemon struct {
 	mu      sync.Mutex
 	queries map[string][]url.Values
 	raw     string
-	spans   []wire.AgentSpan
+	spans   []usage.AgentSpan
 }
 
 func (d *timeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -33,10 +33,10 @@ func (d *timeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		after := r.URL.Query().Get("after")
 		// Two pages: the first holds the first span.
 		if after == "0" {
-			json.NewEncoder(w).Encode(wire.AgentSpanPage{Spans: d.spans[:1], Next: 1, More: true})
+			json.NewEncoder(w).Encode(usage.AgentSpanPage{Spans: d.spans[:1], Next: 1, More: true})
 			return
 		}
-		json.NewEncoder(w).Encode(wire.AgentSpanPage{Spans: d.spans[1:], Next: 2})
+		json.NewEncoder(w).Encode(usage.AgentSpanPage{Spans: d.spans[1:], Next: 2})
 	default:
 		http.NotFound(w, r)
 	}
@@ -44,16 +44,16 @@ func (d *timeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var timeT0 = time.Date(2026, 12, 13, 19, 31, 5, 874e6, time.UTC)
 
-func timePage() wire.AgentTimePage {
-	split := wire.AgentTimeSplit{Model: 120000, Machine: 414000, Remote: 528000, Tool: 20000}
-	ci := wire.AgentSpan{ID: "cmd:ci", Start: timeT0, End: timeT0.Add(528 * time.Second), Kind: wire.SpanRemote, Sub: "ci", Name: "oversire ci wait",
+func timePage() usage.AgentTimePage {
+	split := usage.AgentTimeSplit{Model: 120000, Machine: 414000, Remote: 528000, Tool: 20000}
+	ci := usage.AgentSpan{ID: "cmd:ci", Start: timeT0, End: timeT0.Add(528 * time.Second), Kind: usage.SpanRemote, Sub: "ci", Name: "oversire ci wait",
 		Subagent: "a4f1"}
-	return wire.AgentTimePage{Key: "OVERSIRE-862", Total: split, ActiveMs: 1082000, OpenMs: 1200000, IdleMs: 118000, First: timeT0,
-		Last: timeT0.Add(20 * time.Minute), Phases: []wire.AgentTimePhase{{Phase: wire.UsageWork, Time: split}},
-		Items:   []wire.AgentTimeItem{{Item: "OVERSIRE-862", Time: split, ActiveMs: 1082000, OpenMs: 1200000, First: timeT0, Tie: wire.TieSession}},
-		Agents:  []wire.AgentTimeAgent{{Session: "s1", Phase: wire.UsageWork, Time: split, First: timeT0, Last: timeT0.Add(20 * time.Minute), Spans: 4}},
-		Machine: []wire.AgentTimeSub{{Sub: "test", Ms: 414000}}, Remote: []wire.AgentTimeSub{{Sub: "ci", Ms: 528000}},
-		Longest: []wire.AgentSpan{ci}}
+	return usage.AgentTimePage{Key: "OVERSIRE-862", Total: split, ActiveMs: 1082000, OpenMs: 1200000, IdleMs: 118000, First: timeT0,
+		Last: timeT0.Add(20 * time.Minute), Phases: []usage.AgentTimePhase{{Phase: usage.UsageWork, Time: split}},
+		Items:   []usage.AgentTimeItem{{Item: "OVERSIRE-862", Time: split, ActiveMs: 1082000, OpenMs: 1200000, First: timeT0, Tie: usage.TieSession}},
+		Agents:  []usage.AgentTimeAgent{{Session: "s1", Phase: usage.UsageWork, Time: split, First: timeT0, Last: timeT0.Add(20 * time.Minute), Spans: 4}},
+		Machine: []usage.AgentTimeSub{{Sub: "test", Ms: 414000}}, Remote: []usage.AgentTimeSub{{Sub: "ci", Ms: 528000}},
+		Longest: []usage.AgentSpan{ci}}
 }
 
 func newTimeCLI(t *testing.T) (*timeDaemon, func(args ...string) (string, error)) {
@@ -61,10 +61,10 @@ func newTimeCLI(t *testing.T) (*timeDaemon, func(args ...string) (string, error)
 	c.clock = func() time.Time { return usageNow }
 	c.zone = time.UTC
 	raw, _ := json.Marshal(timePage())
-	d := &timeDaemon{queries: map[string][]url.Values{}, raw: string(raw), spans: []wire.AgentSpan{
-		{ID: "claude:m", Start: timeT0, End: timeT0.Add(2 * time.Second), Kind: wire.SpanModel, Sub: "response", Item: "OVERSIRE-862", Source: wire.SpanTranscript},
-		{ID: "hook:p", Start: timeT0.Add(3 * time.Second), End: timeT0.Add(9 * time.Second), Kind: wire.SpanYou, Sub: "approval", Name: "Bash",
-			Approx: true, Item: "OVERSIRE-862", Source: wire.SpanHook},
+	d := &timeDaemon{queries: map[string][]url.Values{}, raw: string(raw), spans: []usage.AgentSpan{
+		{ID: "claude:m", Start: timeT0, End: timeT0.Add(2 * time.Second), Kind: usage.SpanModel, Sub: "response", Item: "OVERSIRE-862", Source: usage.SpanTranscript},
+		{ID: "hook:p", Start: timeT0.Add(3 * time.Second), End: timeT0.Add(9 * time.Second), Kind: usage.SpanYou, Sub: "approval", Name: "Bash",
+			Approx: true, Item: "OVERSIRE-862", Source: usage.SpanHook},
 	}}
 	fakeDaemon(t, c, d)
 	return d, func(args ...string) (string, error) {
@@ -123,7 +123,7 @@ func TestItemTimeSpans(t *testing.T) {
 		t.Fatalf("%v", qs)
 	}
 	out, err = run("item", "time", "OVERSIRE-862", "--spans", "--json")
-	var page wire.AgentSpanPage
+	var page usage.AgentSpanPage
 	if err != nil || json.Unmarshal([]byte(out), &page) != nil || len(page.Spans) != 2 {
 		t.Fatalf("%v %s", err, out)
 	}

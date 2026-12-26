@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/flow/snap"
+	"github.com/oversire/cli/internal/settings"
 )
 
 const snapUsage = `usage:
@@ -62,7 +64,7 @@ func (c *cli) snap(ctx context.Context, args []string) error {
 	case sub == "add" && len(rest) == 1:
 		return c.snapAdd(ctx, rest[0], url.Values{"basket": {*basket}, "project": {*project}}, *asJSON)
 	case sub == "ls" && len(rest) == 0:
-		var list wire.SnapList
+		var list snap.SnapList
 		if err := c.daemonCall(ctx, http.MethodGet, "/v1/snaps", nil, &list); err != nil {
 			return err
 		}
@@ -72,7 +74,7 @@ func (c *cli) snap(ctx context.Context, args []string) error {
 		c.printSnaps(list)
 		return nil
 	case sub == "show" && len(rest) == 1:
-		var k wire.SnapBasket
+		var k snap.SnapBasket
 		if err := c.daemonCall(ctx, http.MethodGet, id, nil, &k); err != nil {
 			return err
 		}
@@ -92,8 +94,8 @@ func (c *cli) snap(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Removed %s.\n", rest[0])
 		return nil
 	case sub == "send" && len(rest) == 1:
-		var res wire.SnapSendResult
-		req := wire.SnapSend{To: wire.SnapTarget(*to), Key: *key, Session: *session}
+		var res snap.SnapSendResult
+		req := snap.SnapSend{To: settings.SnapTarget(*to), Key: *key, Session: *session}
 		d, err := c.daemonClient()
 		if err != nil {
 			return err
@@ -134,7 +136,7 @@ func (c *cli) snapAdd(ctx context.Context, path string, q url.Values, asJSON boo
 	if err != nil {
 		return err
 	}
-	var added wire.SnapAdded
+	var added snap.SnapAdded
 	if err := json.Unmarshal(data, &added); err != nil {
 		return err
 	}
@@ -146,7 +148,7 @@ func (c *cli) snapAdd(ctx context.Context, path string, q url.Values, asJSON boo
 }
 
 func (c *cli) snapExport(ctx context.Context, basket, dir string) error {
-	var k wire.SnapBasket
+	var k snap.SnapBasket
 	if err := c.daemonCall(ctx, http.MethodGet, basket, nil, &k); err != nil {
 		return err
 	}
@@ -176,11 +178,11 @@ func (c *cli) snapSet(ctx context.Context, basket, file string) error {
 	if err != nil {
 		return err
 	}
-	var in wire.SnapSet
-	if err := wire.Decode([]byte(text), &in); err != nil {
+	var in snap.SnapSet
+	if err := app.Decode([]byte(text), &in); err != nil {
 		return &exitError{2, err}
 	}
-	var k wire.SnapBasket
+	var k snap.SnapBasket
 	if err := c.daemonCall(ctx, http.MethodPut, basket, in, &k); err != nil {
 		return err
 	}
@@ -188,7 +190,7 @@ func (c *cli) snapSet(ctx context.Context, basket, file string) error {
 	return nil
 }
 
-func (c *cli) printSnaps(list wire.SnapList) {
+func (c *cli) printSnaps(list snap.SnapList) {
 	if len(list.Baskets) == 0 {
 		fmt.Fprintln(c.out, "No basket. Add a screenshot with: oversire snap add FILE")
 		return

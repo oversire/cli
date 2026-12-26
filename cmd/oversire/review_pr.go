@@ -17,7 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -38,7 +41,7 @@ var prSettle = time.Minute
 const prFetchLimit = 30 * time.Second
 
 // reviewMode asks the app for the review mode of the folder wd. Any failure gives effective unknown.
-func (c *cli) reviewMode(ctx context.Context, f *appFlags, key, wd string) wire.ProjectReview {
+func (c *cli) reviewMode(ctx context.Context, f *appFlags, key, wd string) settings.ProjectReview {
 	dirs := []string{wd}
 	if main, ok := review.MainCheckout(wd); ok {
 		dirs = append(dirs, main)
@@ -47,12 +50,12 @@ func (c *cli) reviewMode(ctx context.Context, f *appFlags, key, wd string) wire.
 	if key != "" {
 		args["key"] = key
 	}
-	unknown := wire.ProjectReview{Effective: "unknown"}
+	unknown := settings.ProjectReview{Effective: "unknown"}
 	res, err := c.callAction(ctx, f, "project.review", args)
 	if err != nil || res.Status != wire.AppCallOK {
 		return unknown
 	}
-	var pr wire.ProjectReview
+	var pr settings.ProjectReview
 	if json.Unmarshal(res.Data, &pr) != nil || pr.Effective != "pr" && pr.Effective != "local" {
 		return unknown
 	}
@@ -80,14 +83,14 @@ type prHandoff struct {
 	c            *cli
 	f            *appFlags
 	key          string
-	mode         wire.ProjectReview
+	mode         settings.ProjectReview
 	note, title  string
 	body         string
 	bodyFromFile bool
 }
 
 // run does the hand-off of the folders in dir: the group folder, or one bound worktree.
-func (h prHandoff) run(ctx context.Context, dir string) ([]wire.ReviewPR, error) {
+func (h prHandoff) run(ctx context.Context, dir string) ([]review.ReviewPR, error) {
 	folders := prFolders(dir)
 	if len(folders) == 0 {
 		return nil, &exitError{1, fmt.Errorf("No git worktree in %s.", dir)}
@@ -96,7 +99,7 @@ func (h prHandoff) run(ctx context.Context, dir string) ([]wire.ReviewPR, error)
 	if title == "" {
 		title = h.itemTitle(ctx)
 	}
-	var out []wire.ReviewPR
+	var out []review.ReviewPR
 	for _, folder := range folders {
 		pr, err := h.one(ctx, folder, title)
 		if err != nil {
@@ -107,23 +110,23 @@ func (h prHandoff) run(ctx context.Context, dir string) ([]wire.ReviewPR, error)
 	return out, nil
 }
 
-func (h prHandoff) one(ctx context.Context, folder, title string) (wire.ReviewPR, error) {
+func (h prHandoff) one(ctx context.Context, folder, title string) (review.ReviewPR, error) {
 	run := h.c.gitRun()
 	name := repoFolderName(folder)
 	branch, err := run(ctx, folder, "branch", "--show-current")
 	if err != nil || branch == "" {
-		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("The worktree %s has no branch.", folder)}
+		return review.ReviewPR{}, &exitError{1, fmt.Errorf("The worktree %s has no branch.", folder)}
 	}
 	remote, err := run(ctx, folder, "remote", "get-url", "origin")
 	if err != nil || remote == "" {
-		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("The repo %s has no origin remote.", name)}
+		return review.ReviewPR{}, &exitError{1, fmt.Errorf("The repo %s has no origin remote.", name)}
 	}
 	if _, err := run(ctx, folder, "push", "-u", "origin", branch); err != nil {
-		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("Cannot push %s of %s: %s", branch, name, gitFailure(err))}
+		return review.ReviewPR{}, &exitError{1, fmt.Errorf("Cannot push %s of %s: %s", branch, name, gitFailure(err))}
 	}
 	head, err := run(ctx, folder, "rev-parse", "HEAD")
 	if err != nil || head == "" {
-		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("Cannot read HEAD of %s.", name)}
+		return review.ReviewPR{}, &exitError{1, fmt.Errorf("Cannot read HEAD of %s.", name)}
 	}
 	base := h.base(name)
 	args := map[string]any{"key": h.key, "remote": remote, "folder": name, "branch": branch,
@@ -133,14 +136,14 @@ func (h prHandoff) one(ctx context.Context, folder, title string) (wire.ReviewPR
 	}
 	res, err := h.c.callAction(ctx, h.f, "review.openPR", args)
 	if err != nil {
-		return wire.ReviewPR{}, err
+		return review.ReviewPR{}, err
 	}
 	if res.Status != wire.AppCallOK {
-		return wire.ReviewPR{}, &exitError{1, errors.New(res.Summary)}
+		return review.ReviewPR{}, &exitError{1, errors.New(res.Summary)}
 	}
-	var pr wire.ReviewPR
+	var pr review.ReviewPR
 	if err := json.Unmarshal(res.Data, &pr); err != nil || pr.Number == 0 {
-		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("The daemon gave no pull request for %s.", name)}
+		return review.ReviewPR{}, &exitError{1, fmt.Errorf("The daemon gave no pull request for %s.", name)}
 	}
 	if pr.Folder == "" {
 		pr.Folder = name
@@ -244,8 +247,8 @@ type mergeOpts struct {
 }
 
 // recordMode gives the stored mode of the review of key. A missing review, or an old daemon, gives "".
-func recordMode(ctx context.Context, d daemonClient, key string) wire.ReviewMode {
-	var det wire.ReviewDetail
+func recordMode(ctx context.Context, d daemonClient, key string) review.ReviewMode {
+	var det review.ReviewDetail
 	if err := d.call(ctx, "GET", "/v1/reviews/"+url.PathEscape(key)+"?kind=code", nil, &det); err != nil {
 		return ""
 	}
@@ -254,7 +257,7 @@ func recordMode(ctx context.Context, d daemonClient, key string) wire.ReviewMode
 
 type prJob struct {
 	key, root string
-	pr        wire.ReviewPR
+	pr        review.ReviewPR
 }
 
 // baseSync is the result of the fast-forward of one local base after a merge. Result is updated, current or skipped.
@@ -318,7 +321,7 @@ func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o m
 	}
 	res := prMergeResult{Key: key}
 	for _, j := range jobs {
-		res.PRs = append(res.PRs, prMergeLine{j.key, j.pr.Repo, j.pr.Number, j.pr.URL, string(wire.PROpen)})
+		res.PRs = append(res.PRs, prMergeLine{j.key, j.pr.Repo, j.pr.Number, j.pr.URL, string(review.PROpen)})
 	}
 	for i, j := range jobs {
 		if err := c.mergeOnePR(ctx, f, j, o); err != nil {
@@ -326,8 +329,8 @@ func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o m
 			c.printMergePR(res, o.json)
 			return err
 		}
-		res.PRs[i].State = string(wire.PRMerged)
-		jobs[i].pr.State = wire.PRMerged
+		res.PRs[i].State = string(review.PRMerged)
+		jobs[i].pr.State = review.PRMerged
 	}
 	res.Merged = true
 	c.finishPRs(ctx, d, jobs, o, &res)
@@ -340,7 +343,7 @@ func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o m
 func (c *cli) openPRsOf(ctx context.Context, d daemonClient, keys []string) ([]prJob, error) {
 	var jobs []prJob
 	for _, k := range keys {
-		var det wire.ReviewDetail
+		var det review.ReviewDetail
 		if err := d.call(ctx, "GET", "/v1/reviews/"+url.PathEscape(k)+"?kind=code", nil, &det); err != nil {
 			return nil, err
 		}
@@ -351,9 +354,9 @@ func (c *cli) openPRsOf(ctx context.Context, d daemonClient, keys []string) ([]p
 		c.sortPRs(prs)
 		for _, p := range prs {
 			switch p.State {
-			case wire.PRClosed:
+			case review.PRClosed:
 				return nil, &exitError{1, fmt.Errorf("PR #%d of %s is closed. Run oversire review ready --key %s again.", p.Number, p.Repo, k)}
-			case wire.PRMerged:
+			case review.PRMerged:
 			default:
 				jobs = append(jobs, prJob{key: k, root: det.Summary.Root, pr: p})
 			}
@@ -363,12 +366,12 @@ func (c *cli) openPRsOf(ctx context.Context, d daemonClient, keys []string) ([]p
 }
 
 // sortPRs sorts PRs in the merge order of the daemon config. Other repos follow in alphabetic order.
-func (c *cli) sortPRs(prs []wire.ReviewPR) {
+func (c *cli) sortPRs(prs []review.ReviewPR) {
 	var order review.Order
 	if cfg, ok, err := c.paths.LoadConfig(); err == nil && ok && cfg.Review != nil {
 		order = cfg.Review.Order
 	}
-	name := func(p wire.ReviewPR) string {
+	name := func(p review.ReviewPR) string {
 		if p.Folder != "" {
 			return p.Folder
 		}
@@ -399,7 +402,7 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 	}
 	waiter := func(ref string) *ciWaiter {
 		return &ciWaiter{cl: newCIClient(d), c: c, repo: j.pr.Repo, ref: ref, timeout: max(time.Until(deadline), time.Second),
-			settle: prSettle, until: wire.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
+			settle: prSettle, until: checks.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
 	}
 	what := fmt.Sprintf("PR #%d", j.pr.Number)
 	w := waiter("#" + strconv.Itoa(j.pr.Number))
@@ -480,7 +483,7 @@ func (c *cli) finishPRs(ctx context.Context, d daemonClient, jobs []prJob, o mer
 	if !o.removeGroup {
 		return
 	}
-	byKey := map[string][]wire.ReviewPR{}
+	byKey := map[string][]review.ReviewPR{}
 	var keys []string
 	for _, j := range jobs {
 		if _, ok := byKey[j.key]; !ok {
@@ -490,8 +493,8 @@ func (c *cli) finishPRs(ctx context.Context, d daemonClient, jobs []prJob, o mer
 	}
 	res.Removed = true
 	for _, k := range keys {
-		var r wire.PRUpdateResult
-		u := wire.PRUpdate{PRs: byKey[k], Cleanup: true, Caller: c.mergeCaller(o.session)}
+		var r review.PRUpdateResult
+		u := review.PRUpdate{PRs: byKey[k], Cleanup: true, Caller: c.mergeCaller(o.session)}
 		if err := d.call(ctx, "PUT", "/v1/reviews/"+url.PathEscape(k)+"/prs", u, &r); err != nil {
 			res.Removed, res.Kept = false, "The daemon did not remove the group of "+k+": "+err.Error()
 			return
@@ -640,7 +643,7 @@ func (c *cli) printMergePR(res prMergeResult, asJSON bool) {
 
 // prReady does the hand-off of a code review in pull request mode. It gives no PRs when the review is local.
 // root is the folder of the group, b the binding of the working folder.
-func (c *cli) prReady(ctx context.Context, key, wd, root string, b wire.WorktreeBinding, isBound bool, note, title, bodyFile string) ([]wire.ReviewPR, error) {
+func (c *cli) prReady(ctx context.Context, key, wd, root string, b binding.WorktreeBinding, isBound bool, note, title, bodyFile string) ([]review.ReviewPR, error) {
 	f := c.newAppFlags("review ready")
 	mode := c.reviewMode(ctx, f, key, wd)
 	switch mode.Effective {
@@ -678,7 +681,7 @@ func (c *cli) prReady(ctx context.Context, key, wd, root string, b wire.Worktree
 
 // mergesPR tells if the review of key is a pull request review: the stored mode, else the mode of the app.
 func (c *cli) mergesPR(ctx context.Context, d daemonClient, key string) bool {
-	if recordMode(ctx, d, key) == wire.ReviewModePR {
+	if recordMode(ctx, d, key) == review.ReviewModePR {
 		return true
 	}
 	wd, err := c.workdir()

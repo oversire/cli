@@ -22,7 +22,7 @@ import (
 	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // daemonAt is a serve config for the loopback port of srv.
@@ -41,12 +41,12 @@ func TestAskUpdate(t *testing.T) {
 		name   string
 		status int
 		body   string
-		want   wire.UpdateStatus
+		want   fleet.UpdateStatus
 		err    error
 	}{
-		{"installed", http.StatusOK, `{"installed":"0.3.1","latest":"0.3.1"}`, wire.UpdateStatus{Installed: "0.3.1", Latest: "0.3.1"}, nil},
-		{"old daemon", http.StatusNotFound, `404 page not found`, wire.UpdateStatus{}, errNoRoute},
-		{"refused", http.StatusUnauthorized, `{"error":"member access only"}`, wire.UpdateStatus{Error: "the daemon refused the update (401 member access only)"}, nil},
+		{"installed", http.StatusOK, `{"installed":"0.3.1","latest":"0.3.1"}`, fleet.UpdateStatus{Installed: "0.3.1", Latest: "0.3.1"}, nil},
+		{"old daemon", http.StatusNotFound, `404 page not found`, fleet.UpdateStatus{}, errNoRoute},
+		{"refused", http.StatusUnauthorized, `{"error":"member access only"}`, fleet.UpdateStatus{Error: "the daemon refused the update (401 member access only)"}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

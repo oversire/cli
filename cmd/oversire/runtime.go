@@ -13,7 +13,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 )
 
 const runtimeUsage = `usage:
@@ -102,13 +103,13 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 	}
 	switch sub {
 	case "ls":
-		var page wire.DaemonRuntimesPage
+		var page session.DaemonRuntimesPage
 		if err := d.call(ctx, "GET", "/v1/runtimes", nil, &page); err != nil {
 			return err
 		}
 		return c.printRuntimes(page, asJSON)
 	case "retry":
-		var rt wire.DaemonRuntime
+		var rt session.DaemonRuntime
 		if err := d.call(ctx, "POST", "/v1/runtimes/"+url.PathEscape(pos[0])+"/retry"+machineQuery(machine), nil, &rt); err != nil {
 			return err
 		}
@@ -116,9 +117,9 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 			return encodeIndent(c.out, rt)
 		}
 		fmt.Fprintf(c.out, "Connected %s again.\n", rt.ID)
-		return c.printRuntimes(wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{rt}}, false)
+		return c.printRuntimes(session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{rt}}, false)
 	case "repos":
-		var page wire.DaemonReposPage
+		var page session.DaemonReposPage
 		if err := d.call(ctx, "GET", "/v1/repos", nil, &page); err != nil {
 			return err
 		}
@@ -128,7 +129,7 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 		if len(pos) == 1 {
 			id = pos[0]
 		}
-		var page wire.RuntimeAgentsPage
+		var page session.RuntimeAgentsPage
 		if err := d.call(ctx, "GET", "/v1/runtimes/"+url.PathEscape(id)+"/agents", nil, &page); err != nil {
 			return err
 		}
@@ -142,7 +143,7 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 				path += "?" + url.Values{"repo": {repo}}.Encode()
 			}
 		}
-		var m wire.AgentModels
+		var m agent.AgentModels
 		if err := d.call(ctx, "GET", path, nil, &m); err != nil {
 			return err
 		}
@@ -150,7 +151,7 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 	}
 }
 
-func (c *cli) printRuntimeAgents(page wire.RuntimeAgentsPage, asJSON bool) error {
+func (c *cli) printRuntimeAgents(page session.RuntimeAgentsPage, asJSON bool) error {
 	if asJSON {
 		return encodeIndent(c.out, page)
 	}
@@ -166,7 +167,7 @@ func (c *cli) printRuntimeAgents(page wire.RuntimeAgentsPage, asJSON bool) error
 	return tw.Flush()
 }
 
-func (c *cli) printRuntimes(page wire.DaemonRuntimesPage, asJSON bool) error {
+func (c *cli) printRuntimes(page session.DaemonRuntimesPage, asJSON bool) error {
 	if asJSON {
 		return encodeIndent(c.out, page)
 	}
@@ -189,7 +190,7 @@ func (c *cli) printRuntimes(page wire.DaemonRuntimesPage, asJSON bool) error {
 	return tw.Flush()
 }
 
-func (c *cli) printRepos(page wire.DaemonReposPage, asJSON bool) error {
+func (c *cli) printRepos(page session.DaemonReposPage, asJSON bool) error {
 	if asJSON {
 		return encodeIndent(c.out, page)
 	}
@@ -205,7 +206,7 @@ func (c *cli) printRepos(page wire.DaemonReposPage, asJSON bool) error {
 	return tw.Flush()
 }
 
-func (c *cli) printModels(m wire.AgentModels, asJSON bool) error {
+func (c *cli) printModels(m agent.AgentModels, asJSON bool) error {
 	if asJSON {
 		return encodeIndent(c.out, m)
 	}
@@ -245,9 +246,9 @@ func (c *cli) workspace(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.DaemonWorkspacesPage
+	var page session.DaemonWorkspacesPage
 	if args[0] == "rm" && rt != "" {
-		return c.workspaceRemove(ctx, d, pos[0], wire.WorkspaceRemove{Runtime: rt, Force: force, RunHooks: hooks}, asJSON)
+		return c.workspaceRemove(ctx, d, pos[0], session.WorkspaceRemove{Runtime: rt, Force: force, RunHooks: hooks}, asJSON)
 	}
 	if err := d.call(ctx, "GET", "/v1/workspaces", nil, &page); err != nil {
 		return err
@@ -265,13 +266,13 @@ func (c *cli) workspace(ctx context.Context, args []string) error {
 	case 0:
 		return fmt.Errorf("No workspace %s. List them with: oversire workspace ls", pos[0])
 	case 1:
-		return c.workspaceRemove(ctx, d, pos[0], wire.WorkspaceRemove{Runtime: runtimes[0], Force: force, RunHooks: hooks}, asJSON)
+		return c.workspaceRemove(ctx, d, pos[0], session.WorkspaceRemove{Runtime: runtimes[0], Force: force, RunHooks: hooks}, asJSON)
 	}
 	return &exitError{2, fmt.Errorf("More than one runtime (%s) has the workspace %s. Give --runtime R.", strings.Join(runtimes, ", "), pos[0])}
 }
 
-func (c *cli) workspaceRemove(ctx context.Context, d daemonClient, id string, rm wire.WorkspaceRemove, asJSON bool) error {
-	var res wire.WorkspaceRemoval
+func (c *cli) workspaceRemove(ctx context.Context, d daemonClient, id string, rm session.WorkspaceRemove, asJSON bool) error {
+	var res session.WorkspaceRemoval
 	if err := d.call(ctx, "DELETE", "/v1/workspaces/"+url.PathEscape(id), rm, &res); err != nil {
 		return err
 	}
@@ -285,7 +286,7 @@ func (c *cli) workspaceRemove(ctx context.Context, d daemonClient, id string, rm
 	return nil
 }
 
-func (c *cli) printWorkspaces(page wire.DaemonWorkspacesPage, asJSON bool) error {
+func (c *cli) printWorkspaces(page session.DaemonWorkspacesPage, asJSON bool) error {
 	if asJSON {
 		return encodeIndent(c.out, page)
 	}

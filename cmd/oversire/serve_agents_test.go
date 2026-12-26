@@ -13,36 +13,39 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/store"
-	"github.com/oversire/cli/wire"
 )
 
 // noRuntime is the runtime seam of the agent test: no session starts.
 type noRuntime struct{}
 
-func (noRuntime) Launch(context.Context, string, runtime.Order, wire.LaunchRequest) (runtime.Started, error) {
+func (noRuntime) Launch(context.Context, string, runtime.Order, session.LaunchRequest) (runtime.Started, error) {
 	return runtime.Started{}, errors.New("no runtime")
 }
-func (noRuntime) Stop(context.Context, string, runtime.Order, wire.SessionRef) error { return nil }
-func (noRuntime) Get(string) (wire.DaemonSession, bool)                              { return wire.DaemonSession{}, false }
-func (noRuntime) Watch() (<-chan string, func())                                     { return nil, func() {} }
+func (noRuntime) Stop(context.Context, string, runtime.Order, session.SessionRef) error { return nil }
+func (noRuntime) Get(string) (session.DaemonSession, bool)                              { return session.DaemonSession{}, false }
+func (noRuntime) Watch() (<-chan string, func())                                        { return nil, func() {} }
 
 type noKeys struct{}
 
-func (noKeys) List() []wire.AgentSecretKey { return nil }
+func (noKeys) List() []agent.AgentSecretKey { return nil }
 
 // goodProbe is the vendor seam of the account check.
 type goodProbe struct{}
 
-func (goodProbe) Probe(context.Context, wire.AgentAccountDef) (*wire.AgentAccount, *wire.AgentAccountError) {
-	return &wire.AgentAccount{}, nil
+func (goodProbe) Probe(context.Context, agent.AgentAccountDef) (*agent.AgentAccount, *agent.AgentAccountError) {
+	return &agent.AgentAccount{}, nil
 }
 
 // noImport is the loopback seam of the import.
@@ -65,8 +68,8 @@ func agentActions(t *testing.T) *action.Book {
 	t.Cleanup(func() { oplog.Close() })
 	rows := eventstest.Open(t, nil)
 	now := time.Now().UTC()
-	if _, err := rows.Usage().AppendSpans(context.Background(), []wire.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
-		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: wire.SpanMachine, Sub: "test", Name: "go test", Source: wire.SpanTranscript}}); err != nil {
+	if _, err := rows.Usage().AppendSpans(context.Background(), []usage.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
+		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: usage.SpanMachine, Sub: "test", Name: "go test", Source: usage.SpanTranscript}}); err != nil {
 		t.Fatal(err)
 	}
 	ledger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(dir, "accounts.json"), Machine: self, Events: noRows{}, Log: log})
@@ -165,6 +168,6 @@ func TestServeAgentActions(t *testing.T) {
 
 type noRows struct{}
 
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) AddFor(context.Context, session.DaemonSession, event.Draft) {}

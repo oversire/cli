@@ -134,7 +134,7 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		var cur wire.ProjectLinks
+		var cur settings.ProjectLinks
 		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
@@ -156,7 +156,7 @@ func expandHome(p string) string {
 
 // printProjectLinks prints the Links card of a project.
 func (c *cli) printProjectLinks(data json.RawMessage) error {
-	var l wire.ProjectLinks
+	var l settings.ProjectLinks
 	if err := json.Unmarshal(data, &l); err != nil {
 		return c.printData(data)
 	}

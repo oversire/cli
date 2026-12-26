@@ -17,9 +17,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const verifyUsage = `Usage:
@@ -92,7 +93,7 @@ func (cl verifyClient) call(ctx context.Context, method, path string, wait time.
 	return cl.d.call(ctx, method, path, body, out)
 }
 
-func (cl verifyClient) post(ctx context.Context, req wire.VerifyRequest) (a wire.VerifyRunAnswer, err error) {
+func (cl verifyClient) post(ctx context.Context, req checks.VerifyRequest) (a checks.VerifyRunAnswer, err error) {
 	pctx, cancel := context.WithTimeout(ctx, verifySubmitWait)
 	defer cancel()
 	err = cl.d.call(pctx, http.MethodPost, "/v1/verify/runs", req, &a)
@@ -102,7 +103,7 @@ func (cl verifyClient) post(ctx context.Context, req wire.VerifyRequest) (a wire
 	return a, err
 }
 
-func (cl verifyClient) run(ctx context.Context, id string, wait time.Duration) (r wire.VerifyRun, err error) {
+func (cl verifyClient) run(ctx context.Context, id string, wait time.Duration) (r checks.VerifyRun, err error) {
 	path := "/v1/verify/runs/" + url.PathEscape(id)
 	if wait > 0 {
 		path += "?wait=" + wait.String()
@@ -111,7 +112,7 @@ func (cl verifyClient) run(ctx context.Context, id string, wait time.Duration) (
 	return r, err
 }
 
-func (cl verifyClient) log(ctx context.Context, id string, after, tail int64, wait time.Duration) (l wire.VerifyLog, err error) {
+func (cl verifyClient) log(ctx context.Context, id string, after, tail int64, wait time.Duration) (l checks.VerifyLog, err error) {
 	path := fmt.Sprintf("/v1/verify/runs/%s/log?after=%d&wait=%s", url.PathEscape(id), after, wait)
 	if tail > 0 {
 		path += fmt.Sprintf("&tail=%d", tail)
@@ -120,7 +121,7 @@ func (cl verifyClient) log(ctx context.Context, id string, after, tail int64, wa
 	return l, err
 }
 
-func (cl verifyClient) load(ctx context.Context) (l wire.VerifyLoad, err error) {
+func (cl verifyClient) load(ctx context.Context) (l checks.VerifyLoad, err error) {
 	err = cl.call(ctx, http.MethodGet, "/v1/verify/load", 0, nil, &l)
 	return l, err
 }
@@ -200,7 +201,7 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 	if c.paths.Dir != "" {
 		item, _ = c.ledger().Current(cmp.Or(c.agentSession().id, c.env("OVERSIRE_SESSION")))
 	}
-	a, err := cl.post(ctx, wire.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION"), Item: item})
+	a, err := cl.post(ctx, checks.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION"), Item: item})
 	if err != nil && ctx.Err() != nil {
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
 	}
@@ -219,7 +220,7 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 		}
 		return verifyBroken(err)
 	}
-	if a.Answer == wire.VerifyCached {
+	if a.Answer == checks.VerifyCached {
 		return c.verifyCached(a, *asJSON)
 	}
 	return c.verifyFollow(ctx, cl, a, !*asJSON, begun)
@@ -235,7 +236,7 @@ func envMap(env []string) map[string]string {
 	return m
 }
 
-func (c *cli) verifyCached(a wire.VerifyRunAnswer, asJSON bool) error {
+func (c *cli) verifyCached(a checks.VerifyRunAnswer, asJSON bool) error {
 	if asJSON {
 		return c.ciJSON(a)
 	}
@@ -249,7 +250,7 @@ func (c *cli) verifyCached(a wire.VerifyRunAnswer, asJSON bool) error {
 }
 
 // verifyFollow waits for the run. With stream, it prints the log while the run goes on. begun is the start of the command.
-func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRunAnswer, stream bool, begun time.Time) error {
+func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a checks.VerifyRunAnswer, stream bool, begun time.Time) error {
 	id := a.Run.ID
 	if stream && a.Run.Machine != "" && a.Run.Requester != "" && a.Run.Machine != a.Run.Requester {
 		fmt.Fprintf(c.stderr(), "Verify: runs on %s.\n", a.Run.Machine)
@@ -258,7 +259,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 		cl.leave(id, a.Waiter)
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped. The run stays for other requests.")}
 	}
-	if stream && a.Run.State == wire.VerifyQueued {
+	if stream && a.Run.State == checks.VerifyQueued {
 		if l, err := cl.load(ctx); err == nil {
 			if n := l.Running + l.Queued - 1; n > 0 {
 				fmt.Fprintf(c.stderr(), "Verify: queued (%d ahead)\n", n)
@@ -307,10 +308,10 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 	}
 	c.reportVerify(ctx, r, begun)
 	if !stream {
-		if err := c.ciJSON(wire.VerifyRunAnswer{Run: r, Answer: a.Answer, Waiter: a.Waiter}); err != nil {
+		if err := c.ciJSON(checks.VerifyRunAnswer{Run: r, Answer: a.Answer, Waiter: a.Waiter}); err != nil {
 			return err
 		}
-		if r.State == wire.VerifyPassed {
+		if r.State == checks.VerifyPassed {
 			return nil
 		}
 		return &exitError{verifyExit(r), errSilent}
@@ -330,7 +331,7 @@ func (c *cli) tellStall(ctx context.Context, cl verifyClient, id string, told *t
 
 // reportVerify reports the wait of a run: on another machine a remote span until the end, else the local queue
 // when it is 1 s or more. A run that was queued before this command counts from the start of the command.
-func (c *cli) reportVerify(ctx context.Context, r wire.VerifyRun, begun time.Time) {
+func (c *cli) reportVerify(ctx context.Context, r checks.VerifyRun, begun time.Time) {
 	from := r.QueuedAt
 	if begun.After(from) {
 		from = begun
@@ -342,30 +343,30 @@ func (c *cli) reportVerify(ctx context.Context, r wire.VerifyRun, begun time.Tim
 	switch {
 	case r.Machine != "" && r.Machine != r.Requester:
 		if r.EndedAt != nil && r.EndedAt.After(from) {
-			c.reportSpan(ctx, wire.SpanRemote, "verify", name, r.Machine, from, *r.EndedAt)
+			c.reportSpan(ctx, usage.SpanRemote, "verify", name, r.Machine, from, *r.EndedAt)
 		}
 	case r.StartedAt != nil && r.StartedAt.Sub(from) >= time.Second:
-		c.reportSpan(ctx, wire.SpanMachine, "queue", name, "", from, *r.StartedAt)
+		c.reportSpan(ctx, usage.SpanMachine, "queue", name, "", from, *r.StartedAt)
 	}
 }
 
-func verifyExit(r wire.VerifyRun) int {
+func verifyExit(r checks.VerifyRun) int {
 	switch {
-	case r.State == wire.VerifyPassed:
+	case r.State == checks.VerifyPassed:
 		return 0
-	case r.State == wire.VerifyTimedOut:
+	case r.State == checks.VerifyTimedOut:
 		return exitVerifyTimedOut
-	case r.State == wire.VerifyFailed && r.Exit != nil && *r.Exit > 0:
+	case r.State == checks.VerifyFailed && r.Exit != nil && *r.Exit > 0:
 		return *r.Exit
 	}
 	return 1
 }
 
-func (c *cli) verifyResult(r wire.VerifyRun) error {
+func (c *cli) verifyResult(r checks.VerifyRun) error {
 	switch r.State {
-	case wire.VerifyPassed:
+	case checks.VerifyPassed:
 		return nil
-	case wire.VerifyFailed:
+	case checks.VerifyFailed:
 		if r.Exit != nil && *r.Exit == 0 && r.Reason != "" {
 			break
 		}
@@ -375,7 +376,7 @@ func (c *cli) verifyResult(r wire.VerifyRun) error {
 	if r.Reason != "" {
 		msg = "Verify: " + r.Reason
 	}
-	if r.State == wire.VerifyError {
+	if r.State == checks.VerifyError {
 		return &exitError{verifyExit(r), verifyBroken(errors.New(msg))}
 	}
 	return &exitError{verifyExit(r), errors.New(msg)}
@@ -400,7 +401,7 @@ func (c *cli) verifyDirect(ctx context.Context, argv []string) error {
 }
 
 // verifyState gives the state column of a run. A stalled run is "running, stalled".
-func verifyState(r wire.VerifyRun) string {
+func verifyState(r checks.VerifyRun) string {
 	if r.Stalled() {
 		return "running, stalled"
 	}
@@ -434,7 +435,7 @@ func (c *cli) verifyLs(ctx context.Context, args []string) error {
 	if *state != "" {
 		q.Set("state", *state)
 	}
-	var page wire.VerifyRunsPage
+	var page checks.VerifyRunsPage
 	if err := cl.call(ctx, http.MethodGet, "/v1/verify/runs?"+q.Encode(), 0, nil, &page); err != nil {
 		return err
 	}
@@ -483,7 +484,7 @@ func (c *cli) verifySlots(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var cur wire.VerifyMachineSettings
+	var cur checks.VerifyMachineSettings
 	if err := cl.call(ctx, http.MethodGet, "/v1/verify/machine", 0, nil, &cur); err != nil {
 		return err
 	}
@@ -529,7 +530,7 @@ func (c *cli) verifyOrder(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.verifyPlacement(ctx, cl, asJSON, clear || len(machines) > 0, func(p *wire.VerifyPlacement) {
+	return c.verifyPlacement(ctx, cl, asJSON, clear || len(machines) > 0, func(p *checks.VerifyPlacement) {
 		p.Order = append([]string{}, machines...)
 	})
 }
@@ -537,12 +538,12 @@ func (c *cli) verifyOrder(ctx context.Context, args []string) error {
 // verifyPlace shows or sets which runs go to other machines.
 func (c *cli) verifyPlace(ctx context.Context, args []string) error {
 	var asJSON bool
-	var place wire.VerifyPlace
+	var place checks.VerifyPlace
 	for _, a := range args {
-		switch v := wire.VerifyPlace(a); {
+		switch v := checks.VerifyPlace(a); {
 		case a == "--json":
 			asJSON = true
-		case place == "" && (v == wire.VerifyPlaceHeavy || v == wire.VerifyPlaceAll || v == wire.VerifyPlaceNone):
+		case place == "" && (v == checks.VerifyPlaceHeavy || v == checks.VerifyPlaceAll || v == checks.VerifyPlaceNone):
 			place = v
 		default:
 			return verifyUsageErr()
@@ -552,18 +553,18 @@ func (c *cli) verifyPlace(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.verifyPlacement(ctx, cl, asJSON, place != "", func(p *wire.VerifyPlacement) { p.Place = place })
+	return c.verifyPlacement(ctx, cl, asJSON, place != "", func(p *checks.VerifyPlacement) { p.Place = place })
 }
 
 // verifyPlacement reads the placement. With set, it applies change and sends the whole placement back.
-func (c *cli) verifyPlacement(ctx context.Context, cl verifyClient, asJSON, set bool, change func(*wire.VerifyPlacement)) error {
-	var p wire.VerifyPlacement
+func (c *cli) verifyPlacement(ctx context.Context, cl verifyClient, asJSON, set bool, change func(*checks.VerifyPlacement)) error {
+	var p checks.VerifyPlacement
 	if err := cl.call(ctx, http.MethodGet, "/v1/verify/placement", 0, nil, &p); err != nil {
 		return err
 	}
 	if set {
 		change(&p)
-		if err := cl.call(ctx, http.MethodPut, "/v1/verify/placement", 0, wire.VerifyPlacement{Order: p.Order, Place: p.Place}, &p); err != nil {
+		if err := cl.call(ctx, http.MethodPut, "/v1/verify/placement", 0, checks.VerifyPlacement{Order: p.Order, Place: p.Place}, &p); err != nil {
 			return err
 		}
 	}
@@ -655,7 +656,7 @@ func (c *cli) verifyShow(ctx context.Context, args []string) error {
 // verifyAgain runs the command of an ended run again, and follows it as `verify -- <command>` does.
 func (c *cli) verifyAgain(ctx context.Context, args []string) error {
 	begun := time.Now()
-	var in wire.VerifyAgain
+	var in checks.VerifyAgain
 	var pos []string
 	for _, a := range args {
 		switch a {
@@ -674,11 +675,11 @@ func (c *cli) verifyAgain(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var a wire.VerifyRunAnswer
+	var a checks.VerifyRunAnswer
 	if err := cl.call(ctx, http.MethodPost, "/v1/verify/runs/"+url.PathEscape(pos[0])+"/again", verifySubmitWait, in, &a); err != nil {
 		return err
 	}
-	if a.Answer == wire.VerifyCached {
+	if a.Answer == checks.VerifyCached {
 		return c.verifyCached(a, false)
 	}
 	return c.verifyFollow(ctx, cl, a, true, begun)
@@ -690,7 +691,7 @@ func (c *cli) verifyMachines(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var out wire.VerifyMachines
+	var out checks.VerifyMachines
 	if err := cl.call(ctx, http.MethodGet, "/v1/verify/machines", verifyRunWait, nil, &out); err != nil {
 		return err
 	}
@@ -719,7 +720,7 @@ func (c *cli) verifyCancel(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var r wire.VerifyRun
+	var r checks.VerifyRun
 	if err := cl.call(ctx, http.MethodPost, "/v1/verify/runs/"+url.PathEscape(args[0])+"/cancel", 15*time.Second, struct{}{}, &r); err != nil {
 		return err
 	}
@@ -747,7 +748,7 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var s wire.VerifyStats
+	var s checks.VerifyStats
 	if err := cl.call(ctx, http.MethodGet, "/v1/verify/stats?"+q.Encode(), 0, nil, &s); err != nil {
 		return err
 	}
@@ -787,7 +788,7 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	tw = tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	for _, list := range []struct {
 		head, empty string
-		rows        []wire.VerifyBypassRow
+		rows        []checks.VerifyBypassRow
 	}{{"AGENT", "(unknown)", b.Agents}, {"REPO", "(no repo)", b.Repos}} {
 		fmt.Fprintf(tw, "\n%s\tVERIFY\tLOCAL\tESCAPES\tHOOKS\tREFUSED\tNOT SEEN\n", list.head)
 		for _, r := range list.rows {

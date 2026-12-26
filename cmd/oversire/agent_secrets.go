@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/oversire/cli/wire"
+	agentdef "github.com/oversire/cli/internal/agent"
 )
 
 const secretLsLine = `  oversire agent secret ls [--agent A|--account ID] [--json]
@@ -48,7 +48,7 @@ func (c *cli) secretTarget(ctx context.Context, d daemonClient, agent, scope, ac
 		return "", "", &exitError{2, errors.New("Give --account alone, or --agent with --scope.\n" + secretsUsage)}
 	case account != "":
 		id, err := c.resolveAccount(ctx, d, account, false)
-		return wire.AgentSecretAccount, id, agentErr(err)
+		return agentdef.AgentSecretAccount, id, agentErr(err)
 	}
 	return scope, agent, nil
 }
@@ -74,7 +74,7 @@ func secretsPath(scope, agent, key string) (string, error) {
 	if scope == "" || agent == "" {
 		return "", &exitError{2, errors.New("The flag --agent or --account needs a name, and --scope needs a value.\n" + secretsUsage)}
 	}
-	if err := wire.CheckEnvKey(key); err != nil {
+	if err := agentdef.CheckEnvKey(key); err != nil {
 		return "", &exitError{2, err}
 	}
 	return "/v1/agent-secrets/" + url.PathEscape(scope) + "/" + url.PathEscape(agent) + "/" + url.PathEscape(key), nil
@@ -106,18 +106,18 @@ func (c *cli) secretsLs(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	var list wire.AgentSecretList
+	var list agentdef.AgentSecretList
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-secrets", nil, &list); err != nil {
 		return err
 	}
-	rows := []wire.AgentSecretKey{}
+	rows := []agentdef.AgentSecretKey{}
 	for _, s := range list.Secrets {
 		if (*agent == "" || s.Agent == *agent) && (scope == "" || s.Scope == scope) {
 			rows = append(rows, s)
 		}
 	}
 	if *asJSON {
-		return json.NewEncoder(c.out).Encode(wire.AgentSecretList{Secrets: rows})
+		return json.NewEncoder(c.out).Encode(agentdef.AgentSecretList{Secrets: rows})
 	}
 	noun := "secrets"
 	if len(rows) == 1 {
@@ -139,7 +139,7 @@ func (c *cli) secretsSet(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("secrets set", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	agent := fs.String("agent", "", "the agent name, or * for all agents")
-	scope := fs.String("scope", wire.AgentSecretShared, "shared, or the scope of one machine")
+	scope := fs.String("scope", agentdef.AgentSecretShared, "shared, or the scope of one machine")
 	account := fs.String("account", "", "the defined account")
 	key, err := secretsKey(fs, args)
 	if err != nil {
@@ -161,7 +161,7 @@ func (c *cli) secretsSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := d.call(ctx, http.MethodPut, path, wire.AgentSecretSet{Value: value}, nil); err != nil {
+	if err := d.call(ctx, http.MethodPut, path, agentdef.AgentSecretSet{Value: value}, nil); err != nil {
 		return agentErr(err)
 	}
 	fmt.Fprintln(c.out, secretText("is set", key, sc, who))
@@ -188,7 +188,7 @@ func (c *cli) secretValue(key string) (string, error) {
 		}
 		value = string(b)
 	} else {
-		b, err := io.ReadAll(io.LimitReader(c.in, 4*wire.MaxEnvValue))
+		b, err := io.ReadAll(io.LimitReader(c.in, 4*agentdef.MaxEnvValue))
 		if err != nil {
 			return "", fmt.Errorf("The value is not readable: %w", err)
 		}
@@ -197,8 +197,8 @@ func (c *cli) secretValue(key string) (string, error) {
 	switch n := utf8.RuneCountInString(value); {
 	case n == 0:
 		return "", &exitError{2, errors.New("The value is empty. Send it on stdin.")}
-	case n > wire.MaxEnvValue:
-		return "", &exitError{2, fmt.Errorf("The value has more than %d characters.", wire.MaxEnvValue)}
+	case n > agentdef.MaxEnvValue:
+		return "", &exitError{2, fmt.Errorf("The value has more than %d characters.", agentdef.MaxEnvValue)}
 	}
 	return value, nil
 }
@@ -207,7 +207,7 @@ func (c *cli) secretsRm(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("secrets rm", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	agent := fs.String("agent", "", "the agent name, or * for all agents")
-	scope := fs.String("scope", wire.AgentSecretShared, "shared, or the scope of one machine")
+	scope := fs.String("scope", agentdef.AgentSecretShared, "shared, or the scope of one machine")
 	account := fs.String("account", "", "the defined account")
 	key, err := secretsKey(fs, args)
 	if err != nil {
@@ -234,7 +234,7 @@ func (c *cli) secretsRm(ctx context.Context, args []string) error {
 
 // secretText says what happened to a secret. It never holds a value.
 func secretText(what, key, scope, who string) string {
-	if scope == wire.AgentSecretAccount {
+	if scope == agentdef.AgentSecretAccount {
 		return fmt.Sprintf("Secret %s of account %s %s.", key, who, what)
 	}
 	return fmt.Sprintf("Secret %s of %s %s (scope %s).", key, who, what, scope)

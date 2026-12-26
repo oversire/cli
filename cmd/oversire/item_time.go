@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	usagestore "github.com/oversire/cli/internal/usage"
 )
 
 const (
@@ -118,7 +118,7 @@ func (c *cli) itemTime(ctx context.Context, args []string) error {
 		_, err := c.out.Write(append(bytes.TrimSpace(raw), '\n'))
 		return err
 	}
-	var page wire.AgentTimePage
+	var page usagestore.AgentTimePage
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -152,13 +152,13 @@ func (c *cli) timeBound(v string, end bool) (string, error) {
 }
 
 // allSpans reads each page of the span route and gives the spans in start order.
-func (c *cli) allSpans(ctx context.Context, d daemonClient, path string, q url.Values) (wire.AgentSpanPage, error) {
-	all := wire.AgentSpanPage{Spans: []wire.AgentSpan{}}
+func (c *cli) allSpans(ctx context.Context, d daemonClient, path string, q url.Values) (usagestore.AgentSpanPage, error) {
+	all := usagestore.AgentSpanPage{Spans: []usagestore.AgentSpan{}}
 	var after int64
 	for {
 		q.Set("after", strconv.FormatInt(after, 10))
 		q.Set("limit", strconv.Itoa(spanPageLimit))
-		var p wire.AgentSpanPage
+		var p usagestore.AgentSpanPage
 		if err := d.call(ctx, http.MethodGet, path+"?"+q.Encode(), nil, &p); err != nil {
 			return all, err
 		}
@@ -168,7 +168,7 @@ func (c *cli) allSpans(ctx context.Context, d daemonClient, path string, q url.V
 		}
 		after = p.Next
 	}
-	slices.SortStableFunc(all.Spans, func(a, b wire.AgentSpan) int { return a.Start.Compare(b.Start) })
+	slices.SortStableFunc(all.Spans, func(a, b usagestore.AgentSpan) int { return a.Start.Compare(b.Start) })
 	return all, nil
 }
 
@@ -209,18 +209,18 @@ func agentName(subagent string) string {
 	return subagent
 }
 
-func kindSub(s wire.AgentSpan) string {
+func kindSub(s usagestore.AgentSpan) string {
 	if s.Sub == "" {
 		return string(s.Kind)
 	}
 	return string(s.Kind) + "·" + s.Sub
 }
 
-func splitCells(s wire.AgentTimeSplit) string {
+func splitCells(s usagestore.AgentTimeSplit) string {
 	return strings.Join([]string{agentDur(s.Model), agentDur(s.Machine), agentDur(s.Remote), agentDur(s.You), agentDur(s.Tool), agentDur(s.Active())}, "\t")
 }
 
-func (t timePrinter) page(p wire.AgentTimePage) error {
+func (t timePrinter) page(p usagestore.AgentTimePage) error {
 	active := p.Total.Active()
 	if p.First.IsZero() {
 		_, err := fmt.Fprintf(t.w, "%s  no agent time\n", p.Key)
@@ -276,7 +276,7 @@ func (t timePrinter) page(p wire.AgentTimePage) error {
 	fmt.Fprintln(tw, "\nWAITS ON YOU\tCOUNT\tTOTAL\tMEDIAN\tLONGEST")
 	waits := []struct {
 		name string
-		s    *wire.AgentWaitStats
+		s    *usagestore.AgentWaitStats
 	}{{"approvals", &p.Waits.Approvals}, {"questions", &p.Waits.Questions}, {"reviews", p.Waits.Reviews}}
 	for _, r := range waits {
 		if r.s != nil {
@@ -285,7 +285,7 @@ func (t timePrinter) page(p wire.AgentTimePage) error {
 	}
 	for _, block := range []struct {
 		title string
-		rows  []wire.AgentTimeSub
+		rows  []usagestore.AgentTimeSub
 	}{{"MACHINE BY COMMAND", p.Machine}, {"REMOTE BY SOURCE", p.Remote}} {
 		if len(block.rows) == 0 {
 			continue
@@ -307,7 +307,7 @@ func (t timePrinter) page(p wire.AgentTimePage) error {
 }
 
 // spanDur is the length of a span, with ≈ when its end is not the time of the decision.
-func spanDur(s wire.AgentSpan) string {
+func spanDur(s usagestore.AgentSpan) string {
 	d := agentDur(s.End.Sub(s.Start).Milliseconds())
 	if s.Approx {
 		return "≈ " + d
@@ -315,7 +315,7 @@ func spanDur(s wire.AgentSpan) string {
 	return d
 }
 
-func (t timePrinter) spans(p wire.AgentSpanPage) error {
+func (t timePrinter) spans(p usagestore.AgentSpanPage) error {
 	if len(p.Spans) == 0 {
 		_, err := fmt.Fprintln(t.w, "No spans.")
 		return err

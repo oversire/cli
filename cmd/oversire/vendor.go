@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -75,7 +76,7 @@ func (c *cli) vendorList(ctx context.Context, args []string) error {
 }
 
 func (c *cli) printVendorCatalog(data json.RawMessage) error {
-	var out wire.VendorCatalog
+	var out vendors.VendorCatalog
 	if err := json.Unmarshal(data, &out); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}
@@ -104,7 +105,7 @@ func (c *cli) vendorSkill(ctx context.Context, args []string) error {
 }
 
 func (c *cli) printVendorSkill(data json.RawMessage) error {
-	var out wire.VendorSkillOutput
+	var out vendors.VendorSkillOutput
 	if err := json.Unmarshal(data, &out); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}
@@ -168,7 +169,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var out wire.VendorRunOutput
+	var out vendors.VendorRunOutput
 	hasOut := len(res.Data) > 0 && json.Unmarshal(res.Data, &out) == nil && out.Vendor != ""
 	if *f.json {
 		enc := json.NewEncoder(c.out)
@@ -211,7 +212,7 @@ func splitDash(args []string) (flags, rest []string, ok bool) {
 }
 
 func (c *cli) printVendors(data json.RawMessage) error {
-	var rows []wire.VendorCLIRow
+	var rows []vendors.VendorCLIRow
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}

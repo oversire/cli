@@ -10,8 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/groom"
 )
 
 const groomUsage = `usage:
@@ -90,7 +89,7 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		var list []wire.GroomProposal
+		var list []groom.Proposal
 		if err := json.Unmarshal([]byte(text), &list); err != nil || len(list) == 0 {
 			return f.usage(groomUsage, errors.New("--lines is not a JSON array of lines"))
 		}
@@ -125,7 +124,7 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 
 // printGroomView prints the projects, or the scope and the lines of one project.
 func (c *cli) printGroomView(data json.RawMessage) error {
-	var v wire.GroomView
+	var v groom.View
 	if err := json.Unmarshal(data, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}

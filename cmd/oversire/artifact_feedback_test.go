@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/artifact"
 )
 
 // feedbackBatches are the answers of the daemon: one queued batch and one that a waiter got.
@@ -141,7 +141,7 @@ func TestArtifactFeedbackWait(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"feedback", "wait", "flow", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.ArtifactFeedbackPage
+	var page artifact.ArtifactFeedbackPage
 	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Batches) != 1 || page.Batches[0].Batch != "b7" {
 		t.Fatalf("%v %s", err, out.String())
 	}
@@ -181,7 +181,7 @@ func TestArtifactFeedbackShow(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"feedback", "show", "--open", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.ArtifactFeedbackPage
+	var page artifact.ArtifactFeedbackPage
 	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Batches) != 2 {
 		t.Fatalf("%v %s", err, out.String())
 	}

@@ -17,28 +17,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // paceDaemon serves the pace routes from the fixture page and keeps the settings and the calls.
 type paceDaemon struct {
 	mu       sync.Mutex
 	page     []byte
-	accounts []wire.AgentAccount
-	states   []wire.PaceState
-	settings wire.PaceSettings
+	accounts []agent.AgentAccount
+	states   []pace.PaceState
+	settings pace.PaceSettings
 	stale    int // the next PUTs answer 409
 	status   int // a forced status for each call
 	calls    []string
 	bodies   []string
 	// gate answers POST /v1/pace/gate: the answer n, else the last one.
-	gate  []wire.PaceGateAnswer
-	gates []wire.PaceGateRequest
+	gate  []pace.PaceGateAnswer
+	gates []pace.PaceGateRequest
 	// wait answers GET /v1/pace/wait; waits keeps the query of each call.
-	wait  wire.PaceWakeAnswer
+	wait  pace.PaceWakeAnswer
 	waits []string
 }
 
@@ -48,13 +49,13 @@ func newPaceDaemon(t *testing.T) *paceDaemon {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var p wire.PacePage
+	var p pace.PacePage
 	if err := json.Unmarshal(page, &p); err != nil {
 		t.Fatal(err)
 	}
 	d := &paceDaemon{page: page, states: p.Accounts, settings: p.Settings}
 	for _, st := range p.Accounts {
-		d.accounts = append(d.accounts, wire.AgentAccount{ID: st.Account, Harness: st.Harness, Plan: st.Plan, Machines: st.Machines})
+		d.accounts = append(d.accounts, agent.AgentAccount{ID: st.Account, Harness: st.Harness, Plan: st.Plan, Machines: st.Machines})
 	}
 	return d
 }
@@ -74,11 +75,11 @@ func (d *paceDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-accounts":
-		json.NewEncoder(w).Encode(wire.AgentAccountsPage{Accounts: d.accounts, Acks: []wire.AgentAccountAck{}, Levels: wire.DefaultAgentLimitLevels, Home: "mbp"})
+		json.NewEncoder(w).Encode(agent.AgentAccountsPage{Accounts: d.accounts, Acks: []agent.AgentAccountAck{}, Levels: agent.DefaultAgentLimitLevels, Home: "mbp"})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/pace":
-		json.NewEncoder(w).Encode(wire.PacePage{Settings: d.settings, Accounts: d.states, Home: "mbp", At: time.Date(2026, 12, 21, 9, 5, 30, 0, time.UTC)})
+		json.NewEncoder(w).Encode(pace.PacePage{Settings: d.settings, Accounts: d.states, Home: "mbp", At: time.Date(2026, 12, 21, 9, 5, 30, 0, time.UTC)})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/pace/gate":
-		var req wire.PaceGateRequest
+		var req pace.PaceGateRequest
 		json.NewDecoder(r.Body).Decode(&req)
 		d.gates = append(d.gates, req)
 		if len(d.gate) == 0 {
@@ -98,7 +99,7 @@ func (d *paceDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{"error": "the settings changed since you read them", "current": d.settings})
 			return
 		}
-		var s wire.PaceSettings
+		var s pace.PaceSettings
 		json.Unmarshal(body, &s)
 		s.Revision++
 		d.settings = s
@@ -109,11 +110,11 @@ func (d *paceDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // puts gives the bodies of the PUT calls.
-func (d *paceDaemon) puts(t *testing.T) []wire.PaceSettings {
+func (d *paceDaemon) puts(t *testing.T) []pace.PaceSettings {
 	t.Helper()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := make([]wire.PaceSettings, len(d.bodies))
+	out := make([]pace.PaceSettings, len(d.bodies))
 	for i, b := range d.bodies {
 		if err := json.Unmarshal([]byte(b), &out[i]); err != nil {
 			t.Fatal(err)
@@ -153,7 +154,7 @@ func TestPaceStatusJSON(t *testing.T) {
 	if err := c.pace(context.Background(), []string{"--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page, want wire.PacePage
+	var page, want pace.PacePage
 	if err := json.Unmarshal(out.Bytes(), &page); err != nil || json.Unmarshal(d.page, &want) != nil || !reflect.DeepEqual(page, want) {
 		t.Fatalf("json %s %v", out, err)
 	}
@@ -189,12 +190,12 @@ func TestPaceSetReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	puts := d.puts(t)
-	want := wire.DefaultPaceSettings()
-	want.Reserve = wire.PaceReserve{FiveHour: 30, Week: 15, Month: 10}
+	want := pace.DefaultPaceSettings()
+	want.Reserve = pace.PaceReserve{FiveHour: 30, Week: 15, Month: 10}
 	// The second PUT sends the revision that the first answer gave.
-	want.Revision, want.Margin, want.AtReserve, want.Wake = 1, 3, wire.PaceAtReserveHold, wire.PaceWakeReset
-	want.Applies = wire.PaceApplies{Runs: true, Delegated: true}
-	if len(puts) != 2 || puts[0].Reserve != (wire.PaceReserve{FiveHour: 30, Week: 15, Month: 10}) || puts[0].Revision != 0 || !reflect.DeepEqual(puts[1], want) {
+	want.Revision, want.Margin, want.AtReserve, want.Wake = 1, 3, pace.PaceAtReserveHold, pace.PaceWakeReset
+	want.Applies = pace.PaceApplies{Runs: true, Delegated: true}
+	if len(puts) != 2 || puts[0].Reserve != (pace.PaceReserve{FiveHour: 30, Week: 15, Month: 10}) || puts[0].Revision != 0 || !reflect.DeepEqual(puts[1], want) {
 		t.Fatalf("puts %+v", puts)
 	}
 	if out.String() != "Reserve: 30% of 5 h, 15% of week, 10% of month.\nMargin: 3 points.\nAt the reserve: let the workers go on.\nWake: at the reset.\nPacing holds runs and delegated.\n" {
@@ -253,7 +254,7 @@ func TestPaceOffForOneAccount(t *testing.T) {
 	puts := d.puts(t)
 	// The own reserve of an account starts from the settings, and it turns the account on again.
 	if len(puts) != 3 || len(puts[0].Accounts) != 1 || !puts[0].Accounts[0].Off || !puts[0].On ||
-		len(puts[1].Accounts) != 1 || puts[1].Accounts[0].Off || *puts[1].Accounts[0].Reserve != (wire.PaceReserve{FiveHour: 40, Week: 10, Month: 10}) ||
+		len(puts[1].Accounts) != 1 || puts[1].Accounts[0].Off || *puts[1].Accounts[0].Reserve != (pace.PaceReserve{FiveHour: 40, Week: 10, Month: 10}) ||
 		len(puts[2].Accounts) != 0 {
 		t.Fatalf("puts %+v", puts)
 	}
@@ -323,7 +324,7 @@ func TestPaceErrors(t *testing.T) {
 }
 
 // gateCLI is a CLI in a Claude session of a worktree group, on the fake daemon d that answers the gate with answers.
-func gateCLI(t *testing.T, answers ...wire.PaceGateAnswer) (*cli, *bytes.Buffer, *paceDaemon) {
+func gateCLI(t *testing.T, answers ...pace.PaceGateAnswer) (*cli, *bytes.Buffer, *paceDaemon) {
 	t.Helper()
 	c, out, _ := testCLI(t, "")
 	d := newPaceDaemon(t)
@@ -342,10 +343,10 @@ func gateCLI(t *testing.T, answers ...wire.PaceGateAnswer) (*cli, *bytes.Buffer,
 }
 
 func TestPaceGatePrintsGoAndRegistered(t *testing.T) {
-	onPace := wire.PaceGateAnswer{Verdict: wire.PaceGo, Account: "claude-x", Label: "claude:glm", UsedPercent: 52, LinePercent: 55, WakeBy: wire.WakeByDaemon,
-		Registered: &wire.PaceRegistration{Key: "OVERSIRE-1068", Harness: "claude", Session: "abc123", Kind: "session"}}
-	slow := wire.PaceGateAnswer{Verdict: wire.PaceGo, Slow: true, Account: "claude-x", Label: "claude:glm", UsedPercent: 76, ReservePercent: 20}
-	unknown := wire.PaceGateAnswer{Verdict: wire.PaceGo, Note: "The account of this session is not known. It is not paced."}
+	onPace := pace.PaceGateAnswer{Verdict: pace.PaceGo, Account: "claude-x", Label: "claude:glm", UsedPercent: 52, LinePercent: 55, WakeBy: pace.WakeByDaemon,
+		Registered: &pace.PaceRegistration{Key: "OVERSIRE-1068", Harness: "claude", Session: "abc123", Kind: "session"}}
+	slow := pace.PaceGateAnswer{Verdict: pace.PaceGo, Slow: true, Account: "claude-x", Label: "claude:glm", UsedPercent: 76, ReservePercent: 20}
+	unknown := pace.PaceGateAnswer{Verdict: pace.PaceGo, Note: "The account of this session is not known. It is not paced."}
 	c, out, d := gateCLI(t, onPace, slow, unknown)
 	for _, want := range []string{
 		"● go · claude:glm 52% · line 55%\nregistered OVERSIRE-1068 → claude abc123\n",
@@ -360,7 +361,7 @@ func TestPaceGatePrintsGoAndRegistered(t *testing.T) {
 			t.Fatalf("got %q\nwant %q", out.String(), want)
 		}
 	}
-	if len(d.gates) != 3 || d.gates[0] != (wire.PaceGateRequest{Harness: "claude", Session: "abc123", Cwd: c.wd, Key: "oversire-1068"}) ||
+	if len(d.gates) != 3 || d.gates[0] != (pace.PaceGateRequest{Harness: "claude", Session: "abc123", Cwd: c.wd, Key: "oversire-1068"}) ||
 		d.calls[0] != "POST /v1/pace/gate" || d.calls[1] != "POST /v1/pace/gate" {
 		t.Fatalf("calls %v requests %+v", d.calls, d.gates)
 	}
@@ -368,9 +369,9 @@ func TestPaceGatePrintsGoAndRegistered(t *testing.T) {
 
 func TestPaceGateParkExits4(t *testing.T) {
 	until := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
-	park := wire.PaceGateAnswer{Verdict: wire.PacePark, Account: "claude-x", Label: "claude:glm", UsedPercent: 80, Until: &until, WakeBy: wire.WakeByDaemon}
+	park := pace.PaceGateAnswer{Verdict: pace.PacePark, Account: "claude-x", Label: "claude:glm", UsedPercent: 80, Until: &until, WakeBy: pace.WakeByDaemon}
 	child := park
-	child.WakeBy, child.Until = wire.WakeByConductor, nil
+	child.WakeBy, child.Until = pace.WakeByConductor, nil
 	c, out, _ := gateCLI(t, park, child)
 	err := c.pace(context.Background(), []string{"gate"})
 	if exitCode(err) != 4 || !errors.Is(err, errSilent) {
@@ -391,13 +392,13 @@ func TestPaceGateParkExits4(t *testing.T) {
 }
 
 func TestPaceGateJSON(t *testing.T) {
-	a := wire.PaceGateAnswer{Verdict: wire.PacePark, Slow: false, Account: "claude-x", Label: "claude:glm", Window: "five_hour", State: wire.PaceAtReserve,
-		UsedPercent: 80, LinePercent: 60, ReservePercent: 20, WakeBy: wire.WakeByDaemon, Registered: &wire.PaceRegistration{Key: "OVERSIRE-1068", Kind: "session"}}
+	a := pace.PaceGateAnswer{Verdict: pace.PacePark, Slow: false, Account: "claude-x", Label: "claude:glm", Window: "five_hour", State: pace.PaceAtReserve,
+		UsedPercent: 80, LinePercent: 60, ReservePercent: 20, WakeBy: pace.WakeByDaemon, Registered: &pace.PaceRegistration{Key: "OVERSIRE-1068", Kind: "session"}}
 	c, out, _ := gateCLI(t, a)
 	if err := c.pace(context.Background(), []string{"gate", "--json"}); exitCode(err) != 4 {
 		t.Fatalf("park: %v", err)
 	}
-	var got wire.PaceGateAnswer
+	var got pace.PaceGateAnswer
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, a) {
 		t.Fatalf("json %s %v", out.String(), err)
 	}
@@ -442,17 +443,17 @@ func TestPaceGateRefusesBadUsage(t *testing.T) {
 }
 
 // waitAccount is the account of the answers of pace wait: on pace, its worst window resets at 01:23.
-func waitAccount(state wire.PaceLevel, used float64) wire.PaceState {
+func waitAccount(state pace.PaceLevel, used float64) pace.PaceState {
 	reset := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
-	return wire.PaceState{Account: "claude-x", Harness: "claude", Plan: "glm", State: state, Used: used, Worst: "five_hour",
-		Windows: []wire.PaceWindow{{Ref: "five_hour", ResetsAt: &reset}}}
+	return pace.PaceState{Account: "claude-x", Harness: "claude", Plan: "glm", State: state, Used: used, Worst: "five_hour",
+		Windows: []pace.PaceWindow{{Ref: "five_hour", ResetsAt: &reset}}}
 }
 
 func TestPaceWaitPrintsGoAndTheContinueList(t *testing.T) {
 	c, out, d := gateCLI(t)
-	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo, Accounts: []wire.PaceState{waitAccount(wire.PaceOnPace, 20)},
-		Continue: []wire.PaceContinue{{Key: "OVERSIRE-1068", Session: "ses_d69474e2", Prompt: "continue: the pace is back. Ticket OVERSIRE-1068. Go on from commit 7d1e0a2."}},
-		NeedsYou: []wire.PaceContinue{{Key: "OVERSIRE-1091", Session: "ses_d6947a11", Continues: 3}}}
+	d.wait = pace.PaceWakeAnswer{Verdict: pace.PaceGo, Accounts: []pace.PaceState{waitAccount(pace.PaceOnPace, 20)},
+		Continue: []pace.PaceContinue{{Key: "OVERSIRE-1068", Session: "ses_d69474e2", Prompt: "continue: the pace is back. Ticket OVERSIRE-1068. Go on from commit 7d1e0a2."}},
+		NeedsYou: []pace.PaceContinue{{Key: "OVERSIRE-1091", Session: "ses_d6947a11", Continues: 3}}}
 	if err := c.pace(context.Background(), []string{"wait"}); err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +469,7 @@ func TestPaceWaitPrintsGoAndTheContinueList(t *testing.T) {
 	}
 	// A go with nothing to continue is one line.
 	out.Reset()
-	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo}
+	d.wait = pace.PaceWakeAnswer{Verdict: pace.PaceGo}
 	if err := c.pace(context.Background(), []string{"wait"}); err != nil || out.String() != "● go\n" {
 		t.Fatalf("no account: %v %q", err, out.String())
 	}
@@ -477,7 +478,7 @@ func TestPaceWaitPrintsGoAndTheContinueList(t *testing.T) {
 func TestPaceWaitExits3OnTimeout(t *testing.T) {
 	c, out, d := gateCLI(t)
 	until := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
-	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{waitAccount(wire.PaceAtReserve, 80)}, Until: &until}
+	d.wait = pace.PaceWakeAnswer{Verdict: pace.PaceWait, Accounts: []pace.PaceState{waitAccount(pace.PaceAtReserve, 80)}, Until: &until}
 	err := c.pace(context.Background(), []string{"wait", "--timeout", "300ms"})
 	var e *exitError
 	if !errors.As(err, &e) || e.code != 3 || !errors.Is(err, errSilent) {
@@ -494,19 +495,19 @@ func TestPaceWaitExits3OnTimeout(t *testing.T) {
 
 func TestPaceWaitJSON(t *testing.T) {
 	c, out, d := gateCLI(t)
-	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo, Accounts: []wire.PaceState{waitAccount(wire.PaceOnPace, 20)},
-		Continue: []wire.PaceContinue{{Key: "OVERSIRE-1068", Session: "ses_d69474e2", Prompt: "continue: the pace is back."}}}
+	d.wait = pace.PaceWakeAnswer{Verdict: pace.PaceGo, Accounts: []pace.PaceState{waitAccount(pace.PaceOnPace, 20)},
+		Continue: []pace.PaceContinue{{Key: "OVERSIRE-1068", Session: "ses_d69474e2", Prompt: "continue: the pace is back."}}}
 	if err := c.pace(context.Background(), []string{"wait", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.PaceWakeAnswer
+	var got pace.PaceWakeAnswer
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, d.wait) {
 		t.Fatalf("json %s %v", out, err)
 	}
 	// At the timeout, --json prints the wait answer, then exits with 3.
 	out.Reset()
 	until := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
-	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{waitAccount(wire.PaceAtReserve, 80)}, Until: &until}
+	d.wait = pace.PaceWakeAnswer{Verdict: pace.PaceWait, Accounts: []pace.PaceState{waitAccount(pace.PaceAtReserve, 80)}, Until: &until}
 	if err := c.pace(context.Background(), []string{"wait", "--json", "--timeout", "200ms"}); exitCode(err) != 3 {
 		t.Fatalf("err %v", err)
 	}
@@ -517,7 +518,7 @@ func TestPaceWaitJSON(t *testing.T) {
 
 func TestPaceWaitUsesTheSessionOfTheEnv(t *testing.T) {
 	c, _, d := gateCLI(t)
-	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo}
+	d.wait = pace.PaceWakeAnswer{Verdict: pace.PaceGo}
 	c.getenv = func(k string) string { return map[string]string{"OPENCODE_SESSION_ID": "ses_1"}[k] }
 	if err := c.pace(context.Background(), []string{"wait", "--session", "ov1"}); err != nil {
 		t.Fatal(err)
@@ -599,7 +600,7 @@ func hookDenyReason(t *testing.T, out string) string {
 // TestPaceStopRefusesOtherRuntimes: only a session of the oversire runtime stops through its chat source. The
 // refusals end the turn of a session of each other runtime.
 func TestPaceStopRefusesOtherRuntimes(t *testing.T) {
-	err := (paceStop{}).Interrupt(context.Background(), wire.DaemonSession{ID: "pane1", Runtime: wire.RuntimeOrca})
+	err := (paceStop{}).Interrupt(context.Background(), session.DaemonSession{ID: "pane1", Runtime: agent.RuntimeOrca})
 	if !errors.Is(err, runtime.ErrUnsupported) {
 		t.Fatalf("an Orca session: %v", err)
 	}

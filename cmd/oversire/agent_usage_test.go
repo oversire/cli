@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 var usageNow = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
@@ -21,7 +22,7 @@ var usageNow = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 type usageDaemon struct {
 	mu      sync.Mutex
 	queries []url.Values
-	page    wire.TokenUsagePage
+	page    usage.TokenUsagePage
 	raw     string
 }
 
@@ -37,7 +38,7 @@ func (u *usageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(u.page)
 	case "/v1/agent-accounts":
-		json.NewEncoder(w).Encode(wire.AgentAccountsPage{Accounts: []wire.AgentAccount{{ID: "claude:abcd3f2a", Harness: "claude"}, {ID: "codex:zzzz9999", Harness: "codex"}}})
+		json.NewEncoder(w).Encode(agent.AgentAccountsPage{Accounts: []agent.AgentAccount{{ID: "claude:abcd3f2a", Harness: "claude"}, {ID: "codex:zzzz9999", Harness: "codex"}}})
 	default:
 		http.NotFound(w, r)
 	}
@@ -53,7 +54,7 @@ func (u *usageDaemon) last(t *testing.T) url.Values {
 	return u.queries[len(u.queries)-1]
 }
 
-func newUsageCLI(t *testing.T, page wire.TokenUsagePage) (*cli, *usageDaemon, func(args ...string) (string, error)) {
+func newUsageCLI(t *testing.T, page usage.TokenUsagePage) (*cli, *usageDaemon, func(args ...string) (string, error)) {
 	c, out, _ := testCLI(t, "")
 	c.clock = func() time.Time { return usageNow }
 	c.zone, _ = time.LoadLocation("Europe/Berlin")
@@ -75,7 +76,7 @@ func wantQuery(t *testing.T, got url.Values, want string) {
 }
 
 func TestAgentUsageDefaultBy(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	if _, err := run("agent", "usage"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestAgentUsageDefaultBy(t *testing.T) {
 }
 
 func TestAgentUsageRefusals(t *testing.T) {
-	_, _, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, _, run := newUsageCLI(t, usage.TokenUsagePage{})
 	for _, args := range [][]string{
 		{"agent", "usage", "--by", "cost"}, {"agent", "usage", "--by", "agent,phase,model"}, {"agent", "usage", "--since", "soon"},
 		{"agent", "usage", "--item", "A-1", "--project", "p"}, {"agent", "usage", "--item", "nokey"}, {"agent", "usage", "a", "b"},
@@ -108,7 +109,7 @@ func TestAgentUsageRefusals(t *testing.T) {
 }
 
 func TestAgentUsageSince(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	for since, want := range map[string]string{
 		"30d": "2026-11-14T09:00:00Z", "2w": "2026-11-30T09:00:00Z", "24h": "2026-12-13T09:00:00Z", "today": "2026-12-14", "2026-12-01": "2026-12-01",
 		"2026-12-01T10:00:00Z": "2026-12-01T10:00:00Z",
@@ -122,11 +123,11 @@ func TestAgentUsageSince(t *testing.T) {
 	}
 }
 
-func usagePage() wire.TokenUsagePage {
-	return wire.TokenUsagePage{By: []string{"agent"}, Total: wire.TokenUsageTotal{Messages: 412, Tokens: wire.TokenCounts{Input: 224, Output: 123349, CacheRead: 17995759, CacheWrite5m: 700000, CacheWrite1h: 47574}},
-		Groups: []wire.TokenUsageGroup{
-			{Key: map[string]string{"agent": "claude-max"}, Messages: 300, Tokens: wire.TokenCounts{Input: 200, Output: 100000, CacheRead: 17000000, CacheWrite5m: 600000}},
-			{Key: map[string]string{"agent": ""}, Messages: 112, Tokens: wire.TokenCounts{Input: 24, Output: 23349, CacheRead: 995759, CacheWrite5m: 100000, CacheWrite1h: 47574}},
+func usagePage() usage.TokenUsagePage {
+	return usage.TokenUsagePage{By: []string{"agent"}, Total: usage.TokenUsageTotal{Messages: 412, Tokens: usage.TokenCounts{Input: 224, Output: 123349, CacheRead: 17995759, CacheWrite5m: 700000, CacheWrite1h: 47574}},
+		Groups: []usage.TokenUsageGroup{
+			{Key: map[string]string{"agent": "claude-max"}, Messages: 300, Tokens: usage.TokenCounts{Input: 200, Output: 100000, CacheRead: 17000000, CacheWrite5m: 600000}},
+			{Key: map[string]string{"agent": ""}, Messages: 112, Tokens: usage.TokenCounts{Input: 24, Output: 23349, CacheRead: 995759, CacheWrite5m: 100000, CacheWrite1h: 47574}},
 		}}
 }
 
@@ -156,7 +157,7 @@ func TestUsageTokens(t *testing.T) {
 }
 
 func TestAgentUsageJSON(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	d.raw = `{"since":"2026-11-14T00:00:00Z","groups":[],"x":1}`
 	out, err := run("agent", "usage", "--json")
 	if err != nil || out != d.raw+"\n" {
@@ -165,9 +166,9 @@ func TestAgentUsageJSON(t *testing.T) {
 }
 
 func TestAgentUsageSessionColumns(t *testing.T) {
-	p := wire.TokenUsagePage{By: []string{"session"}, Total: wire.TokenUsageTotal{Messages: 2},
-		Groups: []wire.TokenUsageGroup{{Key: map[string]string{"session": "0123456789ab", "subagent": "ag1"}, SubagentType: "Explore", Phase: wire.UsageOther, Messages: 1},
-			{Key: map[string]string{"session": "0123456789ab", "subagent": ""}, Phase: wire.UsageWork, Messages: 1}}}
+	p := usage.TokenUsagePage{By: []string{"session"}, Total: usage.TokenUsageTotal{Messages: 2},
+		Groups: []usage.TokenUsageGroup{{Key: map[string]string{"session": "0123456789ab", "subagent": "ag1"}, SubagentType: "Explore", Phase: usage.UsageOther, Messages: 1},
+			{Key: map[string]string{"session": "0123456789ab", "subagent": ""}, Phase: usage.UsageWork, Messages: 1}}}
 	_, _, run := newUsageCLI(t, p)
 	out, err := run("agent", "usage", "--by", "session")
 	if err != nil || !strings.Contains(out, "01234567  Explore") || !strings.Contains(out, "main") || !strings.Contains(out, "work") {
@@ -176,7 +177,7 @@ func TestAgentUsageSessionColumns(t *testing.T) {
 }
 
 func TestAgentAccountUsageShortID(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	if _, err := run("agent", "account", "usage", "…3f2a"); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestAgentAccountUsageShortID(t *testing.T) {
 }
 
 func TestItemTokens(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	if _, err := run("item", "usage", "oversire-859", "--tree"); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestItemTokens(t *testing.T) {
 }
 
 func TestEpicTokensKey(t *testing.T) {
-	c, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	c, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	if _, err := run("epic", "usage", "OVERSIRE-844"); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +298,7 @@ func TestAgentTable(t *testing.T) {
 }
 
 func TestItemEpicTokensCost(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	if _, err := run("item", "usage", "OVERSIRE-859", "--cost"); err != nil {
 		t.Fatal(err)
 	}

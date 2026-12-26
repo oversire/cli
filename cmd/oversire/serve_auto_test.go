@@ -19,17 +19,21 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/runbook"
 
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -37,7 +41,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -60,7 +63,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	quiet, person := slog.New(slog.DiscardHandler), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+	quiet, person := slog.New(slog.DiscardHandler), server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
 	device := func() string { return "mbp" }
 
 	// The workspace has a clean worktree of FAKE-1, which is done.
@@ -99,36 +102,36 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	// The sessions machine: the real runbook engine on a launcher that keeps the launches, and one worktree.
 	launched := &bookLauncher{book: session.NewBook("mbp", "", nil, nil)}
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), launched, onePicker{}, launched.book, "mbp",
-		func(context.Context, wire.RunbookRun) {}, time.Now)
+		func(context.Context, runbook.RunbookRun) {}, time.Now)
 	mux := http.NewServeMux()
-	for _, route := range runbook.NewRoutes(engine, device).Routes() {
+	for _, route := range webserver.NewRunbookRuns(engine, device).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
 	}
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
+		server.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: []session.DaemonSession{}})
 	})
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
+		server.WriteJSON(w, http.StatusOK, session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{{ID: "orca", Reachable: true}}})
 	})
 	mux.HandleFunc("GET /v1/workspaces", func(w http.ResponseWriter, _ *http.Request) {
-		page := wire.DaemonWorkspacesPage{}
+		page := session.DaemonWorkspacesPage{}
 		if _, err := os.Stat(worktree); err == nil {
-			page.Workspaces = []wire.DaemonWorkspace{{ID: "w1", Runtime: "orca", Repo: "fake", Path: worktree, Name: "fake-1",
-				Kind: wire.KindWorktree, Branch: "fake-1"}}
+			page.Workspaces = []session.DaemonWorkspace{{ID: "w1", Runtime: "orca", Repo: "fake", Path: worktree, Name: "fake-1",
+				Kind: session.KindWorktree, Branch: "fake-1"}}
 		}
 		server.WriteJSON(w, http.StatusOK, page)
 	})
 	mux.HandleFunc("DELETE /v1/workspaces/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		git("worktree", "remove", worktree)
-		server.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
+		server.WriteJSON(w, http.StatusOK, session.WorkspaceRemoval{})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
 	must(err)
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	must(err)
 	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
@@ -160,10 +163,10 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: time.Now,
-		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),
+		Rows:    func(context.Context, server.Who, event.Draft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
-		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device),
+		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[launch.AgentLink](oplog, wire.CollectionAgentLinks, device),
 		Now: time.Now})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project {
 		var out []settings.Project
@@ -191,17 +194,17 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 		ItemOf: func(string, provider.ChangeRequest) string { return "" }, Log: quiet})
 	runner, _, _, _ := openAutomations(automation.Deps{Board: board, Settings: set, Owns: func() bool { return true }, Log: quiet},
 		filepath.Join(dir, "data"), filepath.Join(dir, "app", "daemon"), automationParts{
-			runs:     func() map[string][]wire.CIRun { return nil },
-			marks:    fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
-			watched:  func(string, wire.CIRun) bool { return false },
+			runs:     func() map[string][]checks.CIRun { return nil },
+			marks:    fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
+			watched:  func(string, checks.CIRun) bool { return false },
 			work:     func() map[string]automation.WorkState { return nil },
 			web:      func() string { return "" },
-			sessions: func() []wire.DaemonSession { return nil },
+			sessions: func() []session.DaemonSession { return nil },
 			group:    machines, bindings: index, binder: binder, cleaner: cleaner,
 			linked: func(string) (string, bool) { return "", false },
 			pilot: automation.PilotDeps{Queue: works, Switch: autopilot, Runs: runs, Books: books, Bindings: index, Group: machines,
 				Machine: desk.Machine, Rows: writer,
-				Sessions: func(context.Context) []wire.DaemonSession { return nil },
+				Sessions: func(context.Context) []session.DaemonSession { return nil },
 				Limits:   func() []automation.Limit { return nil },
 				Refresh:  func(context.Context) {},
 				Start:    autopilotStart(board, books, starter)},
@@ -209,7 +212,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	stopped := make(chan error)
 	go func() { stopped <- runner.Run(ctx) }()
 
-	started := func() []wire.RunbookRun { return engine.List("FAKE-2") }
+	started := func() []runbook.RunbookRun { return engine.List("FAKE-2") }
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		_, err := os.Stat(worktree)
 		if list := started(); err != nil && len(list) == 1 && len(list[0].Steps) == 1 && list[0].Steps[0].Session != nil {
@@ -220,7 +223,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 			t.Fatalf("worktree: %v, runs %s", err, data)
 		}
 	}
-	if run := started()[0]; run.Origin != wire.RunOriginAutopilot {
+	if run := started()[0]; run.Origin != runbook.RunOriginAutopilot {
 		t.Errorf("origin %q", run.Origin)
 	}
 	cancel()

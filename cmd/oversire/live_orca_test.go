@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // fakeOrca puts an orca program in the machine. It knows one repository, one workspace with one shell and one
@@ -80,17 +80,17 @@ func TestLiveOrcaSession(t *testing.T) {
 	})
 
 	// The env makes sure that the launch goes through the visor: Orca alone cannot set it.
-	res := m.order(t, "orca", "o-t-4", wire.LaunchRequest{Repo: m.repo, Name: "t-4", Agent: "claude", Prompt: "hello",
+	res := m.order(t, "orca", "o-t-4", session.LaunchRequest{Repo: m.repo, Name: "t-4", Agent: "claude", Prompt: "hello",
 		Key: "work:t-4", Env: map[string]string{"LIVE": "1"}})
 	if res.Session == nil || res.PaneKey != "tab1:leaf1" || !res.TurnStarted {
 		t.Fatalf("result %+v", res)
 	}
-	s := m.waitState(t, res.PaneKey, liveState{state: wire.PhaseWorking}, nil)
+	s := m.waitState(t, res.PaneKey, liveState{state: session.PhaseWorking}, nil)
 	if s.Runtime != "orca" || s.Terminal != "term-1" || s.Key != "work:t-4" || s.Harness != "claude" {
 		t.Errorf("session %+v", s)
 	}
-	m.order(t, "orca", "o-send", wire.SendPayload{Session: *res.Session, Text: "go on"})
-	s = m.waitState(t, res.PaneKey, liveState{state: wire.PhaseDone}, nil)
+	m.order(t, "orca", "o-send", session.SendPayload{Session: *res.Session, Text: "go on"})
+	s = m.waitState(t, res.PaneKey, liveState{state: session.PhaseDone}, nil)
 	if s.LastMessage != "Orca is done." {
 		t.Errorf("last message %q", s.LastMessage)
 	}

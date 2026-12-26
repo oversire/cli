@@ -16,7 +16,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	usagestore "github.com/oversire/cli/internal/usage"
 )
 
 const (
@@ -82,7 +83,7 @@ func usd(v float64) string {
 }
 
 // costCells gives the LIST and EST. COST texts of a cost.
-func costCells(c wire.UsageCost) (list, est string) {
+func costCells(c usagestore.UsageCost) (list, est string) {
 	priced := c.ListUSD > 0 || c.USD > 0
 	unpriced := ""
 	if c.UnpricedTokens > 0 {
@@ -104,15 +105,15 @@ func costCells(c wire.UsageCost) (list, est string) {
 func fee(v float64) string { return "$" + strconv.FormatFloat(v, 'f', -1, 64) }
 
 // describePricing gives the short text of a pricing.
-func describePricing(p wire.AccountPricing) string {
+func describePricing(p usagestore.AccountPricing) string {
 	switch p.Kind {
-	case wire.PricingSubscription:
+	case usagestore.PricingSubscription:
 		per, renew := "month", ""
 		day := 1
 		if p.RenewDay != nil {
 			day = *p.RenewDay
 		}
-		if p.Period == wire.PeriodYearly {
+		if p.Period == usagestore.PeriodYearly {
 			month := 1
 			if p.RenewMonth != nil {
 				month = *p.RenewMonth
@@ -126,7 +127,7 @@ func describePricing(p wire.AccountPricing) string {
 			f = *p.Fee
 		}
 		return fmt.Sprintf("subscription %s/%s, renews %s", fee(f), per, renew)
-	case wire.PricingCard:
+	case usagestore.PricingCard:
 		s := "card " + p.Card
 		if p.DiscountPct != nil && *p.DiscountPct != 0 {
 			s += " -" + percent(*p.DiscountPct)
@@ -144,7 +145,7 @@ func (c *cli) day(t time.Time) string {
 	return t.In(loc).Format("Jan 2")
 }
 
-func (c *cli) periodText(p wire.AccountPeriod) string {
+func (c *cli) periodText(p usagestore.AccountPeriod) string {
 	if p.Since.IsZero() {
 		return "-"
 	}
@@ -168,7 +169,7 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printRaw(raw)
 	}
-	var page wire.PricesPage
+	var page usagestore.PricesPage
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -176,7 +177,7 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 	fmt.Fprintln(tw, "ACCOUNT\tPRICING\tPERIOD\tTOKENS\tLIST\tEST. COST\t%")
 	for _, a := range page.Accounts {
 		list, est := costCells(a.Cost)
-		if a.Pricing.Kind == wire.PricingNone && a.Tokens > 0 {
+		if a.Pricing.Kind == usagestore.PricingNone && a.Tokens > 0 {
 			list, est = "-", "not priced"
 			if a.ReferenceUSD != nil {
 				list = usd(*a.ReferenceUSD)
@@ -200,7 +201,7 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 	for _, v := range page.Cards {
 		models := map[string]bool{}
 		for _, r := range v.Card.Rows {
-			models[wire.NormalModel(r.Model)] = true
+			models[usagestore.NormalModel(r.Model)] = true
 		}
 		dates := "-"
 		if n := len(v.Dates); n == 1 {
@@ -229,7 +230,7 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 }
 
 func (c *cli) validCard(id, usage string) error {
-	if !wire.ValidCardID(id) {
+	if !usagestore.ValidCardID(id) {
 		return &exitError{2, fmt.Errorf("The card id has 1 to 48 characters: a-z, 0-9 and -, not %q.\n%s", id, usage)}
 	}
 	return nil
@@ -283,7 +284,7 @@ func (c *cli) pricesShow(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printRaw(raw)
 	}
-	var v wire.RateCardView
+	var v usagestore.RateCardView
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -323,10 +324,10 @@ func (c *cli) pricesShow(ctx context.Context, args []string) error {
 func num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // latestRows gives the row with the latest date for each model, in the order of the card.
-func latestRows(rows []wire.RateRow) []wire.RateRow {
-	var out []wire.RateRow
+func latestRows(rows []usagestore.RateRow) []usagestore.RateRow {
+	var out []usagestore.RateRow
 	for _, r := range rows {
-		i := slices.IndexFunc(out, func(o wire.RateRow) bool { return sameModel(o.Model, r.Model) })
+		i := slices.IndexFunc(out, func(o usagestore.RateRow) bool { return sameModel(o.Model, r.Model) })
 		switch {
 		case i < 0:
 			out = append(out, r)
@@ -337,17 +338,19 @@ func latestRows(rows []wire.RateRow) []wire.RateRow {
 	return out
 }
 
-func sameModel(a, b string) bool { return a == b || wire.NormalModel(a) == wire.NormalModel(b) }
+func sameModel(a, b string) bool {
+	return a == b || usagestore.NormalModel(a) == usagestore.NormalModel(b)
+}
 
 // editCard reads the card, runs edit on a copy and writes it. A 409 from a change in between gives one more try.
 // edit gives the text to print. A missing card is an error unless create is set.
-func (c *cli) editCard(ctx context.Context, d daemonClient, id, via string, create bool, edit func(card *wire.RateCard, created bool) (string, error)) (string, error) {
+func (c *cli) editCard(ctx context.Context, d daemonClient, id, via string, create bool, edit func(card *usagestore.RateCard, created bool) (string, error)) (string, error) {
 	for try := 0; ; try++ {
-		var cur wire.RateCardView
+		var cur usagestore.RateCardView
 		created := false
 		switch err := d.call(ctx, http.MethodGet, cardPath(id), nil, &cur); {
 		case isNotFound(err) && create:
-			created, cur.Card = true, wire.RateCard{ID: id}
+			created, cur.Card = true, usagestore.RateCard{ID: id}
 		case isNotFound(err):
 			return "", fmt.Errorf("No card %s. Make it: oversire agent prices card add %s --name TEXT", id, id)
 		case err != nil:
@@ -360,7 +363,7 @@ func (c *cli) editCard(ctx context.Context, d daemonClient, id, via string, crea
 			return "", err
 		}
 		if card.Rows == nil {
-			card.Rows = []wire.RateRow{}
+			card.Rows = []usagestore.RateRow{}
 		}
 		path := cardPath(id)
 		if via != "" {
@@ -409,7 +412,7 @@ func (c *cli) pricesSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	msg, err := c.editCard(ctx, d, id, "", false, func(card *wire.RateCard, _ bool) (string, error) {
+	msg, err := c.editCard(ctx, d, id, "", false, func(card *usagestore.RateCard, _ bool) (string, error) {
 		idx := -1
 		date := *from
 		if date == "" {
@@ -426,9 +429,9 @@ func (c *cli) pricesSet(ctx context.Context, args []string) error {
 				date = c.today()
 			}
 		} else {
-			idx = slices.IndexFunc(card.Rows, func(r wire.RateRow) bool { return sameModel(r.Model, model) && r.ValidFrom == date })
+			idx = slices.IndexFunc(card.Rows, func(r usagestore.RateRow) bool { return sameModel(r.Model, model) && r.ValidFrom == date })
 		}
-		var row wire.RateRow
+		var row usagestore.RateRow
 		if idx >= 0 {
 			row = card.Rows[idx]
 			if !(set["input"] || set["output"] || set["write-5m"] || set["write-1h"] || set["cache-read"] || set["note"]) {
@@ -444,7 +447,7 @@ func (c *cli) pricesSet(ctx context.Context, args []string) error {
 			if len(missing) > 0 {
 				return "", &exitError{2, fmt.Errorf("A new row needs all five prices. Missing: %s.", strings.Join(missing, ", "))}
 			}
-			row = wire.RateRow{Model: model, ValidFrom: date}
+			row = usagestore.RateRow{Model: model, ValidFrom: date}
 		}
 		for k, dst := range map[string]*float64{"input": &row.Input, "output": &row.Output, "write-5m": &row.Write5m, "write-1h": &row.Write1h, "cache-read": &row.CacheRead} {
 			if set[k] {
@@ -492,9 +495,9 @@ func (c *cli) pricesRm(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	msg, err := c.editCard(ctx, d, id, "", false, func(card *wire.RateCard, _ bool) (string, error) {
+	msg, err := c.editCard(ctx, d, id, "", false, func(card *usagestore.RateCard, _ bool) (string, error) {
 		n := len(card.Rows)
-		card.Rows = slices.DeleteFunc(card.Rows, func(r wire.RateRow) bool {
+		card.Rows = slices.DeleteFunc(card.Rows, func(r usagestore.RateRow) bool {
 			return sameModel(r.Model, model) && (*from == "" || r.ValidFrom == *from)
 		})
 		if len(card.Rows) == n {
@@ -531,8 +534,8 @@ func (c *cli) pricesImport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var in wire.RateCard
-	if err := wire.Decode(data, &in); err != nil {
+	var in usagestore.RateCard
+	if err := app.Decode(data, &in); err != nil {
 		return &exitError{2, fmt.Errorf("The file is not a RateCard JSON: %w", err)}
 	}
 	if in.ID != "" && in.ID != id {
@@ -540,7 +543,7 @@ func (c *cli) pricesImport(ctx context.Context, args []string) error {
 	}
 	in.ID = id
 	if in.Rows == nil {
-		in.Rows = []wire.RateRow{}
+		in.Rows = []usagestore.RateRow{}
 	}
 	if err := in.Check(); err != nil {
 		return err
@@ -549,7 +552,7 @@ func (c *cli) pricesImport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	msg, err := c.editCard(ctx, d, id, "import", true, func(card *wire.RateCard, _ bool) (string, error) {
+	msg, err := c.editCard(ctx, d, id, "import", true, func(card *usagestore.RateCard, _ bool) (string, error) {
 		in.UpdatedAt, in.UpdatedBy = card.UpdatedAt, ""
 		*card = in
 		return fmt.Sprintf("Card %s imported: %d rows.", id, len(in.Rows)), nil
@@ -578,13 +581,13 @@ func (c *cli) pricesExport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var v wire.RateCardView
+	var v usagestore.RateCardView
 	if err := d.call(ctx, http.MethodGet, cardPath(id), nil, &v); err != nil {
 		return pricesErr(err)
 	}
 	v.Card.UpdatedBy = ""
 	if v.Card.Rows == nil {
-		v.Card.Rows = []wire.RateRow{}
+		v.Card.Rows = []usagestore.RateRow{}
 	}
 	out, err := json.MarshalIndent(v.Card, "", "  ")
 	if err != nil {
@@ -641,16 +644,16 @@ func (c *cli) cardAdd(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var have wire.RateCardView
+	var have usagestore.RateCardView
 	switch err := d.call(ctx, http.MethodGet, cardPath(id), nil, &have); {
 	case err == nil:
 		return fmt.Errorf("The card %s exists. Change it: oversire agent prices card set %s", id, id)
 	case !isNotFound(err):
 		return pricesErr(err)
 	}
-	card := wire.RateCard{ID: id, Rows: []wire.RateRow{}}
+	card := usagestore.RateCard{ID: id, Rows: []usagestore.RateRow{}}
 	if set["copy"] {
-		var src wire.RateCardView
+		var src usagestore.RateCardView
 		if err := d.call(ctx, http.MethodGet, cardPath(*copyFrom), nil, &src); err != nil {
 			if isNotFound(err) {
 				return fmt.Errorf("No card %s to copy.", *copyFrom)
@@ -705,7 +708,7 @@ func (c *cli) cardSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	msg, err := c.editCard(ctx, d, id, "", false, func(card *wire.RateCard, _ bool) (string, error) {
+	msg, err := c.editCard(ctx, d, id, "", false, func(card *usagestore.RateCard, _ bool) (string, error) {
 		if set["name"] {
 			card.Name = *name
 		}
@@ -747,7 +750,7 @@ func (c *cli) cardRm(ctx context.Context, args []string) error {
 	if err := d.call(ctx, http.MethodDelete, cardPath(id), nil, nil); err != nil {
 		return pricesErr(err)
 	}
-	if id == wire.BuiltInCard {
+	if id == usagestore.BuiltInCard {
 		fmt.Fprintf(c.out, "Card %s reset to the built-in rows.\n", id)
 		return nil
 	}
@@ -813,7 +816,7 @@ func (c *cli) accountPrice(ctx context.Context, args []string) error {
 		if *asJSON {
 			return c.printRaw(raw)
 		}
-		var v wire.AccountPriceView
+		var v usagestore.AccountPriceView
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return fmt.Errorf("The daemon answer is not valid: %w", err)
 		}
@@ -826,21 +829,21 @@ func (c *cli) accountPrice(ctx context.Context, args []string) error {
 		}
 	}
 	for try := 0; ; try++ {
-		var cur wire.AccountPriceView
+		var cur usagestore.AccountPriceView
 		if err := d.call(ctx, http.MethodGet, pricePath(id), nil, &cur); err != nil {
 			return pricesErr(err)
 		}
-		p := wire.AccountPricing{Account: id, Kind: wire.PricingNone, UpdatedAt: cur.Pricing.UpdatedAt}
+		p := usagestore.AccountPricing{Account: id, Kind: usagestore.PricingNone, UpdatedAt: cur.Pricing.UpdatedAt}
 		switch {
 		case set["card"]:
-			p.Kind, p.Card, p.DiscountPct = wire.PricingCard, *card, pct
+			p.Kind, p.Card, p.DiscountPct = usagestore.PricingCard, *card, pct
 		case set["subscription"]:
 			p, err = subscriptionPricing(p, cur.Pricing, *subscription, *period, *renews, *weigh, set)
 			if err != nil {
 				return err
 			}
 		}
-		var saved wire.AccountPriceView
+		var saved usagestore.AccountPriceView
 		err := d.call(ctx, http.MethodPut, pricePath(id), p, &saved)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
@@ -857,22 +860,22 @@ func (c *cli) accountPrice(ctx context.Context, args []string) error {
 }
 
 // subscriptionPricing makes a subscription pricing. A value that the flags do not give stays as it is on the old pricing.
-func subscriptionPricing(p, old wire.AccountPricing, feeUSD float64, period, renews, weigh string, set map[string]bool) (wire.AccountPricing, error) {
-	p.Kind, p.Fee = wire.PricingSubscription, &feeUSD
-	if old.Kind == wire.PricingSubscription {
+func subscriptionPricing(p, old usagestore.AccountPricing, feeUSD float64, period, renews, weigh string, set map[string]bool) (usagestore.AccountPricing, error) {
+	p.Kind, p.Fee = usagestore.PricingSubscription, &feeUSD
+	if old.Kind == usagestore.PricingSubscription {
 		p.Period, p.RenewDay, p.RenewMonth, p.WeighCard = old.Period, old.RenewDay, old.RenewMonth, old.WeighCard
 	}
 	if set["period"] {
-		if wire.PricePeriod(period) != cmpPeriod(p.Period) {
+		if usagestore.PricePeriod(period) != cmpPeriod(p.Period) {
 			p.RenewDay, p.RenewMonth = nil, nil
 		}
-		p.Period = wire.PricePeriod(period)
+		p.Period = usagestore.PricePeriod(period)
 	}
 	if set["weigh"] {
 		p.WeighCard = weigh
 	}
 	if set["renews"] {
-		day, month, err := parseRenews(renews, cmpPeriod(p.Period) == wire.PeriodYearly)
+		day, month, err := parseRenews(renews, cmpPeriod(p.Period) == usagestore.PeriodYearly)
 		if err != nil {
 			return p, err
 		}
@@ -884,9 +887,9 @@ func subscriptionPricing(p, old wire.AccountPricing, feeUSD float64, period, ren
 	return p, nil
 }
 
-func cmpPeriod(p wire.PricePeriod) wire.PricePeriod {
+func cmpPeriod(p usagestore.PricePeriod) usagestore.PricePeriod {
 	if p == "" {
-		return wire.PeriodMonthly
+		return usagestore.PeriodMonthly
 	}
 	return p
 }
@@ -909,13 +912,13 @@ func parseRenews(v string, yearly bool) (day, month int, err error) {
 	return day, 0, nil
 }
 
-func (c *cli) printAccountPrice(v wire.AccountPriceView) error {
+func (c *cli) printAccountPrice(v usagestore.AccountPriceView) error {
 	fmt.Fprintf(c.out, "Account %s (%s)\n", v.Account, cmpFirst(v.Label, v.Account))
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	row := func(k, val string) { fmt.Fprintf(tw, "  %s\t%s\n", k, val) }
 	pricing := describePricing(v.Pricing)
-	if v.Pricing.Kind == wire.PricingSubscription {
-		pricing += ", weighed with " + cmpFirst(v.Pricing.WeighCard, wire.BuiltInCard)
+	if v.Pricing.Kind == usagestore.PricingSubscription {
+		pricing += ", weighed with " + cmpFirst(v.Pricing.WeighCard, usagestore.BuiltInCard)
 	}
 	row("pricing", pricing)
 	state := "open"
@@ -925,7 +928,7 @@ func (c *cli) printAccountPrice(v wire.AccountPriceView) error {
 	row("period", c.periodText(v.Period)+" ("+state+")")
 	row("tokens", tokens(v.Tokens))
 	list, est := costCells(v.Cost)
-	if v.Pricing.Kind == wire.PricingNone && v.Tokens > 0 {
+	if v.Pricing.Kind == usagestore.PricingNone && v.Tokens > 0 {
 		list, est = "-", "not priced"
 		if v.ReferenceUSD != nil {
 			list = usd(*v.ReferenceUSD) + " (card " + v.ReferenceCard + ")"
@@ -936,7 +939,7 @@ func (c *cli) printAccountPrice(v wire.AccountPriceView) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if v.Pricing.Kind == wire.PricingSubscription && v.Factor != nil && v.WeighedUSD != nil && v.Pricing.Fee != nil {
+	if v.Pricing.Kind == usagestore.PricingSubscription && v.Factor != nil && v.WeighedUSD != nil && v.Pricing.Fee != nil {
 		line := fmt.Sprintf("List value %s · fee %s · factor × %.3f", usd(*v.WeighedUSD), usd(*v.Pricing.Fee), *v.Factor)
 		if e := v.Example; e != nil {
 			mark := "≈ "

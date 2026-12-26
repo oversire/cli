@@ -14,8 +14,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -52,14 +52,14 @@ const (
 // create: a name that no account has is an error of usage, because a new account needs the full id.
 func (c *cli) resolveAccount(ctx context.Context, d daemonClient, q string, create bool) (string, error) {
 	switch {
-	case wire.ValidAccountID(q):
+	case agent.ValidAccountID(q):
 		return q, nil
 	case strings.Contains(q, ":"):
 		return "", &exitError{2, fmt.Errorf("The account id is <harness>:<name>, for example claude:btd, not %q.", q)}
-	case q == wire.LoginAccountName:
+	case q == agent.LoginAccountName:
 		return "", &exitError{2, fmt.Errorf("login is the Mac login of a harness. Give the full id, for example claude:login.")}
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 		return "", limitsErr(err)
 	}
@@ -91,7 +91,7 @@ func (c *cli) when(t time.Time) string {
 }
 
 // secretState says if the secret of an account is set.
-func (c *cli) secretState(v wire.AgentAccountView, key string) string {
+func (c *cli) secretState(v agent.AgentAccountView, key string) string {
 	if key == "" {
 		return "none"
 	}
@@ -113,13 +113,13 @@ func (c *cli) accountLs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 		return limitsErr(err)
 	}
 	if *asJSON {
 		if page.Defined == nil {
-			page.Defined = []wire.AgentAccountView{}
+			page.Defined = []agent.AgentAccountView{}
 		}
 		return json.NewEncoder(c.out).Encode(map[string]any{"accounts": page.Defined})
 	}
@@ -137,8 +137,8 @@ func (c *cli) accountLs(ctx context.Context, args []string) error {
 }
 
 // accountLevel gives the highest level of the observed accounts that link to a defined account.
-func accountLevel(page wire.AgentAccountsPage, v wire.AgentAccountView) string {
-	level, found := wire.AgentLimitLevel(""), false
+func accountLevel(page agent.AgentAccountsPage, v agent.AgentAccountView) string {
+	level, found := agent.AgentLimitLevel(""), false
 	for _, a := range page.Accounts {
 		if slices.Contains(v.Observed, a.ID) && (!found || a.Level.Rank() > level.Rank()) {
 			level, found = a.Level, true
@@ -176,7 +176,7 @@ func (c *cli) accountShow(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printRaw(raw)
 	}
-	var v wire.AgentAccountView
+	var v agent.AgentAccountView
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -197,7 +197,7 @@ func (c *cli) accountShow(ctx context.Context, args []string) error {
 		row("region", a.Region)
 	}
 	var models []string
-	for _, alias := range wire.ModelAliases {
+	for _, alias := range agent.ModelAliases {
 		if m, ok := a.Models[alias]; ok {
 			models = append(models, alias+"="+m)
 		}
@@ -275,15 +275,15 @@ func (c *cli) accountSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return agentErr(err)
 	}
-	apply := func(a *wire.AgentAccountDef, created bool) error {
+	apply := func(a *agent.AgentAccountDef, created bool) error {
 		if created {
 			*a = agentaccount.NewDef(id)
 		}
 		if set["provider"] {
-			a.Provider = wire.AgentProvider(*provider)
+			a.Provider = agent.AgentProvider(*provider)
 		}
 		if set["login"] {
-			a.Login = wire.AgentAccountLogin(*login)
+			a.Login = agent.AgentAccountLogin(*login)
 		}
 		if set["secret-key"] {
 			a.SecretKey = *secretKey
@@ -325,7 +325,7 @@ func (c *cli) accountSet(ctx context.Context, args []string) error {
 		return err
 	}
 	for try := 0; ; try++ {
-		var cur wire.AgentAccountView
+		var cur agent.AgentAccountView
 		created := false
 		switch err := d.call(ctx, http.MethodGet, accountPath(id), nil, &cur); {
 		case isNotFound(err):
@@ -337,7 +337,7 @@ func (c *cli) accountSet(ctx context.Context, args []string) error {
 		if err := apply(&def, created); err != nil {
 			return err
 		}
-		var saved wire.AgentAccountView
+		var saved agent.AgentAccountView
 		err := d.call(ctx, http.MethodPut, accountPath(id), def, &saved)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
@@ -410,10 +410,10 @@ func (c *cli) accountCheck(ctx context.Context, args []string) error {
 	}
 	d.http = &http.Client{Timeout: accountCheckWait}
 	var raw json.RawMessage
-	if err := d.call(ctx, http.MethodPost, accountPath(id)+"/check", wire.AgentAccountCheckRequest{Machine: *machine}, &raw); err != nil {
+	if err := d.call(ctx, http.MethodPost, accountPath(id)+"/check", agent.AgentAccountCheckRequest{Machine: *machine}, &raw); err != nil {
 		return agentErr(err)
 	}
-	var res wire.AgentAccountCheck
+	var res agent.AgentAccountCheck
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}

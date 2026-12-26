@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -502,22 +503,22 @@ func TestAutopilotUsageErrors(t *testing.T) {
 func TestAutopilotLogFiltersTheProject(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.clock, c.zone = func() time.Time { return time.Date(2026, 12, 21, 12, 30, 0, 0, time.UTC) }, time.UTC
-	row := func(seq int64, hour, min int, kind, project, summary string) wire.Event {
-		return wire.Event{Seq: seq, EventDraft: wire.EventDraft{ID: "t:" + kind, At: time.Date(2026, 12, 21, hour, min, 0, 0, time.UTC),
-			Kind: kind, Project: project, ActorType: wire.ActorHuman, Actor: "fritz", Summary: summary}}
+	row := func(seq int64, hour, min int, kind, project, summary string) event.Record {
+		return event.Record{Seq: seq, EventDraft: event.Draft{ID: "t:" + kind, At: time.Date(2026, 12, 21, hour, min, 0, 0, time.UTC),
+			Kind: kind, Project: project, ActorType: event.ActorHuman, Actor: "fritz", Summary: summary}}
 	}
 	var queries []string
 	app := appDaemon(t, c, server.Route{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 		queries = append(queries, r.URL.Path+"?"+r.URL.RawQuery)
 		if r.URL.Query().Get("after") == "0" {
-			writeJSON(w, wire.EventPage{Events: []wire.Event{
+			writeJSON(w, event.EventPage{Events: []event.Record{
 				row(1, 9, 12, "autopilot.turned_on", "car", "Autopilot of CAR on"),
 				row(2, 9, 30, "autopilot.paused", "oversire", "Autopilot of OVERSIRE paused"),
 				row(3, 10, 0, "autopilot.paused_all", "", "All projects paused until Tue 09:00"),
 			}, Next: 3, Head: 6, More: true})
 			return
 		}
-		writeJSON(w, wire.EventPage{Events: []wire.Event{
+		writeJSON(w, event.EventPage{Events: []event.Record{
 			row(4, 10, 30, "autopilot.item_started", "car", "CAR-1 started"),
 			row(5, 11, 0, "autopilot.resumed", "oversire", "Autopilot of OVERSIRE resumed"),
 			row(6, 11, 30, "autopilot.item_merged", "car", "CAR-1 merged"),
@@ -566,7 +567,7 @@ func TestAutopilotLogFiltersTheProject(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"autopilot", "log", "--project", "car", "--since", "today", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var rows []wire.Event
+	var rows []event.Record
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 4 || rows[0].Kind != "autopilot.turned_on" || rows[3].Seq != 6 {
 		t.Fatalf("%v %s", err, out.String())
 	}
@@ -584,8 +585,8 @@ func TestAutopilotLogTakesTheProjectOfTheFolder(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.clock, c.zone, c.wd = autopilotNow, time.UTC, t.TempDir()
 	app := appDaemon(t, c, server.Route{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, wire.EventPage{Events: []wire.Event{{Seq: 1, EventDraft: wire.EventDraft{ID: "t:1", At: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC),
-			Kind: "autopilot.turned_on", Project: "oversire", ActorType: wire.ActorHuman, Actor: "fritz", Summary: "Autopilot of OVERSIRE on"}}}, Next: 1, Head: 1})
+		writeJSON(w, event.EventPage{Events: []event.Record{{Seq: 1, EventDraft: event.Draft{ID: "t:1", At: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC),
+			Kind: "autopilot.turned_on", Project: "oversire", ActorType: event.ActorHuman, Actor: "fritz", Summary: "Autopilot of OVERSIRE on"}}}, Next: 1, Head: 1})
 	}})
 	autopilotAnswer(app, "autopilot.get", autopilotFixture(t, "autopilot-status/on.json"))
 	if err := c.dispatch(context.Background(), []string{"autopilot", "log"}); err != nil {

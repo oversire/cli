@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/runbook"
 )
 
 const stepUsage = "usage: oversire step done --run <id> --step <step> --verdict pass|gaps|done|skipped|blocked [--note <text>]"
@@ -37,9 +36,9 @@ func (c *cli) step(ctx context.Context, args []string) error {
 	if r := []rune(*note); len(r) > runbook.MaxNote {
 		*note = string(r[:runbook.MaxNote])
 	}
-	var r wire.RunbookRun
+	var r runbook.RunbookRun
 	path := "/v1/runbook-runs/" + url.PathEscape(*run) + "/steps/" + url.PathEscape(*step) + "/done"
-	if err := d.call(ctx, "POST", path, wire.StepDone{Verdict: wire.Verdict(*verdict), Note: *note}, &r); err != nil {
+	if err := d.call(ctx, "POST", path, runbook.StepDone{Verdict: runbook.Verdict(*verdict), Note: *note}, &r); err != nil {
 		return err
 	}
 	name := *step
@@ -48,13 +47,13 @@ func (c *cli) step(ctx context.Context, args []string) error {
 	}
 	next := string(r.State)
 	switch {
-	case r.State == wire.RunDone:
+	case r.State == runbook.RunDone:
 		next = "done"
-	case r.Current != *step && (r.State == wire.RunRunning || r.State == wire.RunGate):
+	case r.Current != *step && (r.State == runbook.RunRunning || r.State == runbook.RunGate):
 		if s := r.Runbook.Step(r.Current); s != nil {
 			next = s.Name
 		}
-		if r.State == wire.RunGate {
+		if r.State == runbook.RunGate {
 			next += " (waits for approval)"
 		}
 	}

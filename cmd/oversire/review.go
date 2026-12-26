@@ -17,10 +17,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/fleet"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const reviewUsage = `usage:
@@ -80,14 +81,14 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
 	}
-	k := wire.ReviewKind(*kind)
+	k := review.ReviewKind(*kind)
 	if k == "" {
-		k = wire.ReviewCode
+		k = review.ReviewCode
 		if *planFile != "" {
-			k = wire.ReviewPlan
+			k = review.ReviewPlan
 		}
 	}
-	if fs.NArg() > 0 || k != wire.ReviewCode && k != wire.ReviewPlan || (k == wire.ReviewPlan) != (*planFile != "") {
+	if fs.NArg() > 0 || k != review.ReviewCode && k != review.ReviewPlan || (k == review.ReviewPlan) != (*planFile != "") {
 		return &exitError{2, errors.New(reviewUsage)}
 	}
 	if err := c.refuseFolder(); err != nil {
@@ -101,9 +102,9 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	if *key == "" && inGroup {
 		*key = name
 	}
-	var b wire.WorktreeBinding
+	var b binding.WorktreeBinding
 	isBound := false
-	if *key == "" && k == wire.ReviewCode {
+	if *key == "" && k == review.ReviewCode {
 		if b, isBound = c.boundKey(ctx, wd); isBound {
 			*key = b.Key
 		}
@@ -120,8 +121,8 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 		return err
 	}
 	path := "/v1/reviews/" + url.PathEscape(K)
-	rd := wire.ReviewReady{Kind: k, Note: *note}
-	if k == wire.ReviewPlan {
+	rd := review.ReviewReady{Kind: k, Note: *note}
+	if k == review.ReviewPlan {
 		// The plan session works at the root: the folder of the group, else the working folder.
 		if !inGroup {
 			root = wd
@@ -134,7 +135,7 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		var p wire.PlanDoc
+		var p review.PlanDoc
 		if err := d.call(ctx, "PUT", path+"/plan", parsePlan(K, root, string(text)), &p); err != nil {
 			return err
 		}
@@ -153,19 +154,19 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	if k == wire.ReviewCode {
+	if k == review.ReviewCode {
 		prs, err := c.prReady(ctx, K, wd, rd.Root, b, isBound, *note, *title, *bodyFile)
 		if err != nil {
 			return err
 		}
 		if len(prs) > 0 {
-			rd.Mode, rd.PRs = wire.ReviewModePR, prs
+			rd.Mode, rd.PRs = review.ReviewModePR, prs
 		}
 	}
-	var s wire.ReviewSummary
+	var s review.ReviewSummary
 	start := time.Now()
 	err = d.call(ctx, "POST", path+"/ready", rd, &s)
-	c.reportSpan(ctx, wire.SpanRemote, "review", "oversire review ready", "", start, time.Now())
+	c.reportSpan(ctx, usage.SpanRemote, "review", "oversire review ready", "", start, time.Now())
 	if err != nil {
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusBadRequest && rd.Mode != "" &&
 			(strings.Contains(de.Msg, `unknown field "mode"`) || strings.Contains(de.Msg, `unknown field "prs"`)) {
@@ -174,12 +175,12 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 		return err
 	}
 	what := K
-	if k == wire.ReviewPlan {
+	if k == review.ReviewPlan {
 		what = "the plan of " + K
 	}
-	if rd.Mode == wire.ReviewModePR {
+	if rd.Mode == review.ReviewModePR {
 		for _, p := range rd.PRs {
-			if p.State == wire.PRMerged {
+			if p.State == review.PRMerged {
 				fmt.Fprintf(c.out, "PR #%d of %s is merged already.\n", p.Number, p.Repo)
 				continue
 			}
@@ -189,11 +190,11 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Review of %s is ready. The user reviews it in OverSire. Do not merge.\n", what)
 	}
 	tab := "changes"
-	if k == wire.ReviewPlan {
+	if k == review.ReviewPlan {
 		tab = "plan"
 	}
 	lp := fleet.LinkPath{Route: "item/" + K + "/" + tab}
-	if k == wire.ReviewCode {
+	if k == review.ReviewCode {
 		if pb, ok := c.binding(ctx, d, K); ok && pb.Parent != "" {
 			// The code of a sub-item folds into the review of its parent.
 			lp = fleet.LinkPath{Route: "item/" + strings.ToUpper(pb.Parent) + "/changes", Focus: K}
@@ -203,13 +204,13 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	if s.Unanswered == 0 {
 		return nil
 	}
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	if err := d.call(ctx, "GET", path+"?kind="+string(k), nil, &det); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "%d comments have no answer. Answer each one:\n", s.Unanswered)
 	for _, cm := range det.Comments {
-		if cm.State == wire.CommentSubmitted {
+		if cm.State == review.CommentSubmitted {
 			fmt.Fprintf(c.out, "  %s %s \"<what you did>\"\n", review.ReplyCommand(K), cm.ID)
 		}
 	}
@@ -249,9 +250,9 @@ func (c *cli) reviewReply(ctx context.Context, args []string) error {
 		}
 	}
 	K := strings.ToUpper(*key)
-	var cm wire.ReviewComment
+	var cm review.ReviewComment
 	path := "/v1/reviews/" + url.PathEscape(K) + "/comments/" + url.PathEscape(id) + "/reply"
-	if err := d.call(ctx, "POST", path, wire.CommentReply{Text: text}, &cm); err != nil {
+	if err := d.call(ctx, "POST", path, review.CommentReply{Text: text}, &cm); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: answered.\n", cm.ID, K)
@@ -260,12 +261,12 @@ func (c *cli) reviewReply(ctx context.Context, args []string) error {
 
 // findComment gives the key of the review that has the comment id.
 func findComment(ctx context.Context, d daemonClient, id string) (string, error) {
-	var page wire.ReviewsPage
+	var page review.ReviewsPage
 	if err := d.call(ctx, "GET", "/v1/reviews", nil, &page); err != nil {
 		return "", err
 	}
 	for _, s := range page.Reviews {
-		var det wire.ReviewDetail
+		var det review.ReviewDetail
 		if err := d.call(ctx, "GET", "/v1/reviews/"+url.PathEscape(s.Key)+"?kind="+string(s.Kind), nil, &det); err != nil {
 			continue
 		}
@@ -310,7 +311,7 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 	if len(query) > 0 {
 		path += "?" + query.Encode()
 	}
-	var page wire.ReviewsPage
+	var page review.ReviewsPage
 	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
 		return err
 	}
@@ -365,8 +366,8 @@ func (c *cli) reviewBackfill(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var res wire.BackfillResult
-	if err := d.call(ctx, "POST", "/v1/reviews/backfill", wire.BackfillRequest{Key: strings.ToUpper(*key), DryRun: *dry}, &res); err != nil {
+	var res review.BackfillResult
+	if err := d.call(ctx, "POST", "/v1/reviews/backfill", review.BackfillRequest{Key: strings.ToUpper(*key), DryRun: *dry}, &res); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -432,14 +433,14 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	if *ciOnly {
 		return &exitError{2, errors.New("--ci-only is for pull request mode. This review is local.")}
 	}
-	req := wire.MergeRequest{RemoveGroup: *removeGroup, SetDone: *setDone && home}
+	req := review.MergeRequest{RemoveGroup: *removeGroup, SetDone: *setDone && home}
 	// A member takes no session from a different machine. Its daemon refuses an agent by the header.
 	if *machine == "" {
 		req.Caller = c.mergeCaller(*session)
 	}
 	// Away from home this command writes to the tracker. It needs the parts and the bases from before the merge.
 	writesHere := *setDone && !home
-	var before wire.ReviewDetail
+	var before review.ReviewDetail
 	if *subItems || writesHere {
 		if before, err = foldedReview(ctx, d, key, *machine); err != nil {
 			return err
@@ -450,10 +451,10 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	}
 	// A merge on a different machine can take 10 minutes, and the tracker writes follow it.
 	d.http = &http.Client{Timeout: 11 * time.Minute, Transport: d.http.Transport}
-	var res wire.MergeResult
+	var res review.MergeResult
 	start := time.Now()
 	err = d.call(ctx, "POST", reviewPath(key, "/merge", reviewQuery("", *machine)), req, &res)
-	c.reportSpan(ctx, wire.SpanRemote, "review", "oversire review merge", "", start, time.Now())
+	c.reportSpan(ctx, usage.SpanRemote, "review", "oversire review merge", "", start, time.Now())
 	if err != nil {
 		var de *daemonError
 		if errors.As(err, &de) && de.Status == http.StatusBadRequest &&
@@ -482,8 +483,8 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 
 // mergeCaller names the session of the caller from its env. A human in a terminal has only a pane key;
 // the daemon treats a pane key with no matching session as a human merge.
-func (c *cli) mergeCaller(session string) *wire.MergeCaller {
-	m := wire.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"), HarnessSession: session}
+func (c *cli) mergeCaller(session string) *sessionbook.MergeCaller {
+	m := sessionbook.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"), HarnessSession: session}
 	if m.Empty() {
 		return nil
 	}
@@ -491,7 +492,7 @@ func (c *cli) mergeCaller(session string) *wire.MergeCaller {
 }
 
 // foldedReview reads the code review of key with the parts of its sub-items. An empty machine is this one.
-func foldedReview(ctx context.Context, d daemonClient, key, machine string) (det wire.ReviewDetail, err error) {
+func foldedReview(ctx context.Context, d daemonClient, key, machine string) (det review.ReviewDetail, err error) {
 	q := url.Values{"kind": {"code"}, "fold": {"1"}}
 	if machine != "" {
 		q.Set("machine", machine)
@@ -502,17 +503,17 @@ func foldedReview(ctx context.Context, d daemonClient, key, machine string) (det
 
 // openParts gives the keys of the parts of det that are not merged, the sub-items first.
 // It gives nil when the review has no parts: the merge then takes the key only.
-func openParts(det wire.ReviewDetail) []string {
+func openParts(det review.ReviewDetail) []string {
 	var keys []string
 	for _, p := range det.Summary.Parts {
-		if p.State != wire.ReviewMerged && p.MergedAt == nil {
+		if p.State != review.ReviewMerged && p.MergedAt == nil {
 			keys = append(keys, p.Key)
 		}
 	}
 	return keys
 }
 
-func printMerge(w io.Writer, key string, res wire.MergeResult, setDone bool) {
+func printMerge(w io.Writer, key string, res review.MergeResult, setDone bool) {
 	if res.Merged {
 		fmt.Fprintf(w, "%s is merged. Nothing is pushed.\n", key)
 	} else {
@@ -547,30 +548,30 @@ func printMerge(w io.Writer, key string, res wire.MergeResult, setDone bool) {
 }
 
 // boundKey gives the binding whose folder holds dir, from the local daemon. ok is false on any failure.
-func (c *cli) boundKey(ctx context.Context, dir string) (wire.WorktreeBinding, bool) {
+func (c *cli) boundKey(ctx context.Context, dir string) (binding.WorktreeBinding, bool) {
 	d, err := c.daemonClient()
 	if err != nil {
-		return wire.WorktreeBinding{}, false
+		return binding.WorktreeBinding{}, false
 	}
-	var page wire.WorktreeBindingsPage
+	var page binding.WorktreeBindingsPage
 	if err := d.call(ctx, "GET", "/v1/worktree-bindings?dir="+url.QueryEscape(dir), nil, &page); err != nil || len(page.Bindings) == 0 {
-		return wire.WorktreeBinding{}, false
+		return binding.WorktreeBinding{}, false
 	}
 	return page.Bindings[0], true
 }
 
 // binding gives the binding of key from the daemon d.
-func (c *cli) binding(ctx context.Context, d daemonClient, key string) (wire.WorktreeBinding, bool) {
-	var page wire.WorktreeBindingsPage
+func (c *cli) binding(ctx context.Context, d daemonClient, key string) (binding.WorktreeBinding, bool) {
+	var page binding.WorktreeBindingsPage
 	if err := d.call(ctx, "GET", "/v1/worktree-bindings?key="+url.QueryEscape(key), nil, &page); err != nil {
-		return wire.WorktreeBinding{}, false
+		return binding.WorktreeBinding{}, false
 	}
 	for _, b := range page.Bindings {
 		if strings.EqualFold(b.Key, key) {
 			return b, true
 		}
 	}
-	return wire.WorktreeBinding{}, false
+	return binding.WorktreeBinding{}, false
 }
 
 // workdir is the working folder of the command.
@@ -595,8 +596,8 @@ var (
 
 // parsePlan splits a Markdown plan at each ## heading. The # heading is the title. The text before the first ##
 // heading is the block "Summary". Each list line of a block "Sub-items" is a sub-item, with an optional key.
-func parsePlan(key, root, text string) wire.PlanDoc {
-	p := wire.PlanDoc{Key: key, Version: 1, Root: root, Blocks: []wire.PlanBlock{}}
+func parsePlan(key, root, text string) review.PlanDoc {
+	p := review.PlanDoc{Key: key, Version: 1, Root: root, Blocks: []review.PlanBlock{}}
 	var heading string
 	var body []string
 	seen := map[string]int{}
@@ -616,14 +617,14 @@ func parsePlan(key, root, text string) wire.PlanDoc {
 		if seen[id]++; seen[id] > 1 {
 			id = fmt.Sprintf("%s-%d", id, seen[id])
 		}
-		p.Blocks = append(p.Blocks, wire.PlanBlock{ID: id, Heading: h, Markdown: md})
+		p.Blocks = append(p.Blocks, review.PlanBlock{ID: id, Heading: h, Markdown: md})
 		if subitemHead.MatchString(h) {
 			for _, l := range strings.Split(md, "\n") {
 				m := subitemLine.FindStringSubmatch(l)
 				if m == nil {
 					continue
 				}
-				it := wire.PlanSubitem{Title: strings.TrimSpace(m[1])}
+				it := review.PlanSubitem{Title: strings.TrimSpace(m[1])}
 				if km := subitemKey.FindStringSubmatch(it.Title); km != nil {
 					it.Key, it.Title = km[1], strings.TrimSpace(km[2])
 				}

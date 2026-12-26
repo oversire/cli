@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/vendors"
 
 	goruntime "runtime"
 	"slices"
@@ -47,7 +49,7 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 	t.Cleanup(ft.srv.Close)
 	port := ft.srv.Listener.Addr().(*net.TCPAddr).Port
 	ft.store = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	if err := ft.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "127.0.0.1", Port: port}); err != nil {
+	if err := ft.store.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}
 	ft.joins = fleet.NewJoins(ft.store, peer.New(http.DefaultClient), nil, func() {
@@ -187,7 +189,7 @@ func TestClientPairByRequest(t *testing.T) {
 		t.Fatalf("%+v %v %v", l, ok, err)
 	}
 	d, found := ft.store.Device(l.Device)
-	if !found || d.Kind != wire.DeviceCLI || d.Name != "oversire CLI on mba" {
+	if !found || d.Kind != fleet.DeviceCLI || d.Name != "oversire CLI on mba" {
 		t.Fatalf("%+v", d)
 	}
 	if goruntime.GOOS != "windows" {
@@ -424,7 +426,7 @@ func appCallTarget(t *testing.T, got *[]appCall) *fakeTarget {
 		mu.Lock()
 		*got = append(*got, call)
 		mu.Unlock()
-		data, _ := json.Marshal(wire.VendorRunOutput{Vendor: "plane", Stdout: "hi\n"})
+		data, _ := json.Marshal(vendors.VendorRunOutput{Vendor: "plane", Stdout: "hi\n"})
 		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: data})
 	}})
 }
@@ -485,7 +487,7 @@ func TestClientModeSkipsTheSpanReport(t *testing.T) {
 		return ""
 	}
 	now := time.Now()
-	c.reportSpan(context.Background(), wire.SpanRemote, "review", "oversire review ready", "", now, now)
+	c.reportSpan(context.Background(), usage.SpanRemote, "review", "oversire review ready", "", now, now)
 	if len(ft.calls()) != 0 {
 		t.Fatal(ft.calls())
 	}

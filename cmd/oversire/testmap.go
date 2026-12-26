@@ -14,7 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const testmapUsage = `Usage:
@@ -104,7 +104,7 @@ func (c *cli) testmapShow(ctx context.Context, args []string) error {
 	if *rev > 0 {
 		return c.testmapRevision(ctx, d, repo, *rev, *asJSON)
 	}
-	var page wire.TestMapsPage
+	var page checks.TestMapsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/test-maps?"+url.Values{"repo": {repo}}.Encode(), nil, &page); err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func (c *cli) testmapShow(ctx context.Context, args []string) error {
 }
 
 // printSuites prints each suite with its unit count and its rules.
-func (c *cli) printSuites(suites []wire.TestMapSuite, graphs []wire.TestGraph) error {
+func (c *cli) printSuites(suites []checks.TestMapSuite, graphs []checks.TestGraph) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	for _, s := range suites {
 		units := len(s.Units)
@@ -152,7 +152,7 @@ func (c *cli) printSuites(suites []wire.TestMapSuite, graphs []wire.TestGraph) e
 		fmt.Fprintf(tw, "\nsuite %s\t%d units\t%d rules\n", s.ID, units, len(s.Rules))
 		for _, r := range s.Rules {
 			target := string(r.Target)
-			if r.Target == wire.TargetUnits {
+			if r.Target == checks.TargetUnits {
 				target = strings.Join(r.Units, ", ")
 			}
 			fmt.Fprintf(tw, "  %s\t-> %s\t%s\n", r.Glob, target, r.Source)
@@ -178,8 +178,8 @@ func (c *cli) testmapExplain(ctx context.Context, args []string) error {
 		return err
 	}
 	d.http = &http.Client{Timeout: 5 * time.Minute}
-	var sel wire.VerifySelection
-	if err := d.call(ctx, http.MethodPost, "/v1/test-maps/explain", wire.TestMapExplain{Dir: wd, Argv: rest}, &sel); err != nil {
+	var sel checks.VerifySelection
+	if err := d.call(ctx, http.MethodPost, "/v1/test-maps/explain", checks.TestMapExplain{Dir: wd, Argv: rest}, &sel); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -227,7 +227,7 @@ func (c *cli) testmapRefresh(ctx context.Context, args []string) error {
 		return err
 	}
 	d.http = &http.Client{Timeout: 5 * time.Minute} // a graph build can take minutes
-	var v wire.TestMapView
+	var v checks.TestMapView
 	if err := d.call(ctx, http.MethodPost, "/v1/test-maps/refresh?"+url.Values{"repo": {repo}}.Encode(), struct{}{}, &v); err != nil {
 		return err
 	}
@@ -244,16 +244,16 @@ func (c *cli) testmapRefresh(ctx context.Context, args []string) error {
 }
 
 // testmapView gives the map of repo, or a zero map when repo has none.
-func (c *cli) testmapView(ctx context.Context, d daemonClient, repo string) (wire.TestMapView, error) {
-	var page wire.TestMapsPage
+func (c *cli) testmapView(ctx context.Context, d daemonClient, repo string) (checks.TestMapView, error) {
+	var page checks.TestMapsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/test-maps?"+url.Values{"repo": {repo}}.Encode(), nil, &page); err != nil || len(page.Maps) == 0 {
-		return wire.TestMapView{}, err
+		return checks.TestMapView{}, err
 	}
 	return page.Maps[0], nil
 }
 
 // testmapBase gives the revision that a write edits: --base, else the revision now.
-func (c *cli) testmapBase(ctx context.Context, d daemonClient, repo string, base int) (wire.TestMapView, error) {
+func (c *cli) testmapBase(ctx context.Context, d daemonClient, repo string, base int) (checks.TestMapView, error) {
 	v, err := c.testmapView(ctx, d, repo)
 	if err != nil {
 		return v, err
@@ -277,7 +277,7 @@ func (c *cli) testmapFile(path string, out any) error {
 }
 
 func (c *cli) testmapRevision(ctx context.Context, d daemonClient, repo string, rev int, asJSON bool) error {
-	var r wire.TestMapRevision
+	var r checks.TestMapRevision
 	q := url.Values{"repo": {repo}, "rev": {strconv.Itoa(rev)}}
 	if err := d.call(ctx, http.MethodGet, "/v1/test-maps/revision?"+q.Encode(), nil, &r); err != nil {
 		return err
@@ -310,7 +310,7 @@ func (c *cli) testmapHistory(ctx context.Context, args []string) error {
 	if *limit > 0 {
 		q.Set("limit", strconv.Itoa(*limit))
 	}
-	var h wire.TestMapHistory
+	var h checks.TestMapHistory
 	if err := d.call(ctx, http.MethodGet, "/v1/test-maps/history?"+q.Encode(), nil, &h); err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ func (c *cli) testmapOutline(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var o wire.TestMapOutline
+	var o checks.TestMapOutline
 	if err := d.call(ctx, http.MethodGet, "/v1/test-maps/outline?"+url.Values{"repo": {repo}}.Encode(), nil, &o); err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ type testmapWrite struct {
 	base               *int
 	file, mode, engine *string
 	d                  daemonClient
-	view               wire.TestMapView
+	view               checks.TestMapView
 	pos                []string
 	reponame           string
 }
@@ -411,7 +411,7 @@ func (c *cli) loadBase(ctx context.Context, w *testmapWrite) error {
 
 // send posts or puts body and prints the new map.
 func (c *cli) testmapSend(ctx context.Context, w *testmapWrite, method, path string, q url.Values, body any) error {
-	var m wire.TestMap
+	var m checks.TestMap
 	q.Set("repo", w.reponame)
 	if err := w.d.call(ctx, method, path+"?"+q.Encode(), body, &m); err != nil {
 		return err
@@ -429,9 +429,9 @@ func (c *cli) testmapSend(ctx context.Context, w *testmapWrite, method, path str
 
 // mapFile is the JSON file of set, propose and decide.
 type mapFile struct {
-	State  wire.TestMapState   `json:"state"`
-	Suites []wire.TestMapSuite `json:"suites"`
-	Notes  []string            `json:"notes"`
+	State  checks.TestMapState   `json:"state"`
+	Suites []checks.TestMapSuite `json:"suites"`
+	Notes  []string              `json:"notes"`
 }
 
 func (c *cli) testmapSet(ctx context.Context, args []string) error {
@@ -451,10 +451,10 @@ func (c *cli) testmapSet(ctx context.Context, args []string) error {
 	}
 	if f.State == "" {
 		if f.State = w.view.State; f.State == "" {
-			f.State = wire.TestMapActive
+			f.State = checks.TestMapActive
 		}
 	}
-	return c.testmapSend(ctx, w, http.MethodPut, "/v1/test-maps", url.Values{}, wire.TestMapPut{Base: w.view.Revision, State: f.State, Suites: f.Suites, Project: *w.project})
+	return c.testmapSend(ctx, w, http.MethodPut, "/v1/test-maps", url.Values{}, checks.TestMapPut{Base: w.view.Revision, State: f.State, Suites: f.Suites, Project: *w.project})
 }
 
 func (c *cli) testmapRestore(ctx context.Context, args []string) error {
@@ -472,7 +472,7 @@ func (c *cli) testmapRestore(ctx context.Context, args []string) error {
 	if err := c.loadBase(ctx, w); err != nil {
 		return err
 	}
-	return c.testmapSend(ctx, w, http.MethodPost, "/v1/test-maps/restore", url.Values{}, wire.TestMapRestore{Revision: rev, Base: w.view.Revision, Project: *w.project})
+	return c.testmapSend(ctx, w, http.MethodPost, "/v1/test-maps/restore", url.Values{}, checks.TestMapRestore{Revision: rev, Base: w.view.Revision, Project: *w.project})
 }
 
 func (c *cli) testmapPropose(ctx context.Context, args []string) error {
@@ -492,7 +492,7 @@ func (c *cli) testmapPropose(ctx context.Context, args []string) error {
 	if err := c.loadBase(ctx, w); err != nil {
 		return err
 	}
-	p := wire.TestMapProposal{Mode: *w.mode, Base: w.view.Revision, Suites: f.Suites, Notes: f.Notes, Engine: *w.engine}
+	p := checks.TestMapProposal{Mode: *w.mode, Base: w.view.Revision, Suites: f.Suites, Notes: f.Notes, Engine: *w.engine}
 	q := url.Values{}
 	if *w.project != "" {
 		q.Set("project", *w.project)
@@ -529,7 +529,7 @@ func (c *cli) testmapDecide(ctx context.Context, args []string) error {
 	if len(w.pos) != 1 || *w.base < -1 || w.pos[0] != "accept" && w.pos[0] != "reject" {
 		return testmapUsageErr()
 	}
-	body := wire.TestMapDecide{Approve: w.pos[0] == "accept", Project: *w.project}
+	body := checks.TestMapDecide{Approve: w.pos[0] == "accept", Project: *w.project}
 	if *w.file != "" {
 		var f mapFile
 		if err := c.testmapFile(*w.file, &f); err != nil {

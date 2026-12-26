@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/enhance"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const intakeUsage = `usage:
@@ -330,7 +331,7 @@ func enhanceTarget(arg, project string) (string, error) {
 
 // printEnhance prints the result of an Enhance and the changes that apply can write.
 func (c *cli) printEnhance(data json.RawMessage) error {
-	var v wire.EnhanceView
+	var v enhance.View
 	if err := json.Unmarshal(data, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -410,7 +411,7 @@ func snoozeUntil(arg string, now time.Time) (string, error) {
 	return at.Format(time.RFC3339), nil
 }
 
-func intakeStatus(r wire.IntakeRow) string {
+func intakeStatus(r work.IntakeRow) string {
 	s := dash(r.Status)
 	if r.SnoozedUntil != "" {
 		s += " until " + localDay(r.SnoozedUntil)
@@ -428,7 +429,7 @@ func localDay(s string) string {
 }
 
 func (c *cli) printIntakeList(data json.RawMessage) error {
-	var d wire.IntakeList
+	var d work.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}
@@ -450,7 +451,7 @@ func (c *cli) printIntakeList(data json.RawMessage) error {
 }
 
 func (c *cli) printIntake(data json.RawMessage) error {
-	var d wire.IntakeList
+	var d work.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}

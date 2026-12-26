@@ -11,7 +11,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/openin"
+	"github.com/oversire/cli/internal/notify/light"
+	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/notify/popover"
 )
 
 const (
@@ -56,7 +59,7 @@ func (c *cli) notice(ctx context.Context, args []string) error {
 	}
 	switch {
 	case len(words) == 1 && words[0] == "ls":
-		var page wire.NoticesPage
+		var page notices.NoticesPage
 		if err := c.daemonCall(ctx, http.MethodGet, "/v1/notices", nil, &page); err != nil {
 			return err
 		}
@@ -70,7 +73,7 @@ func (c *cli) notice(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		press := wire.NoticePress{Button: words[2], Text: *text}
+		press := notices.NoticePress{Button: words[2], Text: *text}
 		err = d.withAgent(agentOf(c.env, "", "")).call(ctx, http.MethodPost, "/v1/notices/"+url.PathEscape(words[1])+"/press", press, nil)
 		if err != nil {
 			return &exitError{1, err}
@@ -87,7 +90,7 @@ func (c *cli) notice(ctx context.Context, args []string) error {
 	return &exitError{2, errors.New(noticeUsage)}
 }
 
-func buttonList(buttons []wire.NoticeButton) string {
+func buttonList(buttons []notices.NoticeButton) string {
 	out := make([]string, len(buttons))
 	for i, b := range buttons {
 		out[i] = fmt.Sprintf("%s (%s)", b.ID, b.Label)
@@ -95,7 +98,7 @@ func buttonList(buttons []wire.NoticeButton) string {
 	return strings.Join(out, ", ")
 }
 
-func (c *cli) printNotices(page wire.NoticesPage) {
+func (c *cli) printNotices(page notices.NoticesPage) {
 	if len(page.Notices) == 0 {
 		fmt.Fprintln(c.out, "No notice is open.")
 		return
@@ -118,7 +121,7 @@ func (c *cli) light(ctx context.Context, args []string) error {
 	if len(words) > 0 {
 		return &exitError{2, errors.New(lightUsage)}
 	}
-	var light wire.StatusLight
+	var light light.StatusLight
 	if err := c.daemonCall(ctx, http.MethodGet, "/v1/status-light", nil, &light); err != nil {
 		return err
 	}
@@ -140,12 +143,12 @@ func (c *cli) popover(ctx context.Context, args []string) error {
 	if len(words) > 0 || *tab != "" && !slices.Contains([]string{"now", "runs", "work", "limits"}, *tab) {
 		return &exitError{2, errors.New(popoverUsage)}
 	}
-	var page wire.Popover
+	var page popover.Popover
 	if err := c.daemonCall(ctx, http.MethodGet, "/v1/popover", nil, &page); err != nil {
 		return err
 	}
 	if *tab != "" {
-		page.Tabs = slices.DeleteFunc(page.Tabs, func(t wire.PopoverTab) bool { return t.ID != *tab })
+		page.Tabs = slices.DeleteFunc(page.Tabs, func(t popover.PopoverTab) bool { return t.ID != *tab })
 	}
 	if *asJSON {
 		return c.printJSON(page)
@@ -154,7 +157,7 @@ func (c *cli) popover(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printPopover(page wire.Popover) {
+func (c *cli) printPopover(page popover.Popover) {
 	for _, t := range page.Tabs {
 		fmt.Fprintf(c.out, "== %s\n", t.Title)
 		for _, s := range t.Sections {
@@ -183,7 +186,7 @@ func (c *cli) printPopover(page wire.Popover) {
 
 func (c *cli) openIn(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("open-in", flag.ContinueOnError)
-	var req wire.OpenInRequest
+	var req openin.OpenInRequest
 	fs.StringVar(&req.Session, "session", "", "the folder of a session")
 	fs.StringVar(&req.Artifact, "artifact", "", "the draft folder of an artifact")
 	fs.BoolVar(&req.Logs, "logs", false, "the log folder")

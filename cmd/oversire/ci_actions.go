@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // runArg is a run or job from the command line: an id, or a run or job URL of the code host.
@@ -41,7 +41,7 @@ func parseRunArg(s string) (runArg, error) {
 
 // Action posts a CI write. No daemon, no app, home offline or an old daemon give exit 3. Each other refusal gives exit 1,
 // also a 504: the change can be made already.
-func (cl ciClient) Action(ctx context.Context, path string, in wire.CIActionRequest) (res wire.CIActionResult, err error) {
+func (cl ciClient) Action(ctx context.Context, path string, in checks.CIActionRequest) (res checks.CIActionResult, err error) {
 	err = cl.call(ctx, http.MethodPost, path, in, &res)
 	if err == nil {
 		return res, nil
@@ -121,7 +121,7 @@ func (c *cli) ciRerun(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	in := wire.CIActionRequest{Repo: repo, Run: a.Run, FailedOnly: *failed, Agent: f.agent()}
+	in := checks.CIActionRequest{Repo: repo, Run: a.Run, FailedOnly: *failed, Agent: f.agent()}
 	path := "/v1/ci/runs/" + url.PathEscape(a.Run) + "/rerun"
 	if a.Job != "" {
 		path = "/v1/ci/jobs/" + url.PathEscape(a.Job) + "/rerun"
@@ -142,7 +142,7 @@ func (c *cli) ciCancel(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := cl.Action(ctx, "/v1/ci/runs/"+url.PathEscape(a.Run)+"/cancel", wire.CIActionRequest{Repo: repo, Run: a.Run, Agent: f.agent()})
+	res, err := cl.Action(ctx, "/v1/ci/runs/"+url.PathEscape(a.Run)+"/cancel", checks.CIActionRequest{Repo: repo, Run: a.Run, Agent: f.agent()})
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (c *cli) ciApprove(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	in := wire.CIActionRequest{Repo: repo, Run: a.Run, Environments: envs, Comment: *comment, Agent: f.agent()}
+	in := checks.CIActionRequest{Repo: repo, Run: a.Run, Environments: envs, Comment: *comment, Agent: f.agent()}
 	res, err := cl.Action(ctx, "/v1/ci/runs/"+url.PathEscape(a.Run)+"/approve", in)
 	if err != nil {
 		return err
@@ -200,7 +200,7 @@ func (c *cli) ciDispatch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	in := wire.CIActionRequest{Repo: repo, Workflow: pos[0], Ref: *ref, Inputs: inputs, Agent: f.agent()}
+	in := checks.CIActionRequest{Repo: repo, Workflow: pos[0], Ref: *ref, Inputs: inputs, Agent: f.agent()}
 	res, err := cl.Action(ctx, "/v1/ci/dispatch", in)
 	if err != nil {
 		return err
@@ -224,7 +224,7 @@ func (c *cli) dispatchRef(ctx context.Context) (string, error) {
 }
 
 // ciWritten prints the result. With --wait it then waits on the run of the result, else on ref and workflows.
-func (c *cli) ciWritten(ctx context.Context, cl ciClient, f ciWriteFlags, repo string, res wire.CIActionResult, ref string, workflows []string) error {
+func (c *cli) ciWritten(ctx context.Context, cl ciClient, f ciWriteFlags, repo string, res checks.CIActionResult, ref string, workflows []string) error {
 	if *f.json {
 		if err := c.ciJSON(res); err != nil {
 			return err
@@ -253,7 +253,7 @@ func (c *cli) ciWritten(ctx context.Context, cl ciClient, f ciWriteFlags, repo s
 		}
 		return nil
 	}
-	w := ciWaiter{cl: cl, c: c, repo: repo, ref: ref, timeout: *f.timeout, settle: time.Minute, until: wire.CIUntilJob, workflows: workflows,
+	w := ciWaiter{cl: cl, c: c, repo: repo, ref: ref, timeout: *f.timeout, settle: time.Minute, until: checks.CIUntilJob, workflows: workflows,
 		logLines: defaultCILogs, json: *f.json, pr: c.ciPrinter()}
 	return w.run(ctx)
 }

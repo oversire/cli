@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 func TestTestmapExplainJSON(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.wd = "/src/m"
-	var got wire.TestMapExplain
+	var got checks.TestMapExplain
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/test-maps/explain" {
 			http.NotFound(w, r)
@@ -25,8 +25,8 @@ func TestTestmapExplainJSON(t *testing.T) {
 		}
 		json.NewDecoder(r.Body).Decode(&got)
 		at := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-		json.NewEncoder(w).Encode(wire.VerifySelection{Mode: wire.SelectSome, Suite: "go:.", Revision: 3, Argv: []string{"go", "test", "./b"},
-			Units: []wire.UnitState{{Name: "a", State: wire.UnitCached, PassAt: &at, PassMachine: "mini"}, {Name: "b", State: wire.UnitRun}}})
+		json.NewEncoder(w).Encode(checks.VerifySelection{Mode: checks.SelectSome, Suite: "go:.", Revision: 3, Argv: []string{"go", "test", "./b"},
+			Units: []checks.UnitState{{Name: "a", State: checks.UnitCached, PassAt: &at, PassMachine: "mini"}, {Name: "b", State: checks.UnitRun}}})
 	}))
 	if err := c.testmap(context.Background(), []string{"explain", "--json", "--", "go", "test", "./..."}); err != nil {
 		t.Fatal(err)
@@ -34,8 +34,8 @@ func TestTestmapExplainJSON(t *testing.T) {
 	if got.Dir != "/src/m" || strings.Join(got.Argv, " ") != "go test ./..." {
 		t.Fatalf("request %+v", got)
 	}
-	var sel wire.VerifySelection
-	if err := json.Unmarshal(out.Bytes(), &sel); err != nil || sel.Mode != wire.SelectSome || len(sel.Units) != 2 {
+	var sel checks.VerifySelection
+	if err := json.Unmarshal(out.Bytes(), &sel); err != nil || sel.Mode != checks.SelectSome || len(sel.Units) != 2 {
 		t.Fatalf("%v %s", err, out)
 	}
 	out.Reset()
@@ -54,11 +54,11 @@ func TestTestmapShow(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(wire.TestMapsPage{Maps: []wire.TestMapView{{
-			TestMap: wire.TestMap{Repo: "o/m", Revision: 2, State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: ".",
-				Rules: []wire.TestMapRule{{Glob: "docs/**", Target: wire.TargetNone, Source: wire.SourceDefault}}}}},
-			Graphs:   []wire.TestGraph{{Suite: "go:.", Units: []wire.TestGraphUnit{{Name: "a"}, {Name: "b"}}}},
-			Unmapped: &wire.TestUnmapped{Files: 3, Dirs: []wire.TestDirCount{{Dir: "scripts/", Files: 3}}},
+		json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{
+			TestMap: checks.TestMap{Repo: "o/m", Revision: 2, State: checks.TestMapActive, Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: ".",
+				Rules: []checks.TestMapRule{{Glob: "docs/**", Target: checks.TargetNone, Source: checks.SourceDefault}}}}},
+			Graphs:   []checks.TestGraph{{Suite: "go:.", Units: []checks.TestGraphUnit{{Name: "a"}, {Name: "b"}}}},
+			Unmapped: &checks.TestUnmapped{Files: 3, Dirs: []checks.TestDirCount{{Dir: "scripts/", Files: 3}}},
 		}}})
 	}))
 	if err := c.testmap(context.Background(), []string{"show", "--repo", "o/m"}); err != nil {
@@ -79,23 +79,23 @@ func TestTestmapShow(t *testing.T) {
 type mapDaemon struct {
 	method, path, query string
 	body                []byte
-	state               wire.TestMapState
-	pending             *wire.TestMapProposal
+	state               checks.TestMapState
+	pending             *checks.TestMapProposal
 }
 
 func (d *mapDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	m := wire.TestMap{Repo: "o/m", Revision: 3, State: d.state, Pending: d.pending, Suites: []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: "."}}}
+	m := checks.TestMap{Repo: "o/m", Revision: 3, State: d.state, Pending: d.pending, Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: "."}}}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps":
-		json.NewEncoder(w).Encode(wire.TestMapsPage{Maps: []wire.TestMapView{{TestMap: m}}})
+		json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{TestMap: m}}})
 		return
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps/history":
 		at := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-		json.NewEncoder(w).Encode(wire.TestMapHistory{Revisions: []wire.TestMapRevision{{Repo: "o/m", Revision: 3, At: at, Actor: "flarco", Action: wire.MapEdited, Summary: "added a rule"}}})
+		json.NewEncoder(w).Encode(checks.TestMapHistory{Revisions: []checks.TestMapRevision{{Repo: "o/m", Revision: 3, At: at, Actor: "flarco", Action: checks.MapEdited, Summary: "added a rule"}}})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps/revision":
-		json.NewEncoder(w).Encode(wire.TestMapRevision{Repo: "o/m", Revision: 2, Action: wire.MapCreated, Actor: "oversire", Map: m})
+		json.NewEncoder(w).Encode(checks.TestMapRevision{Repo: "o/m", Revision: 2, Action: checks.MapCreated, Actor: "oversire", Map: m})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps/outline":
-		json.NewEncoder(w).Encode(wire.TestMapOutline{Repo: "o/m", Paths: []string{"a.go", "b/c.go"}, Dirs: []wire.TestDirCount{{Dir: "b/", Files: 1}}, Manifests: []string{"go.mod"}})
+		json.NewEncoder(w).Encode(checks.TestMapOutline{Repo: "o/m", Paths: []string{"a.go", "b/c.go"}, Dirs: []checks.TestDirCount{{Dir: "b/", Files: 1}}, Manifests: []string{"go.mod"}})
 	default:
 		d.method, d.path, d.query = r.Method, r.URL.Path, r.URL.RawQuery
 		d.body, _ = io.ReadAll(r.Body)
@@ -115,7 +115,7 @@ func writeTempFile(t *testing.T, body string) string {
 
 func TestTestmapHistoryRestore(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	d := &mapDaemon{state: wire.TestMapActive}
+	d := &mapDaemon{state: checks.TestMapActive}
 	fakeDaemon(t, c, d)
 	ctx := context.Background()
 	if err := c.testmap(ctx, []string{"history", "--repo", "o/m", "--limit", "5"}); err != nil {
@@ -135,9 +135,9 @@ func TestTestmapHistoryRestore(t *testing.T) {
 	if err := c.testmap(ctx, []string{"restore", "2", "--repo", "o/m", "--project", "OVERSIRE"}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.TestMapRestore
+	var got checks.TestMapRestore
 	json.Unmarshal(d.body, &got)
-	if d.method != "POST" || d.path != "/v1/test-maps/restore" || d.query != "repo=o%2Fm" || got != (wire.TestMapRestore{Revision: 2, Base: 3, Project: "OVERSIRE"}) {
+	if d.method != "POST" || d.path != "/v1/test-maps/restore" || d.query != "repo=o%2Fm" || got != (checks.TestMapRestore{Revision: 2, Base: 3, Project: "OVERSIRE"}) {
 		t.Errorf("restore %s %s %s %+v", d.method, d.path, d.query, got)
 	}
 	if !strings.Contains(out.String(), "o/m: revision 4, active, 1 suites.") {
@@ -159,13 +159,13 @@ func TestTestmapHistoryRestore(t *testing.T) {
 
 func TestTestmapDecide(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	d := &mapDaemon{state: wire.TestMapOff, pending: &wire.TestMapProposal{Mode: "draft", Suites: []wire.TestMapSuite{}}}
+	d := &mapDaemon{state: checks.TestMapOff, pending: &checks.TestMapProposal{Mode: "draft", Suites: []checks.TestMapSuite{}}}
 	fakeDaemon(t, c, d)
 	ctx := context.Background()
 	if err := c.testmap(ctx, []string{"decide", "accept", "--repo", "o/m", "--file", writeTempFile(t, `{"suites":[{"id":"go:.","kind":"go","root":"."}]}`)}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.TestMapDecide
+	var got checks.TestMapDecide
 	json.Unmarshal(d.body, &got)
 	if d.path != "/v1/test-maps/decide" || !got.Approve || got.Base != 3 || len(got.Suites) != 1 {
 		t.Errorf("accept %s %+v", d.path, got)
@@ -176,7 +176,7 @@ func TestTestmapDecide(t *testing.T) {
 	if err := c.testmap(ctx, []string{"decide", "reject", "--repo", "o/m"}); err != nil {
 		t.Fatal(err)
 	}
-	got = wire.TestMapDecide{}
+	got = checks.TestMapDecide{}
 	json.Unmarshal(d.body, &got)
 	if got.Approve || got.Suites != nil {
 		t.Errorf("reject %+v", got)
@@ -188,7 +188,7 @@ func TestTestmapDecide(t *testing.T) {
 
 func TestTestmapAsk(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	d := &mapDaemon{state: wire.TestMapActive, pending: &wire.TestMapProposal{Mode: "check", Suites: []wire.TestMapSuite{}}}
+	d := &mapDaemon{state: checks.TestMapActive, pending: &checks.TestMapProposal{Mode: "check", Suites: []checks.TestMapSuite{}}}
 	fakeDaemon(t, c, d)
 	if err := c.testmap(context.Background(), []string{"ask", "o/m", "--mode", "check"}); err != nil {
 		t.Fatal(err)
@@ -203,19 +203,19 @@ func TestTestmapAsk(t *testing.T) {
 
 func TestTestmapSet(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	d := &mapDaemon{state: wire.TestMapOff}
+	d := &mapDaemon{state: checks.TestMapOff}
 	fakeDaemon(t, c, d)
 	ctx := context.Background()
 	file := writeTempFile(t, `{"suites":[{"id":"go:.","kind":"go","root":"."}]}`)
 	if err := c.testmap(ctx, []string{"set", "--repo", "o/m", "--file", file, "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var put wire.TestMapPut
+	var put checks.TestMapPut
 	json.Unmarshal(d.body, &put)
-	if d.method != "PUT" || d.path != "/v1/test-maps" || put.Base != 3 || put.State != wire.TestMapOff || len(put.Suites) != 1 {
+	if d.method != "PUT" || d.path != "/v1/test-maps" || put.Base != 3 || put.State != checks.TestMapOff || len(put.Suites) != 1 {
 		t.Errorf("set %s %s %+v", d.method, d.path, put)
 	}
-	var m wire.TestMap
+	var m checks.TestMap
 	if err := json.Unmarshal(out.Bytes(), &m); err != nil || m.Revision != 4 {
 		t.Errorf("json %v %s", err, out.String())
 	}
@@ -223,7 +223,7 @@ func TestTestmapSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	json.Unmarshal(d.body, &put)
-	if put.Base != 0 || put.State != wire.TestMapActive {
+	if put.Base != 0 || put.State != checks.TestMapActive {
 		t.Errorf("--base %+v", put)
 	}
 	// stdin
@@ -236,7 +236,7 @@ func TestTestmapSet(t *testing.T) {
 	if err := c.testmap(ctx, []string{"propose", "--repo", "o/m", "--mode", "draft", "--engine", "m1", "--project", "OVERSIRE", "--file", writeTempFile(t, `{"suites":[],"notes":["n"]}`)}); err != nil {
 		t.Fatal(err)
 	}
-	var p wire.TestMapProposal
+	var p checks.TestMapProposal
 	json.Unmarshal(d.body, &p)
 	if d.path != "/v1/test-maps/proposal" || d.query != "project=OVERSIRE&repo=o%2Fm" || p.Mode != "draft" || p.Base != 3 || p.Engine != "m1" || len(p.Notes) != 1 {
 		t.Errorf("propose %s %s %+v", d.path, d.query, p)
@@ -265,7 +265,7 @@ func TestTestmapOutline(t *testing.T) {
 	if err := c.testmap(ctx, []string{"outline", "--repo", "o/m", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var o wire.TestMapOutline
+	var o checks.TestMapOutline
 	if err := json.Unmarshal(out.Bytes(), &o); err != nil || len(o.Paths) != 2 {
 		t.Errorf("json %v %s", err, out.String())
 	}

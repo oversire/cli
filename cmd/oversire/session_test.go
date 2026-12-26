@@ -15,10 +15,11 @@ import (
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/server"
@@ -30,10 +31,10 @@ import (
 // sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".
 type sesDaemon struct {
 	mu        sync.Mutex
-	sessions  []wire.DaemonSession
-	questions []wire.DaemonQuestion
+	sessions  []session.DaemonSession
+	questions []session.DaemonQuestion
 	askCode   int
-	askReply  wire.SessionAskReply
+	askReply  session.SessionAskReply
 	log       []string
 	routes    map[string]func(w http.ResponseWriter, r *http.Request)
 }
@@ -51,7 +52,7 @@ func (d *sesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Unlock()
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
-		json.NewEncoder(w).Encode(wire.DaemonSessionsPage{Sessions: d.sessions})
+		json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: d.sessions})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sessions/") && strings.Count(r.URL.Path, "/") == 3:
 		for _, s := range d.sessions {
 			if s.ID == strings.TrimPrefix(r.URL.Path, "/v1/sessions/") {
@@ -65,9 +66,9 @@ func (d *sesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(d.askCode)
 		json.NewEncoder(w).Encode(d.askReply)
 	case r.URL.Path == "/v1/questions":
-		json.NewEncoder(w).Encode(wire.DaemonQuestionsPage{Questions: d.questions})
+		json.NewEncoder(w).Encode(session.DaemonQuestionsPage{Questions: d.questions})
 	case strings.HasSuffix(r.URL.Path, "/answer") && strings.HasPrefix(r.URL.Path, "/v1/questions/"):
-		json.NewEncoder(w).Encode(wire.DaemonAnswerResult{Result: wire.AnswerSent})
+		json.NewEncoder(w).Encode(session.DaemonAnswerResult{Result: session.AnswerSent})
 	default:
 		if h := d.routes[r.Method+" "+r.URL.Path]; h != nil {
 			h(w, r)
@@ -86,12 +87,12 @@ func (d *sesDaemon) last() string {
 	return d.log[len(d.log)-1]
 }
 
-func sampleSessions() []wire.DaemonSession {
+func sampleSessions() []session.DaemonSession {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	return []wire.DaemonSession{
-		{ID: "s1", Machine: "mbp", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "work:OVERSIRE-12", State: wire.PhaseDone, UpdatedAt: at, StateSince: at, Repo: "oversire", Branch: "main"},
-		{ID: "s2", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "work:OVERSIRE-12", State: wire.PhaseWaiting, Reason: wire.ReasonQuestion, UpdatedAt: at.Add(-time.Hour), StateSince: at, Terminal: "t1"},
-		{ID: "s3", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", State: wire.PhaseWorking, UpdatedAt: at.Add(-2 * time.Hour), StateSince: at},
+	return []session.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: agent.RuntimeOversire, Harness: "codex", Key: "work:OVERSIRE-12", State: session.PhaseDone, UpdatedAt: at, StateSince: at, Repo: "oversire", Branch: "main"},
+		{ID: "s2", Machine: "mbp", Runtime: agent.RuntimeOrca, Harness: "claude", Key: "work:OVERSIRE-12", State: session.PhaseWaiting, Reason: session.ReasonQuestion, UpdatedAt: at.Add(-time.Hour), StateSince: at, Terminal: "t1"},
+		{ID: "s3", Machine: "mbp", Runtime: agent.RuntimeOrca, Harness: "claude", State: session.PhaseWorking, UpdatedAt: at.Add(-2 * time.Hour), StateSince: at},
 	}
 }
 
@@ -114,7 +115,7 @@ s3  -            claude   orca      working             -         -
 	if err := c.dispatch(context.Background(), []string{"session", "ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.DaemonSessionsPage
+	var page session.DaemonSessionsPage
 	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Sessions) != 3 {
 		t.Fatal(err, out)
 	}
@@ -141,10 +142,10 @@ func TestSessionLsMachineAsksTheApp(t *testing.T) {
 // OVERSIRE-1312: --machine passes a call to another machine of the group. session.list gives its sessions.
 func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	list := wire.MachineSessions{Sessions: []wire.SessionRow{
-		{Machine: "mbp", ID: "a", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOrca, State: "working"},
-		{Machine: "mini", ID: "old", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOrca, State: "done"},
-		{Machine: "mini", ID: "b", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOversire, State: "working"},
+	list := session.MachineSessions{Sessions: []session.SessionRow{
+		{Machine: "mbp", ID: "a", Key: "OVERSIRE-12", Agent: "claude", Runtime: agent.RuntimeOrca, State: "working"},
+		{Machine: "mini", ID: "old", Key: "OVERSIRE-12", Agent: "claude", Runtime: agent.RuntimeOrca, State: "done"},
+		{Machine: "mini", ID: "b", Key: "OVERSIRE-12", Agent: "claude", Runtime: agent.RuntimeOversire, State: "working"},
 	}}
 	data, err := json.Marshal(list)
 	if err != nil {
@@ -155,12 +156,12 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 	}
 	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
 		"GET /v1/actions/session.list":  answer(wire.AppCallResult{Status: wire.AppCallOK, Data: data}),
-		"GET /v1/sessions/b/turns":      answer(wire.SessionTurnsPage{Turns: []wire.SessionTurn{}}),
+		"GET /v1/sessions/b/turns":      answer(session.SessionTurnsPage{Turns: []session.SessionTurn{}}),
 		"POST /v1/sessions/b/handover":  answer(struct{}{}),
-		"PUT /v1/sessions/b/keep-going": answer(wire.SessionAuto{KeepGoing: true}),
-		"POST /v1/sessions/b/resume":    answer(wire.DaemonSession{ID: "b"}),
+		"PUT /v1/sessions/b/keep-going": answer(session.SessionAuto{KeepGoing: true}),
+		"POST /v1/sessions/b/resume":    answer(session.DaemonSession{ID: "b"}),
 		"GET /v1/questions/q1/given":    answer(map[string]any{}),
-		"POST /v1/questions/q1/hold":    answer(wire.KeepGoingPlan{State: wire.KeepGoingHeld}),
+		"POST /v1/questions/q1/hold":    answer(session.KeepGoingPlan{State: session.KeepGoingHeld}),
 		"GET /v1/sessions/b/stream": func(w http.ResponseWriter, r *http.Request) {
 			conn, err := websocket.Accept(w, r, nil)
 			if err != nil {
@@ -240,7 +241,7 @@ func TestSessionShowByKey(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"session", "show", "s1", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var s wire.DaemonSession
+	var s session.DaemonSession
 	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.ID != "s1" {
 		t.Fatal(err, out)
 	}
@@ -254,8 +255,8 @@ func TestSessionShowByKey(t *testing.T) {
 func TestSessionOfKeyFindsASharedPlanSession(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	d := &sesDaemon{sessions: []wire.DaemonSession{
-		{ID: "p1", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, UpdatedAt: at, StateSince: at, Terminal: "t1"},
+	d := &sesDaemon{sessions: []session.DaemonSession{
+		{ID: "p1", Machine: "mbp", Runtime: agent.RuntimeOrca, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: session.PhaseWorking, UpdatedAt: at, StateSince: at, Terminal: "t1"},
 	}}
 	fakeDaemon(t, c, d)
 	for _, key := range []string{"car-2", "CAR-1"} {
@@ -263,7 +264,7 @@ func TestSessionOfKeyFindsASharedPlanSession(t *testing.T) {
 		if err := c.dispatch(context.Background(), []string{"session", "show", key, "--json"}); err != nil {
 			t.Fatal(err)
 		}
-		var s wire.DaemonSession
+		var s session.DaemonSession
 		if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.ID != "p1" {
 			t.Fatalf("%s: %v %s", key, err, out)
 		}
@@ -280,11 +281,11 @@ func TestSessionResume(t *testing.T) {
 	now := time.Date(2026, 12, 20, 17, 44, 0, 0, time.UTC)
 	c.clock = func() time.Time { return now }
 	resets := time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
-	base := wire.DaemonSession{ID: "s1", Machine: "mbp", Runtime: wire.RuntimeCLI, Harness: "opencode", Key: "work:CAR-32",
-		Cwd: "/work", State: wire.PhaseLimited, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Resume: wire.LimitPlanned, ResetsAt: &resets, InRow: 0, Cap: 3}}
+	base := session.DaemonSession{ID: "s1", Machine: "mbp", Runtime: agent.RuntimeCLI, Harness: "opencode", Key: "work:CAR-32",
+		Cwd: "/work", State: session.PhaseLimited, Limit: &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Resume: session.LimitPlanned, ResetsAt: &resets, InRow: 0, Cap: 3}}
 	ats := []time.Time{now, time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC), time.Date(2026, 12, 20, 20, 15, 0, 0, time.UTC)}
 	calls := 0
-	d := &sesDaemon{sessions: []wire.DaemonSession{base}, routes: map[string]func(http.ResponseWriter, *http.Request){
+	d := &sesDaemon{sessions: []session.DaemonSession{base}, routes: map[string]func(http.ResponseWriter, *http.Request){
 		"POST /v1/sessions/s1/resume": func(w http.ResponseWriter, r *http.Request) {
 			at := ats[calls]
 			if calls < len(ats)-1 {
@@ -321,7 +322,7 @@ func TestSessionResume(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"session", "resume", "s1", "--at", "2026-12-20T20:15:00Z", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var s wire.DaemonSession
+	var s session.DaemonSession
 	if json.Unmarshal(out.Bytes(), &s) != nil || s.ID != "s1" || s.Limit == nil || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(ats[2]) {
 		t.Fatalf("json %q", out.String())
 	}
@@ -343,12 +344,12 @@ func TestSessionShowLimited(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	resets := time.Date(2026, 12, 20, 14, 44, 3, 0, time.Local)
 	at := time.Date(2026, 12, 20, 14, 45, 3, 0, time.Local)
-	d := &sesDaemon{sessions: []wire.DaemonSession{
-		{ID: "s1", Machine: "mbp", Runtime: wire.RuntimeCLI, Harness: "opencode", Key: "work:CAR-32", Cwd: "/work",
-			State: wire.PhaseLimited, StateSince: resets, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308",
-				Message: "Usage limit reached", ResetsAt: &resets, Resume: wire.LimitPlanned, ResumeAt: &at, InRow: 0, Cap: 3}},
-		{ID: "s2", Machine: "mbp", Runtime: wire.RuntimeCLI, Harness: "opencode", Cwd: "/work", State: wire.PhaseLimited,
-			Limit: &wire.SessionLimit{Resume: wire.LimitUnknownReset, InRow: 0, Cap: 3}},
+	d := &sesDaemon{sessions: []session.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: agent.RuntimeCLI, Harness: "opencode", Key: "work:CAR-32", Cwd: "/work",
+			State: session.PhaseLimited, StateSince: resets, Limit: &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308",
+				Message: "Usage limit reached", ResetsAt: &resets, Resume: session.LimitPlanned, ResumeAt: &at, InRow: 0, Cap: 3}},
+		{ID: "s2", Machine: "mbp", Runtime: agent.RuntimeCLI, Harness: "opencode", Cwd: "/work", State: session.PhaseLimited,
+			Limit: &session.SessionLimit{Resume: session.LimitUnknownReset, InRow: 0, Cap: 3}},
 	}}
 	fakeDaemon(t, c, d)
 	if err := c.dispatch(context.Background(), []string{"session", "show", "s1"}); err != nil {
@@ -382,7 +383,7 @@ func TestSessionNoDaemonExitsThree(t *testing.T) {
 func TestSessionAskSendsText(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	at := time.Now()
-	d := &sesDaemon{sessions: sampleSessions(), askCode: 200, askReply: wire.SessionAskReply{Reply: "It is fine.\n", TurnEndedAt: &at}}
+	d := &sesDaemon{sessions: sampleSessions(), askCode: 200, askReply: session.SessionAskReply{Reply: "It is fine.\n", TurnEndedAt: &at}}
 	fakeDaemon(t, c, d)
 	if err := c.dispatch(context.Background(), []string{"session", "ask", "s2", "How is it?", "--timeout", "30s"}); err != nil {
 		t.Fatal(err)
@@ -404,7 +405,7 @@ func TestSessionAskSendsText(t *testing.T) {
 func TestSessionAskBusyShowsMessageAndScreen(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := &sesDaemon{sessions: sampleSessions(), askCode: http.StatusConflict,
-		askReply: wire.SessionAskReply{Error: wire.AskBusy, Message: "The agent is in a turn.", ScreenTail: "building..."}}
+		askReply: session.SessionAskReply{Error: session.AskBusy, Message: "The agent is in a turn.", ScreenTail: "building..."}}
 	fakeDaemon(t, c, d)
 	err := c.dispatch(context.Background(), []string{"session", "ask", "s2", "hi"})
 	if exitCode(err) == 2 || err == nil || !strings.Contains(err.Error(), "The agent is in a turn.") || !strings.Contains(err.Error(), "building...") {
@@ -422,8 +423,8 @@ func TestSessionTurnsAndHandover(t *testing.T) {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
 		"GET /v1/sessions/s1/turns": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(wire.SessionTurnsPage{More: true, Turns: []wire.SessionTurn{
-				{Seq: 3, Role: wire.RoleUser, At: at, Text: "Go."}, {Seq: 4, Role: wire.RoleAssistant, At: at, Text: "Done."}}})
+			json.NewEncoder(w).Encode(session.SessionTurnsPage{More: true, Turns: []session.SessionTurn{
+				{Seq: 3, Role: session.RoleUser, At: at, Text: "Go."}, {Seq: 4, Role: session.RoleAssistant, At: at, Text: "Done."}}})
 		},
 		"POST /v1/sessions/s1/handover": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
@@ -499,7 +500,7 @@ func TestSessionAnswerPermission(t *testing.T) {
 func TestSessionWatchPrintsTurns(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	var attach wire.StreamAttach
+	var attach session.StreamAttach
 	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
 		"GET /v1/sessions/s1/stream": func(w http.ResponseWriter, r *http.Request) {
 			conn, err := websocket.Accept(w, r, nil)
@@ -508,14 +509,14 @@ func TestSessionWatchPrintsTurns(t *testing.T) {
 			}
 			defer conn.CloseNow()
 			_, data, _ := conn.Read(r.Context())
-			m, _ := wire.DecodeClientFrame(data)
-			attach, _ = m.(wire.StreamAttach)
-			for _, f := range []wire.Message{
-				wire.StreamAttached{Source: wire.SourceWire},
-				wire.StreamTurns{From: 1, To: 1, Turns: []wire.SessionTurn{{Seq: 1, Role: wire.RoleAssistant, At: at, Text: "Working on it."}}},
-				wire.StreamEnded{Reason: "exited"},
+			m, _ := session.DecodeClientFrame(data)
+			attach, _ = m.(session.StreamAttach)
+			for _, f := range []session.Message{
+				session.StreamAttached{Source: session.SourceWire},
+				session.StreamTurns{From: 1, To: 1, Turns: []session.SessionTurn{{Seq: 1, Role: session.RoleAssistant, At: at, Text: "Working on it."}}},
+				session.StreamEnded{Reason: "exited"},
 			} {
-				b, _ := wire.Encode(f)
+				b, _ := session.Encode(f)
 				conn.Write(r.Context(), websocket.MessageText, b)
 			}
 		},
@@ -527,7 +528,7 @@ func TestSessionWatchPrintsTurns(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, "Working on it.\n") || !strings.Contains(got, "The session ended: exited.") {
 		t.Fatalf("got %q", got)
 	}
-	if attach.View != wire.ViewChat {
+	if attach.View != session.ViewChat {
 		t.Fatalf("view %q: an oversire session shows the chat", attach.View)
 	}
 }
@@ -546,18 +547,18 @@ func TestSessionWatchTerminalAcks(t *testing.T) {
 			}
 			defer conn.CloseNow()
 			_, data, _ := conn.Read(r.Context())
-			m, _ := wire.DecodeClientFrame(data)
-			if at, _ := m.(wire.StreamAttach); at.View != wire.ViewTerminal {
+			m, _ := session.DecodeClientFrame(data)
+			if at, _ := m.(session.StreamAttach); at.View != session.ViewTerminal {
 				t.Errorf("view %q", at.View)
 			}
-			conn.Write(r.Context(), websocket.MessageBinary, wire.EncodeBinary(wire.OpSnapshot, 5, []byte("hello")))
+			conn.Write(r.Context(), websocket.MessageBinary, session.EncodeBinary(session.OpSnapshot, 5, []byte("hello")))
 			_, data, err = conn.Read(r.Context())
 			if err == nil {
-				if m, _ := wire.DecodeClientFrame(data); m != nil {
-					acked = m.(wire.StreamAck).Seq
+				if m, _ := session.DecodeClientFrame(data); m != nil {
+					acked = m.(session.StreamAck).Seq
 				}
 			}
-			b, _ := wire.Encode(wire.StreamEnded{Reason: "closed"})
+			b, _ := session.Encode(session.StreamEnded{Reason: "closed"})
 			conn.Write(r.Context(), websocket.MessageText, b)
 		},
 	}}
@@ -660,7 +661,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
-		Links: fleet.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
+		Links: fleet.NewCollection[launch.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil {
@@ -670,10 +671,10 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	if err := c.paths.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+	if err := machines.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
 		t.Fatal(err)
 	}
-	harness, state, key := "claude", wire.PhaseWorking, "work:OVERSIRE-3"
+	harness, state, key := "claude", session.PhaseWorking, "work:OVERSIRE-3"
 	appBook.Apply(session.Patch{ID: "s1", Harness: &harness, State: &state, Key: &key})
 	for args, want := range map[string]string{"session ls --machine mbp": "mbp      OVERSIRE-3", "machine sessions mbp": "s1  claude"} {
 		out.Reset()
@@ -755,7 +756,7 @@ func TestQuestionHold(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
 		"POST /v1/questions/q1/hold": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(wire.KeepGoingPlan{State: wire.KeepGoingHeld, Reason: wire.KeepReasonHeld})
+			json.NewEncoder(w).Encode(session.KeepGoingPlan{State: session.KeepGoingHeld, Reason: session.KeepReasonHeld})
 		},
 		"POST /v1/questions/q9/hold": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
@@ -785,7 +786,7 @@ func TestSessionKeepGoingOff(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
 		"PUT /v1/sessions/s2/keep-going": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(wire.SessionAuto{Allowed: 4, Answered: 2, InRow: 1})
+			json.NewEncoder(w).Encode(session.SessionAuto{Allowed: 4, Answered: 2, InRow: 1})
 		},
 	}}
 	fakeDaemon(t, c, d)
@@ -806,7 +807,7 @@ func TestSessionKeepGoingOff(t *testing.T) {
 func TestSessionKeepGoingShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	ss := sampleSessions()
-	ss[1].Auto = &wire.SessionAuto{KeepGoing: true, Allowed: 7, Answered: 3, InRow: 2}
+	ss[1].Auto = &session.SessionAuto{KeepGoing: true, Allowed: 7, Answered: 3, InRow: 2}
 	d := &sesDaemon{sessions: ss}
 	fakeDaemon(t, c, d)
 	if err := c.dispatch(context.Background(), []string{"session", "keep-going", "s2"}); err != nil {
@@ -831,10 +832,10 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{routes: map[string]func(w http.ResponseWriter, r *http.Request){
 		"PUT /v1/session-accounts/h1": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(wire.SessionAccount{Session: "h1", Account: "btd", Source: "cli", At: time.Now()})
+			json.NewEncoder(w).Encode(session.SessionAccount{Session: "h1", Account: "btd", Source: "cli", At: time.Now()})
 		},
 		"GET /v1/session-accounts/h1": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(wire.SessionAccount{Session: "h1", Account: "btd", Source: "defined", At: time.Now()})
+			json.NewEncoder(w).Encode(session.SessionAccount{Session: "h1", Account: "btd", Source: "defined", At: time.Now()})
 		},
 		"GET /v1/session-accounts/none": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
@@ -935,7 +936,7 @@ func TestSessionStartModel(t *testing.T) {
 func TestSessionNewCommand(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c, server.Route{Pattern: "POST /v1/files", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
+		server.WriteJSON(w, http.StatusOK, session.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
 	}})
 	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session starts in repo."}
@@ -1027,16 +1028,16 @@ func TestSessionPlanUsage(t *testing.T) {
 // TestSessionStateShowsThePacePark: a session that the pace parked shows its wake time, or that it needs the user.
 func TestSessionStateShowsThePacePark(t *testing.T) {
 	wake := time.Date(2026, 12, 22, 1, 23, 0, 0, time.Local)
-	s := wire.DaemonSession{State: wire.PhaseLimited, Limit: &wire.SessionLimit{Provider: wire.LimitProviderPace, Resume: wire.LimitPlanned, ResumeAt: &wake}}
+	s := session.DaemonSession{State: session.PhaseLimited, Limit: &session.SessionLimit{Provider: session.LimitProviderPace, Resume: session.LimitPlanned, ResumeAt: &wake}}
 	if got := sessionState(s); got != "parked by pace (wake 01:23)" {
 		t.Fatalf("got %q", got)
 	}
-	s.Limit.Resume = wire.LimitStopped
+	s.Limit.Resume = session.LimitStopped
 	if got := sessionState(s); got != "parked by pace (needs you)" {
 		t.Fatalf("stopped: %q", got)
 	}
 	// A limit of a vendor keeps its text.
-	s.Limit = &wire.SessionLimit{Provider: "zai-coding-plan", ResetsAt: &wake, Resume: wire.LimitPlanned, ResumeAt: &wake}
+	s.Limit = &session.SessionLimit{Provider: "zai-coding-plan", ResetsAt: &wake, Resume: session.LimitPlanned, ResumeAt: &wake}
 	if got := sessionState(s); got != "limited (resets 01:23, resumes 01:23)" {
 		t.Fatalf("a vendor: %q", got)
 	}

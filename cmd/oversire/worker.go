@@ -17,11 +17,13 @@ import (
 	"strings"
 	"time"
 
+	agentdef "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/wtgroup"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/flow/pace"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
 
@@ -88,7 +90,7 @@ func startErr(err error) error {
 }
 
 // heldMessage is the text of a start that the pace holds: the hold, and when to start again.
-func heldMessage(h wire.PaceHold, now time.Time) string {
+func heldMessage(h pace.PaceHold, now time.Time) string {
 	again := "Start again later."
 	if h.Until != nil {
 		at := h.Until.In(time.Local)
@@ -260,7 +262,7 @@ type waited struct {
 // error. When each wait ends at the deadline, it gives the first of them. An empty ref means that no session worker
 // of the run works or is parked. A worker on another machine has no record here: the run says when it reports.
 func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, deadline time.Time) (waited, error) {
-	var r wire.ConductRun
+	var r conduct.ConductRun
 	if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(run), nil, &r); err != nil {
 		return waited{}, conductErr(err)
 	}
@@ -269,12 +271,12 @@ func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, d
 	results := make(chan waited, len(r.Tickets))
 	waiting := 0
 	for _, w := range r.Tickets {
-		if w.Kind != wire.ConductSession || w.Session == "" {
+		if w.Kind != conduct.ConductSession || w.Session == "" {
 			continue
 		}
 		if w.Machine != "" {
 			// A parked worker on another machine stays so until the conductor continues it there.
-			if w.State == wire.WorkerWorking {
+			if w.State == conduct.WorkerWorking {
 				waiting++
 				go func() {
 					x, err := c.waitRemote(ctx, d, run, w.Key, w.Machine, deadline)
@@ -284,7 +286,7 @@ func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, d
 			}
 			continue
 		}
-		if w.State == wire.WorkerWorking || w.State == wire.WorkerParked {
+		if w.State == conduct.WorkerWorking || w.State == conduct.WorkerParked {
 			waiting++
 			go func() {
 				wake, err := c.waitOne(ctx, d, w.Session, reader, deadline)
@@ -311,19 +313,19 @@ func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, d
 func (c *cli) waitRemote(ctx context.Context, d daemonClient, run, key, machine string, deadline time.Time) (waited, error) {
 	path := "/v1/runs/" + url.PathEscape(run)
 	for {
-		var r wire.ConductRun
+		var r conduct.ConductRun
 		if err := d.call(ctx, http.MethodGet, path, nil, &r); err != nil {
 			return waited{}, conductErr(err)
 		}
-		if i := slices.IndexFunc(r.Tickets, func(w wire.ConductWorker) bool { return w.Key == key }); i >= 0 && r.Tickets[i].State != wire.WorkerWorking {
+		if i := slices.IndexFunc(r.Tickets, func(w conduct.ConductWorker) bool { return w.Key == key }); i >= 0 && r.Tickets[i].State != conduct.WorkerWorking {
 			w := r.Tickets[i]
 			x := waited{key: key, wake: worker.Wake{Reason: worker.WakeDone}}
 			switch w.State {
-			case wire.WorkerReported:
+			case conduct.WorkerReported:
 				x.text = key + " reported done on " + machine + "."
-			case wire.WorkerBlocked:
+			case conduct.WorkerBlocked:
 				x.text = key + " reported blocked on " + machine + "."
-			case wire.WorkerParked:
+			case conduct.WorkerParked:
 				x.text = fmt.Sprintf("%s is parked on %s until %s.", key, machine, c.clockTime(w.Until))
 			default:
 				x.text = fmt.Sprintf("%s is %s on %s.", key, w.State, machine)
@@ -453,18 +455,18 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return err
 	}
 	group, files := "", ""
-	var runRec wire.ConductRun
-	var w *wire.ConductWorker
+	var runRec conduct.ConductRun
+	var w *conduct.ConductWorker
 	if *run != "" {
 		if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(*run), nil, &runRec); err != nil {
 			return conductErr(err)
 		}
-		i := slices.IndexFunc(runRec.Tickets, func(t wire.ConductWorker) bool { return t.Key == key })
+		i := slices.IndexFunc(runRec.Tickets, func(t conduct.ConductWorker) bool { return t.Key == key })
 		if i < 0 {
 			return &exitError{1, fmt.Errorf("The run %s has no ticket %s.", runRec.ID, key)}
 		}
 		w = &runRec.Tickets[i]
-		if w.State != wire.WorkerStarting {
+		if w.State != conduct.WorkerStarting {
 			return &exitError{1, fmt.Errorf("%s is %s in the run %s. Run conduct next first.", key, w.State, runRec.ID)}
 		}
 		group, files = w.Group, runRec.Files
@@ -474,7 +476,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	}
 	account, effort := "", ""
 	if *agent != "" {
-		var v wire.AgentView
+		var v agentdef.AgentView
 		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(*agent), nil, &v); err != nil {
 			return agentErr(err)
 		}
@@ -539,7 +541,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
 	if *run != "" {
-		p := wire.ConductWorkerPatch{State: wire.WorkerWorking, Kind: wire.ConductSession, Session: got.Record.Session, Harness: *harness, Model: *model, Account: account}
+		p := conduct.ConductWorkerPatch{State: conduct.WorkerWorking, Kind: conduct.ConductSession, Session: got.Record.Session, Harness: *harness, Model: *model, Account: account}
 		if err := d.call(ctx, http.MethodPatch, "/v1/runs/"+url.PathEscape(*run)+"/workers/"+url.PathEscape(key), p, nil); err != nil {
 			return conductErr(err)
 		}
@@ -556,7 +558,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 // the machine (workerMachines). The prompt is rendered again with the paths of that machine, the group of the ticket
 // on this machine goes, then the daemon asks the daemon of that machine (POST /v1/conduct/remote-workers), and
 // the run learns the session, the machine and the root.
-func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.ConductRun, w wire.ConductWorker, machine, root, harness, model, effort, account, session string) error {
+func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run conduct.ConductRun, w conduct.ConductWorker, machine, root, harness, model, effort, account, session string) error {
 	if !slices.Contains(run.WorkerMachines, machine) {
 		return &exitError{1, fmt.Errorf("The run %s does not let workers run on %s. Start the run with --worker-machines %s.", run.ID, machine, machine)}
 	}
@@ -576,7 +578,7 @@ func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.Con
 	if err := d.call(ctx, http.MethodPost, "/v1/conduct/remote-workers", body, &got); err != nil {
 		return conductErr(err)
 	}
-	p := wire.ConductWorkerPatch{State: wire.WorkerWorking, Kind: wire.ConductSession, Session: got.Session, Harness: harness, Model: model, Account: account,
+	p := conduct.ConductWorkerPatch{State: conduct.WorkerWorking, Kind: conduct.ConductSession, Session: got.Session, Harness: harness, Model: model, Account: account,
 		Machine: machine, Root: root}
 	if err := d.call(ctx, http.MethodPatch, "/v1/runs/"+url.PathEscape(run.ID)+"/workers/"+url.PathEscape(w.Key), p, nil); err != nil {
 		return conductErr(err)
@@ -618,7 +620,7 @@ func (c *cli) workerDone(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var runs []wire.ConductRun
+	var runs []conduct.ConductRun
 	if err := d.call(ctx, http.MethodGet, "/v1/runs?open=1&worker="+url.QueryEscape(key), nil, &runs); err != nil {
 		return conductErr(err)
 	}
@@ -631,8 +633,8 @@ func (c *cli) workerDone(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		var rep wire.ConductReport
-		if err := wire.Decode(b, &rep); err != nil {
+		var rep conduct.ConductReport
+		if err := app.Decode(b, &rep); err != nil {
 			return &exitError{2, fmt.Errorf("The file %s is not a report: %v", *report, err)}
 		}
 		rep.Verdict, rep.Note = *verdict, *note

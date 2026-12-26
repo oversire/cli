@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -60,7 +61,7 @@ func TestItemImageAndDigest(t *testing.T) {
 			io.WriteString(w, "PNG")
 		}},
 		server.Route{Pattern: "GET /v1/ci/digest", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-			json.NewEncoder(w).Encode(wire.CIDigest{Day: "2026-12-24", Facts: []string{"2 runs."}, Summary: "All passed."})
+			json.NewEncoder(w).Encode(work.CIDigest{Day: "2026-12-24", Facts: []string{"2 runs."}, Summary: "All passed."})
 		}})
 	file := filepath.Join(t.TempDir(), "a.png")
 	for _, args := range [][]string{

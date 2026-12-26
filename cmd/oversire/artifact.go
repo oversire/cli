@@ -23,8 +23,9 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/settings"
 )
 
 const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
@@ -300,9 +301,9 @@ func artifactErr(err error) error {
 // linkCaller names the agent session of the caller for the link of an artifact: the harness and
 // its session id from the env, the OverSire session and the Orca pane. The pane key is safe here:
 // the daemon takes it only when its pane holds that harness session. Nil for a plain terminal.
-func (c *cli) linkCaller() *wire.MergeCaller {
+func (c *cli) linkCaller() *sessionbook.MergeCaller {
 	as := c.agentSession()
-	m := wire.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: as.id, Harness: as.harness}
+	m := sessionbook.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: as.id, Harness: as.harness}
 	if m.Empty() {
 		return nil
 	}
@@ -333,7 +334,7 @@ func (c *cli) artifactNew(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := d.ArtifactNew(ctx, wire.ArtifactNew{
+	out, err := d.ArtifactNew(ctx, artifact.ArtifactNew{
 		Name: *name, Title: *title, Tickets: tickets.keys, Project: *f.project, Kind: *kind, NoSystem: *noSystem,
 		Session: *f.session, Harness: *f.harness, Agent: f.agent(), Caller: c.linkCaller(),
 	})
@@ -458,7 +459,7 @@ func (c *cli) artifactSystemDefault(ctx context.Context, args []string) error {
 		return nil
 	}
 	d.agent = f.agent()
-	in := wire.ArtifactSettings{}
+	in := artifact.ArtifactSettings{}
 	if pos[0] != "none" {
 		if in.DesignSystem, err = c.artifactRefID(ctx, d, pos[0]); err != nil {
 			return err
@@ -475,7 +476,7 @@ func (c *cli) artifactSystemDefault(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printArtifactSettings(s wire.ArtifactSettings) {
+func (c *cli) printArtifactSettings(s artifact.ArtifactSettings) {
 	if s.DesignSystem == "" {
 		fmt.Fprintln(c.out, "No default design system.")
 		return
@@ -539,7 +540,7 @@ func (c *cli) artifactSystemInstall(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	row, err := d.ArtifactInstall(ctx, id, wire.ArtifactInstall{System: system})
+	row, err := d.ArtifactInstall(ctx, id, artifact.ArtifactInstall{System: system})
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -564,7 +565,7 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 		return f.usage(artifactUsage, err)
 	}
 	if *to != "" {
-		if _, _, err := wire.ParseArtifactTarget(*to); err != nil {
+		if _, _, err := settings.ParseArtifactTarget(*to); err != nil {
 			return f.usage(artifactUsage, err)
 		}
 	}
@@ -581,7 +582,7 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 	default:
 		ref = pos[0]
 	}
-	in := wire.ArtifactPut{Dir: dir, Name: *name, Title: *title, Tickets: tickets.keys, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent(), Caller: c.linkCaller()}
+	in := artifact.ArtifactPut{Dir: dir, Name: *name, Title: *title, Tickets: tickets.keys, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent(), Caller: c.linkCaller()}
 	switch {
 	case ref == "":
 	case ticketKeyRe.MatchString(ref):
@@ -635,7 +636,7 @@ func (k *keyList) Set(v string) error {
 // artifactAnswer prints the saved or published line on stderr and the next object on stdout.
 // Exit 0 when the artifact is published or the agent has an MCP publish to make; exit 4 when
 // the daemon saved the version but did not publish it. A put with no change prints that.
-func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) error {
+func (c *cli) artifactAnswer(ans artifact.ArtifactAnswer, asJSON bool, verb string) error {
 	if asJSON {
 		return c.ciJSON(ans)
 	}
@@ -663,7 +664,7 @@ func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) 
 }
 
 // artifactOf gives the tickets of a row, or its id when it has none.
-func artifactOf(r wire.ArtifactRow) string {
+func artifactOf(r artifact.ArtifactRow) string {
 	if len(r.Tickets) == 0 {
 		return r.ID
 	}
@@ -673,14 +674,14 @@ func artifactOf(r wire.ArtifactRow) string {
 // printLinkNote says on stderr what a new, a put or a pull did to the link of an artifact id: a
 // new link, or a link that another live or queued session holds. Nothing for the same session
 // and for no link.
-func (c *cli) printLinkNote(n *wire.ArtifactLinkNote, id string) {
+func (c *cli) printLinkNote(n *artifact.ArtifactLinkNote, id string) {
 	if n == nil {
 		return
 	}
 	switch n.Result {
-	case wire.ArtifactLinkLinked:
+	case artifact.ArtifactLinkLinked:
 		fmt.Fprintln(c.stderr(), "Linked to this session.")
-	case wire.ArtifactLinkOther:
+	case artifact.ArtifactLinkOther:
 		who := string(n.Link.State)
 		if s := n.Link.Session; s != nil {
 			who = fmt.Sprintf("%s (%s)", sessionLabel(*s), n.Link.State)
@@ -735,7 +736,7 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 		if *f.json {
 			return c.ciJSON(det)
 		}
-		c.printArtifactRows([]wire.ArtifactRow{det.Artifact}, false)
+		c.printArtifactRows([]artifact.ArtifactRow{det.Artifact}, false)
 		if d := det.Artifact.Draft; d != nil {
 			fmt.Fprintf(c.out, "DRAFT\t%s\t%d files\t%d bytes\t%s\n", det.Artifact.Name, d.Files, d.Bytes, d.At.Local().Format("2006-01-02 15:04"))
 		}
@@ -759,7 +760,7 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printArtifactRows(rows []wire.ArtifactRow, machines bool) {
+func (c *cli) printArtifactRows(rows []artifact.ArtifactRow, machines bool) {
 	if len(rows) == 0 {
 		return
 	}
@@ -787,7 +788,7 @@ func (c *cli) printArtifactRows(rows []wire.ArtifactRow, machines bool) {
 	tw.Flush()
 }
 
-func (c *cli) printArtifactVersions(det wire.ArtifactDetail) {
+func (c *cli) printArtifactVersions(det artifact.ArtifactDetail) {
 	if s := det.Artifact.Session; s != nil {
 		fmt.Fprintln(c.out, sessionLine(*s))
 	}
@@ -865,10 +866,10 @@ func (c *cli) artifactMove(ctx context.Context, args []string) error {
 	if err != nil || *to == "" || (len(pos) == 0) == (*f.project == "") || len(pos) > 1 {
 		return f.usage(artifactUsage, err)
 	}
-	if _, _, err := wire.ParseArtifactTarget(*to); err != nil {
+	if _, _, err := settings.ParseArtifactTarget(*to); err != nil {
 		return f.usage(artifactUsage, err)
 	}
-	in := wire.ArtifactMove{To: *to, Project: *f.project}
+	in := artifact.ArtifactMove{To: *to, Project: *f.project}
 	if len(pos) == 1 {
 		in.ID = pos[0]
 	}
@@ -914,7 +915,7 @@ func (c *cli) artifactLink(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(artifactUsage, err)
 	}
-	in := wire.ArtifactLink{Claude: *claude, Version: n, Account: *account, Bundle: *bundle, Session: *f.session, Harness: *f.harness}
+	in := artifact.ArtifactLink{Claude: *claude, Version: n, Account: *account, Bundle: *bundle, Session: *f.session, Harness: *f.harness}
 	if in.Session == "" {
 		if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
 			in.Session, in.Harness = s, "claude"
@@ -964,7 +965,7 @@ func (c *cli) artifactExport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	in := wire.ArtifactExport{Format: wire.ArtifactExportFormat(*format), Version: *version, Draft: *draft, Board: *board, Paper: *paper}
+	in := artifact.ArtifactExport{Format: artifact.ArtifactExportFormat(*format), Version: *version, Draft: *draft, Board: *board, Paper: *paper}
 	if in.Format == "" {
 		// The default is the first format of the kind, as the Export control of the page takes it.
 		det, err := d.ArtifactDetail(ctx, pos[0])
@@ -1084,7 +1085,7 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 	if err := c.refuseFolder(); err != nil {
 		return err
 	}
-	in := wire.ArtifactPull{Link: pos[0], Name: *name, Tickets: tickets.keys, Dir: *dir, Caller: c.linkCaller()}
+	in := artifact.ArtifactPull{Link: pos[0], Name: *name, Tickets: tickets.keys, Dir: *dir, Caller: c.linkCaller()}
 	if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
 		in.Session, in.Harness = s, "claude"
 	}
@@ -1179,7 +1180,7 @@ func (c *cli) artifactShareNew(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	share, err := d.ArtifactShareNew(ctx, pos[0], wire.ArtifactShareNew{Version: *version, Label: *label, Reuse: *reuse})
+	share, err := d.ArtifactShareNew(ctx, pos[0], artifact.ArtifactShareNew{Version: *version, Label: *label, Reuse: *reuse})
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -1265,7 +1266,7 @@ func (c *cli) artifactTickets(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	row, err := d.ArtifactTickets(ctx, pos[0], wire.ArtifactTickets{Add: add.keys, Remove: remove.keys})
+	row, err := d.ArtifactTickets(ctx, pos[0], artifact.ArtifactTickets{Add: add.keys, Remove: remove.keys})
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -1379,7 +1380,7 @@ func anchorStatus(com artifacts.Comment, in int) string {
 // commentLine gives the first line of the text of a comment, cut at 80 characters.
 func commentLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")
-	return wire.ClipWithEllipsis(line, 80)
+	return app.ClipWithEllipsis(line, 80)
 }
 
 // commentPlace names the place of an anchor for a person, as the tray does.
@@ -1416,7 +1417,7 @@ func (c *cli) artifactCommentAdd(ctx context.Context, args []string) error {
 		return err
 	}
 	d.agent = f.agent()
-	com, err := d.ArtifactCommentAdd(ctx, pos[0], wire.ArtifactCommentNew{Version: *version, Board: *board, OID: *oid, Text: pos[1]})
+	com, err := d.ArtifactCommentAdd(ctx, pos[0], artifact.ArtifactCommentNew{Version: *version, Board: *board, OID: *oid, Text: pos[1]})
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -1445,7 +1446,7 @@ func (c *cli) artifactCommentReply(ctx context.Context, args []string) error {
 		return err
 	}
 	d.agent = f.agent()
-	com, err := d.ArtifactCommentReply(ctx, pos[0], wire.ArtifactCommentReply{Text: pos[1], Addressed: n})
+	com, err := d.ArtifactCommentReply(ctx, pos[0], artifact.ArtifactCommentReply{Text: pos[1], Addressed: n})
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -1503,7 +1504,7 @@ func (c *cli) artifactSession(ctx context.Context, args []string) error {
 	if err != nil || len(pos) != 1 || targets > 1 {
 		return f.usage(artifactUsage, err)
 	}
-	in := wire.ArtifactSessionSet{Session: *set, Clear: *clear}
+	in := artifact.ArtifactSessionSet{Session: *set, Clear: *clear}
 	if *here {
 		if in.Here = c.linkCaller(); in.Here == nil {
 			return &exitError{2, errors.New("Run --here in an agent session, or use --set.")}
@@ -1514,7 +1515,7 @@ func (c *cli) artifactSession(ctx context.Context, args []string) error {
 		return err
 	}
 	d.agent = f.agent()
-	var page wire.ArtifactSessionPage
+	var page artifact.ArtifactSessionPage
 	if targets == 1 {
 		page, err = d.SetArtifactSession(ctx, pos[0], in)
 	} else {
@@ -1532,7 +1533,7 @@ func (c *cli) artifactSession(ctx context.Context, args []string) error {
 
 // printSessionPage prints the link of an artifact, the closed links before it, and the running
 // sessions that a person can pick.
-func (c *cli) printSessionPage(page wire.ArtifactSessionPage) {
+func (c *cli) printSessionPage(page artifact.ArtifactSessionPage) {
 	fmt.Fprintln(c.out, sessionLine(page.Link))
 	if len(page.History) > 0 {
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
@@ -1560,11 +1561,11 @@ func (c *cli) printSessionPage(page wire.ArtifactSessionPage) {
 
 // sessionLine gives the line of the link of an artifact: the state words of the chip, the
 // session, and the reason when the link is not live.
-func sessionLine(l wire.ArtifactSessionLink) string {
+func sessionLine(l artifact.ArtifactSessionLink) string {
 	line := "Not linked"
-	if l.State == wire.ArtifactSessionBroken {
+	if l.State == artifact.ArtifactSessionBroken {
 		line = "Link broken"
-	} else if l.State != wire.ArtifactSessionNone {
+	} else if l.State != artifact.ArtifactSessionNone {
 		line = "Linked · " + string(l.State)
 	}
 	if l.Session != nil {
@@ -1577,7 +1578,7 @@ func sessionLine(l wire.ArtifactSessionLink) string {
 }
 
 // sessionLabel names a session for a person: its harness and its title, else its id.
-func sessionLabel(s wire.ArtifactSession) string {
+func sessionLabel(s artifact.ArtifactSession) string {
 	if s.Title == "" {
 		return cmp.Or(s.Harness, s.Runtime, "session") + " " + s.ID
 	}
@@ -1585,22 +1586,22 @@ func sessionLabel(s wire.ArtifactSession) string {
 }
 
 // ArtifactNew posts POST /v1/artifacts.
-func (d daemonClient) ArtifactNew(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCreated, error) {
-	var out wire.ArtifactCreated
+func (d daemonClient) ArtifactNew(ctx context.Context, in artifact.ArtifactNew) (artifact.ArtifactCreated, error) {
+	var out artifact.ArtifactCreated
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts", in, &out)
 	return out, err
 }
 
 // ArtifactPut posts POST /v1/artifacts/put.
-func (d daemonClient) ArtifactPut(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAnswer, error) {
-	var ans wire.ArtifactAnswer
+func (d daemonClient) ArtifactPut(ctx context.Context, in artifact.ArtifactPut) (artifact.ArtifactAnswer, error) {
+	var ans artifact.ArtifactAnswer
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/put", in, &ans)
 	return ans, err
 }
 
 // Artifacts gets GET /v1/artifacts. A ticket, a project, a state and a kind filter the rows; empty takes
 // all. limit 0 takes the default of the daemon.
-func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, state, kind string, limit int, all bool) (wire.ArtifactsPage, error) {
+func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, state, kind string, limit int, all bool) (artifact.ArtifactsPage, error) {
 	q := url.Values{}
 	if all {
 		q.Set("all", "1")
@@ -1624,51 +1625,51 @@ func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, 
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var page wire.ArtifactsPage
+	var page artifact.ArtifactsPage
 	err := d.call(ctx, http.MethodGet, path, nil, &page)
 	return page, err
 }
 
 // ArtifactDetail gets GET /v1/artifacts/{id}. ref is an id or a unique name.
-func (d daemonClient) ArtifactDetail(ctx context.Context, ref string) (wire.ArtifactDetail, error) {
-	var det wire.ArtifactDetail
+func (d daemonClient) ArtifactDetail(ctx context.Context, ref string) (artifact.ArtifactDetail, error) {
+	var det artifact.ArtifactDetail
 	err := d.call(ctx, http.MethodGet, d.on("/v1/artifacts/"+url.PathEscape(ref)), nil, &det)
 	return det, err
 }
 
 // ArtifactPublish posts POST /v1/artifacts/{id}/publish.
-func (d daemonClient) ArtifactPublish(ctx context.Context, ref, agent string) (wire.ArtifactAnswer, error) {
-	var ans wire.ArtifactAnswer
+func (d daemonClient) ArtifactPublish(ctx context.Context, ref, agent string) (artifact.ArtifactAnswer, error) {
+	var ans artifact.ArtifactAnswer
 	d.agent = agent
 	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/publish"), nil, &ans)
 	return ans, err
 }
 
 // ArtifactSnapshot posts POST /v1/artifacts/{id}/snapshot.
-func (d daemonClient) ArtifactSnapshot(ctx context.Context, ref, agent string) (wire.ArtifactAnswer, error) {
-	var ans wire.ArtifactAnswer
+func (d daemonClient) ArtifactSnapshot(ctx context.Context, ref, agent string) (artifact.ArtifactAnswer, error) {
+	var ans artifact.ArtifactAnswer
 	d.agent = agent
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/snapshot", nil, &ans)
 	return ans, err
 }
 
 // ArtifactMove posts POST /v1/artifacts/move.
-func (d daemonClient) ArtifactMove(ctx context.Context, in wire.ArtifactMove) (wire.ArtifactMoveResult, error) {
-	var res wire.ArtifactMoveResult
+func (d daemonClient) ArtifactMove(ctx context.Context, in artifact.ArtifactMove) (artifact.ArtifactMoveResult, error) {
+	var res artifact.ArtifactMoveResult
 	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/move"), in, &res)
 	return res, err
 }
 
 // ArtifactLink posts POST /v1/artifacts/{id}/link.
-func (d daemonClient) ArtifactLink(ctx context.Context, ref string, in wire.ArtifactLink) (wire.ArtifactAnswer, error) {
-	var ans wire.ArtifactAnswer
+func (d daemonClient) ArtifactLink(ctx context.Context, ref string, in artifact.ArtifactLink) (artifact.ArtifactAnswer, error) {
+	var ans artifact.ArtifactAnswer
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/link", in, &ans)
 	return ans, err
 }
 
 // ArtifactPending gets GET /v1/artifacts/pending?session=<session>.
-func (d daemonClient) ArtifactPending(ctx context.Context, session string) (wire.ArtifactPending, error) {
-	var p wire.ArtifactPending
+func (d daemonClient) ArtifactPending(ctx context.Context, session string) (artifact.ArtifactPending, error) {
+	var p artifact.ArtifactPending
 	path := "/v1/artifacts/pending"
 	if session != "" {
 		path += "?session=" + url.QueryEscape(session)
@@ -1678,15 +1679,15 @@ func (d daemonClient) ArtifactPending(ctx context.Context, session string) (wire
 }
 
 // ArtifactPull posts POST /v1/artifacts/pull.
-func (d daemonClient) ArtifactPull(ctx context.Context, in wire.ArtifactPull) (wire.ArtifactAnswer, error) {
-	var ans wire.ArtifactAnswer
+func (d daemonClient) ArtifactPull(ctx context.Context, in artifact.ArtifactPull) (artifact.ArtifactAnswer, error) {
+	var ans artifact.ArtifactAnswer
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/pull", in, &ans)
 	return ans, err
 }
 
 // ArtifactExport posts POST /v1/artifacts/{id}/export. It gives the name of the file from the answer and its
 // bytes; the caller closes the body. The daemon renders the file, so the call has more time than a call of the API.
-func (d daemonClient) ArtifactExport(ctx context.Context, ref string, in wire.ArtifactExport) (string, io.ReadCloser, error) {
+func (d daemonClient) ArtifactExport(ctx context.Context, ref string, in artifact.ArtifactExport) (string, io.ReadCloser, error) {
 	b, err := json.Marshal(in)
 	if err != nil {
 		return "", nil, err
@@ -1723,32 +1724,32 @@ func exportFileName(h string) string {
 }
 
 // ArtifactShared posts POST /v1/artifacts/{id}/shared.
-func (d daemonClient) ArtifactShared(ctx context.Context, ref, agent string) (wire.ArtifactRow, error) {
-	var row wire.ArtifactRow
+func (d daemonClient) ArtifactShared(ctx context.Context, ref, agent string) (artifact.ArtifactRow, error) {
+	var row artifact.ArtifactRow
 	d.agent = agent
 	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shared"), nil, &row)
 	return row, err
 }
 
 // ArtifactTickets posts POST /v1/artifacts/{id}/tickets.
-func (d daemonClient) ArtifactTickets(ctx context.Context, ref string, in wire.ArtifactTickets) (wire.ArtifactRow, error) {
-	var row wire.ArtifactRow
+func (d daemonClient) ArtifactTickets(ctx context.Context, ref string, in artifact.ArtifactTickets) (artifact.ArtifactRow, error) {
+	var row artifact.ArtifactRow
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/tickets", in, &row)
 	return row, err
 }
 
 // ArtifactSession gets GET /v1/artifacts/{id}/session: the link of the artifact, its history
 // and the sessions that a person can pick.
-func (d daemonClient) ArtifactSession(ctx context.Context, ref string) (wire.ArtifactSessionPage, error) {
-	var page wire.ArtifactSessionPage
+func (d daemonClient) ArtifactSession(ctx context.Context, ref string) (artifact.ArtifactSessionPage, error) {
+	var page artifact.ArtifactSessionPage
 	err := d.call(ctx, http.MethodGet, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/session"), nil, &page)
 	return page, err
 }
 
 // SetArtifactSession posts POST /v1/artifacts/{id}/session: it links the artifact to a session,
 // or clears the link.
-func (d daemonClient) SetArtifactSession(ctx context.Context, ref string, in wire.ArtifactSessionSet) (wire.ArtifactSessionPage, error) {
-	var page wire.ArtifactSessionPage
+func (d daemonClient) SetArtifactSession(ctx context.Context, ref string, in artifact.ArtifactSessionSet) (artifact.ArtifactSessionPage, error) {
+	var page artifact.ArtifactSessionPage
 	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/session"), in, &page)
 	return page, err
 }
@@ -1776,14 +1777,14 @@ func (d daemonClient) ArtifactComments(ctx context.Context, ref, state string, v
 }
 
 // ArtifactCommentAdd posts POST /v1/artifacts/{id}/comments.
-func (d daemonClient) ArtifactCommentAdd(ctx context.Context, ref string, in wire.ArtifactCommentNew) (artifacts.Comment, error) {
+func (d daemonClient) ArtifactCommentAdd(ctx context.Context, ref string, in artifact.ArtifactCommentNew) (artifacts.Comment, error) {
 	var com artifacts.Comment
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/comments", in, &com)
 	return com, err
 }
 
 // ArtifactCommentReply posts POST /v1/artifact-comments/{comment}/reply.
-func (d daemonClient) ArtifactCommentReply(ctx context.Context, comment string, in wire.ArtifactCommentReply) (artifacts.Comment, error) {
+func (d daemonClient) ArtifactCommentReply(ctx context.Context, comment string, in artifact.ArtifactCommentReply) (artifacts.Comment, error) {
 	var com artifacts.Comment
 	err := d.call(ctx, http.MethodPost, "/v1/artifact-comments/"+url.PathEscape(comment)+"/reply", in, &com)
 	return com, err
@@ -1797,60 +1798,60 @@ func (d daemonClient) ArtifactCommentResolve(ctx context.Context, comment string
 }
 
 // ArtifactInstall posts POST /v1/artifacts/{id}/systems. id and in.System are ids.
-func (d daemonClient) ArtifactInstall(ctx context.Context, id string, in wire.ArtifactInstall) (wire.ArtifactRow, error) {
-	var row wire.ArtifactRow
+func (d daemonClient) ArtifactInstall(ctx context.Context, id string, in artifact.ArtifactInstall) (artifact.ArtifactRow, error) {
+	var row artifact.ArtifactRow
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(id)+"/systems", in, &row)
 	return row, err
 }
 
 // ArtifactShareNew posts POST /v1/artifacts/{id}/shares: a new share link, or the active one
 // that reuse gives.
-func (d daemonClient) ArtifactShareNew(ctx context.Context, ref string, in wire.ArtifactShareNew) (wire.ArtifactShare, error) {
-	var out wire.ArtifactShare
+func (d daemonClient) ArtifactShareNew(ctx context.Context, ref string, in artifact.ArtifactShareNew) (artifact.ArtifactShare, error) {
+	var out artifact.ArtifactShare
 	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shares"), in, &out)
 	return out, err
 }
 
 // ArtifactShares gets GET /v1/artifacts/{id}/shares.
-func (d daemonClient) ArtifactShares(ctx context.Context, ref string) (wire.ArtifactSharesPage, error) {
-	var out wire.ArtifactSharesPage
+func (d daemonClient) ArtifactShares(ctx context.Context, ref string) (artifact.ArtifactSharesPage, error) {
+	var out artifact.ArtifactSharesPage
 	err := d.call(ctx, http.MethodGet, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shares"), nil, &out)
 	return out, err
 }
 
 // ArtifactShareRevoke posts POST /v1/artifacts/{id}/shares/{share}/revoke.
-func (d daemonClient) ArtifactShareRevoke(ctx context.Context, ref, id string) (wire.ArtifactShare, error) {
-	var out wire.ArtifactShare
+func (d daemonClient) ArtifactShareRevoke(ctx context.Context, ref, id string) (artifact.ArtifactShare, error) {
+	var out artifact.ArtifactShare
 	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shares/"+url.PathEscape(id)+"/revoke"), nil, &out)
 	return out, err
 }
 
 // ArtifactSettings gets GET /v1/artifact-settings.
-func (d daemonClient) ArtifactSettings(ctx context.Context) (wire.ArtifactSettings, error) {
-	var out wire.ArtifactSettings
+func (d daemonClient) ArtifactSettings(ctx context.Context) (artifact.ArtifactSettings, error) {
+	var out artifact.ArtifactSettings
 	err := d.call(ctx, http.MethodGet, "/v1/artifact-settings", nil, &out)
 	return out, err
 }
 
 // SetArtifactSettings puts PUT /v1/artifact-settings.
-func (d daemonClient) SetArtifactSettings(ctx context.Context, in wire.ArtifactSettings) (wire.ArtifactSettings, error) {
-	var out wire.ArtifactSettings
+func (d daemonClient) SetArtifactSettings(ctx context.Context, in artifact.ArtifactSettings) (artifact.ArtifactSettings, error) {
+	var out artifact.ArtifactSettings
 	err := d.call(ctx, http.MethodPut, "/v1/artifact-settings", in, &out)
 	return out, err
 }
 
 // ArtifactFeedbackWait posts POST /v1/artifacts/{id}/feedback/wait. The daemon holds the call for the max of in,
 // 25 s at most.
-func (d daemonClient) ArtifactFeedbackWait(ctx context.Context, ref string, in wire.ArtifactFeedbackWait) (wire.ArtifactFeedbackPage, error) {
-	var page wire.ArtifactFeedbackPage
+func (d daemonClient) ArtifactFeedbackWait(ctx context.Context, ref string, in artifact.ArtifactFeedbackWait) (artifact.ArtifactFeedbackPage, error) {
+	var page artifact.ArtifactFeedbackPage
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/feedback/wait", in, &page)
 	return page, err
 }
 
 // ArtifactFeedbackShow gets GET /v1/artifact-feedback/{batch}: one batch with its message and the ids of its
 // comments.
-func (d daemonClient) ArtifactFeedbackShow(ctx context.Context, batch string) (wire.ArtifactFeedbackPage, error) {
-	var page wire.ArtifactFeedbackPage
+func (d daemonClient) ArtifactFeedbackShow(ctx context.Context, batch string) (artifact.ArtifactFeedbackPage, error) {
+	var page artifact.ArtifactFeedbackPage
 	err := d.call(ctx, http.MethodGet, "/v1/artifact-feedback/"+url.PathEscape(batch), nil, &page)
 	return page, err
 }
@@ -1872,8 +1873,8 @@ func (d daemonClient) ArtifactCrop(ctx context.Context, comment, wait string) ([
 }
 
 // ArtifactFeedbackOpen gets GET /v1/artifact-feedback?open=1: each batch that has open comments, oldest first.
-func (d daemonClient) ArtifactFeedbackOpen(ctx context.Context) (wire.ArtifactFeedbackPage, error) {
-	var page wire.ArtifactFeedbackPage
+func (d daemonClient) ArtifactFeedbackOpen(ctx context.Context) (artifact.ArtifactFeedbackPage, error) {
+	var page artifact.ArtifactFeedbackPage
 	err := d.call(ctx, http.MethodGet, "/v1/artifact-feedback?open=1", nil, &page)
 	return page, err
 }

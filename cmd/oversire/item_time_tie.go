@@ -15,7 +15,7 @@ import (
 	"time"
 
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	usagestore "github.com/oversire/cli/internal/usage"
 )
 
 const (
@@ -56,7 +56,7 @@ func (c *cli) itemTimeTie(ctx context.Context, args []string, untie bool) error 
 		}
 		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
 	}
-	req := wire.AgentSpanTieRequest{Session: strings.TrimSpace(*session), Agent: strings.TrimSpace(*agent), Untie: untie}
+	req := usagestore.AgentSpanTieRequest{Session: strings.TrimSpace(*session), Agent: strings.TrimSpace(*agent), Untie: untie}
 	switch {
 	case untie && len(pos) != 0:
 		return bad(errors.New("An untie takes no item key."))
@@ -94,7 +94,7 @@ func (c *cli) itemTimeTie(ctx context.Context, args []string, untie bool) error 
 	if err != nil {
 		return err
 	}
-	var res wire.AgentSpanTieResult
+	var res usagestore.AgentSpanTieResult
 	if err := d.call(ctx, http.MethodPost, "/v1/spans/ties", req, &res); err != nil {
 		return tieErr(err)
 	}
@@ -156,7 +156,7 @@ func (c *cli) itemTimeUntied(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.AgentUntiedPage
+	var page usagestore.AgentUntiedPage
 	if err := d.call(ctx, http.MethodGet, "/v1/spans/untied?"+q.Encode(), nil, &page); err != nil {
 		return tieErr(err)
 	}

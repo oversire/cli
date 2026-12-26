@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 // writeDaemon answers the CI writes with res and records the path and the body.
 type writeDaemon struct {
 	mu   sync.Mutex
 	path string
-	in   wire.CIActionRequest
-	res  wire.CIActionResult
+	in   checks.CIActionRequest
+	res  checks.CIActionResult
 }
 
 func (d *writeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,13 +36,13 @@ func (d *writeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-func (d *writeDaemon) got() (string, wire.CIActionRequest) {
+func (d *writeDaemon) got() (string, checks.CIActionRequest) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.path, d.in
 }
 
-func writeCLI(t *testing.T, res wire.CIActionResult) (*cli, *writeDaemon, *bytes.Buffer) {
+func writeCLI(t *testing.T, res checks.CIActionResult) (*cli, *writeDaemon, *bytes.Buffer) {
 	t.Helper()
 	c, out, _ := testCLI(t, "")
 	d := &writeDaemon{res: res}
@@ -50,8 +50,8 @@ func writeCLI(t *testing.T, res wire.CIActionResult) (*cli, *writeDaemon, *bytes
 	return c, d, out
 }
 
-func okResult(summary string) wire.CIActionResult {
-	return wire.CIActionResult{OK: true, Summary: summary, Run: &wire.CIRunView{ID: "123", Attempt: 1, Workflow: "CI"}}
+func okResult(summary string) checks.CIActionResult {
+	return checks.CIActionResult{OK: true, Summary: summary, Run: &checks.CIRunView{ID: "123", Attempt: 1, Workflow: "CI"}}
 }
 
 func TestParseRunArg(t *testing.T) {
@@ -166,7 +166,7 @@ func gitBranches(branch, upstream, originHead string) func(context.Context, stri
 }
 
 func TestDispatchRefDefault(t *testing.T) {
-	c, d, out := writeCLI(t, wire.CIActionResult{OK: true, Summary: "Workflow CI is dispatched."})
+	c, d, out := writeCLI(t, checks.CIActionResult{OK: true, Summary: "Workflow CI is dispatched."})
 	c.git = gitBranches("feat", "origin/feat", "origin/main")
 	if err := c.ci(context.Background(), []string{"dispatch", "ci.yml"}); err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestJSONPrintsResult(t *testing.T) {
 	if err := c.ci(context.Background(), []string{"rerun", "123", "--repo", "o/r", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.CIActionResult
+	var res checks.CIActionResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || !res.OK || res.Run.ID != "123" {
 		t.Fatalf("%v %q", err, out.String())
 	}
@@ -279,7 +279,7 @@ func TestRerunWaitUsesRun(t *testing.T) {
 			mu.Unlock()
 			writeJSON(w, failedRollup())
 		case "/v1/ci/runs/7/failures":
-			writeJSON(w, wire.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []wire.CIFailureView{}})
+			writeJSON(w, checks.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []checks.CIFailureView{}})
 		default:
 			http.NotFound(w, r)
 		}

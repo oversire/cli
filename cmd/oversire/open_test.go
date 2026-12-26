@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
@@ -23,10 +24,10 @@ import (
 
 type oneGroup struct{}
 
-func (oneGroup) Snapshot() (wire.Group, bool) {
-	return wire.Group{Name: "My machines", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mini"}}}, true
+func (oneGroup) Snapshot() (fleet.Group, bool) {
+	return fleet.Group{Name: "My machines", Members: []fleet.GroupMember{{Machine: "mbp"}, {Machine: "mini"}}}, true
 }
-func (oneGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
+func (oneGroup) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
 type noEvents struct{}
 
@@ -34,7 +35,7 @@ func (noEvents) Add(context.Context, event.Draft) {}
 
 // linkDaemon runs a daemon with the link routes. The shim of mbp is on loopback, and it tells that it opens links
 // when links is true. It gives the openRoute frames that the shim gets.
-func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
+func linkDaemon(t *testing.T, c *cli, links bool) <-chan fleet.OpenRoute {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -92,15 +93,15 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	frames := make(chan wire.OpenRoute, 4)
+	frames := make(chan fleet.OpenRoute, 4)
 	go func() {
 		for {
 			_, data, err := conn.Read(ctx)
 			if err != nil {
 				return
 			}
-			var f wire.OpenRouteFrame
-			if json.Unmarshal(data, &f) == nil && f.Type == wire.FrameOpenRoute {
+			var f fleet.OpenRouteFrame
+			if json.Unmarshal(data, &f) == nil && f.Type == fleet.FrameOpenRoute {
 				frames <- f.Open
 			}
 		}
@@ -122,7 +123,7 @@ func TestOpenCommand(t *testing.T) {
 	}
 	select {
 	case o := <-frames:
-		if o.Path != "item/OVERSIRE-400" || o.Source != wire.OpenCLI || o.Daemon != "mbp" || o.Agent != "claude s-1" {
+		if o.Path != "item/OVERSIRE-400" || o.Source != fleet.OpenCLI || o.Daemon != "mbp" || o.Agent != "claude s-1" {
 			t.Fatalf("frame %+v", o)
 		}
 	case <-time.After(2 * time.Second):
@@ -146,8 +147,8 @@ func TestOpenCommand(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"open", "OVERSIRE-1", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.OpenResult
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.Machine != "mbp" || res.How != wire.OpenByInput {
+	var res fleet.OpenResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.Machine != "mbp" || res.How != fleet.OpenByInput {
 		t.Fatalf("json %s", out)
 	}
 

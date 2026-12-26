@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 
 	goruntime "runtime"
@@ -164,7 +165,7 @@ func (c *cli) preferBase(base string) {
 func (c *cli) renewClient(d daemonClient, l clientLink) daemonClient {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var cred wire.DeviceCredential
+	var cred fleet.DeviceCredential
 	if err := d.call(ctx, http.MethodPost, "/v1/group/renew", struct{}{}, &cred); err != nil {
 		if c.log != nil {
 			c.log.Debug("client renew", "err", err)
@@ -177,7 +178,7 @@ func (c *cli) renewClient(d daemonClient, l clientLink) daemonClient {
 		}
 		d.token = cred.Token
 	}
-	var g wire.Group
+	var g fleet.Group
 	if d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g) == nil {
 		for _, m := range g.Members {
 			if m.Machine == l.Target {
@@ -256,8 +257,8 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 		return err
 	}
 	machine := cmp.Or(*name, config.ShortHost())
-	req := wire.JoinRequest{Code: code, Machine: machine, Host: config.ShortHost(), Kind: wire.DeviceCLI, Nonce: wire.RandomHex(8)}
-	var res wire.JoinResult
+	req := fleet.JoinRequest{Code: code, Machine: machine, Host: config.ShortHost(), Kind: fleet.DeviceCLI, Nonce: app.RandomHex(8)}
+	var res fleet.JoinResult
 	if withCode {
 		if res, err = fleet.JoinWithCode(ctx, peer.New(hc), base, req); err != nil {
 			if re, ok := errors.AsType[*fleet.RemoteError](err); ok && re.Code == http.StatusForbidden {
@@ -330,10 +331,10 @@ func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string
 }
 
 // pairByRequest sends a join request and waits for the approval on the target.
-func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, target string, req wire.JoinRequest) (wire.JoinResult, error) {
+func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, target string, req fleet.JoinRequest) (fleet.JoinResult, error) {
 	p, err := fleet.RequestJoin(ctx, peer.New(hc), base, req)
 	if err != nil {
-		return wire.JoinResult{}, fmt.Errorf("%s did not take the request: %w", target, err)
+		return fleet.JoinResult{}, fmt.Errorf("%s did not take the request: %w", target, err)
 	}
 	fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s.\nApprove it on %s: Settings › Machines, or oversire group approve %s\n",
 		p.Request, target, p.Confirm, host, p.Request)

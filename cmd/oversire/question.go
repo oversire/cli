@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const questionUsage = `usage:
@@ -69,7 +69,7 @@ func machineQuery(machine string) string {
 }
 
 // questionText is the first line of the first item of a question.
-func questionText(q wire.DaemonQuestion) string {
+func questionText(q session.DaemonQuestion) string {
 	if len(q.Items) == 0 {
 		return ""
 	}
@@ -93,7 +93,7 @@ func (c *cli) questionLs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.DaemonQuestionsPage
+	var page session.DaemonQuestionsPage
 	if err := s.call(ctx, http.MethodGet, "/v1/questions", nil, &page); err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (c *cli) questionLs(ctx context.Context, args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSESSION\tHARNESS\tVIA\tANSWER HERE\tASKED\tQUESTION")
 	for _, q := range page.Questions {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", q.ID, q.Session, q.Harness, q.Via, q.Answerable, q.AskedAt.Local().Format(time.DateTime), questionText(wire.DaemonQuestion(q)))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", q.ID, q.Session, q.Harness, q.Via, q.Answerable, q.AskedAt.Local().Format(time.DateTime), questionText(session.DaemonQuestion(q)))
 	}
 	return tw.Flush()
 }
@@ -156,7 +156,7 @@ func (c *cli) questionShow(ctx context.Context, args []string) error {
 		return err
 	}
 	var got struct {
-		Answer *wire.QuestionAnswer `json:"answer"`
+		Answer *session.QuestionAnswer `json:"answer"`
 	}
 	if err := s.call(ctx, http.MethodGet, "/v1/questions/"+url.PathEscape(pos[0])+"/given"+machineQuery(*machine), nil, &got); err != nil {
 		return err
@@ -224,16 +224,16 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.DaemonQuestionsPage
+	var page session.DaemonQuestionsPage
 	if err := s.call(ctx, http.MethodGet, "/v1/questions", nil, &page); err != nil {
 		return err
 	}
-	i := slices.IndexFunc(page.Questions, func(q wire.DaemonQuestion) bool { return q.ID == id })
+	i := slices.IndexFunc(page.Questions, func(q session.DaemonQuestion) bool { return q.ID == id })
 	if i < 0 {
 		return fmt.Errorf("There is no open question %s on this machine. Use --app for a question of another machine.", id)
 	}
 	q := page.Questions[i]
-	var it *wire.DaemonQuestionItem
+	var it *session.DaemonQuestionItem
 	for j := range q.Items {
 		if (*item == "" && len(q.Items) == 1) || q.Items[j].ID == *item {
 			it = &q.Items[j]
@@ -246,16 +246,16 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 		}
 		return questionUsageErr(fmt.Errorf("the question has the items %s: give one with --item", strings.Join(ids, ", ")))
 	}
-	ans := wire.QuestionAnswerItem{ID: it.ID, Choices: []string(choices), Other: text}
+	ans := session.QuestionAnswerItem{ID: it.ID, Choices: []string(choices), Other: text}
 	if ans.Choices == nil {
 		ans.Choices = []string{}
 	}
-	if text != "" && slices.ContainsFunc(it.Options, func(o wire.QuestionOption) bool { return o.Label == text }) {
+	if text != "" && slices.ContainsFunc(it.Options, func(o session.QuestionOption) bool { return o.Label == text }) {
 		ans.Choices, ans.Other = []string{text}, ""
 	}
-	var res wire.DaemonAnswerResult
+	var res session.DaemonAnswerResult
 	err = s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(id)+"/answer",
-		wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{ans}, Note: *note}, &res)
+		session.QuestionAnswer{ID: id, Items: []session.QuestionAnswerItem{ans}, Note: *note}, &res)
 	if err != nil {
 		return err
 	}
@@ -263,11 +263,11 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 		return c.printJSON(res)
 	}
 	switch res.Result {
-	case wire.AnswerSent:
+	case session.AnswerSent:
 		fmt.Fprintln(c.out, "The answer is sent.")
-	case wire.AnswerAlreadyAnswered:
+	case session.AnswerAlreadyAnswered:
 		fmt.Fprintln(c.out, "Another client answered this question already.")
-	case wire.AnswerGone:
+	case session.AnswerGone:
 		fmt.Fprintln(c.out, "The question is gone. The agent does not wait for it.")
 	default:
 		return fmt.Errorf("%s: %s", res.Code, res.Message)
@@ -303,7 +303,7 @@ func (c *cli) questionHold(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var plan wire.KeepGoingPlan
+	var plan session.KeepGoingPlan
 	if err := s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(pos[0])+"/hold"+machineQuery(*machine), struct{}{}, &plan); err != nil {
 		return err
 	}

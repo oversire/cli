@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -782,9 +783,9 @@ func TestEpicShowAndListHealth(t *testing.T) {
 }
 
 func reviewAnswer(call appCall) wire.AppCallResult {
-	b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "auto", Effective: "pr", Detected: "The workspace folder is one git repo.",
+	b, _ := json.Marshal(settings.ProjectReview{Project: "BIG", Mode: "auto", Effective: "pr", Detected: "The workspace folder is one git repo.",
 		Root: "/w", Merge: "squash", ShipMerges: true, Cleanup: false,
-		Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Repo: "o/big-timer", Base: "dev", GithubDefault: "main"}, {Folder: "lib", GithubDefault: "main"}, {Folder: "x"}},
+		Repos: []settings.ProjectReviewRepo{{Folder: "big-timer", Repo: "o/big-timer", Base: "dev", GithubDefault: "main"}, {Folder: "lib", GithubDefault: "main"}, {Folder: "x"}},
 		Line:  "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes."})
 	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes.", Data: b}
 }

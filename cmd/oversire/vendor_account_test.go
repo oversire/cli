@@ -58,7 +58,7 @@ bigtimer:bt.example.com  bigtimer  failed  -     -         The token is not vali
 }
 
 func TestVendorAccountLsShowsMissingTokenAndFeed(t *testing.T) {
-	r := wire.VendorAccountRow{ID: "bigtimer:bt.example.com", Secret: "missing", Live: "live", Values: map[string]string{"server": "https://bt.example.com"}}
+	r := vendors.VendorAccountRow{ID: "bigtimer:bt.example.com", Secret: "missing", Live: "live", Values: map[string]string{"server": "https://bt.example.com"}}
 	if got := vendorAccountDetail(r); got != "server=https://bt.example.com no token feed live" {
 		t.Fatal(got)
 	}
@@ -74,7 +74,7 @@ func TestVendorAccountLsJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.Summary != "2 vendor accounts." {
 		t.Fatal(err, out)
 	}
-	var rows []wire.VendorAccountRow
+	var rows []vendors.VendorAccountRow
 	if err := json.Unmarshal(res.Data, &rows); err != nil || len(rows) != 2 || rows[0].User != "Ada" {
 		t.Fatal(err, rows)
 	}
@@ -90,11 +90,11 @@ func TestVendorAccountAddTokenOnStdin(t *testing.T) {
 	if call.Action != "vendorAccount.add" {
 		t.Fatal(call)
 	}
-	var got wire.VendorAccountAddArgs
+	var got vendors.VendorAccountAddArgs
 	if err := json.Unmarshal(call.Args, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := wire.VendorAccountAddArgs{Provider: "plane", Values: map[string]string{"workspace": "acme"}, Token: "tok"}
+	want := vendors.VendorAccountAddArgs{Provider: "plane", Values: map[string]string{"workspace": "acme"}, Token: "tok"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -285,7 +285,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	book.Add(webserver.VendorAccountActions(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
 		Rows: session.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
 		Forget:  func(context.Context, string) error { return nil },
-		Dropped: func(context.Context, server.Who, wire.AccountID) error { return nil }}))...)
+		Dropped: func(context.Context, server.Who, vendors.AccountID) error { return nil }}))...)
 	app := appDaemon(t, c, book.Routes()...)
 	for _, tc := range []struct {
 		args []string

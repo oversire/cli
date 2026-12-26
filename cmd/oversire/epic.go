@@ -18,7 +18,9 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
@@ -507,7 +509,7 @@ func (c *cli) callAction(ctx context.Context, f *appFlags, id string, args map[s
 	}
 	if strings.HasPrefix(id, "item.") || strings.HasPrefix(id, "epic.") || strings.HasPrefix(id, "intake.") {
 		start := time.Now()
-		defer func() { c.reportSpan(ctx, wire.SpanRemote, "tracker", "oversire "+f.fs.Name(), "", start, time.Now()) }()
+		defer func() { c.reportSpan(ctx, usage.SpanRemote, "tracker", "oversire "+f.fs.Name(), "", start, time.Now()) }()
 	}
 	return d.action(ctx, id, wire.ActionRequest{Args: b, Agent: f.agent(), Command: f.fs.Name()})
 }
@@ -944,7 +946,7 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		var cur wire.ProjectReview
+		var cur settings.ProjectReview
 		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
@@ -956,7 +958,7 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 
 // printProjectReview prints the review setting of a project: the line of the skill, then the values.
 func (c *cli) printProjectReview(data json.RawMessage) error {
-	var r wire.ProjectReview
+	var r settings.ProjectReview
 	if err := json.Unmarshal(data, &r); err != nil {
 		return c.printData(data)
 	}

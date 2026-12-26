@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"strings"
 
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
-	"github.com/oversire/cli/wire"
 )
 
 const digestUsage = "usage: oversire digest --harness claude|codex --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]"
@@ -23,10 +23,10 @@ func (c *cli) digest(args []string) error {
 	harness := fs.String("harness", digest.Claude, "the harness of the session")
 	session := fs.String("session", "", "the harness session id, or the path of the transcript file")
 	markers := fs.Bool("markers", false, "print gzip and base64 between OVERSIRE-DIGEST-BEGIN and OVERSIRE-DIGEST-END")
-	source := fs.String("source", wire.DigestFromFile, "the source field of the digest")
-	earlier := fs.Int("earlier", wire.DefaultEarlier, "the number of earlier turns")
-	full := fs.Int("full", wire.DefaultFull, "the number of last turns with the full text")
-	maxChars := fs.Int("max-chars", wire.DefaultMaxChars, "the maximum length of the text of one last turn")
+	source := fs.String("source", sessionbook.DigestFromFile, "the source field of the digest")
+	earlier := fs.Int("earlier", sessionbook.DefaultEarlier, "the number of earlier turns")
+	full := fs.Int("full", sessionbook.DefaultFull, "the number of last turns with the full text")
+	maxChars := fs.Int("max-chars", sessionbook.DefaultMaxChars, "the maximum length of the text of one last turn")
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
 	}
@@ -39,7 +39,7 @@ func (c *cli) digest(args []string) error {
 		return &exitError{2, errors.New(digestUsage)}
 	}
 
-	body, err := c.readDigest(*harness, *session, wire.NewHistoryBudget(*earlier, *full, *maxChars), *source)
+	body, err := c.readDigest(*harness, *session, sessionbook.NewHistoryBudget(*earlier, *full, *maxChars), *source)
 	if err != nil {
 		if !*markers {
 			return err
@@ -64,7 +64,7 @@ func (c *cli) digest(args []string) error {
 	return nil
 }
 
-func (c *cli) readDigest(harness, session string, b wire.HistoryBudget, source string) ([]byte, error) {
+func (c *cli) readDigest(harness, session string, b sessionbook.HistoryBudget, source string) ([]byte, error) {
 	r, err := digest.ForHarness(harness, c.home)
 	if err != nil {
 		return nil, err

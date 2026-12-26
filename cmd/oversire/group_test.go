@@ -62,7 +62,7 @@ func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*fleet.Roster, *f
 		t.Fatal(err)
 	}
 	store := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	if err := store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: 7690}); err != nil {
+	if err := store.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "mbp", Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
 	joins := fleet.NewJoins(store, peer.New(http.DefaultClient), nil, nil, nil)
@@ -120,18 +120,18 @@ func TestGroupCommands(t *testing.T) {
 		caller, ok := webserver.Devices{DeviceRoster: store}.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})
+			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{fleet.FeatureActions}})
 		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
 			http.NotFound(w, r)
 		case mbaWindows:
-			server.WriteError(w, http.StatusConflict, wire.NoWindowsHome)
+			server.WriteError(w, http.StatusConflict, fleet.NoWindowsHome)
 		default:
 			server.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 3, "offline": true})
 		}
 	}))
 	t.Cleanup(member.Close)
-	p, err := joins.Request(wire.JoinRequest{Machine: "mba", Host: "127.0.0.1", Port: member.Listener.Addr().(*net.TCPAddr).Port,
-		Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"})
+	p, err := joins.Request(fleet.JoinRequest{Machine: "mba", Host: "127.0.0.1", Port: member.Listener.Addr().(*net.TCPAddr).Port,
+		Kind: fleet.DeviceDaemon, Nonce: "0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestGroupCommands(t *testing.T) {
 	// A Windows member refuses. The command gives its text, and the home does not change.
 	out.Reset()
 	err = c.group(ctx, []string{"home", "mba"})
-	if _, home := store.Info(); err == nil || err.Error() != wire.NoWindowsHome || out.Len() != 0 || home != "mbp" {
+	if _, home := store.Info(); err == nil || err.Error() != fleet.NoWindowsHome || out.Len() != 0 || home != "mbp" {
 		t.Fatalf("%v, output %q, home %s", err, out, home)
 	}
 	mbaWindows = false
@@ -229,7 +229,7 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	if s := show(); !strings.HasSuffix(s, "automations: run oversire group take-state on mbp\n") {
 		t.Fatal(s)
 	}
-	if _, err := book.Acquire("automations", wire.LeaseRequest{Holder: "app-mbp", HolderName: "OverSire on mbp", TTLSeconds: 90}); err != nil {
+	if _, err := book.Acquire("automations", fleet.LeaseRequest{Holder: "app-mbp", HolderName: "OverSire on mbp", TTLSeconds: 90}); err != nil {
 		t.Fatal(err)
 	}
 	if s := show(); !strings.HasSuffix(s, "automations: OverSire on mbp\n") {
@@ -239,14 +239,14 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	// A Windows home with a member is not alone.
 	daemonOS = "windows"
 	// A worker is another member. A client is a machine with an app and no daemon.
-	p, err := joins.Request(wire.JoinRequest{Machine: "mini", Host: "mini", Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"})
+	p, err := joins.Request(fleet.JoinRequest{Machine: "mini", Host: "mini", Kind: fleet.DeviceDaemon, Nonce: "0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := joins.Decide(p.Request, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Issue(wire.GroupDevice{Machine: "mba"}); err != nil {
+	if _, err := store.Issue(fleet.GroupDevice{Machine: "mba"}); err != nil {
 		t.Fatal(err)
 	}
 	s := show()
@@ -315,7 +315,7 @@ func TestGroupUpdateCommand(t *testing.T) {
 	var asked []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/group", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.Group{Home: "mbp", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}, {Machine: "mini"}}})
+		server.WriteJSON(w, http.StatusOK, fleet.Group{Home: "mbp", Members: []fleet.GroupMember{{Machine: "mbp"}, {Machine: "mba"}, {Machine: "mini"}}})
 	})
 	mux.HandleFunc("POST /v1/update", func(w http.ResponseWriter, r *http.Request) {
 		m := r.URL.Query().Get("machine")
@@ -346,11 +346,11 @@ func TestGroupRecoverHomeCommand(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/group":
-			server.WriteJSON(w, http.StatusOK, wire.Group{ID: "g1", Name: "My machines", Home: home, Version: 3, HomeEpoch: epoch,
-				Members: []wire.GroupMember{
+			server.WriteJSON(w, http.StatusOK, fleet.Group{ID: "g1", Name: "My machines", Home: home, Version: 3, HomeEpoch: epoch,
+				Members: []fleet.GroupMember{
 					{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen, LastSeen: &seen},
 					{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.2"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen}},
-				Devices: []wire.GroupDevice{}})
+				Devices: []fleet.GroupDevice{}})
 		case "/v1/whoami":
 			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home, OS: daemonOS})
 		case "/v1/group/recover-home":
@@ -380,7 +380,7 @@ func TestGroupRecoverHomeCommand(t *testing.T) {
 
 	// A Windows machine stops at once: it asks for no name and calls no route.
 	daemonOS = "windows"
-	if err := run("mbp\n", "recover-home"); err == nil || err.Error() != wire.NoWindowsHome || calls != 0 || out.Len() != 0 {
+	if err := run("mbp\n", "recover-home"); err == nil || err.Error() != fleet.NoWindowsHome || calls != 0 || out.Len() != 0 {
 		t.Fatalf("%v, calls %d, output %q", err, calls, out)
 	}
 	daemonOS = "linux"

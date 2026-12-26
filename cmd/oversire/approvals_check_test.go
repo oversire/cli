@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestApprovalsCheck(t *testing.T) {
 	cl, out, _ := testCLI(t, "")
 	dir := cl.paths.Dir
-	s := wire.DefaultApprovalSettings()
+	s := session.DefaultApprovalSettings()
 	s.AutoApprove = true
 	if err := config.WriteJSON(config.Paths{Dir: dir}.Approvals(), s); err != nil {
 		t.Fatal(err)

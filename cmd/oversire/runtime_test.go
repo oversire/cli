@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 )
 
 // rtDaemon answers each route with the canned JSON of its "METHOD path" key and records the requests.
@@ -53,11 +54,11 @@ func rtSetup(t *testing.T, answer map[string]any) (*cli, *strings.Builder, *rtDa
 	return c, sb, d
 }
 
-var orcaRuntime = wire.DaemonRuntime{ID: "orca", Name: "Orca", Installed: true, Reachable: true, Version: "1.2.3",
-	Stream: &wire.RuntimeStream{State: wire.StreamLive}}
+var orcaRuntime = session.DaemonRuntime{ID: "orca", Name: "Orca", Installed: true, Reachable: true, Version: "1.2.3",
+	Stream: &session.RuntimeStream{State: session.StreamLive}}
 
 func TestRuntimeLs(t *testing.T) {
-	c, out, d := rtSetup(t, map[string]any{"GET /v1/runtimes": wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
+	c, out, d := rtSetup(t, map[string]any{"GET /v1/runtimes": session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{
 		orcaRuntime, {ID: "oversire", Name: "OverSire", Installed: true, Error: "down"}}}})
 	if err := c.runtime(context.Background(), []string{"ls"}); err != nil {
 		t.Fatal(err)
@@ -71,7 +72,7 @@ func TestRuntimeLs(t *testing.T) {
 	if err := c.runtime(context.Background(), []string{"ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.DaemonRuntimesPage
+	var page session.DaemonRuntimesPage
 	if err := json.Unmarshal([]byte(out.String()), &page); err != nil || len(page.Runtimes) != 2 {
 		t.Fatalf("json: %v\n%s", err, out)
 	}
@@ -84,7 +85,7 @@ func TestRuntimeLs(t *testing.T) {
 }
 
 func TestRuntimeRepos(t *testing.T) {
-	c, out, _ := rtSetup(t, map[string]any{"GET /v1/repos": wire.DaemonReposPage{Repos: []wire.DaemonRepo{
+	c, out, _ := rtSetup(t, map[string]any{"GET /v1/repos": session.DaemonReposPage{Repos: []session.DaemonRepo{
 		{ID: "r1", Runtime: "orca", Name: "oversire", Path: "/w/oversire"}}}})
 	if err := c.runtime(context.Background(), []string{"repos"}); err != nil {
 		t.Fatal(err)
@@ -121,9 +122,9 @@ func TestRuntimeRetry(t *testing.T) {
 
 func TestRuntimeModels(t *testing.T) {
 	c, out, d := rtSetup(t, map[string]any{
-		"GET /v1/agents/claude/models": wire.AgentModels{Agent: "claude", Source: wire.ModelSourceWire,
-			Models: []wire.AgentModel{{ID: "opus", Name: "Opus", IsDefault: true}}},
-		"GET /v1/agents/pi/models": wire.AgentModels{Agent: "pi", Source: wire.ModelSourceNone, Reason: "pi cannot list its models."},
+		"GET /v1/agents/claude/models": agent.AgentModels{Agent: "claude", Source: agent.ModelSourceWire,
+			Models: []agent.AgentModel{{ID: "opus", Name: "Opus", IsDefault: true}}},
+		"GET /v1/agents/pi/models": agent.AgentModels{Agent: "pi", Source: agent.ModelSourceNone, Reason: "pi cannot list its models."},
 	})
 	if err := c.runtime(context.Background(), []string{"models", "claude"}); err != nil {
 		t.Fatal(err)
@@ -144,7 +145,7 @@ func TestRuntimeModels(t *testing.T) {
 }
 
 func TestRuntimeAgents(t *testing.T) {
-	page := wire.RuntimeAgentsPage{Runtime: "orca", Agents: []wire.RuntimeAgent{{ID: "opencode", Name: "OpenCode"}, {ID: "omp", Name: "OMP", Default: true}}}
+	page := session.RuntimeAgentsPage{Runtime: "orca", Agents: []session.RuntimeAgent{{ID: "opencode", Name: "OpenCode"}, {ID: "omp", Name: "OMP", Default: true}}}
 	c, out, d := rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents": page})
 	ctx := context.Background()
 	// The default runtime is orca.
@@ -163,13 +164,13 @@ func TestRuntimeAgents(t *testing.T) {
 	if err := c.runtime(ctx, []string{"agents", "orca", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.RuntimeAgentsPage
+	var got session.RuntimeAgentsPage
 	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || len(got.Agents) != 2 || got.Runtime != "orca" {
 		t.Fatalf("json: %v\n%s", err, out)
 	}
 	// An empty list shows its reason. An unknown runtime is an error. Two runtimes are a usage error.
 	out.Reset()
-	c, out, _ = rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents": wire.RuntimeAgentsPage{Runtime: "orca", Reason: "Orca is not running."}})
+	c, out, _ = rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents": session.RuntimeAgentsPage{Runtime: "orca", Reason: "Orca is not running."}})
 	if err := c.runtime(ctx, []string{"agents"}); err != nil || !strings.Contains(out.String(), "No agent kinds for orca. Orca is not running.") {
 		t.Fatalf("empty: %v\n%s", err, out)
 	}
@@ -182,7 +183,7 @@ func TestRuntimeAgents(t *testing.T) {
 }
 
 func TestRuntimeModelsWithRuntime(t *testing.T) {
-	m := wire.AgentModels{Agent: "opencode", Source: wire.ModelSourceOrca, Models: []wire.AgentModel{
+	m := agent.AgentModels{Agent: "opencode", Source: agent.ModelSourceOrca, Models: []agent.AgentModel{
 		{ID: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Efforts: []string{"low", "high", "max", "default"}}}}
 	c, out, d := rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents/opencode/models": m})
 	ctx := context.Background()
@@ -199,7 +200,7 @@ func TestRuntimeModelsWithRuntime(t *testing.T) {
 	if r, _ := d.last(); r != "GET /v1/runtimes/orca/agents/opencode/models?repo=%2FUsers%2Fada%2FProjects%2Fapp" {
 		t.Fatal(r)
 	}
-	var got wire.AgentModels
+	var got agent.AgentModels
 	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || got.Source != "orca" || len(got.Models) != 1 || len(got.Models[0].Efforts) != 4 {
 		t.Fatalf("json: %v\n%s", err, out)
 	}
@@ -213,8 +214,8 @@ func TestRuntimeModelsWithRuntime(t *testing.T) {
 }
 
 func TestWorkspaceLs(t *testing.T) {
-	c, out, _ := rtSetup(t, map[string]any{"GET /v1/workspaces": wire.DaemonWorkspacesPage{
-		Workspaces: []wire.DaemonWorkspace{{ID: "w1", Runtime: "orca", Kind: wire.KindWorktree, Branch: "oversire-1", Path: "/w/wt", LastActivity: time.Now()}},
+	c, out, _ := rtSetup(t, map[string]any{"GET /v1/workspaces": session.DaemonWorkspacesPage{
+		Workspaces: []session.DaemonWorkspace{{ID: "w1", Runtime: "orca", Kind: session.KindWorktree, Branch: "oversire-1", Path: "/w/wt", LastActivity: time.Now()}},
 		Errors:     map[string]string{"oversire": "not reachable"}}})
 	if err := c.workspace(context.Background(), []string{"ls"}); err != nil {
 		t.Fatal(err)
@@ -227,15 +228,15 @@ func TestWorkspaceLs(t *testing.T) {
 }
 
 func TestWorkspaceRm(t *testing.T) {
-	page := wire.DaemonWorkspacesPage{Workspaces: []wire.DaemonWorkspace{{ID: "w1", Runtime: "orca"}, {ID: "dup", Runtime: "orca"}, {ID: "dup", Runtime: "oversire"}}}
-	c, out, d := rtSetup(t, map[string]any{"GET /v1/workspaces": page, "DELETE /v1/workspaces/w1": wire.WorkspaceRemoval{Warning: "a hook failed"}})
+	page := session.DaemonWorkspacesPage{Workspaces: []session.DaemonWorkspace{{ID: "w1", Runtime: "orca"}, {ID: "dup", Runtime: "orca"}, {ID: "dup", Runtime: "oversire"}}}
+	c, out, d := rtSetup(t, map[string]any{"GET /v1/workspaces": page, "DELETE /v1/workspaces/w1": session.WorkspaceRemoval{Warning: "a hook failed"}})
 	if err := c.workspace(context.Background(), []string{"rm", "w1", "--force", "--run-hooks"}); err != nil {
 		t.Fatal(err)
 	}
 	r, body := d.last()
-	var rm wire.WorkspaceRemove
+	var rm session.WorkspaceRemove
 	json.Unmarshal([]byte(body), &rm)
-	if r != "DELETE /v1/workspaces/w1" || rm != (wire.WorkspaceRemove{Runtime: "orca", Force: true, RunHooks: true}) {
+	if r != "DELETE /v1/workspaces/w1" || rm != (session.WorkspaceRemove{Runtime: "orca", Force: true, RunHooks: true}) {
 		t.Fatal(r, body)
 	}
 	if !strings.Contains(out.String(), "Removed the workspace w1 of orca.") || !strings.Contains(out.String(), "Warning: a hook failed") {

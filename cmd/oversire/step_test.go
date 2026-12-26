@@ -14,10 +14,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/flow/runbook"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/runbook"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -26,29 +30,29 @@ import (
 type bookLauncher struct {
 	book *session.Book
 	mu   sync.Mutex
-	reqs []wire.LaunchRequest
+	reqs []session.LaunchRequest
 }
 
-func (l *bookLauncher) Launch(_ context.Context, rt string, _ runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+func (l *bookLauncher) Launch(_ context.Context, rt string, _ runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	l.mu.Lock()
 	l.reqs = append(l.reqs, r)
 	id := fmt.Sprintf("s%d", len(l.reqs))
 	l.mu.Unlock()
-	working := wire.PhaseWorking
+	working := session.PhaseWorking
 	l.book.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: &rt, Key: &r.Key, Prompt: &r.Prompt, State: &working})
-	return runtime.Started{Session: wire.SessionRef{ID: id}, PaneKey: id, TurnStarted: true}, nil
+	return runtime.Started{Session: session.SessionRef{ID: id}, PaneKey: id, TurnStarted: true}, nil
 }
 
-func (l *bookLauncher) Stop(context.Context, string, runtime.Order, wire.SessionRef) error {
+func (l *bookLauncher) Stop(context.Context, string, runtime.Order, session.SessionRef) error {
 	return nil
 }
 
 type onePicker struct{}
 
-func (onePicker) Pick(context.Context, string) (string, error) { return wire.RuntimeOversire, nil }
+func (onePicker) Pick(context.Context, string) (string, error) { return agent.RuntimeOversire, nil }
 
 // stepDaemon runs a real server with the runbook engine on a free loopback port, and points the config of c at it.
-func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun) {
+func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan runbook.RunbookRun) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -68,11 +72,11 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun)
 	}
 	srv := server.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
-	out := make(chan wire.RunbookRun, 64)
+	out := make(chan runbook.RunbookRun, 64)
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(t.TempDir(), "runbooks")), &bookLauncher{book: book}, onePicker{}, book, "mbp",
-		func(_ context.Context, r wire.RunbookRun) { out <- r }, nil)
+		func(_ context.Context, r runbook.RunbookRun) { out <- r }, nil)
 	engine.Log = c.log
-	srv.Handle(runbook.NewRoutes(engine, func() string { return "" }).Routes()...)
+	srv.Handle(webserver.NewRunbookRuns(engine, func() string { return "" }).Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { srv.Run(ctx); close(done) }()
@@ -94,7 +98,7 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun)
 }
 
 // await reads the runs that the engine tells until f is true for one.
-func await(t *testing.T, runs <-chan wire.RunbookRun, f func(wire.RunbookRun) bool) wire.RunbookRun {
+func await(t *testing.T, runs <-chan runbook.RunbookRun, f func(runbook.RunbookRun) bool) runbook.RunbookRun {
 	t.Helper()
 	timeout := time.After(3 * time.Second)
 	for {
@@ -109,9 +113,9 @@ func await(t *testing.T, runs <-chan wire.RunbookRun, f func(wire.RunbookRun) bo
 	}
 }
 
-func working(step string) func(wire.RunbookRun) bool {
-	return func(r wire.RunbookRun) bool {
-		return r.Current == step && len(r.Steps) > 0 && r.Steps[len(r.Steps)-1].State == wire.StepWorking
+func working(step string) func(runbook.RunbookRun) bool {
+	return func(r runbook.RunbookRun) bool {
+		return r.Current == step && len(r.Steps) > 0 && r.Steps[len(r.Steps)-1].State == runbook.StepWorking
 	}
 }
 
@@ -122,16 +126,16 @@ func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 	base, runs := stepDaemon(t, c)
 	ctx := context.Background()
 	d, _ := c.daemonClient()
-	start := wire.RunbookStart{
-		Item: wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "OVERSIRE"}, ID: "i1", Key: "OVERSIRE-341"},
-		Repo: "/r/app", Agents: map[string]wire.AgentLaunch{"claude": {CLI: "claude"}},
-		Runbook: wire.Runbook{ID: "two", Name: "Two", Steps: []wire.RunbookStep{
+	start := runbook.RunbookStart{
+		Item: session.ItemRef{Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "OVERSIRE"}, ID: "i1", Key: "OVERSIRE-341"},
+		Repo: "/r/app", Agents: map[string]session.AgentLaunch{"claude": {CLI: "claude"}},
+		Runbook: settings.Runbook{ID: "two", Name: "Two", Steps: []settings.RunbookStep{
 			{ID: "plan", Name: "Plan", Agent: "claude", Prompt: "Plan {key}. Then run {done} --verdict done."},
-			{ID: "review", Name: "Review", Agent: "claude", Prompt: "Review {key}. Then run {done} --verdict pass.", Review: &wire.Review{Fix: "fix", Rounds: 1}},
+			{ID: "review", Name: "Review", Agent: "claude", Prompt: "Review {key}. Then run {done} --verdict pass.", Review: &settings.Review{Fix: "fix", Rounds: 1}},
 			{ID: "fix", Name: "Fix", Agent: "claude", Prompt: "Fix {key}. Then run {done} --verdict done."},
 		}},
 	}
-	var run wire.RunbookRun
+	var run runbook.RunbookRun
 	if err := d.call(ctx, "POST", "/v1/runbook-runs", start, &run); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +158,7 @@ func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 	if s := step("--step", "review", "--verdict", "pass"); s != "Step 2 of 3 Review: pass. Next: done." {
 		t.Fatal(s)
 	}
-	r = await(t, runs, func(r wire.RunbookRun) bool { return r.State == wire.RunDone })
+	r = await(t, runs, func(r runbook.RunbookRun) bool { return r.State == runbook.RunDone })
 	if trail := fmt.Sprintf("%d %s %s", len(r.Steps), r.Steps[2].Step, r.Steps[2].State); trail != "3 fix skipped" {
 		t.Fatal(trail)
 	}
@@ -173,7 +177,7 @@ func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatal(err, resp)
 	}
-	var open []wire.RunbookRun
+	var open []runbook.RunbookRun
 	json.NewDecoder(resp.Body).Decode(&open)
 	resp.Body.Close()
 	if open == nil || len(open) != 0 {

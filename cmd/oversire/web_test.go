@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestWebCommands(t *testing.T) {
@@ -25,14 +25,14 @@ func TestWebCommands(t *testing.T) {
 	}
 	c, out, _ := testCLI(t, "")
 	appDaemon(t, c,
-		stub("POST /v1/web/codes", wire.WebCode{Code: "048213", URL: "http://mbp:7690/ui/pair", ExpiresAt: seen}),
-		stub("GET /v1/web/devices", wire.WebDevicesPage{Devices: []wire.WebDevice{
-			{DeviceID: "7A8B", Name: "Safari on iPhone", Access: wire.WebAnswer, PairedAt: seen, LastSeen: &seen, Active: true},
+		stub("POST /v1/web/codes", fleet.WebCode{Code: "048213", URL: "http://mbp:7690/ui/pair", ExpiresAt: seen}),
+		stub("GET /v1/web/devices", fleet.WebDevicesPage{Devices: []fleet.WebDevice{
+			{DeviceID: "7A8B", Name: "Safari on iPhone", Access: fleet.WebAnswer, PairedAt: seen, LastSeen: &seen, Active: true},
 			{DeviceID: "9C0D", Name: "Chrome on Windows", PairedAt: seen},
 		}}),
 		stub("PUT /v1/web/devices/{id}", map[string]bool{"ok": true}),
-		stub("GET /v1/web/https", wire.WebHTTPS{On: true, Error: "tailscale does not answer"}),
-		stub("PUT /v1/web/https", wire.WebHTTPS{On: true, URL: "https://mbp:7443/ui/"}))
+		stub("GET /v1/web/https", fleet.WebHTTPS{On: true, Error: "tailscale does not answer"}),
+		stub("PUT /v1/web/https", fleet.WebHTTPS{On: true, URL: "https://mbp:7443/ui/"}))
 
 	for _, tc := range []struct {
 		args, call string

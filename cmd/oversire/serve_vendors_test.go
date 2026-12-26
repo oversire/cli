@@ -14,11 +14,11 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // vendorRunner is the child process seam: each binary tells version 9.0.0, and each command tells ok.
@@ -34,9 +34,9 @@ func (vendorRunner) Exec(_ context.Context, c proc.Cmd) (proc.Exit, error) {
 	return proc.Exit{Stdout: []byte("ok\n")}, nil
 }
 
-type vendorRows struct{ rows []wire.EventDraft }
+type vendorRows struct{ rows []event.Draft }
 
-func (r *vendorRows) Add(_ context.Context, d wire.EventDraft) {
+func (r *vendorRows) Add(_ context.Context, d event.Draft) {
 	r.rows = append(r.rows, d)
 }
 
@@ -44,11 +44,11 @@ func (r *vendorRows) Add(_ context.Context, d wire.EventDraft) {
 func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	id := wire.AccountID{Provider: "plane", ID: "ocral"}
+	id := vendors.AccountID{Provider: "plane", ID: "ocral"}
 	accounts, err := vendors.NewAccounts(vendors.Options{Vault: &memSecrets{m: map[string]string{}},
 		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: func() bool { return true },
 		Plan: func() vendors.Plan {
-			return vendors.Plan{Links: []wire.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
+			return vendors.Plan{Links: []vendors.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
 		}, Log: log})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestServeVendors(t *testing.T) {
 
 	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "5b6e"})
 	run("vendor", "run", "--project", "oversire", "--", "wi", "list")
-	if out.String() != "ok\n" || len(rows.rows) != 1 || rows.rows[0].ActorType != wire.ActorAgent || !strings.HasPrefix(rows.rows[0].Actor, "claude") {
+	if out.String() != "ok\n" || len(rows.rows) != 1 || rows.rows[0].ActorType != event.ActorAgent || !strings.HasPrefix(rows.rows[0].Actor, "claude") {
 		t.Fatalf("%q %+v", out, rows.rows)
 	}
 

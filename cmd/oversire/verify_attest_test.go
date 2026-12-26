@@ -15,13 +15,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const pushURL = "git@github.com:o/r.git"
 
 // pushCLI gives a cli whose git knows the tree of each sha, and a daemon that answers covered with a.
-func pushCLI(t *testing.T, stdin string, a wire.VerifyPushCheckAnswer) (*cli, *strings.Builder, *atomic.Int32) {
+func pushCLI(t *testing.T, stdin string, a checks.VerifyPushCheckAnswer) (*cli, *strings.Builder, *atomic.Int32) {
 	t.Helper()
 	c, _, _ := testCLI(t, stdin)
 	errOut := &strings.Builder{}
@@ -40,7 +40,7 @@ func pushCLI(t *testing.T, stdin string, a wire.VerifyPushCheckAnswer) (*cli, *s
 		_ = json.NewEncoder(w).Encode(a)
 	})
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.VerifyRepoSettings{Repo: "o/r", PushCheck: a.Mode, Jobs: []wire.VerifyJobCover{{Job: "lint", Commands: []string{"cli:make lint"}}}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRepoSettings{Repo: "o/r", PushCheck: a.Mode, Jobs: []checks.VerifyJobCover{{Job: "lint", Commands: []string{"cli:make lint"}}}})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -51,14 +51,14 @@ func pushCLI(t *testing.T, stdin string, a wire.VerifyPushCheckAnswer) (*cli, *s
 const pushLine = "refs/heads/main 1111111111111111111111111111111111111111 refs/heads/main 2222222222222222222222222222222222222222\n"
 
 func TestPushCheckCovered(t *testing.T) {
-	c, errOut, calls := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock, Covered: true})
+	c, errOut, calls := pushCLI(t, pushLine, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckBlock, Covered: true})
 	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil || errOut.Len() != 0 || calls.Load() != 1 {
 		t.Fatalf("%v %q %d", err, errOut, calls.Load())
 	}
 }
 
 func TestPushCheckWarn(t *testing.T) {
-	c, errOut, _ := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckWarn, Missing: []string{"lint"}})
+	c, errOut, _ := pushCLI(t, pushLine, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckWarn, Missing: []string{"lint"}})
 	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestPushCheckWarn(t *testing.T) {
 }
 
 func TestPushCheckBlock(t *testing.T) {
-	c, errOut, _ := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock})
+	c, errOut, _ := pushCLI(t, pushLine, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckBlock})
 	err := c.verify(context.Background(), []string{"push-check", "origin", pushURL})
 	if vExit(t, err) != 1 || !strings.Contains(errOut.String(), "To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.") {
 		t.Fatalf("%v %q", err, errOut)
@@ -80,7 +80,7 @@ func TestPushCheckBlock(t *testing.T) {
 }
 
 func TestPushCheckNoDaemon(t *testing.T) {
-	c, errOut, _ := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{})
+	c, errOut, _ := pushCLI(t, pushLine, checks.VerifyPushCheckAnswer{})
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestPushCheckNoDaemon(t *testing.T) {
 }
 
 func TestPushCheckEscape(t *testing.T) {
-	c, errOut, calls := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock})
+	c, errOut, calls := pushCLI(t, pushLine, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckBlock})
 	c.getenv = func(k string) string {
 		if k == "OVERSIRE_VERIFY" {
 			return "off"
@@ -111,7 +111,7 @@ func TestPushCheckEscape(t *testing.T) {
 
 func TestPushCheckDeleteRef(t *testing.T) {
 	del := "(delete) 0000000000000000000000000000000000000000 refs/heads/old 2222222222222222222222222222222222222222\n"
-	c, errOut, calls := pushCLI(t, del, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock})
+	c, errOut, calls := pushCLI(t, del, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckBlock})
 	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil || calls.Load() != 0 || errOut.Len() != 0 {
 		t.Fatalf("%v %d %q", err, calls.Load(), errOut)
 	}
@@ -119,10 +119,10 @@ func TestPushCheckDeleteRef(t *testing.T) {
 
 func TestVerifyRepoCoverFlags(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	var put wire.VerifyRepoSettings
+	var put checks.VerifyRepoSettings
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.VerifyRepoSettings{Repo: r.URL.Query().Get("repo"), PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{{Job: "old", Commands: []string{"make"}}}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRepoSettings{Repo: r.URL.Query().Get("repo"), PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{{Job: "old", Commands: []string{"make"}}}})
 	})
 	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&put)
@@ -135,7 +135,7 @@ func TestVerifyRepoCoverFlags(t *testing.T) {
 	if err := c.verify(context.Background(), args); err != nil {
 		t.Fatal(err)
 	}
-	if put.Repo != "o/r" || put.PushCheck != wire.PushCheckBlock || len(put.Jobs) != 2 ||
+	if put.Repo != "o/r" || put.PushCheck != checks.PushCheckBlock || len(put.Jobs) != 2 ||
 		put.Jobs[0].Job != "test" || put.Jobs[0].Commands[0] != "go test ./..." || put.Jobs[1].Commands[0] != "cli:make lint" {
 		t.Fatalf("%+v", put)
 	}
@@ -149,7 +149,7 @@ func TestVerifyRepoCoverFlags(t *testing.T) {
 
 func TestVerifyRepoPrepare(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	stored := checks.VerifyRepoSettings{PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
 		s := stored
@@ -157,7 +157,7 @@ func TestVerifyRepoPrepare(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(s)
 	})
 	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
-		stored = wire.VerifyRepoSettings{}
+		stored = checks.VerifyRepoSettings{}
 		_ = json.NewDecoder(r.Body).Decode(&stored)
 		_ = json.NewEncoder(w).Encode(stored)
 	})
@@ -184,7 +184,7 @@ func TestVerifyRepoPrepare(t *testing.T) {
 
 func TestVerifyRepoLinks(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	stored := checks.VerifyRepoSettings{PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
 		s := stored
@@ -192,7 +192,7 @@ func TestVerifyRepoLinks(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(s)
 	})
 	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
-		var s wire.VerifyRepoSettings
+		var s checks.VerifyRepoSettings
 		_ = json.NewDecoder(r.Body).Decode(&s)
 		for _, l := range s.Links {
 			if l == "bad" {
@@ -232,7 +232,7 @@ func TestVerifyRepoLinks(t *testing.T) {
 
 func TestVerifyRepoPins(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}, Pins: []string{"node@20.1.0"}}
+	stored := checks.VerifyRepoSettings{PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{}, Pins: []string{"node@20.1.0"}}
 	puts := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +242,7 @@ func TestVerifyRepoPins(t *testing.T) {
 	})
 	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
 		puts++
-		stored = wire.VerifyRepoSettings{}
+		stored = checks.VerifyRepoSettings{}
 		_ = json.NewDecoder(r.Body).Decode(&stored)
 		_ = json.NewEncoder(w).Encode(stored)
 	})
@@ -307,7 +307,7 @@ func TestVerifyRepoOS(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	errOut := &strings.Builder{}
 	c.errOut = errOut
-	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	stored := checks.VerifyRepoSettings{PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{}}
 	puts := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +317,7 @@ func TestVerifyRepoOS(t *testing.T) {
 	})
 	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
 		puts++
-		stored = wire.VerifyRepoSettings{}
+		stored = checks.VerifyRepoSettings{}
 		_ = json.NewDecoder(r.Body).Decode(&stored)
 		_ = json.NewEncoder(w).Encode(stored)
 	})
@@ -369,7 +369,7 @@ func TestVerifyRepoWrap(t *testing.T) {
 		}
 		return "", errors.New("unexpected git call")
 	}
-	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	stored := checks.VerifyRepoSettings{PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
 		s := stored
@@ -377,7 +377,7 @@ func TestVerifyRepoWrap(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(s)
 	})
 	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
-		var s wire.VerifyRepoSettings
+		var s checks.VerifyRepoSettings
 		_ = json.NewDecoder(r.Body).Decode(&s)
 		stored = s
 		_ = json.NewEncoder(w).Encode(stored)

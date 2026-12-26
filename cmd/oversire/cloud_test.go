@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -69,7 +70,7 @@ func TestCloudLoginJSONHasNoCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	var res wire.AppCallResult
-	var got wire.CloudLoginResult
+	var got vendors.CloudLoginResult
 	if json.Unmarshal(out.Bytes(), &res) != nil || json.Unmarshal(res.Data, &got) != nil || got.Device != "0A1B2C3D4E5F6071" || strings.Contains(out.String(), "ABCD-EFGH") {
 		t.Fatalf("out %q", out)
 	}
@@ -281,7 +282,7 @@ func testAccount(t *testing.T, hubURL string, client *http.Client) *vendors.Clou
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ans, err := account.Take(context.Background(), wire.CloudHandover{Hub: hubURL, Device: "A", Token: "account-token", On: true}); err != nil || !ans.Taken {
+	if ans, err := account.Take(context.Background(), vendors.CloudHandover{Hub: hubURL, Device: "A", Token: "account-token", On: true}); err != nil || !ans.Taken {
 		t.Fatal(ans, err)
 	}
 	return account
@@ -351,7 +352,7 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 		"cloud.repairHooks":  "cloud.repairHooks runs only from a CLI on mbp.",
 		"cloud.setRetention": "This Mac is not connected to the cloud.",
 	} {
-		res, err := acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
+		res, err := acts.Command(context.Background(), server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
 		if err != nil || !strings.HasPrefix(res.Summary, want) {
 			t.Error(id, res.Summary, err)
 		}
@@ -414,7 +415,7 @@ func TestHintsAccountBeforePairing(t *testing.T) {
 	if got := next(); got != "account" {
 		t.Fatal(got)
 	}
-	if err := account.Logout(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli"}); err != nil {
+	if err := account.Logout(context.Background(), server.Who{Type: event.ActorHuman, Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 	got := next()
@@ -429,8 +430,8 @@ func TestHintsAccountBeforePairing(t *testing.T) {
 // cloudHome is the group of the fake cloud: it serves the store.
 type cloudHome struct{}
 
-func (cloudHome) Snapshot() (wire.Group, bool) { return wire.Group{Home: "cloud"}, true }
-func (cloudHome) Self() wire.GroupMember       { return wire.GroupMember{Machine: "cloud"} }
+func (cloudHome) Snapshot() (fleet.Group, bool) { return fleet.Group{Home: "cloud"}, true }
+func (cloudHome) Self() fleet.GroupMember       { return fleet.GroupMember{Machine: "cloud"} }
 
 // The daemon with a sign-in syncs only while it owns the automatic work, and it reads before its jobs start.
 func TestCloudStateSync(t *testing.T) {
@@ -500,7 +501,7 @@ func TestCloudStateSync(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	// An app used this home before and quit, so the daemon has no mark. The sign-in is there.
-	leases, _ := json.Marshal(map[string]wire.Lease{"automations": {Name: "automations", Holder: "app-1", HolderName: "mbp", Epoch: 1,
+	leases, _ := json.Marshal(map[string]fleet.Lease{"automations": {Name: "automations", Holder: "app-1", HolderName: "mbp", Epoch: 1,
 		Until: time.Now().Add(-time.Hour).UTC()}})
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
@@ -558,13 +559,13 @@ func TestCloudStateSync(t *testing.T) {
 			}
 		}
 	}
-	pin := func(id string) wire.StoreOp {
-		return wire.StoreOp{Schema: wire.StoreSchema, Collection: "pins", ID: id, Op: wire.StorePut, Device: "mba",
+	pin := func(id string) fleet.StoreOp {
+		return fleet.StoreOp{Schema: fleet.StoreSchema, Collection: "pins", ID: id, Op: fleet.StorePut, Device: "mba",
 			HLC: fmt.Sprintf("%015d-000000-mba", time.Now().UnixMilli()), Record: json.RawMessage(`{}`)}
 	}
 	inCloud := func(id string) bool { _, ok, _ := log.Record("pins", id); return ok }
 	homeWrites := func(id string) {
-		body, _ := json.Marshal(wire.StoreOps{Ops: []wire.StoreOp{pin(id)}})
+		body, _ := json.Marshal(fleet.StoreOps{Ops: []fleet.StoreOp{pin(id)}})
 		if code, text := call("POST", "/v1/store/ops", string(body)); code != http.StatusOK {
 			t.Fatal(code, text)
 		}
@@ -585,7 +586,7 @@ func TestCloudStateSync(t *testing.T) {
 		t.Fatal("no mark, so no call", got)
 	}
 
-	if _, err := log.Apply([]wire.StoreOp{pin("old-app")}); err != nil {
+	if _, err := log.Apply([]fleet.StoreOp{pin("old-app")}); err != nil {
 		t.Fatal(err)
 	}
 	if code, text := call("POST", "/v1/state-owner", ""); code != http.StatusOK {
@@ -602,7 +603,7 @@ func TestCloudStateSync(t *testing.T) {
 	homeWrites("from-home")
 	until("record of the home in the cloud", func() bool { return inCloud("from-home") })
 	// The frame of the socket starts a read. The next round by time comes much later.
-	if _, err := log.Apply([]wire.StoreOp{pin("poked")}); err != nil {
+	if _, err := log.Apply([]fleet.StoreOp{pin("poked")}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -639,8 +640,8 @@ const cloudSoonAndMore = 3 * time.Second
 // oneHost gives one code host for each account.
 type oneHost struct{ *providertest.FakeCodeHost }
 
-func (oneHost) Accounts() []wire.AccountID          { return nil }
-func (oneHost) Layer(wire.AccountID) provider.Layer { return provider.LayerCodeHost }
-func (h oneHost) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (oneHost) Accounts() []vendors.AccountID          { return nil }
+func (oneHost) Layer(vendors.AccountID) provider.Layer { return provider.LayerCodeHost }
+func (h oneHost) Provider(context.Context, vendors.AccountID) (provider.Provider, error) {
 	return h.FakeCodeHost, nil
 }

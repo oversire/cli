@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -232,7 +233,7 @@ func TestGroupAsk(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]string{"error": "This machine is in a group already."})
 			return
 		}
-		json.NewEncoder(w).Encode(wire.JoinPending{Request: "r1", Confirm: "4821", ExpiresAt: time.Now().Add(5 * time.Minute)})
+		json.NewEncoder(w).Encode(fleet.JoinPending{Request: "r1", Confirm: "4821", ExpiresAt: time.Now().Add(5 * time.Minute)})
 	})
 	macDaemon(t, c, mux)
 	if err := c.dispatch(context.Background(), []string{"group", "ask", "100.64.0.2:7690"}); err != nil {

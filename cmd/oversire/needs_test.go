@@ -8,12 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/notify/needs"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/store"
-	"github.com/oversire/cli/wire"
 )
 
 func TestNeeds(t *testing.T) {
@@ -28,17 +31,17 @@ func TestNeeds(t *testing.T) {
 		Questions: func(context.Context) []needs.Question {
 			return []needs.Question{{ID: "q1", Key: "A-1", Text: "Which port?", At: at}}
 		},
-		Runbooks: func(context.Context) []wire.RunbookRun { return nil },
-		Sessions: func(context.Context) []wire.DaemonSession { return nil },
+		Runbooks: func(context.Context) []runbook.RunbookRun { return nil },
+		Sessions: func(context.Context) []session.DaemonSession { return nil },
 		Statuses: func() []aijobs.Record { return nil },
 		AIReads:  func() bool { return true },
 		Item:     func(string) (needs.Item, bool) { return needs.Item{}, false },
 		Parents:  func() []needs.Parent { return nil },
 		Repos:    func() []needs.Repo { return nil },
-		Ignored:  func() map[string]wire.IgnoredFailure { return nil },
+		Ignored:  func() map[string]checks.IgnoredFailure { return nil },
 		User:     func() string { return "" },
 		Mentions: func() []needs.Mention { return nil },
-		Snoozes:  fleet.NewCollection[wire.Snooze](log, "snoozes", func() string { return "mbp" }),
+		Snoozes:  fleet.NewCollection[work.Snooze](log, "snoozes", func() string { return "mbp" }),
 	}, func() time.Time { return at })
 	mux := http.NewServeMux()
 	for _, r := range webserver.NeedsRoutes(book, func(h http.HandlerFunc) http.HandlerFunc { return h }) {

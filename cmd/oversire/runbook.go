@@ -11,7 +11,9 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
@@ -238,7 +240,7 @@ func (c *cli) printRunbookList(data json.RawMessage) error {
 
 func (c *cli) printRunbook(data json.RawMessage) error {
 	var b struct {
-		wire.Runbook
+		settings.Runbook
 		Agents []string `json:"agents"`
 	}
 	if err := json.Unmarshal(data, &b); err != nil {
@@ -411,7 +413,7 @@ func (c *cli) runbookRuns(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(pos) == 1 {
-		var r wire.RunbookRun
+		var r runbook.RunbookRun
 		if err := d.call(ctx, http.MethodGet, "/v1/runbook-runs/"+url.PathEscape(pos[0]), nil, &r); err != nil {
 			return err
 		}
@@ -424,7 +426,7 @@ func (c *cli) runbookRuns(ctx context.Context, args []string) error {
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var runs []wire.RunbookRun
+	var runs []runbook.RunbookRun
 	if err := d.call(ctx, http.MethodGet, path, nil, &runs); err != nil {
 		return err
 	}
@@ -450,7 +452,7 @@ func (c *cli) printJSON(v any) error {
 }
 
 // printRun prints one run: a summary line and a table of its steps with their last round.
-func (c *cli) printRun(r wire.RunbookRun) error {
+func (c *cli) printRun(r runbook.RunbookRun) error {
 	line := fmt.Sprintf("%s on %s (run %s): %s.", r.Runbook.Name, r.Item.Key, r.ID, r.State)
 	if r.Reason != "" {
 		line += " " + r.Reason
@@ -459,7 +461,7 @@ func (c *cli) printRun(r wire.RunbookRun) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "STEP\tNAME\tAGENT\tSTATE\tROUNDS\tNOTE")
 	for _, s := range r.Runbook.Steps {
-		state, note, rounds := wire.StepWaits, "", 0
+		state, note, rounds := runbook.StepWaits, "", 0
 		for _, sr := range r.Steps {
 			if sr.Step == s.ID {
 				state, note, rounds = sr.State, sr.Note, sr.Round
@@ -486,7 +488,7 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 	if *promptFile == "-" && *launchFile == "-" {
 		return f.usage(runbookUsage, errors.New("only one file can read stdin"))
 	}
-	patch := wire.StepPatch{Agent: *agent}
+	patch := runbook.StepPatch{Agent: *agent}
 	if *promptFile != "" {
 		if patch.Prompt, err = c.readBody(*promptFile); err != nil {
 			return err
@@ -497,7 +499,7 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		patch.Launch = &wire.AgentLaunch{}
+		patch.Launch = &session.AgentLaunch{}
 		if err := json.Unmarshal([]byte(text), patch.Launch); err != nil {
 			return &exitError{2, fmt.Errorf("%s is not valid JSON: %w", *launchFile, err)}
 		}
@@ -506,7 +508,7 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var r wire.RunbookRun
+	var r runbook.RunbookRun
 	if err := d.call(ctx, http.MethodPatch, "/v1/runbook-runs/"+url.PathEscape(pos[0])+"/steps/"+url.PathEscape(pos[1]), patch, &r); err != nil {
 		return err
 	}

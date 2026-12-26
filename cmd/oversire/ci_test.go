@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/wire"
@@ -22,18 +23,18 @@ import (
 type ciDaemon struct {
 	mu      sync.Mutex
 	queries []map[string][]string
-	watches []wire.CIWatchRequest
+	watches []checks.CIWatchRequest
 	h       func(n int, w http.ResponseWriter, r *http.Request)
 }
 
 func (d *ciDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/ci/watches" {
-		var body wire.CIWatchRequest
+		var body checks.CIWatchRequest
 		json.NewDecoder(r.Body).Decode(&body)
 		d.mu.Lock()
 		d.watches = append(d.watches, body)
 		d.mu.Unlock()
-		writeJSON(w, wire.CIWatchAnswer{})
+		writeJSON(w, checks.CIWatchAnswer{})
 		return
 	}
 	d.mu.Lock()
@@ -67,24 +68,24 @@ func gitFake(remote, head string) func(context.Context, string, ...string) (stri
 	}
 }
 
-func rollupOf(state wire.CIRollupState, done bool, rev string) wire.CIRollup {
-	return wire.CIRollup{Repo: "o/r", Ref: "abc", SHA: "abc1234", State: state, Done: done, Rev: rev, Runs: []wire.CIRunView{},
-		Checks: []wire.CICheck{}, CIFreshness: wire.CIFreshness{AsOf: time.Now(), Source: wire.CISourceWebhook}}
+func rollupOf(state checks.CIRollupState, done bool, rev string) checks.CIRollup {
+	return checks.CIRollup{Repo: "o/r", Ref: "abc", SHA: "abc1234", State: state, Done: done, Rev: rev, Runs: []checks.CIRunView{},
+		Checks: []checks.CICheck{}, CIFreshness: checks.CIFreshness{AsOf: time.Now(), Source: checks.CISourceWebhook}}
 }
 
-func failedRollup() wire.CIRollup {
-	r := rollupOf(wire.CIFailure, true, "r1")
-	r.Runs = []wire.CIRunView{{ID: "7", Workflow: "CI", Status: "completed", Conclusion: "failure", URL: "https://x/runs/7",
-		Failures: []wire.CIFailureView{{Job: "build", JobID: "99", Step: "Run tests", Messages: []string{"exit code 1"},
+func failedRollup() checks.CIRollup {
+	r := rollupOf(checks.CIFailure, true, "r1")
+	r.Runs = []checks.CIRunView{{ID: "7", Workflow: "CI", Status: "completed", Conclusion: "failure", URL: "https://x/runs/7",
+		Failures: []checks.CIFailureView{{Job: "build", JobID: "99", Step: "Run tests", Messages: []string{"exit code 1"},
 			LogTail: []string{"FAIL TestX"}, URL: "https://x/job/99"}}}}
 	return r
 }
 
 // jobFailedRollup is a rollup that ends early: run 7 still runs with a failed job and no failure view, and run 8 still runs.
-func jobFailedRollup() wire.CIRollup {
-	r := rollupOf(wire.CIFailure, true, "r1")
-	r.Runs = []wire.CIRunView{
-		{ID: "7", Workflow: "CI", Status: "in_progress", URL: "https://x/runs/7", Jobs: []wire.CIJob{
+func jobFailedRollup() checks.CIRollup {
+	r := rollupOf(checks.CIFailure, true, "r1")
+	r.Runs = []checks.CIRunView{
+		{ID: "7", Workflow: "CI", Status: "in_progress", URL: "https://x/runs/7", Jobs: []checks.CIJob{
 			{ID: "71", Name: "test", Status: "completed", Conclusion: "failure", URL: "https://x/job/71"},
 			{ID: "72", Name: "lint", Status: "in_progress"}}},
 		{ID: "8", Workflow: "Deploy", Status: "in_progress", URL: "https://x/runs/8"},
@@ -97,7 +98,9 @@ func writeJSON(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 func TestCIStatusDefaultsToHead(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.git = gitFake("git@github.com:o/r.git", "abc")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"status"}); err != nil {
 		t.Fatal(err)
@@ -113,7 +116,9 @@ func TestCIStatusDefaultsToHead(t *testing.T) {
 
 func TestCIRepoFlagMapsAccountPath(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"status", "main", "--repo", "gh:o/r"}); err != nil {
 		t.Fatal(err)
@@ -125,7 +130,7 @@ func TestCIRepoFlagMapsAccountPath(t *testing.T) {
 
 func TestCIStatusPrintsStale(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	r := rollupOf(wire.CIRunning, false, "r")
+	r := rollupOf(checks.CIRunning, false, "r")
 	r.AsOf, r.Stale, r.Degraded = time.Now().Add(-12*time.Minute-time.Second), true, true
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, r) }}
 	fakeDaemon(t, c, d)
@@ -139,15 +144,15 @@ func TestCIStatusPrintsStale(t *testing.T) {
 }
 
 func TestCIEventsDiff(t *testing.T) {
-	run := func(job string) wire.CIRunView {
-		return wire.CIRunView{ID: "7", Workflow: "CI", Status: "in_progress",
-			Jobs: []wire.CIJob{{ID: "99", Name: "build", Status: "completed", Conclusion: job}}}
+	run := func(job string) checks.CIRunView {
+		return checks.CIRunView{ID: "7", Workflow: "CI", Status: "in_progress",
+			Jobs: []checks.CIJob{{ID: "99", Name: "build", Status: "completed", Conclusion: job}}}
 	}
-	prev := rollupOf(wire.CIRunning, false, "r1")
-	prev.Runs = []wire.CIRunView{run("")}
+	prev := rollupOf(checks.CIRunning, false, "r1")
+	prev.Runs = []checks.CIRunView{run("")}
 	prev.Runs[0].Jobs[0].Status = "in_progress"
-	next := rollupOf(wire.CIFailure, false, "r2")
-	next.Runs = []wire.CIRunView{run("failure")}
+	next := rollupOf(checks.CIFailure, false, "r2")
+	next.Runs = []checks.CIRunView{run("failure")}
 	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
 	ev := ciEvents(&prev, next, seen)
 	if len(ev) != 2 || ev[0].Type != "job" || ev[0].State != "failure" || ev[1].Type != "rollup" || ev[1].State != "failure" {
@@ -172,8 +177,8 @@ func TestCIEventsDiff(t *testing.T) {
 	}
 }
 
-func ciRollupOf(runs ...wire.CIRunView) wire.CIRollup {
-	r := rollupOf(wire.CIRunning, false, "r")
+func ciRollupOf(runs ...checks.CIRunView) checks.CIRollup {
+	r := rollupOf(checks.CIRunning, false, "r")
 	r.Runs = runs
 	return r
 }
@@ -182,7 +187,7 @@ func ciAt(hms string) string { return "2026-12-09T" + hms + "Z" }
 
 func TestCIEventsTimes(t *testing.T) {
 	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
-	next := ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "completed", Conclusion: "success", UpdatedAt: "2026-12-09T17:00:05+02:00", Jobs: []wire.CIJob{
+	next := ciRollupOf(checks.CIRunView{ID: "1", Workflow: "CI", Status: "completed", Conclusion: "success", UpdatedAt: "2026-12-09T17:00:05+02:00", Jobs: []checks.CIJob{
 		{ID: "a", Name: "queued", Status: "queued", CreatedAt: ciAt("15:00:01")},
 		{ID: "b", Name: "started", Status: "in_progress", StartedAt: ciAt("15:00:02")},
 		{ID: "c", Name: "ended", Status: "completed", Conclusion: "success", CompletedAt: ciAt("15:00:03")},
@@ -205,8 +210,8 @@ func TestCIEventsTimes(t *testing.T) {
 
 func TestCIEventsBackfillStart(t *testing.T) {
 	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
-	job := func(status, conclusion, started string) wire.CIRollup {
-		return ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: []wire.CIJob{
+	job := func(status, conclusion, started string) checks.CIRollup {
+		return ciRollupOf(checks.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: []checks.CIJob{
 			{ID: "a", Name: "t", Status: status, Conclusion: conclusion, StartedAt: started, CompletedAt: ciAt("15:01:00")}}})
 	}
 	prev, next := job("queued", "", ""), job("completed", "success", ciAt("15:00:00"))
@@ -237,10 +242,10 @@ func TestCIEventsBackfillStart(t *testing.T) {
 func TestCIEventsOrder(t *testing.T) {
 	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
 	next := ciRollupOf(
-		wire.CIRunView{ID: "1", Workflow: "A", Status: "completed", Conclusion: "success", UpdatedAt: ciAt("15:00:05"), Jobs: []wire.CIJob{
+		checks.CIRunView{ID: "1", Workflow: "A", Status: "completed", Conclusion: "success", UpdatedAt: ciAt("15:00:05"), Jobs: []checks.CIJob{
 			{ID: "a", Name: "late", Status: "completed", Conclusion: "success", CompletedAt: ciAt("15:00:09")},
 			{ID: "b", Name: "tie", Status: "completed", Conclusion: "success", CompletedAt: ciAt("15:00:05")}}},
-		wire.CIRunView{ID: "2", Workflow: "B", Status: "in_progress", StartedAt: ciAt("15:00:05"), Jobs: []wire.CIJob{
+		checks.CIRunView{ID: "2", Workflow: "B", Status: "in_progress", StartedAt: ciAt("15:00:05"), Jobs: []checks.CIJob{
 			{ID: "c", Name: "early", Status: "in_progress", StartedAt: ciAt("15:00:01")}}},
 	)
 	var got []string
@@ -255,8 +260,8 @@ func TestCIEventsOrder(t *testing.T) {
 
 func TestCIEventsFailedStep(t *testing.T) {
 	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
-	steps := []wire.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
-	next := ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: []wire.CIJob{
+	steps := []checks.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
+	next := ciRollupOf(checks.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: []checks.CIJob{
 		{ID: "a", Name: "bad", Status: "completed", Conclusion: "failure", Steps: steps},
 		{ID: "b", Name: "good", Status: "completed", Conclusion: "success", Steps: steps}}})
 	for _, e := range ciEvents(nil, next, seen) {
@@ -270,20 +275,20 @@ func TestCIEventsFailedStep(t *testing.T) {
 }
 
 // sampleCIAnswers gives the three answers of a watch with two workflows.
-func sampleCIAnswers() []wire.CIRollup {
-	job := func(id, name, status, conclusion, created, started, completed string) wire.CIJob {
-		return wire.CIJob{ID: id, Name: name, Status: status, Conclusion: conclusion, CreatedAt: created, StartedAt: started, CompletedAt: completed}
+func sampleCIAnswers() []checks.CIRollup {
+	job := func(id, name, status, conclusion, created, started, completed string) checks.CIJob {
+		return checks.CIJob{ID: id, Name: name, Status: status, Conclusion: conclusion, CreatedAt: created, StartedAt: started, CompletedAt: completed}
 	}
-	ciRun := func(status, conclusion string, eta int, jobs ...wire.CIJob) wire.CIRunView {
-		r := wire.CIRunView{ID: "101", Workflow: "ci", Status: status, Conclusion: conclusion, StartedAt: ciAt("15:42:01"), ETAS: eta, Jobs: jobs}
+	ciRun := func(status, conclusion string, eta int, jobs ...checks.CIJob) checks.CIRunView {
+		r := checks.CIRunView{ID: "101", Workflow: "ci", Status: status, Conclusion: conclusion, StartedAt: ciAt("15:42:01"), ETAS: eta, Jobs: jobs}
 		if conclusion != "" {
 			r.UpdatedAt, r.DurationS = ciAt("15:44:40"), 159
 		}
 		return r
 	}
-	release := func(eta int) wire.CIRunView {
-		return wire.CIRunView{ID: "102", Workflow: "release", Status: "in_progress", StartedAt: ciAt("15:42:02"), ETAS: eta,
-			Jobs: []wire.CIJob{job("4", "goreleaser", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:09"), "")}}
+	release := func(eta int) checks.CIRunView {
+		return checks.CIRunView{ID: "102", Workflow: "release", Status: "in_progress", StartedAt: ciAt("15:42:02"), ETAS: eta,
+			Jobs: []checks.CIJob{job("4", "goreleaser", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:09"), "")}}
 	}
 	a := ciRollupOf(ciRun("in_progress", "", 405,
 		job("1", "contract", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:05"), ""),
@@ -297,9 +302,9 @@ func sampleCIAnswers() []wire.CIRollup {
 		job("1", "contract", "completed", "success", ciAt("15:42:01"), ciAt("15:42:05"), ciAt("15:42:12")),
 		job("2", "test (ubuntu-latest)", "completed", "success", ciAt("15:42:01"), ciAt("15:42:08"), ciAt("15:43:04")),
 		job("3", "test (macos-latest)", "completed", "failure", ciAt("15:42:01"), ciAt("15:42:20"), ciAt("15:44:38"))), release(149))
-	c.Runs[0].Jobs[2].Steps = []wire.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
-	c.State = wire.CIFailure
-	return []wire.CIRollup{a, b, c}
+	c.Runs[0].Jobs[2].Steps = []checks.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
+	c.State = checks.CIFailure
+	return []checks.CIRollup{a, b, c}
 }
 
 func TestCIPrinterEventLines(t *testing.T) {
@@ -307,7 +312,7 @@ func TestCIPrinterEventLines(t *testing.T) {
 	var now time.Time
 	p := ciPrinter{w: &out, now: func() time.Time { return now }, loc: time.UTC}
 	as := sampleCIAnswers()
-	var prev *wire.CIRollup
+	var prev *checks.CIRollup
 	shown := ""
 	for i, hms := range []string{"15:42:12", "15:44:30", "15:44:41"} {
 		now, _ = time.Parse(time.RFC3339, ciAt(hms))
@@ -337,12 +342,12 @@ failure: 3 of 4 jobs done, 1 failed; waiting on release › goreleaser (eta 2m29
 func TestCIPrinterStateWords(t *testing.T) {
 	var out strings.Builder
 	p := ciPrinter{w: &out, now: time.Now, loc: time.UTC}
-	var jobs []wire.CIJob
+	var jobs []checks.CIJob
 	for i, c := range []string{"cancelled", "skipped", "timed_out", "startup_failure", "action_required"} {
-		jobs = append(jobs, wire.CIJob{ID: strconv.Itoa(i), Name: c, Status: "completed", Conclusion: c})
+		jobs = append(jobs, checks.CIJob{ID: strconv.Itoa(i), Name: c, Status: "completed", Conclusion: c})
 	}
-	jobs = append(jobs, wire.CIJob{ID: "w", Name: "waiting", Status: "waiting"})
-	next := ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: jobs})
+	jobs = append(jobs, checks.CIJob{ID: "w", Name: "waiting", Status: "waiting"})
+	next := ciRollupOf(checks.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: jobs})
 	p.Events(ciEvents(nil, next, time.Now()))
 	for _, want := range []string{"– cancelled  ", "– skipped    ", "✗ timed out  ", "✗ startup failure  ", "– action required  ", "· waiting    "} {
 		if !strings.Contains(out.String(), want) {
@@ -370,7 +375,9 @@ func TestCIWaitFailureExit1(t *testing.T) {
 
 func TestCIWaitSuccessExit0(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
@@ -380,7 +387,7 @@ func TestCIWaitSuccessExit0(t *testing.T) {
 func TestCIWaitTimeoutExit4(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, rollupOf(wire.CIRunning, false, "r"))
+		writeJSON(w, rollupOf(checks.CIRunning, false, "r"))
 	}}
 	fakeDaemon(t, c, d)
 	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--timeout", "1s"})
@@ -392,7 +399,7 @@ func TestCIWaitTimeoutExit4(t *testing.T) {
 
 func TestCIWaitNoRunsExit5(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CINone, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(checks.CINone, true, "r")) }}
 	fakeDaemon(t, c, d)
 	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"})
 	var ee *exitError
@@ -439,7 +446,7 @@ func TestCIWaitStaleExit3(t *testing.T) {
 	ciStaleGrace = 20 * time.Millisecond
 	t.Cleanup(func() { ciStaleGrace = old })
 	c, _, _ := testCLI(t, "")
-	r := rollupOf(wire.CIRunning, false, "r")
+	r := rollupOf(checks.CIRunning, false, "r")
 	r.Stale = true
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, r) }}
 	fakeDaemon(t, c, d)
@@ -454,10 +461,10 @@ func TestCIWaitPassesSince(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := &ciDaemon{h: func(n int, w http.ResponseWriter, _ *http.Request) {
 		if n == 1 {
-			writeJSON(w, rollupOf(wire.CIRunning, false, "rev1"))
+			writeJSON(w, rollupOf(checks.CIRunning, false, "rev1"))
 			return
 		}
-		writeJSON(w, rollupOf(wire.CISuccess, true, "rev2"))
+		writeJSON(w, rollupOf(checks.CISuccess, true, "rev2"))
 	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--until", "run", "--workflow", "CI", "--workflow", "Lint"}); err != nil {
@@ -477,7 +484,9 @@ func TestCIWaitPassesSince(t *testing.T) {
 
 func TestCIWaitSendsUntilJob(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
@@ -492,9 +501,9 @@ func TestCIWaitEarlyJobFailureReport(t *testing.T) {
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/ci/runs/7/failures":
-			writeJSON(w, wire.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []wire.CIFailureView{}})
+			writeJSON(w, checks.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []checks.CIFailureView{}})
 		case "/v1/ci/jobs/71/log":
-			writeJSON(w, wire.CILogView{JobID: "71", Lines: []string{"FAIL TestX"}})
+			writeJSON(w, checks.CILogView{JobID: "71", Lines: []string{"FAIL TestX"}})
 		default:
 			writeJSON(w, jobFailedRollup())
 		}
@@ -552,7 +561,7 @@ func TestCIWaitEventsHaveAt(t *testing.T) {
 	c.clock = func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) }
 	c.zone = time.UTC
 	r := failedRollup()
-	r.Runs[0].Jobs = []wire.CIJob{{ID: "99", Name: "build", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-09T11:00:00Z"}}
+	r.Runs[0].Jobs = []checks.CIJob{{ID: "99", Name: "build", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-09T11:00:00Z"}}
 	fakeDaemon(t, c, &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, r) }})
 	_ = c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--events"})
 	var types []string
@@ -578,10 +587,10 @@ func TestCIWhyFetchesLogTail(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/failures") {
-			writeJSON(w, wire.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []wire.CIFailureView{{Job: "build", JobID: "99", Messages: []string{"boom"}}}})
+			writeJSON(w, checks.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []checks.CIFailureView{{Job: "build", JobID: "99", Messages: []string{"boom"}}}})
 			return
 		}
-		writeJSON(w, wire.CILogView{JobID: "99", Lines: []string{"tail line"}})
+		writeJSON(w, checks.CILogView{JobID: "99", Lines: []string{"tail line"}})
 	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"why", "7", "--repo", "o/r"}); err != nil {
@@ -613,14 +622,14 @@ func TestUsageHasCI(t *testing.T) {
 
 func TestCIExplainPrints(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	var req wire.CIExplainRequest
+	var req checks.CIExplainRequest
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/ci/runs/7/explain" {
 			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		writeJSON(w, wire.CIExplanation{Repo: "o/r", Run: "7", Job: "99", Attempt: 1, Cause: "A test timed out.", Fix: "Raise the timeout.", Confidence: "high", At: time.Now(), Source: "cache"})
+		writeJSON(w, checks.CIExplanation{Repo: "o/r", Run: "7", Job: "99", Attempt: 1, Cause: "A test timed out.", Fix: "Raise the timeout.", Confidence: "high", At: time.Now(), Source: "cache"})
 	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"explain", "7", "--repo", "o/r", "--job", "99", "--force"}); err != nil {
@@ -640,12 +649,12 @@ func TestCIExplainPrints(t *testing.T) {
 func TestCIExplainJSON(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	fakeDaemon(t, c, &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, wire.CIExplanation{Repo: "o/r", Run: "7", Attempt: 1, Cause: "c", Confidence: "low", At: time.Now(), Source: "ai"})
+		writeJSON(w, checks.CIExplanation{Repo: "o/r", Run: "7", Attempt: 1, Cause: "c", Confidence: "low", At: time.Now(), Source: "ai"})
 	}})
 	if err := c.ci(context.Background(), []string{"explain", "7", "--repo", "o/r", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var e wire.CIExplanation
+	var e checks.CIExplanation
 	if err := json.Unmarshal(out.Bytes(), &e); err != nil || e.Cause != "c" || e.Source != "ai" {
 		t.Fatalf("%v %q", err, out.String())
 	}
@@ -656,9 +665,9 @@ func TestCISavedExplanationAndAllRepos(t *testing.T) {
 	fakeDaemon(t, c, &ciDaemon{h: func(_ int, w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET /v1/ci/runs/7/explain?repo=o%2Fr":
-			writeJSON(w, wire.CIExplanation{Repo: "o/r", Run: "7", Cause: "A saved cause.", Source: "cache", At: time.Now()})
+			writeJSON(w, checks.CIExplanation{Repo: "o/r", Run: "7", Cause: "A saved cause.", Source: "cache", At: time.Now()})
 		case "GET /v1/ci/runs":
-			writeJSON(w, wire.CIRunsPage{Runs: []wire.CIRunView{{ID: "7", Repo: "o/two"}}})
+			writeJSON(w, checks.CIRunsPage{Runs: []checks.CIRunView{{ID: "7", Repo: "o/two"}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -672,15 +681,15 @@ func TestCISavedExplanationAndAllRepos(t *testing.T) {
 }
 
 // notifyDaemon answers POST /v1/ci/notify with ans, or with status and an error text.
-func notifyDaemon(status int, ans wire.CIWatchAnswer, msg string) (*ciDaemon, *[]wire.CIWatchRequest) {
-	var got []wire.CIWatchRequest
+func notifyDaemon(status int, ans checks.CIWatchAnswer, msg string) (*ciDaemon, *[]checks.CIWatchRequest) {
+	var got []checks.CIWatchRequest
 	var mu sync.Mutex
 	return &ciDaemon{h: func(_ int, w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/ci/notify" || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
 		}
-		var req wire.CIWatchRequest
+		var req checks.CIWatchRequest
 		json.NewDecoder(r.Body).Decode(&req)
 		mu.Lock()
 		got = append(got, req)
@@ -697,7 +706,7 @@ func notifyDaemon(status int, ans wire.CIWatchAnswer, msg string) (*ciDaemon, *[
 func TestCIWaitNotifyQueued(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1", "ORCA_PANE_KEY": "t1:l1"})
-	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	d, got := notifyDaemon(0, checks.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify", "--timeout", "10m", "--harness", "codex", "--session", "h-1"}); err != nil {
 		t.Fatal(err)
@@ -705,7 +714,7 @@ func TestCIWaitNotifyQueued(t *testing.T) {
 	if !strings.Contains(out.String(), "OverSire sends the result into this session when the runs end. Do other work now.") {
 		t.Fatalf("output %q", out.String())
 	}
-	want := wire.CIWatchRequest{Repo: "o/r", Ref: "abc", TTL: 600, Notify: &wire.CINotifyTarget{Session: "s1", PaneKey: "t1:l1", Harness: "codex", HarnessSession: "h-1"}}
+	want := checks.CIWatchRequest{Repo: "o/r", Ref: "abc", TTL: 600, Notify: &checks.CINotifyTarget{Session: "s1", PaneKey: "t1:l1", Harness: "codex", HarnessSession: "h-1"}}
 	if len(*got) != 1 || !reflect.DeepEqual((*got)[0], want) || d.count() != 1 {
 		t.Fatalf("%+v", *got)
 	}
@@ -714,12 +723,12 @@ func TestCIWaitNotifyQueued(t *testing.T) {
 func TestCIWaitNotifyUntil(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
-	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	d, got := notifyDaemon(0, checks.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify", "--until", "all"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(*got) != 1 || (*got)[0].Until != wire.CIUntilAll {
+	if len(*got) != 1 || (*got)[0].Until != checks.CIUntilAll {
 		t.Fatalf("%+v", *got)
 	}
 }
@@ -727,12 +736,12 @@ func TestCIWaitNotifyUntil(t *testing.T) {
 func TestCIWaitNotifyJSON(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
-	d, _ := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	d, _ := notifyDaemon(0, checks.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var ans wire.CIWatchAnswer
+	var ans checks.CIWatchAnswer
 	if err := json.Unmarshal(out.Bytes(), &ans); err != nil || ans.Notify != "queued" {
 		t.Fatalf("%v %q", err, out.String())
 	}
@@ -759,12 +768,12 @@ func TestCIExplainExitCodes(t *testing.T) {
 
 func TestCIWaitNotifyDoneActsAsWait(t *testing.T) {
 	for _, tc := range []struct {
-		roll wire.CIRollup
+		roll checks.CIRollup
 		code int
-	}{{rollupOf(wire.CISuccess, true, "r"), 0}, {failedRollup(), 1}} {
+	}{{rollupOf(checks.CISuccess, true, "r"), 0}, {failedRollup(), 1}} {
 		c, out, _ := testCLI(t, "")
 		agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
-		d, _ := notifyDaemon(0, wire.CIWatchAnswer{Rollup: &tc.roll, Done: true, Notify: "done"}, "")
+		d, _ := notifyDaemon(0, checks.CIWatchAnswer{Rollup: &tc.roll, Done: true, Notify: "done"}, "")
 		fakeDaemon(t, c, d)
 		err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
 		var ee *exitError
@@ -780,7 +789,7 @@ func TestCIWaitNotifyDoneActsAsWait(t *testing.T) {
 
 func TestCIWaitNotifyNoSession(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d, _ := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	d, _ := notifyDaemon(0, checks.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
 	var ee *exitError
@@ -792,7 +801,7 @@ func TestCIWaitNotifyNoSession(t *testing.T) {
 func TestCIWaitNotifyOpenCodeRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "OPENCODE_SESSION_ID": "ses_1"})
-	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	d, got := notifyDaemon(0, checks.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
 	var ee *exitError
@@ -807,14 +816,14 @@ func TestCIWaitNotifyOpenCodeRefused(t *testing.T) {
 func TestCIWaitNotifyRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
-	d, _ := notifyDaemon(http.StatusUnprocessableEntity, wire.CIWatchAnswer{}, "OverSire cannot send text into this session. Use oversire ci wait without --notify.")
+	d, _ := notifyDaemon(http.StatusUnprocessableEntity, checks.CIWatchAnswer{}, "OverSire cannot send text into this session. Use oversire ci wait without --notify.")
 	fakeDaemon(t, c, d)
 	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
 	var ee *exitError
 	if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), "without --notify") {
 		t.Fatalf("err %v", err)
 	}
-	d, _ = notifyDaemon(http.StatusServiceUnavailable, wire.CIWatchAnswer{}, "mbp (home) is offline.")
+	d, _ = notifyDaemon(http.StatusServiceUnavailable, checks.CIWatchAnswer{}, "mbp (home) is offline.")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"}); !errors.As(err, &ee) || ee.code != 3 {
 		t.Fatalf("err %v", err)
@@ -826,7 +835,9 @@ func TestCIWaitNotifyRefused(t *testing.T) {
 
 func TestCIWaitAddsWatch(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--timeout", "10m"}); err != nil {
 		t.Fatal(err)
@@ -850,7 +861,7 @@ func TestCIWaitIgnoresWatchError(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, rollupOf(wire.CISuccess, true, "r"))
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
 	}))
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
@@ -866,9 +877,9 @@ func TestCIWatchesLists(t *testing.T) {
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/ci/watches":
-			writeJSON(w, []wire.CIWatch{{ID: "o/r@" + sha1c, Repo: "o/r", Ref: "#86", TTL: 1800, SHA: sha1c, PR: 86, Machine: "mba", ExpiresAt: &exp}})
+			writeJSON(w, []checks.CIWatch{{ID: "o/r@" + sha1c, Repo: "o/r", Ref: "#86", TTL: 1800, SHA: sha1c, PR: 86, Machine: "mba", ExpiresAt: &exp}})
 		case "/v1/ci/notify":
-			writeJSON(w, []ci.NotifyJob{{Key: "k", Session: "s1", Request: wire.CIWatchRequest{Repo: "o/r", Ref: "#86"}, ExpiresAt: exp}})
+			writeJSON(w, []ci.NotifyJob{{Key: "k", Session: "s1", Request: checks.CIWatchRequest{Repo: "o/r", Ref: "#86"}, ExpiresAt: exp}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -887,7 +898,7 @@ func TestCIWatchesLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	var v struct {
-		Watches []wire.CIWatch
+		Watches []checks.CIWatch
 		Notify  []ci.NotifyJob
 	}
 	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Watches) != 1 || len(v.Notify) != 1 {
@@ -897,14 +908,14 @@ func TestCIWatchesLists(t *testing.T) {
 
 const sha1c = "9d1e07a2c4b85f10e3a6d7b9c1f2e4a8b0d3c5e7"
 
-func progressRollup(job string, eta int) wire.CIRollup {
-	return wire.CIRollup{State: wire.CIRunning, Runs: []wire.CIRunView{
+func progressRollup(job string, eta int) checks.CIRollup {
+	return checks.CIRollup{State: checks.CIRunning, Runs: []checks.CIRunView{
 		{ID: "1", Workflow: "Build", Status: "completed", Conclusion: "success"},
-		{ID: "2", Workflow: "Deploy", Status: "in_progress", ETAS: eta, Jobs: []wire.CIJob{
+		{ID: "2", Workflow: "Deploy", Status: "in_progress", ETAS: eta, Jobs: []checks.CIJob{
 			{ID: "a", Name: "deploy", Status: "completed", Conclusion: "success"},
 			{ID: "b", Name: job, Status: "in_progress"},
 		}},
-	}, Checks: []wire.CICheck{{Name: "Pages", State: wire.CICheckPending}}}
+	}, Checks: []checks.CICheck{{Name: "Pages", State: checks.CICheckPending}}}
 }
 
 // ciClockTime is a printer clock at 15:42:12 UTC.
@@ -947,9 +958,9 @@ func TestCIProgressSkipsSameText(t *testing.T) {
 }
 
 // jobProgress is run 7 with the jobs lint, test, e2e and deploy in the given states.
-func jobProgress(lint, test, e2e string) wire.CIRollup {
-	job := func(id, name, conclusion string) wire.CIJob {
-		j := wire.CIJob{ID: id, Name: name, Status: "queued"}
+func jobProgress(lint, test, e2e string) checks.CIRollup {
+	job := func(id, name, conclusion string) checks.CIJob {
+		j := checks.CIJob{ID: id, Name: name, Status: "queued"}
 		switch conclusion {
 		case "":
 		case "in_progress":
@@ -959,15 +970,15 @@ func jobProgress(lint, test, e2e string) wire.CIRollup {
 		}
 		return j
 	}
-	r := rollupOf(wire.CIRunning, false, lint+test+e2e)
-	jobs := []wire.CIJob{job("1", "lint", lint), job("2", "test", test), job("3", "e2e", e2e)}
+	r := rollupOf(checks.CIRunning, false, lint+test+e2e)
+	jobs := []checks.CIJob{job("1", "lint", lint), job("2", "test", test), job("3", "e2e", e2e)}
 	if lint == "success" {
 		jobs[0].StartedAt, jobs[0].CompletedAt = "2026-12-09T10:00:00Z", "2026-12-09T10:01:02Z"
 	}
 	if test == "failure" {
-		jobs[1].Steps = []wire.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
+		jobs[1].Steps = []checks.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
 	}
-	r.Runs = []wire.CIRunView{{ID: "7", Workflow: "CI", Status: "in_progress", Jobs: jobs}}
+	r.Runs = []checks.CIRunView{{ID: "7", Workflow: "CI", Status: "in_progress", Jobs: jobs}}
 	return r
 }
 
@@ -977,19 +988,19 @@ func TestCIWaitProgressJobLevel(t *testing.T) {
 	c.zone = time.UTC
 	first := jobProgress("in_progress", "in_progress", "")
 	second := jobProgress("success", "failure", "")
-	second.State = wire.CIFailure
-	second.Runs[0].Jobs = append(second.Runs[0].Jobs, wire.CIJob{ID: "4", Name: "deploy", Status: "in_progress"})
+	second.State = checks.CIFailure
+	second.Runs[0].Jobs = append(second.Runs[0].Jobs, checks.CIJob{ID: "4", Name: "deploy", Status: "in_progress"})
 	third := jobProgress("success", "failure", "in_progress")
-	third.State, third.Done = wire.CIFailure, true
-	third.Runs[0].Jobs = append(third.Runs[0].Jobs, wire.CIJob{ID: "4", Name: "deploy", Status: "completed", Conclusion: "cancelled"})
-	answers := []wire.CIRollup{first, second, third}
+	third.State, third.Done = checks.CIFailure, true
+	third.Runs[0].Jobs = append(third.Runs[0].Jobs, checks.CIJob{ID: "4", Name: "deploy", Status: "completed", Conclusion: "cancelled"})
+	answers := []checks.CIRollup{first, second, third}
 	d := &ciDaemon{h: func(n int, w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/failures") {
-			writeJSON(w, wire.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []wire.CIFailureView{}})
+			writeJSON(w, checks.CIFailuresAnswer{Repo: "o/r", Run: "7", Failures: []checks.CIFailureView{}})
 			return
 		}
 		if strings.Contains(r.URL.Path, "/log") {
-			writeJSON(w, wire.CILogView{})
+			writeJSON(w, checks.CILogView{})
 			return
 		}
 		writeJSON(w, answers[min(n, len(answers))-1])
@@ -1041,9 +1052,9 @@ func TestCIStats(t *testing.T) {
 			return
 		}
 		query = r.URL.RawQuery
-		writeJSON(w, wire.CIStats{Days: 30, Current: wire.CITotals{Runs: 40, Minutes: 120, PassRate: 0.9, Reruns: 3},
-			Repos:     []wire.CIRepoStats{{Repo: "o/r", Runs: 30, Minutes: 100, PassRate: 0.8}, {Repo: "p/s", Runs: 10, Minutes: 20}},
-			Workflows: []wire.CIWorkflowStats{{Repo: "o/r", Workflow: "CI", Runs: 30, Failed: 6}, {Repo: "p/s", Workflow: "Lint", Runs: 10}}})
+		writeJSON(w, checks.CIStats{Days: 30, Current: checks.CITotals{Runs: 40, Minutes: 120, PassRate: 0.9, Reruns: 3},
+			Repos:     []checks.CIRepoStats{{Repo: "o/r", Runs: 30, Minutes: 100, PassRate: 0.8}, {Repo: "p/s", Runs: 10, Minutes: 20}},
+			Workflows: []checks.CIWorkflowStats{{Repo: "o/r", Workflow: "CI", Runs: 30, Failed: 6}, {Repo: "p/s", Workflow: "Lint", Runs: 10}}})
 	}))
 	if err := c.ci(context.Background(), []string{"stats", "--days", "30", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
@@ -1064,7 +1075,7 @@ func TestCIStats(t *testing.T) {
 	if err := c.ci(context.Background(), []string{"stats", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.CIStats
+	var got checks.CIStats
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Days != 30 || query != "days=7" {
 		t.Errorf("%v %+v %q", err, got, query)
 	}
@@ -1109,12 +1120,12 @@ func TestCIIgnore(t *testing.T) {
 func TestCIWaitNotifyCodexSession(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "CODEX_THREAD_ID": "x1"})
-	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	d, got := notifyDaemon(0, checks.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"}); err != nil {
 		t.Fatal(err)
 	}
-	want := &wire.CINotifyTarget{PaneKey: "t1:l1", Harness: "codex", HarnessSession: "x1"}
+	want := &checks.CINotifyTarget{PaneKey: "t1:l1", Harness: "codex", HarnessSession: "x1"}
 	if len(*got) != 1 || !reflect.DeepEqual((*got)[0].Notify, want) {
 		t.Fatalf("%+v", *got)
 	}

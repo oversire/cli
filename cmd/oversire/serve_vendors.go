@@ -15,11 +15,13 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/releases"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
@@ -28,7 +30,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/wire"
 )
 
 // buildMirror builds the mirror.
@@ -78,7 +79,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
 		},
-		OnChange: func(ids []wire.AccountID) {
+		OnChange: func(ids []vendors.AccountID) {
 			p.poller.AccountsChanged(ids)
 			p.cat.AccountsChanged(ids)
 			p.handover.Wake()
@@ -104,12 +105,12 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry,
 		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
 		Forget: func(ctx context.Context, workspace string) error { return p.webhooks.Forget(ctx, workspace) },
-		OnCheck: func(id wire.AccountID) {
-			p.poller.AccountsChanged([]wire.AccountID{id})
+		OnCheck: func(id vendors.AccountID) {
+			p.poller.AccountsChanged([]vendors.AccountID{id})
 			p.handover.Wake()
 			prefs.write(ctx)
 		},
-		Live: func(id wire.AccountID) string { return p.poller.Live(id) }})
+		Live: func(id vendors.AccountID) string { return p.poller.Live(id) }})
 	p.queued, p.polled, p.feed, p.registry, p.vendorAccounts, p.vendorInstaller = queued, polled, feed, registry, vendorAccounts, vendorInstaller
 	p.providerEnv, p.desk = providerEnv, desk
 	return nil
@@ -125,7 +126,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 	}
 	cloudHints := &homeHints{c: c, kick: make(chan struct{}, 1),
 		home:    func() bool { _, _, self := store.MirrorHome(); return self },
-		got:     func(e []wire.ProviderEvent) { p.poller.Hint(e) },
+		got:     func(e []vendors.ProviderEvent) { p.poller.Hint(e) },
 		changed: func() { p.poller.PlanChanged() },
 	}
 	plan := func() poll.Plan {
@@ -140,7 +141,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 	var keepers *ci.Keepers
 	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
-		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) {
+		Observe: func(repo string, runs []checks.CIRun, open []provider.ChangeRequest) {
 			heads := make([]ci.Head, len(open))
 			for i, pr := range open {
 				heads[i] = ci.Head{SHA: pr.HeadSHA, Number: pr.Number}
@@ -148,7 +149,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 			keepers.Observe(repo, runs, heads)
 			// The poll does not wait for the sessions of another machine.
 			failed := slices.Clone(runs)
-			go p.jobs.Failed(repo, failed, func(r wire.CIRun) bool { return p.watched(repo, r) })
+			go p.jobs.Failed(repo, failed, func(r checks.CIRun) bool { return p.watched(repo, r) })
 		},
 		Ended: landing.Ended,
 		Tried: feed.MarkReady})
@@ -173,11 +174,11 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 	registry, vendorAccounts, hasDocs, keepers, plan := p.registry, p.vendorAccounts, p.hasDocs, p.keepers, p.plan
 	planChanged := make(chan struct{}, 1)
 	p.handover = vendors.NewHandover(vendors.HandoverConfig{
-		Lease:   func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
+		Lease:   func() (fleet.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
 		IsHome:  func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
 		HasDocs: hasDocs,
 		Current: vendorAccounts.Current,
-		Logins:  func() []wire.AccountID { return plan().Logins(vendorAccounts.List()) },
+		Logins:  func() []vendors.AccountID { return plan().Logins(vendorAccounts.List()) },
 		Desk:    desk,
 		Run: func(ctx context.Context) error {
 			var wg sync.WaitGroup
@@ -235,7 +236,7 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 	vendorInstaller, keepers := p.vendorInstaller, p.keepers
 	p.ciRead = ci.NewVendorReader(keepers, p.handover,
 		func(ctx context.Context, repo string, wait int) ([]vendors.VendorFailure, error) {
-			a, err := p.poller.Refresh(ctx, wire.VendorRefresh{Repos: []string{repo}, Wait: wait})
+			a, err := p.poller.Refresh(ctx, vendors.VendorRefresh{Repos: []string{repo}, Wait: wait})
 			return a.Failed, err
 		}, p.poller.Watch)
 	ciIndex.DaemonReads = p.ciRead.Active

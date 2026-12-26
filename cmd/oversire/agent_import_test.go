@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 const importFakeToken = "fake-import-token-KK4242"
@@ -19,9 +19,9 @@ const importFakeToken = "fake-import-token-KK4242"
 // importDaemon answers the import route with a fixed result and keeps the requests.
 type importDaemon struct {
 	mu     sync.Mutex
-	bodies []wire.AgentAccountImportRequest
+	bodies []agent.AgentAccountImportRequest
 	hdr    []string
-	result wire.AgentAccountImportResult
+	result agent.AgentAccountImportResult
 }
 
 func (d *importDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,14 +31,14 @@ func (d *importDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var req wire.AgentAccountImportRequest
+	var req agent.AgentAccountImportRequest
 	json.NewDecoder(r.Body).Decode(&req)
 	d.bodies = append(d.bodies, req)
 	d.hdr = append(d.hdr, r.Header.Get("X-OverSire-Agent"))
 	json.NewEncoder(w).Encode(d.result)
 }
 
-func importFixture(t *testing.T) wire.AgentAccountImportResult {
+func importFixture(t *testing.T) agent.AgentAccountImportResult {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "contract", "fixtures", "agent-account-import-result", "user-setup.json"))
 	if err != nil {
@@ -48,16 +48,16 @@ func importFixture(t *testing.T) wire.AgentAccountImportResult {
 		}
 		b, _ = os.ReadFile(filepath.Join("..", "..", "contract", "fixtures", "agent-account-import-result", entries[0].Name()))
 	}
-	var r wire.AgentAccountImportResult
+	var r agent.AgentAccountImportResult
 	if err := json.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
-func planResult() wire.AgentAccountImportResult {
-	return wire.AgentAccountImportResult{Accounts: []string{}, Agents: []string{}, Secrets: []string{}, Failed: []wire.ImportFailure{},
-		Plan: wire.AgentAccountImportPlan{Scripts: []wire.ImportScript{
+func planResult() agent.AgentAccountImportResult {
+	return agent.AgentAccountImportResult{Accounts: []string{}, Agents: []string{}, Secrets: []string{}, Failed: []agent.ImportFailure{},
+		Plan: agent.AgentAccountImportPlan{Scripts: []agent.ImportScript{
 			{Script: "claude-btd", Path: "/home/u/.local/bin/claude-btd", Account: "claude:btd", Provider: "anthropic", Login: "oauth", SecretKey: "CLAUDE_CODE_OAUTH_TOKEN",
 				EnvKeys: []string{}, SecretEnvKeys: []string{"CLAUDE_CODE_OAUTH_TOKEN"}, UsedBy: []string{"claude-btd"}, Agent: "claude-btd"},
 			{Script: "claudez", Path: "/home/u/.local/bin/claudez", Account: "claude:zai", Provider: "zai", Login: "api_key", SecretKey: "ANTHROPIC_AUTH_TOKEN",
@@ -112,7 +112,7 @@ func TestImportHumanOnly(t *testing.T) {
 func TestImportJSON(t *testing.T) {
 	c, _, out := agentCLI(t, "", nil)
 	res := importFixture(t)
-	res.Failed = []wire.ImportFailure{}
+	res.Failed = []agent.ImportFailure{}
 	id := &importDaemon{result: res}
 	fakeDaemon(t, c, id)
 	if err := runArgs(c, "agent", "account", "import", "--agents", "--agent-name", "claudez=glm", "--json"); err != nil {
@@ -121,7 +121,7 @@ func TestImportJSON(t *testing.T) {
 	if id.bodies[0].DryRun || !id.bodies[0].Agents || id.bodies[0].AgentNames["claudez"] != "glm" {
 		t.Fatalf("request %+v", id.bodies[0])
 	}
-	var got wire.AgentAccountImportResult
+	var got agent.AgentAccountImportResult
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got.Accounts) != len(res.Accounts) {
 		t.Fatalf("output %s: %v", out.String(), err)
 	}
@@ -131,7 +131,7 @@ func TestImportSummaryAndExit(t *testing.T) {
 	c, _, out := agentCLI(t, "", nil)
 	res := planResult()
 	res.Accounts, res.Agents, res.Secrets = []string{"claude:btd"}, []string{"claude-btd"}, []string{"account/claude:btd/CLAUDE_CODE_OAUTH_TOKEN"}
-	res.Failed = []wire.ImportFailure{{Script: "claudez", Error: "bad"}}
+	res.Failed = []agent.ImportFailure{{Script: "claudez", Error: "bad"}}
 	fakeDaemon(t, c, &importDaemon{result: res})
 	err := runArgs(c, "agent", "account", "import")
 	var ee *exitError

@@ -17,7 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -27,15 +30,15 @@ type prDaemon struct {
 	mu      sync.Mutex
 	app     func(appCall) wire.AppCallResult // nil: no app answers
 	actions map[string]wire.AppCallResult    // the actions that the daemon runs
-	details map[string]wire.ReviewDetail
-	folded  map[string]wire.ReviewDetail // the answer with fold=1
-	ci      func(repo, ref string) wire.CIRollup
+	details map[string]review.ReviewDetail
+	folded  map[string]review.ReviewDetail // the answer with fold=1
+	ci      func(repo, ref string) checks.CIRollup
 	noPR    map[string]bool                  // refs that the CI wait answers with "OverSire has no PR"
 	readyAt func(w http.ResponseWriter) bool // answers the ready route itself; true is done
 	calls   []appCall
 	events  []string
-	ready   []wire.ReviewReady
-	updates map[string]wire.PRUpdate
+	ready   []review.ReviewReady
+	updates map[string]review.PRUpdate
 	merges  int
 }
 
@@ -45,7 +48,7 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 	waitFloor = 5 * time.Millisecond
 	t.Cleanup(func() { waitFloor = old })
 	prSettle = 0
-	d := &prDaemon{t: t, details: map[string]wire.ReviewDetail{}, folded: map[string]wire.ReviewDetail{}, updates: map[string]wire.PRUpdate{}}
+	d := &prDaemon{t: t, details: map[string]review.ReviewDetail{}, folded: map[string]review.ReviewDetail{}, updates: map[string]review.PRUpdate{}}
 	mux := http.NewServeMux()
 	fail := func(w http.ResponseWriter, code int, msg string) {
 		w.WriteHeader(code)
@@ -88,7 +91,7 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		json.NewEncoder(w).Encode(det)
 	})
 	mux.HandleFunc("POST /v1/reviews/{key}/ready", func(w http.ResponseWriter, r *http.Request) {
-		var rd wire.ReviewReady
+		var rd review.ReviewReady
 		json.NewDecoder(r.Body).Decode(&rd)
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -97,21 +100,21 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		if d.readyAt != nil && d.readyAt(w) {
 			return
 		}
-		json.NewEncoder(w).Encode(wire.ReviewSummary{Key: r.PathValue("key"), Kind: wire.ReviewCode})
+		json.NewEncoder(w).Encode(review.ReviewSummary{Key: r.PathValue("key"), Kind: review.ReviewCode})
 	})
 	mux.HandleFunc("PUT /v1/reviews/{key}/prs", func(w http.ResponseWriter, r *http.Request) {
-		var u wire.PRUpdate
+		var u review.PRUpdate
 		json.NewDecoder(r.Body).Decode(&u)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.updates[r.PathValue("key")] = u
-		json.NewEncoder(w).Encode(wire.PRUpdateResult{Key: r.PathValue("key"), Merged: true, Removed: u.Cleanup})
+		json.NewEncoder(w).Encode(review.PRUpdateResult{Key: r.PathValue("key"), Merged: true, Removed: u.Cleanup})
 	})
 	mux.HandleFunc("POST /v1/reviews/{key}/merge", func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.merges++
-		json.NewEncoder(w).Encode(wire.MergeResult{Merged: true})
+		json.NewEncoder(w).Encode(review.MergeResult{Merged: true})
 	})
 	mux.HandleFunc("GET /v1/ci/wait", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -158,8 +161,8 @@ func appOK(summary string, data any) wire.AppCallResult {
 	return wire.AppCallResult{Status: wire.AppCallOK, Summary: summary, Data: b}
 }
 
-func rollup(repo string, state wire.CIRollupState, done bool) wire.CIRollup {
-	return wire.CIRollup{Repo: repo, Ref: "#1", State: state, Done: done, Rev: string(state), Runs: []wire.CIRunView{}, Checks: []wire.CICheck{}}
+func rollup(repo string, state checks.CIRollupState, done bool) checks.CIRollup {
+	return checks.CIRollup{Repo: repo, Ref: "#1", State: state, Done: done, Rev: string(state), Runs: []checks.CIRunView{}, Checks: []checks.CICheck{}}
 }
 
 func codeOf(err error) int {
@@ -188,15 +191,15 @@ func modeAnswer(effective string) func(appCall) wire.AppCallResult {
 	return func(call appCall) wire.AppCallResult {
 		switch call.Action {
 		case "project.review":
-			return appOK("line", wire.ProjectReview{Project: "APP", Mode: "auto", Effective: effective, Merge: "squash", ShipMerges: true, Cleanup: true,
-				Repos: []wire.ProjectReviewRepo{{Folder: "app", Repo: "o/app", Base: "main", GithubDefault: "main"}}, Line: "line"})
+			return appOK("line", settings.ProjectReview{Project: "APP", Mode: "auto", Effective: effective, Merge: "squash", ShipMerges: true, Cleanup: true,
+				Repos: []settings.ProjectReviewRepo{{Folder: "app", Repo: "o/app", Base: "main", GithubDefault: "main"}}, Line: "line"})
 		case "item.get":
 			return appOK("ok", map[string]string{"title": "Add N"})
 		case "review.openPR":
 			var a map[string]any
 			json.Unmarshal(call.Args, &a)
-			return appOK("opened", wire.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
-				Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: wire.PROpen})
+			return appOK("opened", review.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
+				Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: review.PROpen})
 		}
 		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "unexpected " + call.Action}
 	}
@@ -233,8 +236,8 @@ func TestReadyPRSaysMergedAlready(t *testing.T) {
 		}
 		var a map[string]any
 		json.Unmarshal(call.Args, &a)
-		return appOK("PR #7 of o/app is merged already.", wire.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
-			Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: wire.PRMerged})
+		return appOK("PR #7 of o/app is merged already.", review.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
+			Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: review.PRMerged})
 	}
 	_, wt, _ := prSetup(t)
 	c.wd = wt
@@ -244,7 +247,7 @@ func TestReadyPRSaysMergedAlready(t *testing.T) {
 	if !strings.Contains(out.String(), "PR #7 of o/app is merged already.\n") || strings.Contains(out.String(), "is open") {
 		t.Fatal(out)
 	}
-	if len(d.ready) != 1 || d.ready[0].PRs[0].State != wire.PRMerged {
+	if len(d.ready) != 1 || d.ready[0].PRs[0].State != review.PRMerged {
 		t.Fatalf("%+v", d.ready)
 	}
 }
@@ -265,7 +268,7 @@ func TestReadyPRPushesAndOpens(t *testing.T) {
 	if got := gitOut(t, origin, "rev-parse", "app-1"); got != head {
 		t.Fatalf("origin has %s, want %s", got, head)
 	}
-	if len(d.ready) != 1 || d.ready[0].Mode != wire.ReviewModePR || len(d.ready[0].PRs) != 1 || d.ready[0].PRs[0].Number != 7 {
+	if len(d.ready) != 1 || d.ready[0].Mode != review.ReviewModePR || len(d.ready[0].PRs) != 1 || d.ready[0].PRs[0].Number != 7 {
 		t.Fatalf("%+v", d.ready)
 	}
 	open := d.callsOf("review.openPR")
@@ -368,16 +371,16 @@ func TestReadyOpenFailsAndOldDaemon(t *testing.T) {
 	}
 }
 
-func prDetail(key string, state wire.PRState, prs ...wire.ReviewPR) wire.ReviewDetail {
+func prDetail(key string, state review.PRState, prs ...review.ReviewPR) review.ReviewDetail {
 	for i := range prs {
 		prs[i].State = state
 	}
-	return wire.ReviewDetail{Summary: wire.ReviewSummary{Key: key, Kind: wire.ReviewCode, Mode: wire.ReviewModePR, PRs: prs}}
+	return review.ReviewDetail{Summary: review.ReviewSummary{Key: key, Kind: review.ReviewCode, Mode: review.ReviewModePR, PRs: prs}}
 }
 
-func pr(repo string, n int) wire.ReviewPR {
+func pr(repo string, n int) review.ReviewPR {
 	_, name, _ := strings.Cut(repo, "/")
-	return wire.ReviewPR{Repo: repo, Folder: name, Number: n, URL: "https://github.com/" + repo + "/pull/" + string(rune('0'+n)), Branch: "app-1", Base: "main", HeadSHA: "abc" + name}
+	return review.ReviewPR{Repo: repo, Folder: name, Number: n, URL: "https://github.com/" + repo + "/pull/" + string(rune('0'+n)), Branch: "app-1", Base: "main", HeadSHA: "abc" + name}
 }
 
 func mergeClient(t *testing.T) (*cli, *bytes.Buffer, *prDaemon) {
@@ -408,9 +411,9 @@ func mergeApp(refuse string) func(appCall) wire.AppCallResult {
 func TestMergePRExitCodes(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		prs     []wire.ReviewPR
-		state   wire.PRState
-		ci      wire.CIRollup
+		prs     []review.ReviewPR
+		state   review.PRState
+		ci      checks.CIRollup
 		app     func(appCall) wire.AppCallResult
 		args    []string
 		code    int
@@ -420,18 +423,18 @@ func TestMergePRExitCodes(t *testing.T) {
 		noApp   bool
 		noRepos bool
 	}{
-		{name: "merged", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CISuccess, true), app: mergeApp(""), want: "APP-1 is merged on GitHub.", merges: 1},
-		{name: "no CI run", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CINone, true), app: mergeApp(""), want: "counts as passed", merges: 1},
+		{name: "merged", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CISuccess, true), app: mergeApp(""), want: "APP-1 is merged on GitHub.", merges: 1},
+		{name: "no CI run", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CINone, true), app: mergeApp(""), want: "counts as passed", merges: 1},
 		{name: "no PR", code: 1, want: "has no pull request. Run oversire review ready --key APP-1 first.", app: mergeApp("")},
-		{name: "closed", prs: []wire.ReviewPR{pr("o/app", 1)}, state: wire.PRClosed, code: 1, want: "is closed", app: mergeApp("")},
-		{name: "merge failed", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CISuccess, true), app: mergeApp("The PR head moved. Run oversire review ready again."), code: 1, want: "The PR head moved", merges: 1},
-		{name: "no app at merge", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CISuccess, true), noApp: true, code: 3},
-		{name: "refused", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CISuccess, true), app: mergeApp("Refused: base branch policy"), code: 4, want: "Refused: base branch policy", merges: 1},
-		{name: "CI failed", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: failedRollup(), app: mergeApp(""), code: 5, want: "oversire ci why 7"},
-		{name: "CI job failed", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: jobFailedRollup(), app: mergeApp(""), code: 5, want: "Find the cause: oversire ci logs 71 --repo o/app"},
-		{name: "CI cancelled", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CICancelled, true), app: mergeApp(""), code: 5, want: "failed. Nothing is merged"},
-		{name: "CI pending", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CIRunning, false), app: mergeApp(""), args: []string{"--timeout", "1s"}, code: 6, want: ""},
-		{name: "usage", prs: []wire.ReviewPR{pr("o/app", 1)}, args: []string{"--timeout", "0s"}, code: 2},
+		{name: "closed", prs: []review.ReviewPR{pr("o/app", 1)}, state: review.PRClosed, code: 1, want: "is closed", app: mergeApp("")},
+		{name: "merge failed", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CISuccess, true), app: mergeApp("The PR head moved. Run oversire review ready again."), code: 1, want: "The PR head moved", merges: 1},
+		{name: "no app at merge", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CISuccess, true), noApp: true, code: 3},
+		{name: "refused", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CISuccess, true), app: mergeApp("Refused: base branch policy"), code: 4, want: "Refused: base branch policy", merges: 1},
+		{name: "CI failed", prs: []review.ReviewPR{pr("o/app", 1)}, ci: failedRollup(), app: mergeApp(""), code: 5, want: "oversire ci why 7"},
+		{name: "CI job failed", prs: []review.ReviewPR{pr("o/app", 1)}, ci: jobFailedRollup(), app: mergeApp(""), code: 5, want: "Find the cause: oversire ci logs 71 --repo o/app"},
+		{name: "CI cancelled", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CICancelled, true), app: mergeApp(""), code: 5, want: "failed. Nothing is merged"},
+		{name: "CI pending", prs: []review.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", checks.CIRunning, false), app: mergeApp(""), args: []string{"--timeout", "1s"}, code: 6, want: ""},
+		{name: "usage", prs: []review.ReviewPR{pr("o/app", 1)}, args: []string{"--timeout", "0s"}, code: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, out, d := mergeClient(t)
@@ -440,7 +443,7 @@ func TestMergePRExitCodes(t *testing.T) {
 			}
 			state := tc.state
 			if state == "" {
-				state = wire.PROpen
+				state = review.PROpen
 			}
 			if len(tc.prs) > 0 {
 				d.details["APP-1"] = prDetail("APP-1", state, tc.prs...)
@@ -448,7 +451,7 @@ func TestMergePRExitCodes(t *testing.T) {
 				d.details["APP-1"] = prDetail("APP-1", state)
 			}
 			ci := tc.ci
-			d.ci = func(repo, ref string) wire.CIRollup { return ci }
+			d.ci = func(repo, ref string) checks.CIRollup { return ci }
 			err := c.dispatch(context.Background(), append([]string{"review", "merge", "APP-1"}, tc.args...))
 			if codeOf(err) != tc.code {
 				t.Fatalf("exit %d: %v\n%s", codeOf(err), err, out)
@@ -473,8 +476,8 @@ func TestMergePRExitCodes(t *testing.T) {
 func TestMergePRSendsTheCallAndRemovesTheGroup(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.app = mergeApp("")
-	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 1))
-	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/app", 1))
+	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--remove-group"}); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +487,7 @@ func TestMergePRSendsTheCallAndRemovesTheGroup(t *testing.T) {
 		t.Fatalf("%v", a)
 	}
 	u := d.updates["APP-1"]
-	if !u.Cleanup || len(u.PRs) != 1 || u.PRs[0].State != wire.PRMerged {
+	if !u.Cleanup || len(u.PRs) != 1 || u.PRs[0].State != review.PRMerged {
 		t.Fatalf("%+v", u)
 	}
 	for _, want := range []string{"APP-1 is merged on GitHub.", "PR #1  merged", "The group is removed.", "OverSire sets APP-1 to Done."} {
@@ -493,7 +496,7 @@ func TestMergePRSendsTheCallAndRemovesTheGroup(t *testing.T) {
 		}
 	}
 	// Without --remove-group the daemon hears nothing.
-	d.updates = map[string]wire.PRUpdate{}
+	d.updates = map[string]review.PRUpdate{}
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--json"}); err != nil {
 		t.Fatal(err)
@@ -508,8 +511,8 @@ func TestMergePRSendsTheCallAndRemovesTheGroup(t *testing.T) {
 func TestMergePRWithNoApp(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.actions = map[string]wire.AppCallResult{"review.mergePR": appOK("merged", nil)}
-	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 1))
-	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/app", 1))
+	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -521,8 +524,8 @@ func TestMergePRWithNoApp(t *testing.T) {
 func TestMergePRCIOnly(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.app = mergeApp("")
-	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 5))
-	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/app", 5))
+	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--ci-only"}); err != nil {
 		t.Fatal(err)
 	}
@@ -540,11 +543,11 @@ func TestMergePRCIOnly(t *testing.T) {
 func TestMergePRSubItems(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.app = mergeApp("")
-	d.details["APP-7"] = prDetail("APP-7", wire.PROpen, pr("o/app", 4), pr("o/lib", 2))
-	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 5))
-	d.folded["APP-1"] = wire.ReviewDetail{Summary: wire.ReviewSummary{Key: "APP-1", Parts: []wire.ReviewPart{
-		{Key: "APP-7", State: wire.ReviewReadyState}, {Key: "APP-9", State: wire.ReviewMerged}, {Key: "APP-1", State: wire.ReviewReadyState}}}}
-	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.details["APP-7"] = prDetail("APP-7", review.PROpen, pr("o/app", 4), pr("o/lib", 2))
+	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/app", 5))
+	d.folded["APP-1"] = review.ReviewDetail{Summary: review.ReviewSummary{Key: "APP-1", Parts: []review.ReviewPart{
+		{Key: "APP-7", State: review.ReviewReadyState}, {Key: "APP-9", State: review.ReviewMerged}, {Key: "APP-1", State: review.ReviewReadyState}}}}
+	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--sub-items"}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -571,11 +574,11 @@ func TestMergePRSubItems(t *testing.T) {
 	d.mu.Lock()
 	d.calls, d.events = nil, nil
 	d.mu.Unlock()
-	d.ci = func(repo, ref string) wire.CIRollup {
+	d.ci = func(repo, ref string) checks.CIRollup {
 		if ref == "#5" {
 			return failedRollup()
 		}
-		return rollup(repo, wire.CISuccess, true)
+		return rollup(repo, checks.CISuccess, true)
 	}
 	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--sub-items"})
 	if codeOf(err) != 5 || len(d.callsOf("review.mergePR")) != 0 {
@@ -586,7 +589,7 @@ func TestMergePRSubItems(t *testing.T) {
 func TestMergePRUntrackedRepo(t *testing.T) {
 	c, _, d := mergeClient(t)
 	d.app = mergeApp("")
-	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/x", 1))
+	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/x", 1))
 	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
 	if codeOf(err) != 1 || !strings.Contains(err.Error(), "Track o/x in Settings › Projects and repos › Repos.") || len(d.callsOf("review.mergePR")) != 0 {
 		t.Fatal(err)
@@ -597,7 +600,7 @@ func TestMergePRUntrackedRepo(t *testing.T) {
 func TestMergeLocalWhenAppSaysLocal(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.app = modeAnswer("local")
-	d.details["APP-1"] = wire.ReviewDetail{Summary: wire.ReviewSummary{Key: "APP-1", Kind: wire.ReviewCode}}
+	d.details["APP-1"] = review.ReviewDetail{Summary: review.ReviewSummary{Key: "APP-1", Kind: review.ReviewCode}}
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -788,10 +791,10 @@ func TestSyncBase(t *testing.T) {
 func TestMergePRUpdatesLocalBase(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.app = mergeApp("")
-	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	root, _, origin := prSetup(t)
 	app := filepath.Join(root, "app")
-	detail := prDetail("APP-1", wire.PROpen, pr("o/app", 1))
+	detail := prDetail("APP-1", review.PROpen, pr("o/app", 1))
 	detail.Summary.Root = root
 	d.details["APP-1"] = detail
 	pushOrigin(t, origin, "other.txt")
@@ -809,7 +812,7 @@ func TestMergePRUpdatesLocalBase(t *testing.T) {
 	}
 
 	// A second merge finds main up to date. The text output has one line.
-	detail.Summary.PRs[0].State = wire.PROpen
+	detail.Summary.PRs[0].State = review.PROpen
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
 		t.Fatal(err)
@@ -845,8 +848,8 @@ func TestMergePRUpdatesLocalBase(t *testing.T) {
 func TestMergePRWaitsOnHeadSHAWhenThePRIsUnknown(t *testing.T) {
 	c, out, d := mergeClient(t)
 	d.app = mergeApp("")
-	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 1))
-	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.details["APP-1"] = prDetail("APP-1", review.PROpen, pr("o/app", 1))
+	d.ci = func(repo, ref string) checks.CIRollup { return rollup(repo, checks.CISuccess, true) }
 	d.noPR = map[string]bool{"#1": true}
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -868,11 +871,11 @@ func TestMergePRWaitsOnHeadSHAWhenThePRIsUnknown(t *testing.T) {
 	d.mu.Lock()
 	d.calls, d.events = nil, nil
 	d.mu.Unlock()
-	d.ci = func(repo, ref string) wire.CIRollup {
+	d.ci = func(repo, ref string) checks.CIRollup {
 		if ref == "abcapp" {
 			return failedRollup()
 		}
-		return rollup(repo, wire.CISuccess, true)
+		return rollup(repo, checks.CISuccess, true)
 	}
 	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
 	if codeOf(err) != 5 || len(d.callsOf("review.mergePR")) != 0 {

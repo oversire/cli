@@ -14,25 +14,26 @@ import (
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/wire"
 )
 
 type statusReport struct {
-	Version    string           `json:"version"`
-	Roles      []string         `json:"roles"`
-	Paired     bool             `json:"paired"`
-	Device     string           `json:"device"`
-	Hub        string           `json:"hub"`
-	Connected  bool             `json:"connected"`
-	Since      *time.Time       `json:"since"`
-	LastError  string           `json:"lastError"`
-	Service    service.Status   `json:"service"`
-	Runtimes   []string         `json:"runtimes"`
-	Serve      serveStatus      `json:"serve"`
-	Health     *healthStatus    `json:"health,omitempty"`
-	Client     *statusClient    `json:"client,omitempty"`
-	StateOwner *wire.StateOwner `json:"stateOwner,omitempty"`
+	Version    string            `json:"version"`
+	Roles      []string          `json:"roles"`
+	Paired     bool              `json:"paired"`
+	Device     string            `json:"device"`
+	Hub        string            `json:"hub"`
+	Connected  bool              `json:"connected"`
+	Since      *time.Time        `json:"since"`
+	LastError  string            `json:"lastError"`
+	Service    service.Status    `json:"service"`
+	Runtimes   []string          `json:"runtimes"`
+	Serve      serveStatus       `json:"serve"`
+	Health     *healthStatus     `json:"health,omitempty"`
+	Client     *statusClient     `json:"client,omitempty"`
+	StateOwner *fleet.StateOwner `json:"stateOwner,omitempty"`
 }
 
 // statusClient is the client link of this CLI (see client.go).
@@ -43,12 +44,12 @@ type statusClient struct {
 
 // serveStatus comes from GET /v1/whoami of the running daemon. It is empty when the daemon does not answer.
 type serveStatus struct {
-	Loopback  string             `json:"loopback"`
-	Tailscale string             `json:"tailscale"`
-	Group     string             `json:"group"`
-	Home      string             `json:"home"`
-	Update    *wire.UpdateStatus `json:"update,omitempty"`
-	Alerts    *wire.DaemonAlerts `json:"alerts,omitempty"`
+	Loopback  string               `json:"loopback"`
+	Tailscale string               `json:"tailscale"`
+	Group     string               `json:"group"`
+	Home      string               `json:"home"`
+	Update    *fleet.UpdateStatus  `json:"update,omitempty"`
+	Alerts    *alerts.DaemonAlerts `json:"alerts,omitempty"`
 }
 
 // getLocal reads a GET route of the running daemon into out. It gives false when the daemon does not answer.
@@ -116,7 +117,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		r.Connected, r.Since = true, st.Since
 	}
 	// Only the home answers.
-	var owner wire.StateOwner
+	var owner fleet.StateOwner
 	if cfg.Has(config.RoleServe) && getLocal(ctx, cfg, "/v1/state-owner", &owner) {
 		r.StateOwner = &owner
 	}
@@ -181,7 +182,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 			line = "failed: " + u.Error
 		}
 		fmt.Fprintf(c.out, "update:    %s (checked %s)\n", line, u.CheckedAt.Local().Format(time.DateTime))
-		if u.Fix == wire.UpdateFixMove {
+		if u.Fix == fleet.UpdateFixMove {
 			fmt.Fprintln(c.out, "fix:       open OverSire, or run: oversire update (it moves the binary to ~/.local/bin)")
 		}
 	}

@@ -10,7 +10,6 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // homeHints runs hub.Hints while this machine is the home and has a sign-in or a pairing. All can change while the
@@ -19,7 +18,7 @@ type homeHints struct {
 	c       *cli
 	account *vendors.Cloud // nil: only the pairing of the config
 	home    func() bool
-	got     func([]wire.ProviderEvent)
+	got     func([]vendors.ProviderEvent)
 	changed func()        // Hooked can give another answer
 	stored  func()        // the store of the hub changed; nil: no one reads it
 	kick    chan struct{} // the sign-in changed

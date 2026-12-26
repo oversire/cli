@@ -25,11 +25,16 @@ import (
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/orders"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -314,7 +319,7 @@ func TestTicketGroom(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	rt, key, working := "oversire", "groom:TREBI", wire.PhaseWorking
+	rt, key, working := "oversire", "groom:TREBI", session.PhaseWorking
 	book.Apply(session.Patch{ID: "g1", Source: session.FromWire, Runtime: &rt, Key: &key, State: &working})
 	err := c.ticket([]string{"groom", "trebi", "--session", "s9"})
 	var e *exitError
@@ -359,7 +364,7 @@ func fakeDaemon(t *testing.T, c *cli, h http.Handler) {
 
 func TestTicketAppliedPosts(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	var got []wire.EventDraft
+	var got []event.Draft
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/events" {
 			http.NotFound(w, r)
@@ -376,7 +381,7 @@ func TestTicketAppliedPosts(t *testing.T) {
 	if err := c.ticket([]string{"applied", "groom", "--file", f, "--project", "TREBI", "--session", "s1"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Kind != wire.KindGroomApplied || got[0].Session != "s1" || !strings.Contains(out.String(), "2 event rows written") {
+	if len(got) != 2 || got[0].Kind != groom.KindGroomApplied || got[0].Session != "s1" || !strings.Contains(out.String(), "2 event rows written") {
 		t.Fatal(got, out)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
@@ -415,11 +420,11 @@ func TestTicketAppliedSpoolsWhenNoDaemon(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 	for i, item := range []string{"TREBI-12", "TREBI-14"} {
-		var d wire.EventDraft
+		var d event.Draft
 		if err := json.Unmarshal([]byte(lines[i]), &d); err != nil {
 			t.Fatal(err)
 		}
-		if d.Item != item || d.Kind != wire.KindGroomApplied || !strings.HasPrefix(d.ID, "cli:groom:s1:"+item+":") {
+		if d.Item != item || d.Kind != groom.KindGroomApplied || !strings.HasPrefix(d.ID, "cli:groom:s1:"+item+":") {
 			t.Fatalf("%+v", d)
 		}
 	}
@@ -470,23 +475,23 @@ func TestTicketSweepJSON(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 	r := rep.Rows[0]
-	if r.Key != "APP-1" || r.Group == "" || r.Review != wire.ReviewReadyState || r.Signal != ticket.SignalReady {
+	if r.Key != "APP-1" || r.Group == "" || r.Review != review.ReviewReadyState || r.Signal != ticket.SignalReady {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestTicketStop(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	var posted []wire.WorkOrder
+	var posted []orders.WorkOrder
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
-			json.NewEncoder(w).Encode(wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{
-				{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: wire.PhaseWaiting},
-				{ID: "cli:c1", Runtime: wire.RuntimeCLI, HarnessSession: "c1", State: wire.PhaseWorking},
+			json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: []session.DaemonSession{
+				{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: session.PhaseWaiting},
+				{ID: "cli:c1", Runtime: agent.RuntimeCLI, HarnessSession: "c1", State: session.PhaseWorking},
 			}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/orders":
-			var o wire.WorkOrder
+			var o orders.WorkOrder
 			if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -495,7 +500,7 @@ func TestTicketStop(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			json.NewEncoder(w).Encode(map[string]any{"order": o})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/orders/"):
-			json.NewEncoder(w).Encode(map[string]any{"state": wire.StateDone})
+			json.NewEncoder(w).Encode(map[string]any{"state": orders.StateDone})
 		default:
 			http.NotFound(w, r)
 		}
@@ -507,7 +512,7 @@ func TestTicketStop(t *testing.T) {
 		t.Fatal(posted, out)
 	}
 	o := posted[0]
-	stop, ok := o.Payload.(wire.StopPayload)
+	stop, ok := o.Payload.(session.StopPayload)
 	if !ok || stop.Session.ID != "term-1" || stop.Session.Workspace.ID != "ws1" || o.Runtime != "orca" || o.Runner != "mbp" || !o.ExpiresAt.After(time.Now()) {
 		t.Fatalf("%+v", o)
 	}
@@ -523,15 +528,15 @@ func TestTicketStop(t *testing.T) {
 }
 
 // stopDaemon serves the session list and the stop order of ticket stop.
-func stopDaemon(t *testing.T, c *cli, list []wire.DaemonSession) *[]wire.WorkOrder {
+func stopDaemon(t *testing.T, c *cli, list []session.DaemonSession) *[]orders.WorkOrder {
 	t.Helper()
-	posted := &[]wire.WorkOrder{}
+	posted := &[]orders.WorkOrder{}
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
-			json.NewEncoder(w).Encode(wire.DaemonSessionsPage{Sessions: list})
+			json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: list})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/orders":
-			var o wire.WorkOrder
+			var o orders.WorkOrder
 			if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -540,7 +545,7 @@ func stopDaemon(t *testing.T, c *cli, list []wire.DaemonSession) *[]wire.WorkOrd
 			w.WriteHeader(http.StatusAccepted)
 			json.NewEncoder(w).Encode(map[string]any{"order": o})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/orders/"):
-			json.NewEncoder(w).Encode(map[string]any{"state": wire.StateDone})
+			json.NewEncoder(w).Encode(map[string]any{"state": orders.StateDone})
 		default:
 			http.NotFound(w, r)
 		}
@@ -549,9 +554,9 @@ func stopDaemon(t *testing.T, c *cli, list []wire.DaemonSession) *[]wire.WorkOrd
 }
 
 func TestTicketStopRefusesSelf(t *testing.T) {
-	list := []wire.DaemonSession{
-		{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: wire.PhaseWaiting},
-		{ID: "s2", Machine: "mbp", Runtime: "orca", Workspace: "ws2", Terminal: "term-2", HarnessSession: "h2", State: wire.PhaseWaiting},
+	list := []session.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: session.PhaseWaiting},
+		{ID: "s2", Machine: "mbp", Runtime: "orca", Workspace: "ws2", Terminal: "term-2", HarnessSession: "h2", State: session.PhaseWaiting},
 	}
 	for _, tc := range []struct {
 		name string
@@ -588,9 +593,9 @@ func TestTicketStopRefusesSelf(t *testing.T) {
 }
 
 func TestTicketStopForce(t *testing.T) {
-	list := []wire.DaemonSession{
-		{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: wire.PhaseWaiting},
-		{ID: "cli:c1", Runtime: wire.RuntimeCLI, HarnessSession: "c1", State: wire.PhaseWorking},
+	list := []session.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: session.PhaseWaiting},
+		{ID: "cli:c1", Runtime: agent.RuntimeCLI, HarnessSession: "c1", State: session.PhaseWorking},
 	}
 	c, out, _ := testCLI(t, "")
 	posted := stopDaemon(t, c, list)
@@ -616,7 +621,7 @@ func TestTicketSweepShowsSelf(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	book, _ := reviewDaemon(t, c)
 	root, _ := gitGroup(t)
-	working, rt := wire.PhaseWorking, "orca"
+	working, rt := session.PhaseWorking, "orca"
 	k1, k2 := "work:APP-1", "work:APP-2"
 	book.Apply(session.Patch{ID: "p1", Source: session.FromOrca, Runtime: &rt, Key: &k1, State: &working})
 	book.Apply(session.Patch{ID: "p2", Source: session.FromOrca, Runtime: &rt, Key: &k2, State: &working})
@@ -673,9 +678,9 @@ func turnsDaemon(t *testing.T, c *cli, n int) {
 		case r.URL.Path == "/v1/sessions/ws1/turns":
 			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-			p := wire.SessionTurnsPage{Turns: []wire.SessionTurn{}}
+			p := session.SessionTurnsPage{Turns: []session.SessionTurn{}}
 			for seq := after + 1; seq <= n && len(p.Turns) < limit; seq++ {
-				p.Turns = append(p.Turns, wire.SessionTurn{Seq: seq, Role: wire.RoleAssistant, Text: "turn"})
+				p.Turns = append(p.Turns, session.SessionTurn{Seq: seq, Role: session.RoleAssistant, Text: "turn"})
 			}
 			p.More = len(p.Turns) > 0 && p.Turns[len(p.Turns)-1].Seq < n
 			json.NewEncoder(w).Encode(p)
@@ -813,7 +818,7 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 }
 
 func orcaPane(book *session.Book, id string) {
-	book.Apply(session.Patch{ID: id, Source: session.FromHook, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude")})
+	book.Apply(session.Patch{ID: id, Source: session.FromHook, Runtime: ptr(agent.RuntimeOrca), Harness: ptr("claude")})
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -826,7 +831,7 @@ func TestTicketNewClaimsThePane(t *testing.T) {
 	if err := c.ticket([]string{"new", "A-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
+	if s, ok := book.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("book key: %+v %v", s, ok)
 	}
 	if !strings.Contains(out.String(), "A-1: Work in OverSire uses this session (key work:A-1).\n") {
@@ -842,7 +847,7 @@ func TestTicketNewClaimsTheCodexPane(t *testing.T) {
 	if err := c.ticket([]string{"new", "A-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
+	if s, ok := book.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("book key: %+v %v", s, ok)
 	}
 	if !strings.Contains(out.String(), "this session (codex x1) is bound") {
@@ -868,7 +873,7 @@ func TestTicketClaimRefusesAnotherCodexSession(t *testing.T) {
 	if !strings.Contains(out.String(), "the session id is not the id of this terminal") {
 		t.Fatal(out)
 	}
-	if _, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); ok {
+	if _, ok := book.ByKey(agent.RuntimeOrca, "work:A-1"); ok {
 		t.Fatal("claimed")
 	}
 }
@@ -886,7 +891,7 @@ func TestTicketWorkOpenCodeDoesNotClaim(t *testing.T) {
 			t.Fatalf("no %q in %q", want, out.String())
 		}
 	}
-	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); ok {
+	if s, ok := book.ByKey(agent.RuntimeOrca, "work:A-1"); ok {
 		t.Fatalf("claimed %+v", s)
 	}
 }
@@ -916,7 +921,7 @@ func TestTicketPlanOneKeyClaimsWork(t *testing.T) {
 	if err := c.ticket([]string{"plan", "A-1", "--session", "s1"}); err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
+	if s, ok := book.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("book key: %+v %v", s, ok)
 	}
 }
@@ -1053,8 +1058,8 @@ func TestTicketSkillReviewLine(t *testing.T) {
 	app := appDaemon(t, c)
 	line := "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes."
 	app.answer = func(call appCall) wire.AppCallResult {
-		b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", ShipMerges: true, Cleanup: true,
-			Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Base: "dev"}}, Line: line})
+		b, _ := json.Marshal(settings.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", ShipMerges: true, Cleanup: true,
+			Repos: []settings.ProjectReviewRepo{{Folder: "big-timer", Base: "dev"}}, Line: line})
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: line, Data: b}
 	}
 	if err := c.ticket([]string{"new", "BIG-3", "--session", "s1"}); err != nil {

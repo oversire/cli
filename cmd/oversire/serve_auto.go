@@ -9,7 +9,15 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	goruntime "runtime"
 	"slices"
@@ -46,14 +54,10 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/queue"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // buildAlerts builds the cloud alerts.
@@ -68,8 +72,8 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
 		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
-		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
-	rows.Subscribe(func(e []wire.Event) {
+		Runs: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
+	rows.Subscribe(func(e []event.Record) {
 		if alertBook.Apply(e) {
 			alertReporter.Kick()
 		}
@@ -88,7 +92,7 @@ func (c *cli) buildPlanner(ctx context.Context, p *parts) error {
 	// The news of the home for the Planner (OVERSIRE-1289).
 	signals := planner.NewSignals(planner.Options{Sessions: book, Board: p.board, Settings: prefs.book, Bindings: bindings,
 		Git: proc.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
-		Paths: fleet.NewCollection[wire.ChangedPaths](oplog, "changed-paths", device),
+		Paths: fleet.NewCollection[session.ChangedPaths](oplog, "changed-paths", device),
 		Areas: fleet.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
 	acts.Add(signals.Actions()...)
 	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: cloudHints.account, Link: alertPairing,
@@ -122,16 +126,16 @@ func (c *cli) buildQueue(ctx context.Context, p *parts) error {
 		return automation.Limits(page, paceBook, accountAgents(page.Defined, catalog), time.Now())
 	}
 	autopilot := openAutopilot(p.works, queueOptions, rows, cfg.Machine(), queue.AutopilotOptions{
-		Holds: func(project string) []wire.AutopilotHold { return p.pilot.Holds(project) },
-		Limits: func() []wire.AutopilotLimited {
-			var out []wire.AutopilotLimited
+		Holds: func(project string) []queue.AutopilotHold { return p.pilot.Holds(project) },
+		Limits: func() []queue.AutopilotLimited {
+			var out []queue.AutopilotLimited
 			for _, l := range limits() {
-				out = append(out, wire.AutopilotLimited{Agent: l.Agent, ResetsAt: l.Until, Why: l.Why})
+				out = append(out, queue.AutopilotLimited{Agent: l.Agent, ResetsAt: l.Until, Why: l.Why})
 			}
 			return out
 		},
-		Runs: func(ctx context.Context) ([]wire.RunbookRun, error) {
-			return slices.DeleteFunc(p.runs.All(ctx).Runs, func(r wire.RunbookRun) bool { return !r.State.Open() }), nil
+		Runs: func(ctx context.Context) ([]runbook.RunbookRun, error) {
+			return slices.DeleteFunc(p.runs.All(ctx).Runs, func(r runbook.RunbookRun) bool { return !r.State.Open() }), nil
 		}})
 	acts.Add(autopilot.Actions()...)
 	acts.Add(p.works.Actions()...)
@@ -160,8 +164,8 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	reviews, scanner := p.reviews, p.scanner
 	cleaner := cleanup.NewCleaner(cleanup.Options{Board: p.board, Docs: feed, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
 		Runs: p.runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
-	repoRuns := func() map[string][]wire.CIRun {
-		out := map[string][]wire.CIRun{}
+	repoRuns := func() map[string][]checks.CIRun {
+		out := map[string][]checks.CIRun{}
 		for _, repo := range plan().Repos {
 			out[repo.Path], _ = feed.Runs(repo.Path)
 		}
@@ -172,7 +176,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
 		data, c.paths.Dir, automationParts{
 			runs:    repoRuns,
-			marks:   fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
+			marks:   fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
 			rerun:   ops.Rerun,
 
@@ -190,7 +194,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 
 			pilot: automation.PilotDeps{Queue: p.works, Switch: autopilot, Runs: p.runs, Books: p.runbookBooks, Bindings: bindings,
 				Group: store, Machine: starts.Machine, Limits: limits, Rows: capt,
-				Sessions: func(ctx context.Context) (out []wire.DaemonSession) {
+				Sessions: func(ctx context.Context) (out []session.DaemonSession) {
 					for _, m := range starts.All(ctx) {
 						out = append(out, m.Sessions...)
 					}
@@ -203,11 +207,11 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 					}
 				}},
 		})
-	oplog.OnApply(func([]wire.StoreOp, int) { p.auto.Wake() })
+	oplog.OnApply(func([]fleet.StoreOp, int) { p.auto.Wake() })
 	memoryHome := webserver.NewAutomationMemory(memory)
 	srv.Handle(memoryHome.Routes()...)
 	// A failure that gets a re-run has no AI reason yet.
-	p.watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
+	p.watched = func(repo string, run checks.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
 	acts.Add(webserver.NewCleanupActions(cleaner).Actions()...)
 	p.repoRuns, p.memory, p.flaky = repoRuns, memoryHome, flaky
 	return nil
@@ -220,7 +224,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	srv, acts, starts, paceReg, workers := p.srv, p.acts, p.starts, p.paceReg, p.workers
 	// The conductor runs live on home; a member forwards the /v1/runs routes.
 	conductRows := conduct.NewRows(capt)
-	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
+	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r conduct.ConductRun) {
 		conductRows.OnChange(r)
 		pageSignals.Changed(webserver.SignalRuns)
 	}, time.Now)
@@ -241,10 +245,10 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	acts.Add(starter.Actions(conduct.StartDeps{Book: acts, Project: workspace, Machine: starts.Machine, Peers: store,
 		Spec: func(key string) (string, error) { it, err := p.board.Item(key); return it.Item.Body, err }})...)
 	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
-	srv.Handle(webserver.NewConductRemoteRoutes(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
+	srv.Handle(webserver.NewConductRemoteRoutes(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (conduct.ConductRun, error) {
 		r, ok := conducts.Get(id)
 		if !ok {
-			return wire.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
+			return conduct.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
 		}
 		return r, nil
 	})).Routes()...)
@@ -267,16 +271,16 @@ func (c *cli) buildNotices(ctx context.Context, p *parts) error {
 
 // automationParts are what the jobs need besides automation.Deps.
 type automationParts struct {
-	runs    func() map[string][]wire.CIRun
-	marks   fleet.Collection[wire.AIOutput]
-	watched func(repo string, r wire.CIRun) bool
-	rerun   func(context.Context, server.Who, ci.RunAsk) (wire.CIActionResult, error)
+	runs    func() map[string][]checks.CIRun
+	marks   fleet.Collection[ai.AIOutput]
+	watched func(repo string, r checks.CIRun) bool
+	rerun   func(context.Context, server.Who, ci.RunAsk) (checks.CIActionResult, error)
 
 	// The write-back, the session summary and the worktree bindings.
 	work     func() map[string]automation.WorkState
 	web      func() string
-	sessions func() []wire.DaemonSession
-	history  func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error)
+	sessions func() []session.DaemonSession
+	history  func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error)
 	ai       *ai.Client
 	group    *fleet.Roster
 	bindings *binding.Index
@@ -322,11 +326,11 @@ func openAutomations(d automation.Deps, data, appHome string, p automationParts)
 
 // accountAgents gives the agents that use an account: the agents of its defined account, else the agents with no
 // account on its harness, which use the login of the machine. catalog has the added agents.
-func accountAgents(defined []wire.AgentAccountView, catalog []wire.AgentView) func(wire.AgentAccount) []string {
-	return func(a wire.AgentAccount) []string {
-		i := slices.IndexFunc(defined, func(v wire.AgentAccountView) bool { return v.Def.ID == a.Defined })
+func accountAgents(defined []agent.AgentAccountView, catalog []agent.AgentView) func(agent.AgentAccount) []string {
+	return func(a agent.AgentAccount) []string {
+		i := slices.IndexFunc(defined, func(v agent.AgentAccountView) bool { return v.Def.ID == a.Defined })
 		if i < 0 {
-			i = slices.IndexFunc(defined, func(v wire.AgentAccountView) bool { return slices.Contains(v.Observed, a.ID) })
+			i = slices.IndexFunc(defined, func(v agent.AgentAccountView) bool { return slices.Contains(v.Observed, a.ID) })
 		}
 		if i >= 0 {
 			return defined[i].Agents
@@ -347,11 +351,11 @@ func accountAgents(defined []wire.AgentAccountView, catalog []wire.AgentView) fu
 }
 
 // autopilotStart starts the Plan or the Ship runbook of the project of an item, with the origin autopilot.
-func autopilotStart(board *work.Board, books *runbook.Definitions, starter *runbook.Starter) func(context.Context, string, queue.Step) (wire.RunbookRun, error) {
-	return func(ctx context.Context, key string, step queue.Step) (wire.RunbookRun, error) {
+func autopilotStart(board *work.Board, books *runbook.Definitions, starter *runbook.Starter) func(context.Context, string, queue.Step) (runbook.RunbookRun, error) {
+	return func(ctx context.Context, key string, step queue.Step) (runbook.RunbookRun, error) {
 		it, err := board.Item(key)
 		if err != nil {
-			return wire.RunbookRun{}, err
+			return runbook.RunbookRun{}, err
 		}
 		project := it.Project.Summary.Identifier
 		of := books.Ship
@@ -360,10 +364,10 @@ func autopilotStart(board *work.Board, books *runbook.Definitions, starter *runb
 		}
 		b, ok := of(project)
 		if !ok {
-			return wire.RunbookRun{}, fmt.Errorf("%s has no %s runbook, or no loaded item %s.", project, step, key)
+			return runbook.RunbookRun{}, fmt.Errorf("%s has no %s runbook, or no loaded item %s.", project, step, key)
 		}
-		who := server.Who{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}
-		return starter.Start(ctx, who, key, runbook.RunAsk{Runbook: b.ID, Origin: wire.RunOriginAutopilot})
+		who := server.Who{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"}
+		return starter.Start(ctx, who, key, runbook.RunAsk{Runbook: b.ID, Origin: runbook.RunOriginAutopilot})
 	}
 }
 
@@ -382,21 +386,21 @@ func openQueue(o queue.Options) *queue.Queue {
 func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine string, parts queue.AutopilotOptions) *queue.Autopilot {
 	return queue.NewAutopilot(queue.AutopilotOptions{Queue: q, Board: o.Board, Settings: o.Settings, Books: o.Books, Machine: machine,
 		Holds: parts.Holds, Limits: parts.Limits, Runs: parts.Runs,
-		Records: fleet.NewCollection[wire.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
-		Items:   fleet.NewCollection[wire.QueueAutopilotItem](o.Store, "queue-autopilot-items", o.Device),
-		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](o.Store, "queue-autopilot-global", o.Device),
-		Rows: func(ctx context.Context, project string) ([]wire.Event, error) {
+		Records: fleet.NewCollection[queue.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
+		Items:   fleet.NewCollection[queue.QueueAutopilotItem](o.Store, "queue-autopilot-items", o.Device),
+		Global:  fleet.NewCollection[queue.QueueAutopilotGlobal](o.Store, "queue-autopilot-global", o.Device),
+		Rows: func(ctx context.Context, project string) ([]event.Record, error) {
 			// An item record stays 7 days after its end.
 			now := time.Now()
-			list, err := table.Between(ctx, []string{wire.KindAutopilotItemStarted}, now.Add(-7*24*time.Hour), now.Add(time.Minute), events.MaxLimit)
-			return slices.DeleteFunc(list, func(e wire.Event) bool { return !strings.EqualFold(e.Project, project) }), err
+			list, err := table.Between(ctx, []string{queue.KindAutopilotItemStarted}, now.Add(-7*24*time.Hour), now.Add(time.Minute), events.MaxLimit)
+			return slices.DeleteFunc(list, func(e event.Record) bool { return !strings.EqualFold(e.Project, project) }), err
 		},
 		Ready: func() bool {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			var page wire.DaemonRuntimesPage
+			var page session.DaemonRuntimesPage
 			err := o.Desk.Call(ctx, o.Desk.Machine(), http.MethodGet, "/v1/runtimes", nil, &page)
-			return err == nil && slices.ContainsFunc(page.Runtimes, func(r wire.DaemonRuntime) bool { return r.Reachable })
+			return err == nil && slices.ContainsFunc(page.Runtimes, func(r session.DaemonRuntime) bool { return r.Reachable })
 		},
 		Now: time.Now})
 }
@@ -454,7 +458,7 @@ func ciPassed(plan func() poll.Plan, feed *docs.Book) func(string) bool {
 					continue
 				}
 				// The last run of each workflow on the head of the request.
-				last := map[string]wire.CIRun{}
+				last := map[string]checks.CIRun{}
 				for _, run := range runs {
 					if (run.HeadSha == c.HeadSHA || c.HeadSHA == "" && run.HeadBranch == c.HeadRefName) && run.CreatedAt >= last[run.WorkflowName].CreatedAt {
 						last[run.WorkflowName] = run
@@ -481,7 +485,7 @@ type needsServe struct {
 	acts    *action.Book
 	runs    *runbook.Runs
 	starts  *launch.Desk
-	keyOf   func(wire.DaemonSession) string
+	keyOf   func(session.DaemonSession) string
 	places  *events.Resolver
 	status  *aijobs.Status
 	board   *work.Board
@@ -495,7 +499,7 @@ type needsServe struct {
 func (d needsServe) book() *needs.Book {
 	return needs.NewBook(needs.Sources{Machine: d.machine,
 		Questions: d.questions,
-		Runbooks:  func(ctx context.Context) []wire.RunbookRun { return d.runs.All(ctx).Runs },
+		Runbooks:  func(ctx context.Context) []runbook.RunbookRun { return d.runs.All(ctx).Runs },
 		Sessions:  d.sessions,
 		KeyOf:     d.sessionKey,
 		Statuses:  d.status.Records,
@@ -516,25 +520,25 @@ func (d needsServe) book() *needs.Book {
 			return c.Repos.User
 		},
 		Mentions: d.mentions,
-		Snoozes:  fleet.NewCollection[wire.Snooze](d.oplog, "snoozes", d.device),
+		Snoozes:  fleet.NewCollection[work.Snooze](d.oplog, "snoozes", d.device),
 	}, time.Now)
 }
 
 // sessions gives the sessions of all machines.
-func (d needsServe) sessions(ctx context.Context) (out []wire.DaemonSession) {
+func (d needsServe) sessions(ctx context.Context) (out []session.DaemonSession) {
 	for _, m := range d.starts.All(ctx) {
 		out = append(out, m.Sessions...)
 	}
 	return out
 }
 
-func (d needsServe) sessionKey(s wire.DaemonSession) string {
+func (d needsServe) sessionKey(s session.DaemonSession) string {
 	return cmp.Or(d.keyOf(s), d.places.Item(events.Hint{Branch: s.Branch}))
 }
 
 // ignored gives the failed runs that the user ignores.
-func (d needsServe) ignored() map[string]wire.IgnoredFailure {
-	all, err := fleet.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device).All()
+func (d needsServe) ignored() map[string]checks.IgnoredFailure {
+	all, err := fleet.NewCollection[checks.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device).All()
 	if err != nil {
 		d.log.Warn("needs: read the ignored runs", "err", err)
 	}
@@ -542,8 +546,8 @@ func (d needsServe) ignored() map[string]wire.IgnoredFailure {
 }
 
 // questionRows gives the open questions of all machines, as question.list does.
-func (d needsServe) questionRows(ctx context.Context) []wire.QuestionRow {
-	var list struct{ Questions []wire.QuestionRow }
+func (d needsServe) questionRows(ctx context.Context) []session.QuestionRow {
+	var list struct{ Questions []session.QuestionRow }
 	a, err := d.acts.Run(ctx, "question.list", action.Call{})
 	if err == nil {
 		var raw []byte
@@ -559,7 +563,7 @@ func (d needsServe) questionRows(ctx context.Context) []wire.QuestionRow {
 
 func (d needsServe) questions(ctx context.Context) (out []needs.Question) {
 	for _, q := range d.questionRows(ctx) {
-		n := needs.Question{ID: q.ID, Permission: q.Via == wire.ViaPermission, At: q.AskedAt}
+		n := needs.Question{ID: q.ID, Permission: q.Via == session.ViaPermission, At: q.AskedAt}
 		if q.Key != nil {
 			n.Key = *q.Key
 		}
@@ -602,7 +606,7 @@ func (d needsServe) repos() (out []needs.Repo) {
 		links := plan.Links
 		links.Changes = map[string][]provider.ChangeRequest{repo.Path: prs}
 		out = append(out, needs.Repo{Path: repo.Path, Runs: runs, PRs: prs,
-			ItemOf: func(r wire.CIRun) string { return links.OfRun(repo.Path, r.Linked()) }})
+			ItemOf: func(r checks.CIRun) string { return links.OfRun(repo.Path, r.Linked()) }})
 	}
 	return out
 }
@@ -639,26 +643,26 @@ func onMember(members server.Members, routes []server.Route, patterns ...string)
 // catchUps wires the catch-up of the items: the rows, the bases that are not pushed, the status and the AI.
 func catchUps(board *work.Board, rows *events.Store, reviews *review.Engine, status *aijobs.Status, jobs aijobs.Options) *work.CatchUps {
 	return work.NewCatchUps(board, work.CatchUpDeps{Rows: rows.Query, AI: jobs.AI, Outputs: jobs.Out,
-		NotPushed: func(ctx context.Context) []wire.NotPushed {
+		NotPushed: func(ctx context.Context) []work.NotPushed {
 			// The plan reviews are a short list: the code reviews are not read for this.
-			page, err := reviews.List(ctx, wire.ReviewPlan, review.Fold{})
+			page, err := reviews.List(ctx, review.ReviewPlan, review.Fold{})
 			if err != nil {
 				return nil
 			}
 			return page.NotPushed
 		},
-		Status: func(key string) *wire.CatchStatus {
+		Status: func(key string) *work.CatchStatus {
 			records := status.Records()
 			i := slices.IndexFunc(records, func(r aijobs.Record) bool { return r.Key == key })
 			if i < 0 {
 				return nil
 			}
 			r := records[i]
-			steps := []wire.CatchStep{}
+			steps := []work.CatchStep{}
 			for _, s := range r.Reply.NeedsYou {
-				steps = append(steps, wire.CatchStep{Text: s.Text, Kind: s.Kind})
+				steps = append(steps, work.CatchStep{Text: s.Text, Kind: s.Kind})
 			}
-			return &wire.CatchStatus{State: r.Reply.State, Headline: r.Reply.Headline, Steps: steps, At: r.At, ByAI: r.ByAI, Handled: r.Handled}
+			return &work.CatchStatus{State: r.Reply.State, Headline: r.Reply.Headline, Steps: steps, At: r.At, ByAI: r.ByAI, Handled: r.Handled}
 		}})
 }
 
@@ -671,10 +675,10 @@ type noticesServe struct {
 	events    *events.Store
 	settings  func() settings.Settings
 	problems  *problems.Set
-	state     func() wire.StateOwner
+	state     func() fleet.StateOwner
 	joins     *fleet.Joins
 	verify    *verify.Ledger
-	repoRuns  func() map[string][]wire.CIRun
+	repoRuns  func() map[string][]checks.CIRun
 	flaky     *automation.Flaky
 	queue     *queue.Queue
 	accounts  *agentaccount.Ledger
@@ -733,7 +737,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	pop := popover.NewBuilder(popover.Sources{
 		Needs: needsNow, Runs: d.repoRuns, ItemOf: d.itemOfRun, Sessions: d.sessions, KeyOf: d.sessionKey,
 		Projects: d.projects,
-		Lanes: func() []wire.QueueLane {
+		Lanes: func() []queue.QueueLane {
 			lanes, err := d.queue.Lanes()
 			if err != nil {
 				d.log.Warn("popover: read the queue", "err", err)
@@ -748,16 +752,16 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 			return n
 		},
 		Accounts: d.accounts.Page,
-		Pace:     func() wire.PacePage { return d.pace.Page("") },
+		Pace:     func() pace.PacePage { return d.pace.Page("") },
 		Keep:     desk.Keep,
 	}, time.Now)
 
 	folders := openin.Folders{Machine: d.machine, GOOS: goruntime.GOOS, Run: d.run, Bindings: d.bindings.All,
-		Session: func(ctx context.Context, id string) (wire.DaemonSession, bool) {
+		Session: func(ctx context.Context, id string) (session.DaemonSession, bool) {
 			all := d.sessions(ctx)
-			i := slices.IndexFunc(all, func(s wire.DaemonSession) bool { return s.ID == id })
+			i := slices.IndexFunc(all, func(s session.DaemonSession) bool { return s.ID == id })
 			if i < 0 {
-				return wire.DaemonSession{}, false
+				return session.DaemonSession{}, false
 			}
 			return all[i], true
 		},
@@ -772,7 +776,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 }
 
 // openVerifyRuns gives the tests that wait or run.
-func (d noticesServe) openVerifyRuns(ctx context.Context) []wire.VerifyRun {
+func (d noticesServe) openVerifyRuns(ctx context.Context) []checks.VerifyRun {
 	runs, err := openVerifyRuns(ctx, d.verify)
 	if err != nil {
 		d.log.Warn("notices: read the tests", "err", err)
@@ -783,12 +787,12 @@ func (d noticesServe) openVerifyRuns(ctx context.Context) []wire.VerifyRun {
 // takesAgain tells that the daemon runs a failed run again, so it needs no notice.
 func (d noticesServe) takesAgain(repo, run string) bool {
 	runs, _ := d.feed.Runs(repo)
-	i := slices.IndexFunc(runs, func(r wire.CIRun) bool { return r.ID == run })
+	i := slices.IndexFunc(runs, func(r checks.CIRun) bool { return r.ID == run })
 	return i >= 0 && d.flaky.Takes(repo, runs[i])
 }
 
 // itemOfRun gives the item key of a run, or "".
-func (d noticesServe) itemOfRun(repo string, r wire.CIRun) string {
+func (d noticesServe) itemOfRun(repo string, r checks.CIRun) string {
 	links := d.plan().Links
 	prs, _ := d.feed.Changes(repo)
 	links.Changes = map[string][]provider.ChangeRequest{repo: prs}

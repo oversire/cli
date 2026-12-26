@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/flow/pace"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 const paceUsage = `usage:
@@ -42,11 +42,11 @@ const paceHelp = `  oversire pace [ACCOUNT] [--json]                     show th
 `
 
 // paceWorkNames maps the words of --for to the kinds of work.
-var paceWorkNames = map[string]wire.PaceWork{"runs": wire.PaceWorkRun, "autopilot": wire.PaceWorkAutopilot, "delegated": wire.PaceWorkDelegated}
+var paceWorkNames = map[string]pace.PaceWork{"runs": pace.PaceWorkRun, "autopilot": pace.PaceWorkAutopilot, "delegated": pace.PaceWorkDelegated}
 
-var paceMarks = map[wire.PaceLevel]string{
-	wire.PaceOnPace: "● On pace", wire.PaceAhead: "▲ Ahead", wire.PaceAtReserve: "‖ At reserve",
-	wire.PaceOff: "○ Off", wire.PaceUnread: "? Not read", wire.PaceFailed: "? Read failed",
+var paceMarks = map[pace.PaceLevel]string{
+	pace.PaceOnPace: "● On pace", pace.PaceAhead: "▲ Ahead", pace.PaceAtReserve: "‖ At reserve",
+	pace.PaceOff: "○ Off", pace.PaceUnread: "? Not read", pace.PaceFailed: "? Read failed",
 }
 
 // pace shows the pace of the accounts, changes the settings, or answers a worker that asks the pace.
@@ -85,7 +85,7 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 		return err
 	}
 	s := c.agentSession()
-	req := wire.PaceGateRequest{Harness: s.harness, Session: s.id, OversireSession: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"),
+	req := pace.PaceGateRequest{Harness: s.harness, Session: s.id, OversireSession: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"),
 		Cwd: wd, Account: *account}
 	if _, name, ok := sessionbook.GroupOf(wd); ok {
 		req.Key = name
@@ -94,13 +94,13 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var a wire.PaceGateAnswer
+	var a pace.PaceGateAnswer
 	if err := d.call(ctx, http.MethodPost, "/v1/pace/gate", req, &a); err != nil {
 		if de, ok := errors.AsType[*daemonError](err); !errors.Is(err, sessionbook.ErrNoDaemon) && !(ok && de.Status == http.StatusNotFound && de.Plain) {
 			return err
 		}
 		if *asJSON {
-			return json.NewEncoder(c.out).Encode(wire.PaceGateAnswer{Verdict: wire.PaceGo, Note: "no pace answer"})
+			return json.NewEncoder(c.out).Encode(pace.PaceGateAnswer{Verdict: pace.PaceGo, Note: "no pace answer"})
 		}
 		fmt.Fprintln(c.out, "? no pace answer · go on")
 		return nil
@@ -112,7 +112,7 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 	} else {
 		c.limitsPrinter().paceGate(a)
 	}
-	if a.Verdict == wire.PacePark {
+	if a.Verdict == pace.PacePark {
 		return &exitError{exitPacePark, errSilent}
 	}
 	return nil
@@ -139,7 +139,7 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 		q.Set("session", *session)
 	}
 	deadline := time.Now().Add(*timeout)
-	var a wire.PaceWakeAnswer
+	var a pace.PaceWakeAnswer
 	for {
 		left := time.Until(deadline).Round(time.Millisecond)
 		if left <= 0 {
@@ -157,7 +157,7 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 		if err := d.call(ctx, http.MethodGet, "/v1/pace/wait?"+q.Encode(), nil, &a); err != nil {
 			return paceErr(err)
 		}
-		if a.Verdict == wire.PaceGo {
+		if a.Verdict == pace.PaceGo {
 			if *asJSON {
 				return json.NewEncoder(c.out).Encode(a)
 			}
@@ -205,7 +205,7 @@ func (c *cli) paceStatus(ctx context.Context, args []string) error {
 		_, err := c.out.Write(append(bytes.TrimSpace(raw), '\n'))
 		return err
 	}
-	var page wire.PacePage
+	var page pace.PacePage
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -214,7 +214,7 @@ func (c *cli) paceStatus(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		page.Accounts = slices.DeleteFunc(page.Accounts, func(st wire.PaceState) bool { return !slices.Contains(ids, st.Account) })
+		page.Accounts = slices.DeleteFunc(page.Accounts, func(st pace.PaceState) bool { return !slices.Contains(ids, st.Account) })
 		if *asJSON {
 			return json.NewEncoder(c.out).Encode(page)
 		}
@@ -225,7 +225,7 @@ func (c *cli) paceStatus(ctx context.Context, args []string) error {
 
 // paceAccountIDs gives the ids of the observed accounts that q names (observedAccounts).
 func (c *cli) paceAccountIDs(ctx context.Context, d daemonClient, q string) ([]string, error) {
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 		return nil, paceErr(err)
 	}
@@ -282,7 +282,7 @@ func (c *cli) paceSet(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	var applies wire.PaceApplies
+	var applies pace.PaceApplies
 	if given["for"] {
 		for _, w := range strings.Split(*works, ",") {
 			work, ok := paceWorkNames[w]
@@ -290,24 +290,24 @@ func (c *cli) paceSet(ctx context.Context, args []string) error {
 				return &exitError{2, fmt.Errorf("The work %q is not valid. Use runs, autopilot or delegated.\n%s", w, paceUsage)}
 			}
 			switch work {
-			case wire.PaceWorkRun:
+			case pace.PaceWorkRun:
 				applies.Runs = true
-			case wire.PaceWorkAutopilot:
+			case pace.PaceWorkAutopilot:
 				applies.Autopilot = true
-			case wire.PaceWorkDelegated:
+			case pace.PaceWorkDelegated:
 				applies.Delegated = true
 			}
 		}
 	}
-	out, err := c.paceChange(ctx, func(s *wire.PaceSettings) {
+	out, err := c.paceChange(ctx, func(s *pace.PaceSettings) {
 		if given["margin"] {
 			s.Margin = *margin
 		}
 		if given["at-reserve"] {
-			s.AtReserve = wire.PaceAtReserveMode(*atReserve)
+			s.AtReserve = pace.PaceAtReserveMode(*atReserve)
 		}
 		if given["wake"] {
-			s.Wake = wire.PaceWake(*wake)
+			s.Wake = pace.PaceWake(*wake)
 		}
 		if given["for"] {
 			s.Applies = applies
@@ -320,9 +320,9 @@ func (c *cli) paceSet(ctx context.Context, args []string) error {
 				s.Reserve = mergeReserve(s.Reserve, reserve, kinds)
 				continue
 			}
-			i := slices.IndexFunc(s.Accounts, func(a wire.PaceAccountSetting) bool { return a.Account == id })
+			i := slices.IndexFunc(s.Accounts, func(a pace.PaceAccountSetting) bool { return a.Account == id })
 			if i < 0 {
-				s.Accounts = append(s.Accounts, wire.PaceAccountSetting{Account: id})
+				s.Accounts = append(s.Accounts, pace.PaceAccountSetting{Account: id})
 				i = len(s.Accounts) - 1
 			}
 			r := s.Reserve // an account starts from the settings
@@ -341,11 +341,11 @@ func (c *cli) paceSet(ctx context.Context, args []string) error {
 			fmt.Fprintf(c.out, "Reserve: %s.\n", reserveText(out.Reserve))
 		}
 		for _, id := range ids {
-			i := slices.IndexFunc(out.Accounts, func(a wire.PaceAccountSetting) bool { return a.Account == id })
+			i := slices.IndexFunc(out.Accounts, func(a pace.PaceAccountSetting) bool { return a.Account == id })
 			if i < 0 || out.Accounts[i].Reserve == nil {
 				continue
 			}
-			fmt.Fprintf(c.out, "%s keeps %s for you.\n", shortID(wire.AgentAccount{ID: id}), reserveText(*out.Accounts[i].Reserve))
+			fmt.Fprintf(c.out, "%s keeps %s for you.\n", shortID(agent.AgentAccount{ID: id}), reserveText(*out.Accounts[i].Reserve))
 		}
 	}
 	if given["margin"] {
@@ -381,15 +381,15 @@ func (c *cli) paceSwitch(ctx context.Context, on bool, args []string) error {
 			return err
 		}
 	}
-	out, err := c.paceChange(ctx, func(s *wire.PaceSettings) {
+	out, err := c.paceChange(ctx, func(s *pace.PaceSettings) {
 		for _, id := range ids {
 			if id == "" {
 				s.On = on
 				continue
 			}
-			s.Accounts = slices.DeleteFunc(s.Accounts, func(a wire.PaceAccountSetting) bool { return a.Account == id })
+			s.Accounts = slices.DeleteFunc(s.Accounts, func(a pace.PaceAccountSetting) bool { return a.Account == id })
 			if !on {
-				s.Accounts = append(s.Accounts, wire.PaceAccountSetting{Account: id, Off: true})
+				s.Accounts = append(s.Accounts, pace.PaceAccountSetting{Account: id, Off: true})
 			}
 		}
 	})
@@ -398,7 +398,7 @@ func (c *cli) paceSwitch(ctx context.Context, on bool, args []string) error {
 	}
 	names := make([]string, len(ids))
 	for i, id := range ids {
-		names[i] = shortID(wire.AgentAccount{ID: id})
+		names[i] = shortID(agent.AgentAccount{ID: id})
 	}
 	switch {
 	case ids[0] == "":
@@ -416,28 +416,28 @@ func (c *cli) paceSwitch(ctx context.Context, on bool, args []string) error {
 }
 
 // paceChange reads the settings, changes them and writes them with the revision. A stale revision gets one more try.
-func (c *cli) paceChange(ctx context.Context, apply func(*wire.PaceSettings)) (wire.PaceSettings, error) {
+func (c *cli) paceChange(ctx context.Context, apply func(*pace.PaceSettings)) (pace.PaceSettings, error) {
 	d, err := c.agentClient()
 	if err != nil {
-		return wire.PaceSettings{}, err
+		return pace.PaceSettings{}, err
 	}
 	for try := 0; ; try++ {
-		var page wire.PacePage
+		var page pace.PacePage
 		if err := d.call(ctx, http.MethodGet, "/v1/pace", nil, &page); err != nil {
-			return wire.PaceSettings{}, paceErr(err)
+			return pace.PaceSettings{}, paceErr(err)
 		}
 		s := page.Settings
 		apply(&s)
 		if err := s.Validate(); err != nil {
-			return wire.PaceSettings{}, &exitError{2, err}
+			return pace.PaceSettings{}, &exitError{2, err}
 		}
-		var out wire.PaceSettings
+		var out pace.PaceSettings
 		err := d.call(ctx, http.MethodPut, "/v1/pace/settings?by=cli", s, &out)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
 		}
 		if err != nil {
-			return wire.PaceSettings{}, paceErr(err)
+			return pace.PaceSettings{}, paceErr(err)
 		}
 		return out, nil
 	}
@@ -455,8 +455,8 @@ func paceErr(err error) error {
 }
 
 // parseReserve reads KIND=N pairs. gives gives the kinds that are set.
-func parseReserve(args []string) (wire.PaceReserve, map[string]bool, error) {
-	var r wire.PaceReserve
+func parseReserve(args []string) (pace.PaceReserve, map[string]bool, error) {
+	var r pace.PaceReserve
 	set := map[string]bool{}
 	for _, a := range args {
 		kind, value, _ := strings.Cut(a, "=")
@@ -478,7 +478,7 @@ func parseReserve(args []string) (wire.PaceReserve, map[string]bool, error) {
 }
 
 // mergeReserve gives base with the kinds that are set in r.
-func mergeReserve(base, r wire.PaceReserve, set map[string]bool) wire.PaceReserve {
+func mergeReserve(base, r pace.PaceReserve, set map[string]bool) pace.PaceReserve {
 	if set["5h"] {
 		base.FiveHour = r.FiveHour
 	}
@@ -492,7 +492,7 @@ func mergeReserve(base, r wire.PaceReserve, set map[string]bool) wire.PaceReserv
 }
 
 // pace writes the page of oversire pace.
-func (p limitsPrinter) pace(page wire.PacePage) {
+func (p limitsPrinter) pace(page pace.PacePage) {
 	s := page.Settings
 	fmt.Fprintf(p.w, "Pacing %s · keep %s for you · margin %d points\n", onOff(s.On), reserveText(s.Reserve), s.Margin)
 	fmt.Fprintf(p.w, "At the reserve: %s · wake: %s · pacing holds %s\n", paceAtReserveText(s.AtReserve), paceWakeText(s.Wake), paceWorksText(s.Applies))
@@ -526,9 +526,9 @@ func (p limitsPrinter) pace(page wire.PacePage) {
 	fmt.Fprintln(p.w)
 }
 
-func (p limitsPrinter) paceAccount(st wire.PaceState, width int) {
+func (p limitsPrinter) paceAccount(st pace.PaceState, width int) {
 	head := []string{fmt.Sprintf("%-12s", cmp.Or(paceMarks[st.State], "? Unknown")),
-		strings.TrimSpace(title(st.Harness)+" "+title(st.Plan)) + " " + shortID(wire.AgentAccount{ID: st.Account})}
+		strings.TrimSpace(title(st.Harness)+" "+title(st.Plan)) + " " + shortID(agent.AgentAccount{ID: st.Account})}
 	if len(st.Machines) > 0 {
 		head = append(head, "on "+strings.Join(st.Machines, ", "))
 	} else {
@@ -544,23 +544,23 @@ func (p limitsPrinter) paceAccount(st wire.PaceState, width int) {
 }
 
 // paceNote tells how an account takes the settings, or why it is not paced.
-func paceNote(st wire.PaceState) string {
+func paceNote(st pace.PaceState) string {
 	switch {
-	case st.Override == wire.PaceOverrideCustom:
+	case st.Override == pace.PaceOverrideCustom:
 		return "keeps " + reserveText(st.Reserve) + " for you"
-	case st.State == wire.PaceOff && st.Override == wire.PaceOverrideOff:
+	case st.State == pace.PaceOff && st.Override == pace.PaceOverrideOff:
 		return "pacing is off for this account"
-	case st.State == wire.PaceOff:
+	case st.State == pace.PaceOff:
 		return "pacing is off"
-	case st.State == wire.PaceUnread:
+	case st.State == pace.PaceUnread:
 		return "no quota: not paced"
-	case st.State == wire.PaceFailed:
+	case st.State == pace.PaceFailed:
 		return "the last read failed or is too old: new starts wait"
 	}
 	return ""
 }
 
-func (p limitsPrinter) paceWindow(w wire.PaceWindow, width int) {
+func (p limitsPrinter) paceWindow(w pace.PaceWindow, width int) {
 	line := fmt.Sprintf("  %-*s  %5s", width, w.Ref, percent(w.Used))
 	switch {
 	case w.Minutes <= 0:
@@ -569,14 +569,14 @@ func (p limitsPrinter) paceWindow(w wire.PaceWindow, width int) {
 		line += "  no reset time: not paced"
 	default:
 		line += "  line " + percent(w.Line)
-		if w.State == wire.PaceAtReserve {
+		if w.State == pace.PaceAtReserve {
 			line += "  at the reserve"
 		}
 		line += "  resets " + p.clock(*w.ResetsAt)
-		if w.State == wire.PaceAhead && w.Until != nil {
+		if w.State == pace.PaceAhead && w.Until != nil {
 			line += "  on pace at ~" + p.at(*w.Until)
 		}
-		if w.ReserveAt != nil && w.State != wire.PaceAtReserve {
+		if w.ReserveAt != nil && w.State != pace.PaceAtReserve {
 			line += "  reserve at ~" + p.at(*w.ReserveAt)
 		}
 	}
@@ -584,19 +584,19 @@ func (p limitsPrinter) paceWindow(w wire.PaceWindow, width int) {
 }
 
 // paceGate writes the answer of `oversire pace gate`. The registered line tells a new worker how the daemon knows it.
-func (p limitsPrinter) paceGate(a wire.PaceGateAnswer) {
+func (p limitsPrinter) paceGate(a pace.PaceGateAnswer) {
 	name := strings.TrimSpace(a.Label + " " + percent(a.UsedPercent))
 	switch {
 	case a.Note != "":
 		fmt.Fprintf(p.w, "● go · %s\n", a.Note)
-	case a.Verdict == wire.PacePark:
+	case a.Verdict == pace.PacePark:
 		fmt.Fprintf(p.w, "‖ park · %s reached your reserve", name)
 		if a.Until != nil {
 			fmt.Fprintf(p.w, " · wake at %s", p.at(*a.Until))
 		}
 		fmt.Fprintln(p.w)
 		fmt.Fprintln(p.w, "End your turn now with the result PARKED. Your worktree stays.")
-		if a.WakeBy == wire.WakeByConductor {
+		if a.WakeBy == pace.WakeByConductor {
 			fmt.Fprintln(p.w, "The conductor continues you when the pace allows.")
 		} else {
 			fmt.Fprintln(p.w, "OverSire continues you when the pace allows.")
@@ -616,12 +616,12 @@ func (p limitsPrinter) paceGate(a wire.PaceGateAnswer) {
 }
 
 // paceWake writes the answer of `oversire pace wait`: the go line with the subagents to continue, or the wait line.
-func (p limitsPrinter) paceWake(a wire.PaceWakeAnswer) {
-	var st wire.PaceState
+func (p limitsPrinter) paceWake(a pace.PaceWakeAnswer) {
+	var st pace.PaceState
 	if len(a.Accounts) > 0 {
 		st = a.Accounts[0]
 	}
-	if a.Verdict != wire.PaceGo {
+	if a.Verdict != pace.PaceGo {
 		line := "‖ wait"
 		if st.Account != "" {
 			line += " · " + paceAccountName(st) + " " + percent(st.Used)
@@ -656,7 +656,7 @@ func (p limitsPrinter) paceWake(a wire.PaceWakeAnswer) {
 }
 
 // paceAccountName gives the account as the gate names it: its defined name, else the harness and the plan.
-func paceAccountName(st wire.PaceState) string {
+func paceAccountName(st pace.PaceState) string {
 	switch {
 	case st.Defined != "":
 		return st.Defined
@@ -667,7 +667,7 @@ func paceAccountName(st wire.PaceState) string {
 }
 
 // worstReset gives the reset time of the window that sets the state of the account.
-func worstReset(st wire.PaceState) *time.Time {
+func worstReset(st pace.PaceState) *time.Time {
 	for _, w := range st.Windows {
 		if w.Ref == st.Worst {
 			return w.ResetsAt
@@ -677,34 +677,34 @@ func worstReset(st wire.PaceState) *time.Time {
 }
 
 // reserveText gives "20% of 5 h, 10% of week and month", or the three parts when the week and the month differ.
-func reserveText(r wire.PaceReserve) string {
+func reserveText(r pace.PaceReserve) string {
 	if r.Week == r.Month {
 		return fmt.Sprintf("%d%% of 5 h, %d%% of week and month", r.FiveHour, r.Week)
 	}
 	return fmt.Sprintf("%d%% of 5 h, %d%% of week, %d%% of month", r.FiveHour, r.Week, r.Month)
 }
 
-func paceAtReserveText(v wire.PaceAtReserveMode) string {
-	if v == wire.PaceAtReserveHold {
+func paceAtReserveText(v pace.PaceAtReserveMode) string {
+	if v == pace.PaceAtReserveHold {
 		return "let the workers go on"
 	}
 	return "park the workers"
 }
 
-func paceWakeText(v wire.PaceWake) string {
-	if v == wire.PaceWakeReset {
+func paceWakeText(v pace.PaceWake) string {
+	if v == pace.PaceWakeReset {
 		return "at the reset"
 	}
 	return "when on pace"
 }
 
 // paceWorks gives the names of the works that pacing holds, and whether it holds each work.
-func paceWorks(a wire.PaceApplies) ([]string, bool) {
+func paceWorks(a pace.PaceApplies) ([]string, bool) {
 	var names []string
 	for _, w := range []struct {
 		name string
-		work wire.PaceWork
-	}{{"runs", wire.PaceWorkRun}, {"autopilot", wire.PaceWorkAutopilot}, {"delegated", wire.PaceWorkDelegated}} {
+		work pace.PaceWork
+	}{{"runs", pace.PaceWorkRun}, {"autopilot", pace.PaceWorkAutopilot}, {"delegated", pace.PaceWorkDelegated}} {
 		if a.On(w.work) {
 			names = append(names, w.name)
 		}
@@ -712,7 +712,7 @@ func paceWorks(a wire.PaceApplies) ([]string, bool) {
 	return names, len(names) == 3
 }
 
-func paceWorksText(a wire.PaceApplies) string {
+func paceWorksText(a pace.PaceApplies) string {
 	names, _ := paceWorks(a)
 	switch len(names) {
 	case 0:

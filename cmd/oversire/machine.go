@@ -8,7 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const machineUsage = `usage:
@@ -108,7 +108,7 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 
 // printMachineSessions prints the sessions of machine.sessions. An offline machine has no rows.
 func (c *cli) printMachineSessions(data json.RawMessage) error {
-	var list []wire.DaemonSession
+	var list []session.DaemonSession
 	if json.Unmarshal(data, &list) != nil || len(list) == 0 {
 		return nil
 	}
@@ -127,7 +127,7 @@ func (c *cli) printMachineSessions(data json.RawMessage) error {
 // printMachineScreen prints the last screen lines of session.read.
 func (c *cli) printMachineScreen(data json.RawMessage) error {
 	var d struct {
-		Session wire.DaemonSession
+		Session session.DaemonSession
 		Screen  []string
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
@@ -146,7 +146,7 @@ func (c *cli) printMachineScreen(data json.RawMessage) error {
 func (c *cli) printMachineOrder(data json.RawMessage) error {
 	var d struct {
 		State  string
-		Result *wire.WorkOrderResult
+		Result *session.WorkOrderResult
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/wire"
 )
 
 // checkArtifactTarget validates the --to of `oversire project artifacts`: mac, none, or claude:<name>
@@ -21,7 +21,7 @@ func checkArtifactTarget(to string) error {
 	if to == "claude" {
 		return errors.New("--to is mac, claude:<name> or none")
 	}
-	if _, _, err := wire.ParseArtifactTarget(to); err != nil {
+	if _, _, err := settings.ParseArtifactTarget(to); err != nil {
 		return errors.New("--to is mac, claude:<name> or none")
 	}
 	return nil

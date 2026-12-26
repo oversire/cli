@@ -11,7 +11,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -111,7 +113,7 @@ func (c *cli) vendorAccountRows(ctx context.Context, f *appFlags) ([]accountRow,
 	if err != nil {
 		return nil, err
 	}
-	var in []wire.VendorAccountRow
+	var in []vendors.VendorAccountRow
 	if err := json.Unmarshal(data, &in); err != nil {
 		return nil, fmt.Errorf("The answer is not valid: %w", err)
 	}
@@ -172,7 +174,7 @@ func (c *cli) agentAccountRows(ctx context.Context) ([]accountRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 		return nil, limitsErr(err)
 	}
@@ -192,8 +194,8 @@ func (c *cli) agentAccountRows(ctx context.Context) ([]accountRow, error) {
 }
 
 // agentLevel gives the highest level of the observed accounts that link to a defined account.
-func agentLevel(page wire.AgentAccountsPage, v wire.AgentAccountView) (wire.AgentLimitLevel, bool) {
-	var level wire.AgentLimitLevel
+func agentLevel(page agent.AgentAccountsPage, v agent.AgentAccountView) (agent.AgentLimitLevel, bool) {
+	var level agent.AgentLimitLevel
 	found := false
 	for _, a := range page.Accounts {
 		if slices.Contains(v.Observed, a.ID) && (!found || a.Level.Rank() > level.Rank()) {

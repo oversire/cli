@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestItemCatchUp(t *testing.T) {
@@ -17,15 +17,15 @@ func TestItemCatchUp(t *testing.T) {
 	var calls []string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
-		server.WriteJSON(w, http.StatusOK, wire.CatchUp{
-			Now:    &wire.CatchNow{Mark: wire.CatchYours, Key: "A-2", Text: "Your turn: 2: code review · not merged", Since: at},
-			Board:  []wire.CatchRow{{Key: "A-2", Title: "Docs", Mark: wire.CatchYours, Note: "code review · not merged"}},
+		server.WriteJSON(w, http.StatusOK, work.CatchUp{
+			Now:    &work.CatchNow{Mark: work.CatchYours, Key: "A-2", Text: "Your turn: 2: code review · not merged", Since: at},
+			Board:  []work.CatchRow{{Key: "A-2", Title: "Docs", Mark: work.CatchYours, Note: "code review · not merged"}},
 			Since:  &at,
-			Lines:  []wire.CatchLine{{Mark: wire.CatchFailed, Text: "2: CI failed"}},
-			Recap:  &wire.CatchRecap{Lines: []wire.CatchLine{{Mark: wire.CatchNote, Text: "The agent fixed it."}}},
-			Status: &wire.CatchStatus{State: "blocked", Headline: "A check waits.", Steps: []wire.CatchStep{{Text: "Open the app."}}},
-			Pending: []wire.CatchPending{{Kind: wire.CatchPendingReview, Text: "Review 2, code review."},
-				{Kind: wire.CatchPendingChoice, ID: "abc", Text: "SQLite."}},
+			Lines:  []work.CatchLine{{Mark: work.CatchFailed, Text: "2: CI failed"}},
+			Recap:  &work.CatchRecap{Lines: []work.CatchLine{{Mark: work.CatchNote, Text: "The agent fixed it."}}},
+			Status: &work.CatchStatus{State: "blocked", Headline: "A check waits.", Steps: []work.CatchStep{{Text: "Open the app."}}},
+			Pending: []work.CatchPending{{Kind: work.CatchPendingReview, Text: "Review 2, code review."},
+				{Kind: work.CatchPendingChoice, ID: "abc", Text: "SQLite."}},
 		})
 	}))
 	for _, tc := range []struct{ args, call, want string }{

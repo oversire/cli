@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -82,8 +84,8 @@ func (s sessionClient) call(ctx context.Context, method, path string, body, out 
 }
 
 // lookup finds a session by id. A 404 for an item key gives the live session of that item, else the newest one.
-func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSession, error) {
-	var ses wire.DaemonSession
+func (s sessionClient) lookup(ctx context.Context, ref string) (session.DaemonSession, error) {
+	var ses session.DaemonSession
 	err := s.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(ref)+"?schema=3", nil, &ses)
 	if de, ok := errors.AsType[*daemonError](err); !ok || de.Status != http.StatusNotFound {
 		return ses, err
@@ -92,7 +94,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 	if kerr != nil {
 		return ses, err
 	}
-	var page wire.DaemonSessionsPage
+	var page session.DaemonSessionsPage
 	if err := s.call(ctx, http.MethodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
 		return ses, err
 	}
@@ -101,7 +103,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 		if !session.HasItem(c, key) {
 			continue
 		}
-		live, was := c.State != wire.PhaseDone && c.State != wire.PhaseFailed, ses.State != wire.PhaseDone && ses.State != wire.PhaseFailed
+		live, was := c.State != session.PhaseDone && c.State != session.PhaseFailed, ses.State != session.PhaseDone && ses.State != session.PhaseFailed
 		if !found || (live && !was) || (live == was && c.UpdatedAt.After(ses.UpdatedAt)) {
 			ses, found = c, true
 		}
@@ -115,7 +117,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 // at gives the session ref of machine, and the query that passes a call to that machine. With no machine, or with
 // this machine, it is lookup and no query. For another machine, ref is a session id or the key of an item, and
 // session.list gives the session.
-func (s sessionClient) at(ctx context.Context, ref, machine, self string) (wire.DaemonSession, url.Values, error) {
+func (s sessionClient) at(ctx context.Context, ref, machine, self string) (session.DaemonSession, url.Values, error) {
 	q := url.Values{}
 	if machine == "" || strings.EqualFold(machine, self) {
 		x, err := s.lookup(ctx, ref)
@@ -123,26 +125,26 @@ func (s sessionClient) at(ctx context.Context, ref, machine, self string) (wire.
 	}
 	var res wire.AppCallResult
 	if err := s.call(ctx, http.MethodGet, "/v1/actions/session.list", nil, &res); err != nil {
-		return wire.DaemonSession{}, q, err
+		return session.DaemonSession{}, q, err
 	}
-	var data wire.MachineSessions
+	var data session.MachineSessions
 	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &data) != nil {
-		return wire.DaemonSession{}, q, fmt.Errorf("The sessions of the group cannot be read: %s", res.Summary)
+		return session.DaemonSession{}, q, fmt.Errorf("The sessions of the group cannot be read: %s", res.Summary)
 	}
 	key, kerr := session.NormalKey(ref)
-	var found *wire.SessionRow
+	var found *session.SessionRow
 	for i, x := range data.Sessions {
-		ended := x.State == string(wire.PhaseDone) || x.State == string(wire.PhaseFailed)
+		ended := x.State == string(session.PhaseDone) || x.State == string(session.PhaseFailed)
 		if strings.EqualFold(x.Machine, machine) && (x.ID == ref || kerr == nil && x.Key == key && (found == nil || !ended)) {
 			found = &data.Sessions[i]
 		}
 	}
 	if found == nil {
-		return wire.DaemonSession{}, q, fmt.Errorf("There is no session %s on %s.", ref, machine)
+		return session.DaemonSession{}, q, fmt.Errorf("There is no session %s on %s.", ref, machine)
 	}
 	q.Set("machine", found.Machine)
-	x := wire.DaemonSession{ID: found.ID, Machine: found.Machine, Runtime: found.Runtime, Harness: found.Agent, View: found.View,
-		Auto: found.Auto, State: wire.SessionPhase(found.State)}
+	x := session.DaemonSession{ID: found.ID, Machine: found.Machine, Runtime: found.Runtime, Harness: found.Agent, View: found.View,
+		Auto: found.Auto, State: session.SessionPhase(found.State)}
 	return x, q, nil
 }
 
@@ -156,24 +158,24 @@ func sessionPath(id, rest string, q url.Values) string {
 }
 
 // ask posts the ask and reads the reply for each status: an error status has a reply with a code and a message.
-func (s sessionClient) ask(ctx context.Context, id string, a wire.SessionAsk) (wire.SessionAskReply, error) {
+func (s sessionClient) ask(ctx context.Context, id string, a session.SessionAsk) (session.SessionAskReply, error) {
 	b, err := json.Marshal(a)
 	if err != nil {
-		return wire.SessionAskReply{}, err
+		return session.SessionAskReply{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.d.base+"/v1/sessions/"+url.PathEscape(id)+"/ask", strings.NewReader(string(b)))
 	if err != nil {
-		return wire.SessionAskReply{}, err
+		return session.SessionAskReply{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	s.d.authorize(req)
 	resp, err := (&http.Client{Timeout: a.Timeout() + 30*time.Second}).Do(req)
 	if err != nil {
-		return wire.SessionAskReply{}, &exitError{3, s.d.noAnswer()}
+		return session.SessionAskReply{}, &exitError{3, s.d.noAnswer()}
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var r wire.SessionAskReply
+	var r session.SessionAskReply
 	if json.Unmarshal(data, &r) != nil || (resp.StatusCode/100 != 2 && r.Error == "") {
 		return r, &daemonError{Status: resp.StatusCode, Msg: fmt.Sprintf("The daemon answered %s: %s", resp.Status, strings.TrimSpace(string(data))), Plain: true}
 	}
@@ -281,7 +283,7 @@ func (c *cli) sessionAct(ctx context.Context, sub string, args []string) error {
 
 // printSummary prints the AI summary of a session. A session with no summary has no data.
 func (c *cli) printSummary(data json.RawMessage) error {
-	var s wire.SessionSummary
+	var s session.SessionSummary
 	if len(data) == 0 {
 		return nil
 	}
@@ -338,7 +340,7 @@ func (c *cli) sessionLs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.DaemonSessionsPage
+	var page session.DaemonSessionsPage
 	if err := s.call(ctx, http.MethodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
 		return err
 	}
@@ -359,10 +361,10 @@ func (c *cli) sessionLs(ctx context.Context, args []string) error {
 	return tw.Flush()
 }
 
-func sessionState(s wire.DaemonSession) string {
-	if s.State == wire.PhaseLimited {
-		if l := s.Limit; l != nil && l.Provider == wire.LimitProviderPace {
-			if l.Resume == wire.LimitStopped {
+func sessionState(s session.DaemonSession) string {
+	if s.State == session.PhaseLimited {
+		if l := s.Limit; l != nil && l.Provider == session.LimitProviderPace {
+			if l.Resume == session.LimitStopped {
 				return "parked by pace (needs you)"
 			}
 			if l.ResumeAt != nil {
@@ -372,7 +374,7 @@ func sessionState(s wire.DaemonSession) string {
 		}
 		if l := s.Limit; l != nil && l.ResetsAt != nil {
 			out := "limited (resets " + l.ResetsAt.Local().Format("15:04")
-			if l.Resume == wire.LimitPlanned && l.ResumeAt != nil {
+			if l.Resume == session.LimitPlanned && l.ResumeAt != nil {
 				out += ", resumes " + l.ResumeAt.Local().Format("15:04")
 			}
 			return out + ")"
@@ -473,7 +475,7 @@ func (c *cli) sessionShow(ctx context.Context, args []string) error {
 func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // limitText gives the limit block of `session show`.
-func limitText(l *wire.SessionLimit) string {
+func limitText(l *session.SessionLimit) string {
 	var parts []string
 	if l.Provider != "" {
 		parts = append(parts, "provider "+l.Provider)
@@ -498,14 +500,14 @@ func limitText(l *wire.SessionLimit) string {
 // sessionAsk sends a text to a session and prints the reply of its turn.
 func (c *cli) sessionAsk(ctx context.Context, args []string) error {
 	fs := sessionFlags("ask")
-	timeout := fs.Duration("timeout", wire.DefaultAskTimeout*time.Second, "the longest wait for the end of the turn, 10 min at most")
+	timeout := fs.Duration("timeout", session.DefaultAskTimeout*time.Second, "the longest wait for the end of the turn, 10 min at most")
 	write := fs.Bool("write", false, "let the agent change files; the default is a read-only answer")
 	asJSON := fs.Bool("json", false, "print the raw reply as JSON")
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return sessionUsageErr(err)
 	}
-	if len(pos) != 2 || strings.TrimSpace(pos[1]) == "" || *timeout < time.Second || *timeout > wire.MaxAskTimeout*time.Second {
+	if len(pos) != 2 || strings.TrimSpace(pos[1]) == "" || *timeout < time.Second || *timeout > session.MaxAskTimeout*time.Second {
 		return sessionUsageErr(nil)
 	}
 	s, err := c.sessionClient()
@@ -516,7 +518,7 @@ func (c *cli) sessionAsk(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	a := wire.SessionAsk{Text: pos[1], TimeoutSec: int(*timeout / time.Second)}
+	a := session.SessionAsk{Text: pos[1], TimeoutSec: int(*timeout / time.Second)}
 	if *write {
 		ro := false
 		a.ReadOnly = &ro
@@ -558,7 +560,7 @@ func (c *cli) sessionTurns(ctx context.Context, args []string) error {
 	if *limit > 0 {
 		q.Set("limit", strconv.Itoa(*limit))
 	}
-	var page wire.SessionTurnsPage
+	var page session.SessionTurnsPage
 	if err := s.call(ctx, http.MethodGet, sessionPath(x.ID, "/turns", q), nil, &page); err != nil {
 		return err
 	}
@@ -589,7 +591,7 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	if err != nil {
 		return sessionUsageErr(err)
 	}
-	if len(pos) != 1 || *after < 0 || (*view != "" && *view != string(wire.ViewChat) && *view != string(wire.ViewTerminal)) {
+	if len(pos) != 1 || *after < 0 || (*view != "" && *view != string(session.ViewChat) && *view != string(session.ViewTerminal)) {
 		return sessionUsageErr(nil)
 	}
 	s, err := c.sessionClient()
@@ -600,11 +602,11 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	v := wire.StreamView(*view)
+	v := session.StreamView(*view)
 	if v == "" {
-		v = wire.ViewTerminal
-		if x.View == wire.SessionViewChat || (x.View == "" && x.Runtime == wire.RuntimeOversire) {
-			v = wire.ViewChat
+		v = session.ViewTerminal
+		if x.View == session.SessionViewChat || (x.View == "" && x.Runtime == agent.RuntimeOversire) {
+			v = session.ViewChat
 		}
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -619,11 +621,11 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
-	at := wire.StreamAttach{View: v, Cols: 120, Rows: 40}
-	if v == wire.ViewChat {
+	at := session.StreamAttach{View: v, Cols: 120, Rows: 40}
+	if v == session.ViewChat {
 		at.After = after
 	}
-	frame, err := wire.Encode(at)
+	frame, err := session.Encode(at)
 	if err != nil {
 		return err
 	}
@@ -639,31 +641,31 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 			return err
 		}
 		if typ == websocket.MessageBinary {
-			_, seq, out, err := wire.DecodeBinary(data)
+			_, seq, out, err := session.DecodeBinary(data)
 			if err != nil {
 				return err
 			}
 			if _, err := c.out.Write(out); err != nil {
 				return err
 			}
-			if ack, err := wire.Encode(wire.StreamAck{Seq: seq}); err == nil {
+			if ack, err := session.Encode(session.StreamAck{Seq: seq}); err == nil {
 				_ = conn.Write(ctx, websocket.MessageText, ack)
 			}
 			continue
 		}
-		m, err := wire.DecodeDaemonFrame(data)
+		m, err := session.DecodeDaemonFrame(data)
 		if err != nil {
 			return err
 		}
 		switch f := m.(type) {
-		case wire.StreamTurns:
+		case session.StreamTurns:
 			if err := (worker.Fold{}).WriteTurns(c.out, f.Turns); err != nil {
 				return err
 			}
-		case wire.StreamEnded:
+		case session.StreamEnded:
 			fmt.Fprintf(c.out, "\nThe session ended: %s.\n", f.Reason)
 			return nil
-		case wire.StreamError:
+		case session.StreamError:
 			return &exitError{1, fmt.Errorf("%s: %s", f.Code, f.Message)}
 		}
 	}
@@ -678,7 +680,7 @@ func (c *cli) sessionHandover(ctx context.Context, args []string) error {
 	if err != nil {
 		return sessionUsageErr(err)
 	}
-	if len(pos) != 1 || (*view != string(wire.SessionViewChat) && *view != string(wire.SessionViewTerminal)) {
+	if len(pos) != 1 || (*view != string(session.SessionViewChat) && *view != string(session.SessionViewTerminal)) {
 		return sessionUsageErr(nil)
 	}
 	s, err := c.sessionClient()
@@ -689,7 +691,7 @@ func (c *cli) sessionHandover(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.call(ctx, http.MethodPost, sessionPath(x.ID, "/handover", q), wire.SessionHandover{View: wire.SessionView(*view)}, nil); err != nil {
+	if err := s.call(ctx, http.MethodPost, sessionPath(x.ID, "/handover", q), session.SessionHandover{View: session.SessionView(*view)}, nil); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Handed the session %s to the %s view.\n", x.ID, *view)
@@ -731,11 +733,11 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 		if len(pos) > 2 || *item == "" || *allow || *deny || (strings.TrimSpace(text) == "") == (len(choices) == 0) {
 			return sessionUsageErr(errors.New("give the item and an answer: a text or a --choice"))
 		}
-		it := wire.QuestionAnswerItem{ID: *item, Choices: []string(choices), Other: text}
+		it := session.QuestionAnswerItem{ID: *item, Choices: []string(choices), Other: text}
 		if it.Choices == nil {
 			it.Choices = []string{}
 		}
-		body = wire.QuestionAnswer{ID: *question, Items: []wire.QuestionAnswerItem{it}, Note: *note}
+		body = session.QuestionAnswer{ID: *question, Items: []session.QuestionAnswerItem{it}, Note: *note}
 		path += "/answer"
 	}
 	s, err := c.sessionClient()
@@ -921,12 +923,12 @@ func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	auto := wire.SessionAuto{KeepGoing: true}
+	auto := session.SessionAuto{KeepGoing: true}
 	if x.Auto != nil {
 		auto = *x.Auto
 	}
 	if len(pos) == 2 {
-		if err := s.call(ctx, http.MethodPut, sessionPath(x.ID, "/keep-going", q), wire.KeepGoingSwitch{On: pos[1] == "on"}, &auto); err != nil {
+		if err := s.call(ctx, http.MethodPut, sessionPath(x.ID, "/keep-going", q), session.KeepGoingSwitch{On: pos[1] == "on"}, &auto); err != nil {
 			return err
 		}
 	}
@@ -962,7 +964,7 @@ func (c *cli) sessionResume(ctx context.Context, args []string) error {
 	if c.clock != nil {
 		now = c.clock()
 	}
-	var req wire.ResumeRequest
+	var req session.ResumeRequest
 	if *atText != "" {
 		at, err := parseResumeAt(*atText, now, loc)
 		if err != nil {
@@ -978,7 +980,7 @@ func (c *cli) sessionResume(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var out wire.DaemonSession
+	var out session.DaemonSession
 	if err := s.call(ctx, http.MethodPost, sessionPath(x.ID, "/resume", q), req, &out); err != nil {
 		return err
 	}
@@ -1021,7 +1023,7 @@ func (c *cli) sessionAccount(ctx context.Context, args []string) error {
 		return sessionUsageErr(nil)
 	}
 	if len(pos) == 2 {
-		if err := wire.CheckAccountName(pos[1]); err != nil {
+		if err := settings.CheckAccountName(pos[1]); err != nil {
 			return &exitError{2, err}
 		}
 	}
@@ -1031,14 +1033,14 @@ func (c *cli) sessionAccount(ctx context.Context, args []string) error {
 	}
 	path := "/v1/session-accounts/" + url.PathEscape(pos[0])
 	if len(pos) == 2 {
-		var rec wire.SessionAccount
+		var rec session.SessionAccount
 		if err := s.call(ctx, http.MethodPut, path, map[string]string{"account": pos[1]}, &rec); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "Recorded %s (%s) for %s.\n", rec.Account, rec.Source, rec.Session)
 		return nil
 	}
-	var rec wire.SessionAccount
+	var rec session.SessionAccount
 	if err := s.call(ctx, http.MethodGet, path, nil, &rec); err != nil {
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
 			fmt.Fprintln(c.out, "Not recorded.")

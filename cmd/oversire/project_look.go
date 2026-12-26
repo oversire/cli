@@ -14,7 +14,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/icon"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // takeProject takes the project from the one positional argument.
@@ -75,7 +76,7 @@ func (c *cli) projectLook(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var looks map[string]wire.ProjectLook
+	var looks map[string]icon.ProjectLook
 	if err := d.call(ctx, http.MethodGet, "/v1/project-looks", nil, &looks); err != nil {
 		return err
 	}
@@ -84,7 +85,7 @@ func (c *cli) projectLook(ctx context.Context, args []string) error {
 		if !ok {
 			return &exitError{1, fmt.Errorf("OverSire has no loaded project %s.", p)}
 		}
-		looks = map[string]wire.ProjectLook{p: l}
+		looks = map[string]icon.ProjectLook{p: l}
 	}
 	if *f.json {
 		return c.ciJSON(looks)
@@ -200,7 +201,7 @@ func (c *cli) projectMemory(ctx context.Context, args []string) error {
 		return f.usage(projectUsage, errors.New("give one of --add, --edit and --rm"))
 	}
 	return c.runAction(ctx, f, "project.memory", call, func(data json.RawMessage) error {
-		var m wire.ProjectMemory
+		var m work.ProjectMemory
 		if err := json.Unmarshal(data, &m); err != nil {
 			return fmt.Errorf("The answer is not valid: %w", err)
 		}

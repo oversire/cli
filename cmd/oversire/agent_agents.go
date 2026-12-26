@@ -14,7 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 const (
@@ -40,7 +40,7 @@ The agent * is the env of all agents: only --env, --env-secret and --unset-env a
 // agentTestWait is the HTTP time limit of a test: the daemon waits up to 90 s for the turn.
 const agentTestWait = 2 * time.Minute
 
-var agentModes = []wire.AgentMode{wire.ModeAsk, wire.ModePlan, wire.ModeAcceptEdits, wire.ModeSkip}
+var agentModes = []agent.AgentMode{agent.ModeAsk, agent.ModePlan, agent.ModeAcceptEdits, agent.ModeSkip}
 
 // printRaw writes a daemon answer as it is.
 func (c *cli) printRaw(raw []byte) error {
@@ -65,7 +65,7 @@ func (c *cli) agentLs(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printRaw(raw)
 	}
-	var list wire.AgentList
+	var list agent.AgentList
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -121,7 +121,7 @@ func (c *cli) agentShow(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printRaw(raw)
 	}
-	var v wire.AgentView
+	var v agent.AgentView
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -166,8 +166,8 @@ type envRow struct {
 }
 
 // printAgentEnv shows the env keys of an agent with their origin. Values never show. A call that fails drops only its rows.
-func (c *cli) printAgentEnv(ctx context.Context, d daemonClient, v wire.AgentView) error {
-	var secrets wire.AgentSecretList
+func (c *cli) printAgentEnv(ctx context.Context, d daemonClient, v agent.AgentView) error {
+	var secrets agent.AgentSecretList
 	haveSecrets := d.call(ctx, http.MethodGet, "/v1/agent-secrets", nil, &secrets) == nil
 	var rows []envRow
 	add := func(r envRow) {
@@ -179,7 +179,7 @@ func (c *cli) printAgentEnv(ctx context.Context, d daemonClient, v wire.AgentVie
 	}
 	// The order of the launch: all agents, then the agent, then the account. A later row wins.
 	for _, s := range secrets.Secrets {
-		if s.Agent == wire.AllAgents && s.Scope != wire.AgentSecretAccount {
+		if s.Agent == agent.AllAgents && s.Scope != agent.AgentSecretAccount {
 			add(envRow{s.Key, "all agents", true})
 		}
 	}
@@ -187,7 +187,7 @@ func (c *cli) printAgentEnv(ctx context.Context, d daemonClient, v wire.AgentVie
 		add(envRow{e.Key, "agent", e.Secret})
 	}
 	if v.Def.Account != "" {
-		var av wire.AgentAccountView
+		var av agent.AgentAccountView
 		if d.call(ctx, http.MethodGet, "/v1/agent-accounts/"+url.PathEscape(v.Def.Account), nil, &av) == nil {
 			for _, e := range av.Env {
 				add(envRow{e.Key, "account", e.Secret})
@@ -208,7 +208,7 @@ func (c *cli) printAgentEnv(ctx context.Context, d daemonClient, v wire.AgentVie
 			kind = "secret, missing"
 			if !haveSecrets {
 				kind = "secret"
-			} else if slices.ContainsFunc(secrets.Secrets, func(s wire.AgentSecretKey) bool { return s.Key == r.key && secretOf(s, r, v) }) {
+			} else if slices.ContainsFunc(secrets.Secrets, func(s agent.AgentSecretKey) bool { return s.Key == r.key && secretOf(s, r, v) }) {
 				kind = "secret, set"
 			}
 		}
@@ -218,12 +218,12 @@ func (c *cli) printAgentEnv(ctx context.Context, d daemonClient, v wire.AgentVie
 }
 
 // secretOf tells if the secret s is the value of the env row r of the agent v.
-func secretOf(s wire.AgentSecretKey, r envRow, v wire.AgentView) bool {
+func secretOf(s agent.AgentSecretKey, r envRow, v agent.AgentView) bool {
 	switch r.origin {
 	case "all agents":
-		return s.Agent == wire.AllAgents
+		return s.Agent == agent.AllAgents
 	case "account":
-		return s.Scope == wire.AgentSecretAccount && s.Agent == v.Def.Account
+		return s.Scope == agent.AgentSecretAccount && s.Agent == v.Def.Account
 	}
 	return s.Agent == v.Def.Name
 }
@@ -264,7 +264,7 @@ func (c *cli) agentSet(ctx context.Context, args []string) error {
 	if len(set) == 0 {
 		return agentUsageError(agentSetLine + agentNote)
 	}
-	if set["mode"] && *mode != "" && !slices.Contains(agentModes, wire.AgentMode(*mode)) {
+	if set["mode"] && *mode != "" && !slices.Contains(agentModes, agent.AgentMode(*mode)) {
 		return &exitError{2, fmt.Errorf("The mode %q is not allowed. Use ask, plan, acceptEdits or skip.", *mode)}
 	}
 	d, err := c.agentClient()
@@ -276,7 +276,7 @@ func (c *cli) agentSet(ctx context.Context, args []string) error {
 			return agentErr(err)
 		}
 	}
-	apply := func(a *wire.AgentDef) error {
+	apply := func(a *agent.AgentDef) error {
 		if set["harness"] {
 			a.CLI = *harness
 		}
@@ -293,7 +293,7 @@ func (c *cli) agentSet(ctx context.Context, args []string) error {
 			a.Effort = *effort
 		}
 		if set["mode"] {
-			a.Mode = wire.AgentMode(*mode)
+			a.Mode = agent.AgentMode(*mode)
 		}
 		switch {
 		case *noCommand:
@@ -321,11 +321,11 @@ func (c *cli) agentSet(ctx context.Context, args []string) error {
 	}
 	path := "/v1/agents/" + url.PathEscape(name)
 	for try := 0; ; try++ {
-		var cur wire.AgentView
+		var cur agent.AgentView
 		created := false
 		switch err := d.call(ctx, http.MethodGet, path, nil, &cur); {
 		case isNotFound(err):
-			cur.Def = wire.AgentDef{Name: name, Env: []wire.AgentEnvVar{}}
+			cur.Def = agent.AgentDef{Name: name, Env: []agent.AgentEnvVar{}}
 			created = true
 		case err != nil:
 			return agentErr(err)
@@ -397,10 +397,10 @@ func (c *cli) agentTest(ctx context.Context, args []string) error {
 	}
 	d.http = &http.Client{Timeout: agentTestWait}
 	var raw json.RawMessage
-	if err := d.call(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(name)+"/test", wire.AgentTestRequest{}, &raw); err != nil {
+	if err := d.call(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(name)+"/test", agent.AgentTestRequest{}, &raw); err != nil {
 		return agentErr(err)
 	}
-	var res wire.AgentTestResult
+	var res agent.AgentTestResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}

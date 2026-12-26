@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -61,7 +62,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := need(0, "invite"); err != nil {
 			return err
 		}
-		var inv wire.GroupInvite
+		var inv fleet.GroupInvite
 		if err := d.call(ctx, http.MethodPost, "/v1/group/invites", struct{}{}, &inv); err != nil {
 			return err
 		}
@@ -98,7 +99,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := need(0, "request-code"); err != nil {
 			return err
 		}
-		var inv wire.GroupInvite
+		var inv fleet.GroupInvite
 		if err := d.call(ctx, http.MethodPost, "/v1/group/offers", struct{}{}, &inv); err != nil {
 			return err
 		}
@@ -148,7 +149,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := need(1, "ask <host>"); err != nil {
 			return err
 		}
-		var p wire.JoinPending
+		var p fleet.JoinPending
 		if err := d.call(ctx, http.MethodPost, "/v1/group/ask", map[string]string{"host": rest[0]}, &p); err != nil {
 			return err
 		}
@@ -182,7 +183,7 @@ func (c *cli) groupUpdate(ctx context.Context, d daemonClient, args []string) er
 		return &exitError{2, errors.New("usage: oversire group update [machine|--all]")}
 	}
 	if len(machines) == 0 {
-		var g wire.Group
+		var g fleet.Group
 		if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &g); err != nil {
 			return err
 		}
@@ -219,7 +220,7 @@ func (c *cli) printNoTokens(ctx context.Context, home string) {
 		time.Sleep(time.Second)
 		data, err = c.appData(ctx, f, "vendorAccount.list")
 	}
-	var rows []wire.VendorAccountRow
+	var rows []vendors.VendorAccountRow
 	if err != nil || json.Unmarshal(data, &rows) != nil {
 		fmt.Fprintf(c.out, "OverSire cannot read the accounts of %s. Run there: oversire vendor account ls\n", home)
 		return
@@ -316,14 +317,14 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 		return err
 	}
 	if me.OS == "windows" {
-		return errors.New(wire.NoWindowsHome)
+		return errors.New(fleet.NoWindowsHome)
 	}
-	var g wire.Group
+	var g fleet.Group
 	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
-	old := wire.GroupMember{Machine: g.Home}
-	if i := slices.IndexFunc(g.Members, func(m wire.GroupMember) bool { return m.Machine == g.Home }); i >= 0 {
+	old := fleet.GroupMember{Machine: g.Home}
+	if i := slices.IndexFunc(g.Members, func(m fleet.GroupMember) bool { return m.Machine == g.Home }); i >= 0 {
 		old = g.Members[i]
 	}
 	fmt.Fprintf(c.out, "%s is the home.", g.Home)
@@ -358,7 +359,7 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 		return err
 	}
 	epoch := g.HomeEpoch + 1
-	var after wire.Group
+	var after fleet.Group
 	if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &after); err == nil {
 		epoch = after.HomeEpoch
 	}
@@ -373,7 +374,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
 	}
-	var g wire.Group
+	var g fleet.Group
 	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
@@ -427,7 +428,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 // automationsLine gives the last line of `group show`: who runs the automations. home is the home of the group.
 // An error of the call does not stop the command: the line says what the daemon answered.
 func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) string {
-	var l wire.Lease
+	var l fleet.Lease
 	err := d.call(ctx, http.MethodGet, "/v1/leases/automations", nil, &l)
 	de, _ := errors.AsType[*daemonError](err)
 	switch {
@@ -437,7 +438,7 @@ func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) 
 		return "automations: " + de.Msg
 	case de != nil && de.Status == http.StatusNotFound:
 		// The home daemon holds the lease after it has the state of the app.
-		var s wire.StateOwner
+		var s fleet.StateOwner
 		if d.call(ctx, http.MethodGet, "/v1/state-owner", nil, &s) == nil && s.Text != "" {
 			return "automations: " + strings.TrimSuffix(strings.TrimPrefix(s.Text, "Automations: "), ".")
 		}
@@ -453,7 +454,7 @@ func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) 
 
 // groupRemove removes a member by machine name, else a device by id.
 func (c *cli) groupRemove(ctx context.Context, d daemonClient, target string) error {
-	var g wire.Group
+	var g fleet.Group
 	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
@@ -491,7 +492,7 @@ func (c *cli) join(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var g wire.Group
+	var g fleet.Group
 	if err := d.call(ctx, http.MethodPost, "/v1/group/enter", map[string]string{"host": host, "code": code}, &g); err != nil {
 		return err
 	}

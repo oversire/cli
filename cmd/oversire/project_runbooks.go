@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
@@ -81,7 +82,7 @@ func (c *cli) projectRunbooks(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		var cur wire.ProjectRunbooks
+		var cur runbook.ProjectRunbooks
 		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
@@ -93,7 +94,7 @@ func (c *cli) projectRunbooks(ctx context.Context, args []string) error {
 
 // printProjectRunbooks prints the Plan runbook, the Ship runbook, the rule for an item with no spec and the agent of one session.
 func (c *cli) printProjectRunbooks(data json.RawMessage) error {
-	var r wire.ProjectRunbooks
+	var r runbook.ProjectRunbooks
 	if err := json.Unmarshal(data, &r); err != nil {
 		return c.printData(data)
 	}

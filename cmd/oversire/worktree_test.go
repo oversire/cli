@@ -8,13 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/wire"
 )
 
 func TestWorktreeLs(t *testing.T) {
-	c, out, _ := rtSetup(t, map[string]any{"GET /v1/worktrees": wire.WorktreesPage{Worktrees: []wire.WorktreeInfo{
+	c, out, _ := rtSetup(t, map[string]any{"GET /v1/worktrees": binding.WorktreesPage{Worktrees: []binding.WorktreeInfo{
 		{Path: "/w/.wt/a/oversire", Repo: "oversire", Branch: "oversire-1", Base: "main", Uncommitted: 2, Ahead: 3,
-			Guess: &wire.WorktreeGuess{Key: "OVERSIRE-1", From: "branch"}}}}})
+			Guess: &binding.WorktreeGuess{Key: "OVERSIRE-1", From: "branch"}}}}})
 	if err := c.worktree(context.Background(), []string{"ls"}); err != nil {
 		t.Fatal(err)
 	}
@@ -27,15 +28,15 @@ func TestWorktreeLs(t *testing.T) {
 	if err := c.worktree(context.Background(), []string{"ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var page wire.WorktreesPage
+	var page binding.WorktreesPage
 	if err := json.Unmarshal([]byte(out.String()), &page); err != nil || len(page.Worktrees) != 1 {
 		t.Fatalf("json: %v\n%s", err, out)
 	}
 }
 
 func TestWorktreeBindings(t *testing.T) {
-	b := wire.WorktreeBinding{Key: "OVERSIRE-1", Machine: "mbp", Root: "/w", Group: ".wt/oversire-1", Branch: "oversire-1", Mode: wire.WorktreeOwn, Source: "app"}
-	c, out, d := rtSetup(t, map[string]any{"GET /v1/worktree-bindings": wire.WorktreeBindingsPage{Bindings: []wire.WorktreeBinding{b}}})
+	b := binding.WorktreeBinding{Key: "OVERSIRE-1", Machine: "mbp", Root: "/w", Group: ".wt/oversire-1", Branch: "oversire-1", Mode: binding.WorktreeOwn, Source: "app"}
+	c, out, d := rtSetup(t, map[string]any{"GET /v1/worktree-bindings": binding.WorktreeBindingsPage{Bindings: []binding.WorktreeBinding{b}}})
 	if err := c.worktree(context.Background(), []string{"bindings"}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +136,8 @@ func TestWorktreeRmForceHumanOnly(t *testing.T) {
 func TestWorktreeListAll(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	data, err := json.Marshal(wire.GroupWorktrees{Machines: []wire.MachineWorktrees{
-		{Machine: "mbp", Worktrees: []wire.WorktreeInfo{{Path: "/code/fake/.wt/fake-1", Repo: "fake", Branch: "fake-1", Ahead: 2}}},
+	data, err := json.Marshal(binding.GroupWorktrees{Machines: []binding.MachineWorktrees{
+		{Machine: "mbp", Worktrees: []binding.WorktreeInfo{{Path: "/code/fake/.wt/fake-1", Repo: "fake", Branch: "fake-1", Ahead: 2}}},
 		{Machine: "mini", Offline: true}, {Machine: "mba", TooOld: true}}})
 	if err != nil {
 		t.Fatal(err)

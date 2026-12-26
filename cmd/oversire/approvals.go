@@ -17,7 +17,6 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
-	"github.com/oversire/cli/wire"
 )
 
 const approvalsUsage = `usage:
@@ -58,13 +57,13 @@ const approvalsHelp = `  oversire approvals show [--local] [--json]           sh
 
 // approvalRuleNames and approvalGroupNames map the words of the command to the wire values.
 var (
-	approvalRuleNames = map[string]wire.ApprovalRule{
-		"worktree-bash": wire.RuleWorktreeBash, "worktree-edits": wire.RuleWorktreeEdits,
-		"tests-builds": wire.RuleTestsBuilds, "all-bash": wire.RuleAllBash,
+	approvalRuleNames = map[string]session.ApprovalRule{
+		"worktree-bash": session.RuleWorktreeBash, "worktree-edits": session.RuleWorktreeEdits,
+		"tests-builds": session.RuleTestsBuilds, "all-bash": session.RuleAllBash,
 	}
-	approvalGroupNames = map[string]wire.AskGroup{
-		"push": wire.GroupPush, "deploy": wire.GroupDeploy, "merge": wire.GroupMerge,
-		"delete-work": wire.GroupDeleteWork, "system": wire.GroupSystem, "secrets": wire.GroupSecrets,
+	approvalGroupNames = map[string]session.AskGroup{
+		"push": session.GroupPush, "deploy": session.GroupDeploy, "merge": session.GroupMerge,
+		"delete-work": session.GroupDeleteWork, "system": session.GroupSystem, "secrets": session.GroupSecrets,
 	}
 	approvalAfter = map[string]int{"now": 0, "2m": 120, "5m": 300, "10m": 600}
 	approvalLimit = map[string]int{"none": 0, "1": 1, "3": 3, "5": 5}
@@ -98,7 +97,7 @@ func (c *cli) approvalsShow(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return &exitError{2, errors.New(approvalsUsage)}
 	}
-	var s wire.ApprovalSettings
+	var s session.ApprovalSettings
 	if *local {
 		var err error
 		if s, err = approve.Load(c.paths.Approvals()); err != nil {
@@ -130,15 +129,15 @@ func approvalName[V comparable](names map[string]V, v V) string {
 	return fmt.Sprint(v)
 }
 
-func (c *cli) printApprovals(s wire.ApprovalSettings) {
+func (c *cli) printApprovals(s session.ApprovalSettings) {
 	fmt.Fprintf(c.out, "Auto-approve: %s\n", onOff(s.AutoApprove))
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "Rules:")
-	for _, r := range wire.ApprovalRuleList {
+	for _, r := range session.ApprovalRuleList {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\n", approvalName(approvalRuleNames, r), onOff(s.Rules.On(r)), r.Title())
 	}
 	fmt.Fprintln(tw, "Always ask:")
-	for _, g := range wire.AskGroupList {
+	for _, g := range session.AskGroupList {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\n", approvalName(approvalGroupNames, g), onOff(s.AlwaysAsk.On(g)), g.Title())
 	}
 	tw.Flush()
@@ -160,7 +159,7 @@ func (c *cli) printApprovals(s wire.ApprovalSettings) {
 
 // approvalChange is one `approvals set` command: how it changes the settings and what it tells.
 type approvalChange struct {
-	apply func(*wire.ApprovalSettings)
+	apply func(*session.ApprovalSettings)
 	text  string
 }
 
@@ -181,9 +180,9 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 			return approvalChange{}, bad
 		}
 		if field == "auto" {
-			return approvalChange{func(s *wire.ApprovalSettings) { s.AutoApprove = on }, "Auto-approve is " + onOff(on) + "."}, nil
+			return approvalChange{func(s *session.ApprovalSettings) { s.AutoApprove = on }, "Auto-approve is " + onOff(on) + "."}, nil
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { s.KeepGoing.On = on }, "Keep going is " + onOff(on) + "."}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.On = on }, "Keep going is " + onOff(on) + "."}, nil
 	case "rule":
 		if len(rest) != 2 {
 			return approvalChange{}, bad
@@ -193,15 +192,15 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 		if !ok || !ok2 {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) {
+		return approvalChange{func(s *session.ApprovalSettings) {
 			switch rule {
-			case wire.RuleWorktreeBash:
+			case session.RuleWorktreeBash:
 				s.Rules.WorktreeBash = on
-			case wire.RuleWorktreeEdits:
+			case session.RuleWorktreeEdits:
 				s.Rules.WorktreeEdits = on
-			case wire.RuleTestsBuilds:
+			case session.RuleTestsBuilds:
 				s.Rules.TestsBuilds = on
-			case wire.RuleAllBash:
+			case session.RuleAllBash:
 				s.Rules.AllBash = on
 			}
 		}, fmt.Sprintf("Rule %q is %s.", rule.Title(), onOff(on))}, nil
@@ -214,19 +213,19 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 		if !ok || !ok2 {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) {
+		return approvalChange{func(s *session.ApprovalSettings) {
 			switch g {
-			case wire.GroupPush:
+			case session.GroupPush:
 				s.AlwaysAsk.Push = on
-			case wire.GroupDeploy:
+			case session.GroupDeploy:
 				s.AlwaysAsk.Deploy = on
-			case wire.GroupMerge:
+			case session.GroupMerge:
 				s.AlwaysAsk.Merge = on
-			case wire.GroupDeleteWork:
+			case session.GroupDeleteWork:
 				s.AlwaysAsk.DeleteWork = on
-			case wire.GroupSystem:
+			case session.GroupSystem:
 				s.AlwaysAsk.System = on
-			case wire.GroupSecrets:
+			case session.GroupSecrets:
 				s.AlwaysAsk.Secrets = on
 			}
 		}, fmt.Sprintf("Always ask for %q is %s.", g.Title(), onOff(on))}, nil
@@ -235,21 +234,21 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 		if !ok {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { s.KeepGoing.AfterSec = sec }, "Keep going answers after " + rest[0] + "."}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.AfterSec = sec }, "Keep going answers after " + rest[0] + "."}, nil
 	case "stop-after":
 		n, ok := approvalLimit[strings.Join(rest, " ")]
 		if !ok {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { s.KeepGoing.Limit = n }, "Keep going stops after " + rest[0] + " in a row."}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.Limit = n }, "Keep going stops after " + rest[0] + " in a row."}, nil
 	case "reply":
 		text := strings.TrimSpace(strings.Join(rest, " "))
-		probe := wire.DefaultApprovalSettings()
+		probe := session.DefaultApprovalSettings()
 		probe.KeepGoing.Reply = text
 		if err := probe.Validate(); err != nil {
 			return approvalChange{}, &exitError{2, fmt.Errorf("%w\n%s", err, approvalsUsage)}
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { s.KeepGoing.Reply = text }, fmt.Sprintf("Keep going replies %q.", text)}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.Reply = text }, fmt.Sprintf("Keep going replies %q.", text)}, nil
 	case "limit-resume":
 		if len(rest) != 1 {
 			return approvalChange{}, bad
@@ -258,33 +257,33 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 		if !ok {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).On = on }, "Resume after a usage limit is " + onOff(on) + "."}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).On = on }, "Resume after a usage limit is " + onOff(on) + "."}, nil
 	case "limit-wait":
 		sec, ok := approvalWait[strings.Join(rest, " ")]
 		if !ok || len(rest) != 1 {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).WaitSec = sec }, "Resume after a usage limit waits " + rest[0] + " after the reset."}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).WaitSec = sec }, "Resume after a usage limit waits " + rest[0] + " after the reset."}, nil
 	case "limit-text":
 		text := strings.TrimSpace(strings.Join(rest, " "))
-		probe := wire.DefaultApprovalSettings()
-		probe.AfterLimit = &wire.AfterLimitSettings{On: true, WaitSec: 60, Text: text, Cap: 3}
+		probe := session.DefaultApprovalSettings()
+		probe.AfterLimit = &session.AfterLimitSettings{On: true, WaitSec: 60, Text: text, Cap: 3}
 		if err := probe.Validate(); err != nil {
 			return approvalChange{}, &exitError{2, fmt.Errorf("%w\n%s", err, approvalsUsage)}
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).Text = text }, fmt.Sprintf("Resume after a usage limit sends %q.", text)}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).Text = text }, fmt.Sprintf("Resume after a usage limit sends %q.", text)}, nil
 	case "limit-cap":
 		n, ok := approvalCap[strings.Join(rest, " ")]
 		if !ok || len(rest) != 1 {
 			return approvalChange{}, bad
 		}
-		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).Cap = n }, "Resume after a usage limit stops after " + rest[0] + " in a row."}, nil
+		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).Cap = n }, "Resume after a usage limit stops after " + rest[0] + " in a row."}, nil
 	}
 	return approvalChange{}, bad
 }
 
 // afterLimit gives the AfterLimit settings, or its defaults when it is nil, and makes them part of s.
-func afterLimit(s *wire.ApprovalSettings) *wire.AfterLimitSettings {
+func afterLimit(s *session.ApprovalSettings) *session.AfterLimitSettings {
 	if s.AfterLimit == nil {
 		a := s.LimitResume()
 		s.AfterLimit = &a
@@ -303,12 +302,12 @@ func (c *cli) approvalsSet(ctx context.Context, args []string) error {
 		return err
 	}
 	for try := 0; ; try++ {
-		var s wire.ApprovalSettings
+		var s session.ApprovalSettings
 		if err := d.call(ctx, http.MethodGet, "/v1/approvals/settings", nil, &s); err != nil {
 			return approvalsErr(err)
 		}
 		ch.apply(&s)
-		var out wire.ApprovalSettings
+		var out session.ApprovalSettings
 		err := d.call(ctx, http.MethodPut, "/v1/approvals/settings?by=cli", s, &out)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
@@ -361,12 +360,12 @@ func (c *cli) approvalsRecent(ctx context.Context, args []string) error {
 		_, err := c.out.Write(append(raw, '\n'))
 		return err
 	}
-	var a wire.ApprovalActivity
+	var a session.ApprovalActivity
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
 	fmt.Fprintf(c.out, "Since %s:\n", a.Since.In(loc).Format("2006-01-02 15:04"))
-	for _, r := range wire.ApprovalRuleList {
+	for _, r := range session.ApprovalRuleList {
 		fmt.Fprintf(c.out, "  %d allowed by %s\n", a.Counts[r], r.Title())
 	}
 	fmt.Fprintf(c.out, "  %d Keep going replies\n", a.Answered)
@@ -421,9 +420,9 @@ func (c *cli) approvalsCheck(args []string) error {
 		return c.printJSON(map[string]any{"verdict": d.Verdict, "rule": d.Rule, "group": d.Group, "reason": d.Reason})
 	}
 	switch d.Verdict {
-	case wire.VerdictAllowed:
+	case session.VerdictAllowed:
 		fmt.Fprintf(c.out, "allowed: %s\n", d.Rule.Title())
-	case wire.VerdictHeld:
+	case session.VerdictHeld:
 		fmt.Fprintf(c.out, "held: %s (rule: %s)\n", d.Group.Title(), d.Rule.Title())
 	default:
 		fmt.Fprintf(c.out, "no decision: %s\n", d.Reason)

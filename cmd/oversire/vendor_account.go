@@ -9,7 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const vendorAccountUsage = `usage:
@@ -122,7 +122,7 @@ func (c *cli) vendorAccountAdd(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	call := wire.VendorAccountAddArgs{Provider: strings.ToLower(pos[0]), Values: fields, Token: tok, Replace: *replace}
+	call := vendors.VendorAccountAddArgs{Provider: strings.ToLower(pos[0]), Values: fields, Token: tok, Replace: *replace}
 	return c.runAction(ctx, f, "vendorAccount.add", map[string]any{
 		"provider": call.Provider, "values": call.Values, "token": call.Token, "replace": call.Replace,
 	}, nil)
@@ -157,7 +157,7 @@ func msgAgentVendorAccount(word string) string {
 }
 
 func (c *cli) printVendorAccounts(data json.RawMessage) error {
-	var rows []wire.VendorAccountRow
+	var rows []vendors.VendorAccountRow
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}
@@ -173,7 +173,7 @@ func (c *cli) printVendorAccounts(data json.RawMessage) error {
 }
 
 // vendorAccountDetail is the error of a failed check, else the fields, a missing token and the live state.
-func vendorAccountDetail(r wire.VendorAccountRow) string {
+func vendorAccountDetail(r vendors.VendorAccountRow) string {
 	if r.Error != "" {
 		return r.Error
 	}

@@ -19,8 +19,9 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const (
@@ -94,7 +95,7 @@ func (c *cli) usageAccount(ctx context.Context, d daemonClient, q string) (strin
 	if q == "unknown" {
 		return q, nil
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page)
 	if err != nil {
 		if strings.Contains(q, ":") && !errors.Is(err, session.ErrNoDaemon) {
@@ -315,7 +316,7 @@ func (c *cli) usageReport(ctx context.Context, u usageCmd, args []string) error 
 		_, err := c.out.Write(append(bytes.TrimSpace(raw), '\n'))
 		return err
 	}
-	var page wire.TokenUsagePage
+	var page usage.TokenUsagePage
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -418,7 +419,7 @@ func usageLabel(dim, v string) string {
 	return "-"
 }
 
-func printUsage(w io.Writer, p wire.TokenUsagePage, withCost bool) {
+func printUsage(w io.Writer, p usage.TokenUsagePage, withCost bool) {
 	if len(p.Groups) == 0 && p.Total.Messages == 0 {
 		fmt.Fprintln(w, "No token usage in this range.")
 		return
@@ -433,7 +434,7 @@ func printUsage(w io.Writer, p wire.TokenUsagePage, withCost bool) {
 		}
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	row := func(keys []string, t wire.TokenCounts, cost *wire.UsageCost, msgs int64) {
+	row := func(keys []string, t usage.TokenCounts, cost *usage.UsageCost, msgs int64) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s", strings.Join(keys, "\t"), tokens(t.Input), tokens(t.CacheWrite5m+t.CacheWrite1h),
 			tokens(t.CacheRead), tokens(t.Output), tokens(t.Total()))
 		if withCost {

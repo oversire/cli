@@ -12,6 +12,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -67,16 +69,16 @@ func (c *cli) data(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	req := wire.VendorRefresh{Wait: *wait}
+	req := vendors.VendorRefresh{Wait: *wait}
 	if *project != "" {
 		// The daemon finds the project of the key in its plan.
-		req.Projects = []wire.ProjectRef{{Key: *project}}
+		req.Projects = []session.ProjectRef{{Key: *project}}
 	}
 	if *repo != "" {
 		req.Repos = []string{*repo}
 	}
 	d.http = &http.Client{Timeout: time.Duration(*wait+30) * time.Second}
-	var a wire.VendorRefreshAnswer
+	var a vendors.VendorRefreshAnswer
 	if err := d.call(ctx, http.MethodPost, "/v1/vendor-data/refresh", req, &a); err != nil {
 		return dataError(err)
 	}

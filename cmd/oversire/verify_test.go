@@ -14,26 +14,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeVerifyDaemon answers the Verify routes with fixed values.
 type fakeVerifyDaemon struct {
 	mu      sync.Mutex
-	answer  wire.VerifyRunAnswer
-	logs    []wire.VerifyLog
-	final   wire.VerifyRun
-	runs    []wire.VerifyRun // the answers of the run GETs before final, in order
-	load    wire.VerifyLoad
-	machine wire.VerifyMachineSettings
-	place   wire.VerifyPlacement
+	answer  checks.VerifyRunAnswer
+	logs    []checks.VerifyLog
+	final   checks.VerifyRun
+	runs    []checks.VerifyRun // the answers of the run GETs before final, in order
+	load    checks.VerifyLoad
+	machine checks.VerifyMachineSettings
+	place   checks.VerifyPlacement
 	puts    []string // the raw body of each placement PUT
 	left    chan string
 	hold    chan struct{} // set: a log call waits for the request end
 	asked   chan struct{} // gets a value at each held log call
-	posted  wire.VerifyRequest
+	posted  checks.VerifyRequest
 	spans   *spanSink
 }
 
@@ -134,7 +134,7 @@ func vExit(t *testing.T, err error) int {
 func TestVerifyCachedPrintsTheMachine(t *testing.T) {
 	c, out, errOut := verifyCLI(t)
 	end := time.Now()
-	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: wire.VerifyRun{ID: "vr_1", Machine: "mbp", State: wire.VerifyPassed, DurationMs: 130000, EndedAt: &end}}}
+	f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: checks.VerifyCached, Run: checks.VerifyRun{ID: "vr_1", Machine: "mbp", State: checks.VerifyPassed, DurationMs: 130000, EndedAt: &end}}}
 	f.serve(t, c)
 	c.getenv = func(k string) string {
 		if k == "OVERSIRE_SESSION" {
@@ -155,7 +155,7 @@ func TestVerifyCachedPrintsTheMachine(t *testing.T) {
 
 func TestVerifySendsTheTicketOfTheSession(t *testing.T) {
 	c, _, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: wire.VerifyRun{ID: "vr_1", Machine: "mbp", State: wire.VerifyPassed}}}
+	f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: checks.VerifyCached, Run: checks.VerifyRun{ID: "vr_1", Machine: "mbp", State: checks.VerifyPassed}}}
 	f.serve(t, c)
 	if err := c.ledger().Add(session.TicketSession{Key: "X-7", Harness: "claude", Session: "h1", Role: "work", At: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -178,10 +178,10 @@ func TestVerifyStreamsTheLogAndExits(t *testing.T) {
 	c, out, errOut := verifyCLI(t)
 	exit := 3
 	f := &fakeVerifyDaemon{
-		answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w1", Run: wire.VerifyRun{ID: "vr_2", State: wire.VerifyQueued}},
-		load:   wire.VerifyLoad{Slots: 1, Running: 1, Queued: 2},
-		logs:   []wire.VerifyLog{{Data: "hello\n", Next: 6}, {Data: "", Next: 6}, {Data: "bye\n", Next: 10, Done: true}},
-		final:  wire.VerifyRun{ID: "vr_2", State: wire.VerifyFailed, Exit: &exit},
+		answer: checks.VerifyRunAnswer{Answer: checks.VerifyRan, Waiter: "w1", Run: checks.VerifyRun{ID: "vr_2", State: checks.VerifyQueued}},
+		load:   checks.VerifyLoad{Slots: 1, Running: 1, Queued: 2},
+		logs:   []checks.VerifyLog{{Data: "hello\n", Next: 6}, {Data: "", Next: 6}, {Data: "bye\n", Next: 10, Done: true}},
+		final:  checks.VerifyRun{ID: "vr_2", State: checks.VerifyFailed, Exit: &exit},
 	}
 	f.serve(t, c)
 	err := c.verify(context.Background(), []string{"--fresh", "--", "go", "test"})
@@ -196,18 +196,18 @@ func TestVerifyStreamsTheLogAndExits(t *testing.T) {
 func TestVerifyExitCodes(t *testing.T) {
 	zero, one := 0, 1
 	for _, tc := range []struct {
-		run  wire.VerifyRun
+		run  checks.VerifyRun
 		code int
 	}{
-		{wire.VerifyRun{State: wire.VerifyTimedOut, Reason: "The run took more than 60 min."}, 124},
-		{wire.VerifyRun{State: wire.VerifyError, Reason: "The daemon stopped."}, 1},
-		{wire.VerifyRun{State: wire.VerifyCancelled}, 1},
-		{wire.VerifyRun{State: wire.VerifyFailed, Exit: &one}, 1},
-		{wire.VerifyRun{State: wire.VerifyFailed, Exit: &zero, Reason: "The output shows failures: TestA."}, 1},
+		{checks.VerifyRun{State: checks.VerifyTimedOut, Reason: "The run took more than 60 min."}, 124},
+		{checks.VerifyRun{State: checks.VerifyError, Reason: "The daemon stopped."}, 1},
+		{checks.VerifyRun{State: checks.VerifyCancelled}, 1},
+		{checks.VerifyRun{State: checks.VerifyFailed, Exit: &one}, 1},
+		{checks.VerifyRun{State: checks.VerifyFailed, Exit: &zero, Reason: "The output shows failures: TestA."}, 1},
 	} {
 		c, _, errOut := verifyCLI(t)
-		f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyShared, Run: wire.VerifyRun{ID: "r", State: wire.VerifyRunning}},
-			logs: []wire.VerifyLog{{Done: true}}, final: tc.run}
+		f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: checks.VerifyShared, Run: checks.VerifyRun{ID: "r", State: checks.VerifyRunning}},
+			logs: []checks.VerifyLog{{Done: true}}, final: tc.run}
 		f.serve(t, c)
 		err := c.verify(context.Background(), []string{"--", "x"})
 		if vExit(t, err) != tc.code {
@@ -224,14 +224,14 @@ func TestVerifyExitCodes(t *testing.T) {
 
 func TestVerifyJSONPrintsTheFinalAnswer(t *testing.T) {
 	c, out, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w", Run: wire.VerifyRun{ID: "vr_3", State: wire.VerifyRunning}},
-		final: wire.VerifyRun{ID: "vr_3", State: wire.VerifyPassed}}
+	f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: checks.VerifyRan, Waiter: "w", Run: checks.VerifyRun{ID: "vr_3", State: checks.VerifyRunning}},
+		final: checks.VerifyRun{ID: "vr_3", State: checks.VerifyPassed}}
 	f.serve(t, c)
 	if err := c.verify(context.Background(), []string{"--json", "--", "x"}); err != nil {
 		t.Fatal(err)
 	}
-	var a wire.VerifyRunAnswer
-	if err := json.Unmarshal(out.Bytes(), &a); err != nil || a.Run.State != wire.VerifyPassed || a.Answer != wire.VerifyRan {
+	var a checks.VerifyRunAnswer
+	if err := json.Unmarshal(out.Bytes(), &a); err != nil || a.Run.State != checks.VerifyPassed || a.Answer != checks.VerifyRan {
 		t.Fatalf("out %s %v", out, err)
 	}
 }
@@ -300,7 +300,7 @@ func TestVerifyUsage(t *testing.T) {
 
 func TestVerifyInterruptLeaves(t *testing.T) {
 	c, _, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w9", Run: wire.VerifyRun{ID: "vr_9", State: wire.VerifyRunning}},
+	f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: checks.VerifyRan, Waiter: "w9", Run: checks.VerifyRun{ID: "vr_9", State: checks.VerifyRunning}},
 		hold: make(chan struct{}), asked: make(chan struct{}, 4)}
 	f.serve(t, c)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -326,29 +326,29 @@ func TestVerifyInterruptLeaves(t *testing.T) {
 func TestVerifyLsShowCancel(t *testing.T) {
 	c, out, _ := verifyCLI(t)
 	mux := http.NewServeMux()
-	run := wire.VerifyRun{ID: "vr_5", Repo: "o/r", Tool: "go test", Machine: "mbp", State: wire.VerifyPassed, DurationMs: 5000, Command: "go test ./...",
+	run := checks.VerifyRun{ID: "vr_5", Repo: "o/r", Tool: "go test", Machine: "mbp", State: checks.VerifyPassed, DurationMs: 5000, Command: "go test ./...",
 		Key: "0123456789abcdef", FailedTests: []string{"TestA"}, QueuedAt: time.Now()}
 	mux.HandleFunc("GET /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("repo") != "o/r" || r.URL.Query().Get("limit") != "5" {
 			http.Error(w, `{"error":"bad query"}`, 400)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{run}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run}})
 	})
 	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(run) })
 	mux.HandleFunc("GET /v1/verify/runs/{id}/log", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.VerifyLog{Data: "log text\n", Next: 9, Done: true})
+		_ = json.NewEncoder(w).Encode(checks.VerifyLog{Data: "log text\n", Next: 9, Done: true})
 	})
 	mux.HandleFunc("POST /v1/verify/runs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		c := run
-		c.State = wire.VerifyCancelled
+		c.State = checks.VerifyCancelled
 		_ = json.NewEncoder(w).Encode(c)
 	})
 	mux.HandleFunc("POST /v1/verify/runs/{id}/again", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: run})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRunAnswer{Answer: checks.VerifyCached, Run: run})
 	})
 	mux.HandleFunc("GET /v1/verify/machines", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.VerifyMachines{Machines: []wire.VerifyMachine{{Machine: "mbp", Online: true, Load: &wire.VerifyLoad{Slots: 2}}, {Machine: "mba"}}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyMachines{Machines: []checks.VerifyMachine{{Machine: "mbp", Online: true, Load: &checks.VerifyLoad{Slots: 2}}, {Machine: "mba"}}})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -382,9 +382,9 @@ func TestVerifyPrintsTheMachineOfAPlacedRun(t *testing.T) {
 	c, _, errOut := verifyCLI(t)
 	exit := 0
 	f := &fakeVerifyDaemon{
-		answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w1", Run: wire.VerifyRun{ID: "vr_3", State: wire.VerifyQueued, Machine: "mba", Requester: "mbp"}},
-		logs:   []wire.VerifyLog{{Data: "ok\n", Next: 3, Done: true}},
-		final:  wire.VerifyRun{ID: "vr_3", State: wire.VerifyPassed, Exit: &exit},
+		answer: checks.VerifyRunAnswer{Answer: checks.VerifyRan, Waiter: "w1", Run: checks.VerifyRun{ID: "vr_3", State: checks.VerifyQueued, Machine: "mba", Requester: "mbp"}},
+		logs:   []checks.VerifyLog{{Data: "ok\n", Next: 3, Done: true}},
+		final:  checks.VerifyRun{ID: "vr_3", State: checks.VerifyPassed, Exit: &exit},
 	}
 	f.serve(t, c)
 	if err := c.verify(context.Background(), []string{"--", "go", "test"}); err != nil {
@@ -397,7 +397,7 @@ func TestVerifyPrintsTheMachineOfAPlacedRun(t *testing.T) {
 
 func TestVerifySlots(t *testing.T) {
 	c, out, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{machine: wire.VerifyMachineSettings{Slots: 2}}
+	f := &fakeVerifyDaemon{machine: checks.VerifyMachineSettings{Slots: 2}}
 	f.serve(t, c)
 	if err := c.verify(context.Background(), []string{"slots"}); err != nil || out.String() != "Verify: 2 slots. Take runs from other machines: off.\n" {
 		t.Fatalf("%v %q", err, out)
@@ -418,7 +418,7 @@ func TestVerifySlots(t *testing.T) {
 
 func TestVerifyOrder(t *testing.T) {
 	c, out, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{place: wire.VerifyPlacement{Order: []string{"mini", "mbp", "mba"}, Place: wire.VerifyPlaceHeavy}}
+	f := &fakeVerifyDaemon{place: checks.VerifyPlacement{Order: []string{"mini", "mbp", "mba"}, Place: checks.VerifyPlaceHeavy}}
 	f.serve(t, c)
 	ctx := context.Background()
 	if err := c.verify(ctx, []string{"order"}); err != nil || out.String() != "Verify order: mini, mbp, mba. Send runs to other machines: heavy.\n" {
@@ -457,7 +457,7 @@ func TestVerifyOrder(t *testing.T) {
 
 func TestVerifyPlace(t *testing.T) {
 	c, out, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{place: wire.VerifyPlacement{Order: []string{"mini", "mbp"}, Place: wire.VerifyPlaceHeavy}}
+	f := &fakeVerifyDaemon{place: checks.VerifyPlacement{Order: []string{"mini", "mbp"}, Place: checks.VerifyPlaceHeavy}}
 	f.serve(t, c)
 	ctx := context.Background()
 	if err := c.verify(ctx, []string{"place"}); err != nil || out.String() != "Verify order: mini, mbp. Send runs to other machines: heavy.\n" {
@@ -482,17 +482,17 @@ func TestVerifyPlace(t *testing.T) {
 func TestVerifyStats(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var query string
-	var bypass *wire.VerifyBypass
+	var bypass *checks.VerifyBypass
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/verify/stats" {
 			http.NotFound(w, r)
 			return
 		}
 		query = r.URL.RawQuery
-		json.NewEncoder(w).Encode(wire.VerifyStats{Days: 30, VerifyCounts: wire.VerifyCounts{Requests: 50, Ran: 20, Cached: 25, Shared: 5, SavedSeconds: 600},
-			Waits: wire.VerifyWaits{MedianSeconds: 2, P90Seconds: 30, PeakQueue: 4},
-			Slots: []wire.VerifySlots{{Machine: "mbp", Used: 1.5, Total: 4}},
-			Repos: []wire.VerifyRepoStats{{Repo: "o/r", Requests: 50, CachedRate: 0.5, MapKind: "go"}}, Bypass: bypass})
+		json.NewEncoder(w).Encode(checks.VerifyStats{Days: 30, VerifyCounts: checks.VerifyCounts{Requests: 50, Ran: 20, Cached: 25, Shared: 5, SavedSeconds: 600},
+			Waits: checks.VerifyWaits{MedianSeconds: 2, P90Seconds: 30, PeakQueue: 4},
+			Slots: []checks.VerifySlots{{Machine: "mbp", Used: 1.5, Total: 4}},
+			Repos: []checks.VerifyRepoStats{{Repo: "o/r", Requests: 50, CachedRate: 0.5, MapKind: "go"}}, Bypass: bypass})
 	}))
 	if err := c.verify(context.Background(), []string{"stats", "--days", "30", "--org", "o"}); err != nil {
 		t.Fatal(err)
@@ -510,7 +510,7 @@ func TestVerifyStats(t *testing.T) {
 	if err := c.verify(context.Background(), []string{"stats", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.VerifyStats
+	var got checks.VerifyStats
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Requests != 50 || query != "days=7" {
 		t.Errorf("%v %+v %q", err, got, query)
 	}
@@ -524,12 +524,12 @@ func TestVerifyStats(t *testing.T) {
 		}
 	}
 
-	counts := func(local, unseen int) wire.VerifyBypassCounts {
-		return wire.VerifyBypassCounts{Turns: 4, UnseenTurns: unseen, Verified: 3, Local: local, Escapes: 1, Refused: 2, HookBypasses: 5}
+	counts := func(local, unseen int) checks.VerifyBypassCounts {
+		return checks.VerifyBypassCounts{Turns: 4, UnseenTurns: unseen, Verified: 3, Local: local, Escapes: 1, Refused: 2, HookBypasses: 5}
 	}
-	bypass = &wire.VerifyBypass{VerifyBypassCounts: counts(1, 2),
-		Agents: []wire.VerifyBypassRow{{Name: "claude/opus-5-5", VerifyBypassCounts: counts(1, 2)}},
-		Repos:  []wire.VerifyBypassRow{{Name: "", VerifyBypassCounts: counts(1, 2)}}}
+	bypass = &checks.VerifyBypass{VerifyBypassCounts: counts(1, 2),
+		Agents: []checks.VerifyBypassRow{{Name: "claude/opus-5-5", VerifyBypassCounts: counts(1, 2)}},
+		Repos:  []checks.VerifyBypassRow{{Name: "", VerifyBypassCounts: counts(1, 2)}}}
 	out.Reset()
 	if err := c.verify(context.Background(), []string{"stats"}); err != nil {
 		t.Fatal(err)
@@ -583,18 +583,18 @@ func TestVerifyBrokenErrorNamesEscape(t *testing.T) {
 	}
 	// A failed command is the result of the command: no text about the escape.
 	c, _, _ = verifyCLI(t)
-	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyShared, Run: wire.VerifyRun{ID: "r", State: wire.VerifyRunning}},
-		logs: []wire.VerifyLog{{Done: true}}, final: wire.VerifyRun{State: wire.VerifyTimedOut, Reason: "The run took more than 60 min."}}
+	f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: checks.VerifyShared, Run: checks.VerifyRun{ID: "r", State: checks.VerifyRunning}},
+		logs: []checks.VerifyLog{{Done: true}}, final: checks.VerifyRun{State: checks.VerifyTimedOut, Reason: "The run took more than 60 min."}}
 	f.serve(t, c)
 	if err := c.verify(context.Background(), []string{"--", "x"}); err == nil || strings.Contains(err.Error(), "OVERSIRE_VERIFY") {
 		t.Fatalf("err %v", err)
 	}
 }
 
-func stalledRun() wire.VerifyRun {
+func stalledRun() checks.VerifyRun {
 	since := time.Now().Add(-6 * time.Minute)
-	return wire.VerifyRun{ID: "vr_6", Repo: "o/r", Tool: "go test", Machine: "mbp", State: wire.VerifyRunning, QueuedAt: since,
-		Stall: &wire.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min. The screen is locked.", ScreenLocked: true}}
+	return checks.VerifyRun{ID: "vr_6", Repo: "o/r", Tool: "go test", Machine: "mbp", State: checks.VerifyRunning, QueuedAt: since,
+		Stall: &checks.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min. The screen is locked.", ScreenLocked: true}}
 }
 
 func TestVerifyShowPrintsTheStall(t *testing.T) {
@@ -610,7 +610,7 @@ func TestVerifyShowPrintsTheStall(t *testing.T) {
 	}
 	// A run that ended shows no stall, also with an old mark.
 	out.Reset()
-	run.State = wire.VerifyPassed
+	run.State = checks.VerifyPassed
 	c2, out2, _ := verifyCLI(t)
 	(&fakeVerifyDaemon{final: run}).serve(t, c2)
 	if err := c2.verify(context.Background(), []string{"show", "vr_6"}); err != nil || strings.Contains(out2.String(), "stalled") {
@@ -622,7 +622,7 @@ func TestVerifyLsMarksAStalledRun(t *testing.T) {
 	c, out, _ := verifyCLI(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{stalledRun()}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{stalledRun()}})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -637,10 +637,10 @@ func TestVerifyStreamTellsTheStallOnce(t *testing.T) {
 	exit := 0
 	stalled := stalledRun()
 	f := &fakeVerifyDaemon{
-		answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w1", Run: wire.VerifyRun{ID: "vr_6", State: wire.VerifyRunning}},
-		logs:   []wire.VerifyLog{{Data: "a\n", Next: 2}, {Next: 2}, {Next: 2}, {Data: "b\n", Next: 4, Done: true}},
-		runs:   []wire.VerifyRun{stalled, stalled},
-		final:  wire.VerifyRun{ID: "vr_6", State: wire.VerifyPassed, Exit: &exit},
+		answer: checks.VerifyRunAnswer{Answer: checks.VerifyRan, Waiter: "w1", Run: checks.VerifyRun{ID: "vr_6", State: checks.VerifyRunning}},
+		logs:   []checks.VerifyLog{{Data: "a\n", Next: 2}, {Next: 2}, {Next: 2}, {Data: "b\n", Next: 4, Done: true}},
+		runs:   []checks.VerifyRun{stalled, stalled},
+		final:  checks.VerifyRun{ID: "vr_6", State: checks.VerifyPassed, Exit: &exit},
 	}
 	f.serve(t, c)
 	if err := c.verify(context.Background(), []string{"--", "go", "test"}); err != nil {

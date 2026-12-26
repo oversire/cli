@@ -9,7 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/review"
 )
 
 const prUsage = `usage:
@@ -143,7 +143,7 @@ func (c *cli) pr(ctx context.Context, args []string) error {
 
 func (c *cli) printPRList(data json.RawMessage) error {
 	var d struct {
-		PRs []wire.PullRow `json:"prs"`
+		PRs []review.PullRow `json:"prs"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
@@ -165,7 +165,7 @@ func (c *cli) printPRList(data json.RawMessage) error {
 
 func (c *cli) printPR(data json.RawMessage) error {
 	var p struct {
-		wire.PullRow
+		review.PullRow
 		Runs []struct {
 			Workflow   string `json:"workflow"`
 			Status     string `json:"status"`

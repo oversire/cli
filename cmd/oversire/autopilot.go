@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
@@ -286,7 +288,7 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 	if *f.json || res.Status != wire.AppCallOK {
 		return c.showAction(f, res, nil)
 	}
-	var st wire.AutopilotStatus
+	var st queue.AutopilotStatus
 	if json.Unmarshal(res.Data, &st) != nil || st.Ask == nil || st.Ask.State != "waits" {
 		return c.showAction(f, res, c.printAutopilotStatus)
 	}
@@ -309,7 +311,7 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 		if res.Status != wire.AppCallOK {
 			return &exitError{1, errors.New(res.Summary)}
 		}
-		st = wire.AutopilotStatus{}
+		st = queue.AutopilotStatus{}
 		if json.Unmarshal(res.Data, &st) != nil {
 			return c.printData(res.Data)
 		}
@@ -346,7 +348,7 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 		if err != nil {
 			return err
 		}
-		var st wire.AutopilotStatus
+		var st queue.AutopilotStatus
 		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &st) != nil || st.Project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
@@ -356,11 +358,11 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 	if err != nil {
 		return err
 	}
-	rows := []wire.Event{}
+	rows := []event.Record{}
 	after := int64(0)
 	for {
 		q := url.Values{"kinds": {"autopilot.*"}, "after": {strconv.FormatInt(after, 10)}, "limit": {"1000"}}
-		var page wire.EventPage
+		var page event.EventPage
 		if err := d.call(ctx, "GET", "/v1/events/rows?"+q.Encode(), nil, &page); err != nil {
 			if errors.Is(err, session.ErrNoDaemon) {
 				return &exitError{3, err}
@@ -392,7 +394,7 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 }
 
 // autopilotRowOf tells if the row belongs to the log of the project: its own rows, and the rows of the global pause.
-func autopilotRowOf(e wire.Event, project string) bool {
+func autopilotRowOf(e event.Record, project string) bool {
 	if strings.EqualFold(e.Project, project) {
 		return true
 	}
@@ -419,7 +421,7 @@ func autopilotSince(s string, now time.Time, loc *time.Location) (time.Time, err
 
 // printAutopilotStatus prints the state of a project: the head line, what runs, what needs you, what merged and what is next.
 func (c *cli) printAutopilotStatus(data json.RawMessage) error {
-	var s wire.AutopilotStatus
+	var s queue.AutopilotStatus
 	if err := json.Unmarshal(data, &s); err != nil || s.Project == "" {
 		return c.printData(data)
 	}
@@ -433,7 +435,7 @@ func (c *cli) printAutopilotStatus(data json.RawMessage) error {
 
 // printAutopilotHere prints the project of the folders of the call as a status, else the overview.
 func (c *cli) printAutopilotHere(data json.RawMessage) error {
-	var o wire.AutopilotOverview
+	var o queue.AutopilotOverview
 	if err := json.Unmarshal(data, &o); err != nil || o.Projects == nil {
 		return c.printData(data)
 	}
@@ -449,7 +451,7 @@ func (c *cli) printAutopilotHere(data json.RawMessage) error {
 
 // printAutopilotOverview prints the global pause and one row for each project.
 func (c *cli) printAutopilotOverview(data json.RawMessage) error {
-	var o wire.AutopilotOverview
+	var o queue.AutopilotOverview
 	if err := json.Unmarshal(data, &o); err != nil || o.Projects == nil {
 		return c.printData(data)
 	}
@@ -490,7 +492,7 @@ func (c *cli) printAutopilotGlobal(until *time.Time, now time.Time, loc *time.Lo
 }
 
 // printAutopilotState prints the status of one project.
-func (c *cli) printAutopilotState(s *wire.AutopilotStatus, now time.Time, loc *time.Location) {
+func (c *cli) printAutopilotState(s *queue.AutopilotStatus, now time.Time, loc *time.Location) {
 	name := cmp.Or(s.Name, s.Project)
 	var head string
 	switch s.State {
@@ -594,7 +596,7 @@ func (c *cli) autopilotSection(title, note string, rows []string) {
 }
 
 // printAutopilotAll prints the global pause and one row for each project with a switch.
-func (c *cli) printAutopilotAll(o *wire.AutopilotOverview, now time.Time, loc *time.Location) {
+func (c *cli) printAutopilotAll(o *queue.AutopilotOverview, now time.Time, loc *time.Location) {
 	c.printAutopilotGlobal(o.AllPausedUntil, now, loc)
 	if len(o.Projects) == 0 {
 		fmt.Fprintln(c.out, "Autopilot is off in all projects. Turn it on with oversire autopilot on --project P.")
@@ -623,7 +625,7 @@ func (c *cli) printAutopilotAll(o *wire.AutopilotOverview, now time.Time, loc *t
 // printAutopilotPreview prints what on does: the order, the runbooks, the merge rule and the stop rules. A refusal
 // prints first and exits 1.
 func (c *cli) printAutopilotPreview(data json.RawMessage) error {
-	var p wire.AutopilotPreview
+	var p queue.AutopilotPreview
 	if err := json.Unmarshal(data, &p); err != nil || p.Project == "" {
 		return c.printData(data)
 	}
@@ -697,7 +699,7 @@ func (c *cli) printAutopilotPreview(data json.RawMessage) error {
 }
 
 // autopilotRunbook names one runbook of the preview.
-func autopilotRunbook(r *wire.AutopilotRunbook, step string) string {
+func autopilotRunbook(r *queue.AutopilotRunbook, step string) string {
 	if r == nil {
 		return step + ": none"
 	}

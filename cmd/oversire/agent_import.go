@@ -12,7 +12,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 const accountImportLine = `  oversire agent account import [--from PATH]... [--dry-run] [--agents] [--name SCRIPT=ID]... [--agent-name SCRIPT=NAME]... [--json]
@@ -60,12 +60,12 @@ func (c *cli) accountImport(ctx context.Context, args []string) error {
 	if !*dryRun && c.agentCaller() != "" {
 		return errors.New("An agent cannot run oversire agent account import. Ask the user to run it, or add --dry-run.")
 	}
-	req := wire.AgentAccountImportRequest{From: from, DryRun: *dryRun, Agents: *agents}
+	req := agent.AgentAccountImportRequest{From: from, DryRun: *dryRun, Agents: *agents}
 	if req.Names, err = splitPair("name", names); err != nil {
 		return err
 	}
 	for _, id := range req.Names {
-		if !wire.ValidAccountID(id) {
+		if !agent.ValidAccountID(id) {
 			return &exitError{2, fmt.Errorf("The account id is <harness>:<name>, for example claude:btd, not %q.", id)}
 		}
 	}
@@ -86,7 +86,7 @@ func (c *cli) accountImport(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	var res wire.AgentAccountImportResult
+	var res agent.AgentAccountImportResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
@@ -112,7 +112,7 @@ func hostOf(u string) string {
 	return "-"
 }
 
-func (c *cli) printImportPlan(p wire.AgentAccountImportPlan) {
+func (c *cli) printImportPlan(p agent.AgentAccountImportPlan) {
 	if len(p.Scripts) == 0 {
 		fmt.Fprintln(c.out, "No wrapper scripts found.")
 		return
@@ -129,7 +129,7 @@ func (c *cli) printImportPlan(p wire.AgentAccountImportPlan) {
 			continue
 		}
 		var models []string
-		for _, alias := range wire.ModelAliases {
+		for _, alias := range agent.ModelAliases {
 			if _, ok := s.Models[alias]; ok {
 				models = append(models, alias)
 			}
@@ -145,7 +145,7 @@ func (c *cli) printImportPlan(p wire.AgentAccountImportPlan) {
 	fmt.Fprintln(c.out, "Secret values are not shown. Run again without --dry-run to import.")
 }
 
-func (c *cli) printImported(r wire.AgentAccountImportResult) {
+func (c *cli) printImported(r agent.AgentAccountImportResult) {
 	fmt.Fprintf(c.out, "Imported %d account%s, %d agent%s and %d secret%s.\n", len(r.Accounts), plural(len(r.Accounts)), len(r.Agents), plural(len(r.Agents)), len(r.Secrets), plural(len(r.Secrets)))
 	if len(r.Accounts) > 0 {
 		fmt.Fprintln(c.out, "  accounts: "+strings.Join(r.Accounts, ", "))

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 const whyUsage = `usage:
@@ -36,7 +36,7 @@ func (c *cli) why(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page wire.TracePage
+	var page server.TracePage
 	if err := d.call(ctx, http.MethodGet, "/v1/traces/"+strings.ToLower(pos[0]), nil, &page); err != nil {
 		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}

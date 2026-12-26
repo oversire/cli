@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/wire"
 )
@@ -140,7 +143,7 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	}
 	until("daemon", func() bool { code, _ := call("GET", "/v1/whoami", nil, nil); return code == 200 })
 
-	must("POST", "/v1/leases/automations?reads=daemon", wire.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
+	must("POST", "/v1/leases/automations?reads=daemon", fleet.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
 	var head wire.MirrorHead
 
 	var state wire.VendorDataState
@@ -152,9 +155,9 @@ func TestVendorDataEndToEnd(t *testing.T) {
 		return strings.Contains(text, `"running"`)
 	})
 
-	waited := make(chan wire.CIRollup, 1)
+	waited := make(chan checks.CIRollup, 1)
 	go func() {
-		var roll wire.CIRollup
+		var roll checks.CIRollup
 		for !roll.Done {
 			if code, _ := call("GET", "/v1/ci/wait?repo=o/r&ref=main&timeout=60&since="+roll.Rev, nil, &roll); code != 200 {
 				break
@@ -166,10 +169,10 @@ func TestVendorDataEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	must("POST", "/v1/vendor-data/refresh", wire.VendorRefresh{Repos: []string{"o/r"}, Wait: 10}, nil)
+	must("POST", "/v1/vendor-data/refresh", vendors.VendorRefresh{Repos: []string{"o/r"}, Wait: 10}, nil)
 	select {
 	case roll := <-waited:
-		if roll.State != wire.CISuccess || time.Since(began) > 20*time.Second {
+		if roll.State != checks.CISuccess || time.Since(began) > 20*time.Second {
 			t.Fatal(roll.State, time.Since(began))
 		}
 	case <-time.After(20 * time.Second):

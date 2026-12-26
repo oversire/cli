@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const repoUsage = `  oversire repo ls --available [OWNER] [--json]        list the repos of the owners, and which are tracked
@@ -70,7 +70,7 @@ func (c *cli) catalogCommand(ctx context.Context, family, sub string, args []str
 }
 
 func (c *cli) printProjects(data json.RawMessage) error {
-	var list wire.ProjectList
+	var list work.ProjectList
 	if err := json.Unmarshal(data, &list); err != nil {
 		return err
 	}

@@ -9,7 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const needsUsage = `usage:
@@ -34,7 +34,7 @@ func (c *cli) needs(ctx context.Context, args []string) error {
 	}
 	switch {
 	case len(words) == 1 && words[0] == "ls":
-		var list wire.NeedsList
+		var list work.NeedsList
 		if err := c.daemonCall(ctx, http.MethodGet, "/v1/needs", nil, &list); err != nil {
 			return err
 		}
@@ -44,7 +44,7 @@ func (c *cli) needs(ctx context.Context, args []string) error {
 		c.printNeeds(list)
 		return nil
 	case len(words) == 2 && words[0] == "snooze":
-		req := wire.NeedsSnooze{ID: words[1], Hours: *hours}
+		req := work.NeedsSnooze{ID: words[1], Hours: *hours}
 		if err := c.daemonCall(ctx, http.MethodPost, "/v1/needs/snooze", req, &req); err != nil {
 			return err
 		}
@@ -54,7 +54,7 @@ func (c *cli) needs(ctx context.Context, args []string) error {
 	return &exitError{2, errors.New(needsUsage)}
 }
 
-func (c *cli) printNeeds(list wire.NeedsList) {
+func (c *cli) printNeeds(list work.NeedsList) {
 	if len(list.Rows) == 0 {
 		fmt.Fprintf(c.out, "Nothing waits for you. Agents that work: %d.\n", list.Working)
 		return

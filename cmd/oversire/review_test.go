@@ -22,30 +22,31 @@ import (
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 type noRepos struct{}
 
-func (noRepos) Repos(context.Context) wire.DaemonReposPage { return wire.DaemonReposPage{} }
+func (noRepos) Repos(context.Context) session.DaemonReposPage { return session.DaemonReposPage{} }
 
 // reviewDaemon runs a real server with the review engine on a free loopback port, and points the config of c at it.
 // The daemon knows no roots: the hand-off names them.
-func reviewDaemon(t *testing.T, c *cli) (*session.Book, <-chan wire.ReviewEvent) {
+func reviewDaemon(t *testing.T, c *cli) (*session.Book, <-chan review.ReviewEvent) {
 	t.Helper()
 	return reviewDaemonWith(t, c, nil)
 }
 
 // reviewDaemonWith is reviewDaemon with the worktree bindings x. x can be nil.
-func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-chan wire.ReviewEvent) {
+func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-chan review.ReviewEvent) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -68,7 +69,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	srv.Web = func() string { return "http://mbp:7690" }
 	deps := review.Deps{Store: review.NewStore(filepath.Join(t.TempDir(), "reviews")), Git: review.NewGit(proc.Local{}),
 		Repos: noRepos{}, Sessions: book, Launcher: &bookLauncher{book: book}, Picker: onePicker{}, Machine: "mbp",
-		Notify: func(ev wire.ReviewEvent) { srv.NotifyShim(ev) }}
+		Notify: func(ev review.ReviewEvent) { srv.NotifyShim(ev) }}
 	if x != nil {
 		deps.Bindings = x
 		srv.Handle(webserver.NewBindingRoutes(x).Routes()...)
@@ -103,7 +104,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	if _, data, err := conn.Read(ctx); err != nil || string(data) != "pong" {
 		t.Fatalf("%q %v", data, err)
 	}
-	out := make(chan wire.ReviewEvent, 64)
+	out := make(chan review.ReviewEvent, 64)
 	go func() {
 		defer close(out)
 		for {
@@ -111,7 +112,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 			if err != nil {
 				return
 			}
-			var ev wire.ReviewEvent
+			var ev review.ReviewEvent
 			if json.Unmarshal(data, &ev) == nil && ev.Type == "review" {
 				out <- ev
 			}
@@ -150,7 +151,7 @@ func gitGroup(t *testing.T) (root, wt string) {
 	return root, wt
 }
 
-func awaitReview(t *testing.T, frames <-chan wire.ReviewEvent, event string) wire.ReviewEvent {
+func awaitReview(t *testing.T, frames <-chan review.ReviewEvent, event string) review.ReviewEvent {
 	t.Helper()
 	timeout := time.After(10 * time.Second)
 	for {
@@ -188,8 +189,8 @@ func TestReviewReadyAndReply(t *testing.T) {
 		"App link: oversire://item/APP-1/changes\nWeb link: http://mbp:7690/go/item/APP-1/changes (⌘-click)" {
 		t.Fatal(s)
 	}
-	ev := awaitReview(t, frames, wire.EventReviewReady)
-	if ev != (wire.ReviewEvent{Type: "review", Event: wire.EventReviewReady, Key: "APP-1", Kind: wire.ReviewCode, Machine: "mbp"}) {
+	ev := awaitReview(t, frames, review.EventReviewReady)
+	if ev != (review.ReviewEvent{Type: "review", Event: review.EventReviewReady, Key: "APP-1", Kind: review.ReviewCode, Machine: "mbp"}) {
 		t.Fatalf("%+v", ev)
 	}
 	if s := run("ls"); !strings.Contains(s, "APP-1") || !strings.Contains(s, "Add N") {
@@ -198,15 +199,15 @@ func TestReviewReadyAndReply(t *testing.T) {
 
 	// The user comments and submits. The session ended and no agent is known: the round keeps the error.
 	d, _ := c.daemonClient()
-	var cm wire.ReviewComment
-	if err := d.call(ctx, "POST", "/v1/reviews/APP-1/comments", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}, &cm); err != nil {
+	var cm review.ReviewComment
+	if err := d.call(ctx, "POST", "/v1/reviews/APP-1/comments", review.CommentDraft{Anchor: review.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}, &cm); err != nil {
 		t.Fatal(err)
 	}
-	var round wire.ReviewRound
-	if err := d.call(ctx, "POST", "/v1/reviews/APP-1/submit", wire.SubmitReview{Verdict: wire.VerdictRequestChanges, Launch: &wire.AgentLaunch{CLI: "claude"}}, &round); err != nil {
+	var round review.ReviewRound
+	if err := d.call(ctx, "POST", "/v1/reviews/APP-1/submit", review.SubmitReview{Verdict: review.VerdictRequestChanges, Launch: &session.AgentLaunch{CLI: "claude"}}, &round); err != nil {
 		t.Fatal(err)
 	}
-	if round.Delivery != wire.DeliveryNewSession || round.Session == "" {
+	if round.Delivery != review.DeliveryNewSession || round.Session == "" {
 		t.Fatalf("%+v", round)
 	}
 
@@ -221,9 +222,9 @@ func TestReviewReadyAndReply(t *testing.T) {
 	if s := run("reply", cm.ID, "Renamed", "to", "New."); s != "Comment "+cm.ID+" of APP-1: answered." {
 		t.Fatal(s)
 	}
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det)
-	if det.Comments[0].Reply != "Renamed to New." || det.Comments[0].State != wire.CommentAnswered {
+	if det.Comments[0].Reply != "Renamed to New." || det.Comments[0].State != review.CommentAnswered {
 		t.Fatalf("%+v", det.Comments)
 	}
 	if err := c.dispatch(ctx, []string{"review", "reply", "--key", "APP-1", "c_00000000", "x"}); err == nil || !strings.Contains(err.Error(), "no comment c_00000000") {
@@ -240,8 +241,8 @@ func TestReviewReadyKeyFromBinding(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(dir, "q.go"), []byte("package app\n"), 0o644)
 	x := binding.NewIndex("mbp", nil)
-	rec, _ := json.Marshal(wire.WorktreeBinding{Key: "APP-7", Machine: "mbp", Root: root, Group: "quick-fix", Parent: "APP-1", Mode: wire.WorktreeOwn, Source: "link"})
-	x.Apply([]wire.StoreOp{{Collection: wire.CollectionWorktreeBindings, ID: "APP-7", Op: wire.StorePut, Record: rec}})
+	rec, _ := json.Marshal(binding.WorktreeBinding{Key: "APP-7", Machine: "mbp", Root: root, Group: "quick-fix", Parent: "APP-1", Mode: binding.WorktreeOwn, Source: "link"})
+	x.Apply([]fleet.StoreOp{{Collection: binding.CollectionWorktreeBindings, ID: "APP-7", Op: fleet.StorePut, Record: rec}})
 	_, frames := reviewDaemonWith(t, c, x)
 
 	c.wd = dir
@@ -253,7 +254,7 @@ func TestReviewReadyKeyFromBinding(t *testing.T) {
 		"App link: oversire://item/APP-1/changes#APP-7\nWeb link: http://mbp:7690/go/item/APP-1/changes?focus=APP-7 (⌘-click)" {
 		t.Fatal(s)
 	}
-	if ev := awaitReview(t, frames, wire.EventReviewReady); ev.Key != "APP-7" {
+	if ev := awaitReview(t, frames, review.EventReviewReady); ev.Key != "APP-7" {
 		t.Fatalf("%+v", ev)
 	}
 }
@@ -273,9 +274,9 @@ func TestReviewReadyPlan(t *testing.T) {
 	if s := out.String(); !strings.Contains(s, "Plan of APP-2: version 1, 3 blocks.") || !strings.Contains(s, "Review of the plan of APP-2 is ready.") {
 		t.Fatal(s)
 	}
-	awaitReview(t, frames, wire.EventReviewReady)
+	awaitReview(t, frames, review.EventReviewReady)
 	d, _ := c.daemonClient()
-	var det wire.ReviewDetail
+	var det review.ReviewDetail
 	if err := d.call(ctx, "GET", "/v1/reviews/APP-2?kind=plan", nil, &det); err != nil {
 		t.Fatal(err)
 	}
@@ -284,16 +285,16 @@ func TestReviewReadyPlan(t *testing.T) {
 		!strings.Contains(p.Blocks[1].Markdown, "## not a heading") || det.Summary.Note != "First plan." {
 		t.Fatalf("%+v", p)
 	}
-	if !reflect.DeepEqual(p.Subitems, []wire.PlanSubitem{{Key: "APP-3", Title: "Engine"}, {Title: "Routes"}}) {
+	if !reflect.DeepEqual(p.Subitems, []review.PlanSubitem{{Key: "APP-3", Title: "Engine"}, {Title: "Routes"}}) {
 		t.Fatalf("%+v", p.Subitems)
 	}
 
 	// The user asks for changes. The plan session ended, so a new one starts with the key plan:APP-2 in the root.
-	var cm wire.ReviewComment
-	d.call(ctx, "POST", "/v1/reviews/APP-2/comments", wire.CommentDraft{Kind: wire.ReviewPlan, Anchor: wire.Anchor{Block: "goal"}, Text: "Say why."}, &cm)
-	var round wire.ReviewRound
-	if err := d.call(ctx, "POST", "/v1/reviews/APP-2/submit", wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges,
-		Launch: &wire.AgentLaunch{CLI: "claude"}}, &round); err != nil {
+	var cm review.ReviewComment
+	d.call(ctx, "POST", "/v1/reviews/APP-2/comments", review.CommentDraft{Kind: review.ReviewPlan, Anchor: review.Anchor{Block: "goal"}, Text: "Say why."}, &cm)
+	var round review.ReviewRound
+	if err := d.call(ctx, "POST", "/v1/reviews/APP-2/submit", review.SubmitReview{Kind: review.ReviewPlan, Verdict: review.VerdictRequestChanges,
+		Launch: &session.AgentLaunch{CLI: "claude"}}, &round); err != nil {
 		t.Fatal(err)
 	}
 	s, ok := book.Get(round.Session)
@@ -326,7 +327,7 @@ func TestReviewBackfillCommand(t *testing.T) {
 	if gotPath != "POST /v1/reviews/backfill" || strings.TrimSpace(string(got)) != `{"dryRun":true}` {
 		t.Fatalf("%s %s", gotPath, got)
 	}
-	var res wire.BackfillResult
+	var res review.BackfillResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res.Rows) != 2 || res.Checked != 2 || res.Skipped != 1 {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -402,7 +403,7 @@ func TestParsePlan(t *testing.T) {
 
 // mergeSetup starts the daemon, names the root with review ready, and adds a working plain terminal session in the group.
 // It gives the root, the worktree and the frames. The caller runs the merge from the root.
-func mergeSetup(t *testing.T, c *cli, x *binding.Index) (root, wt string, frames <-chan wire.ReviewEvent) {
+func mergeSetup(t *testing.T, c *cli, x *binding.Index) (root, wt string, frames <-chan review.ReviewEvent) {
 	t.Helper()
 	book, frames := reviewDaemonWith(t, c, x)
 	root, wt = gitGroup(t)
@@ -410,7 +411,7 @@ func mergeSetup(t *testing.T, c *cli, x *binding.Index) (root, wt string, frames
 	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	h1, working := "h1", wire.PhaseWorking
+	h1, working := "h1", session.PhaseWorking
 	book.Apply(session.Patch{ID: "cli:h1", Source: session.FromHook, HarnessSession: &h1, Cwd: &wt, State: &working})
 	c.wd = root
 	return root, wt, frames
@@ -454,7 +455,7 @@ func TestReviewMerge(t *testing.T) {
 	if isDir(filepath.Join(root, ".wt", "app-1")) {
 		t.Error("the group stays")
 	}
-	awaitReview(t, frames, wire.EventReviewMerged)
+	awaitReview(t, frames, review.EventReviewMerged)
 }
 
 func TestReviewMergeRefusedForWorkingSession(t *testing.T) {
@@ -481,7 +482,7 @@ func TestReviewMergeOrcaPaneOnly(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	working, rt, harness, terminal, key := wire.PhaseWorking, wire.RuntimeOrca, "omp", "t1", "work:APP-1"
+	working, rt, harness, terminal, key := session.PhaseWorking, agent.RuntimeOrca, "omp", "t1", "work:APP-1"
 	book.Apply(session.Patch{ID: "p1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, Terminal: &terminal, Key: &key, State: &working})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "p1"})
 	c.wd = root
@@ -502,7 +503,7 @@ func TestReviewMergeOrcaPaneNoSession(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	working, rt, key := wire.PhaseWorking, wire.RuntimeOrca, "work:APP-1"
+	working, rt, key := session.PhaseWorking, agent.RuntimeOrca, "work:APP-1"
 	book.Apply(session.Patch{ID: "other", Source: session.FromOrca, Runtime: &rt, Key: &key, State: &working})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "nobody"})
 	c.wd = root
@@ -539,7 +540,7 @@ func TestReviewMergeOpenCodeSharedService(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	working, rt, harness, h1, h2, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S1", "S2", "work:APP-1"
+	working, rt, harness, h1, h2, key := session.PhaseWorking, agent.RuntimeOrca, "opencode", "S1", "S2", "work:APP-1"
 	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
 	book.Apply(session.Patch{ID: "P2", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h2})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
@@ -562,7 +563,7 @@ func TestReviewMergeOpenCodeServicePaneHoldsCallerSession(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	working, rt, harness, h1, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S1", "work:APP-1"
+	working, rt, harness, h1, key := session.PhaseWorking, agent.RuntimeOrca, "opencode", "S1", "work:APP-1"
 	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
 	book.Apply(session.Patch{ID: "P2", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
@@ -585,7 +586,7 @@ func TestReviewMergeOpenCodeAnotherSessionWorks(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
 		t.Fatal(err)
 	}
-	working, rt, harness, h3, h1, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S3", "S1", "work:APP-1"
+	working, rt, harness, h3, h1, key := session.PhaseWorking, agent.RuntimeOrca, "opencode", "S3", "S1", "work:APP-1"
 	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h3, Key: &key, State: &working})
 	book.Apply(session.Patch{ID: "P2", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
@@ -605,7 +606,7 @@ func TestMergeCallerOpenCodeNoPane(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
 	got := c.mergeCaller("S1")
-	want := &wire.MergeCaller{HarnessSession: "S1"}
+	want := &session.MergeCaller{HarnessSession: "S1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -648,7 +649,7 @@ func TestReviewMergeJSON(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var res wire.MergeResult
+	var res review.MergeResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || !res.Merged {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -669,8 +670,8 @@ func TestReviewMergeSubItems(t *testing.T) {
 	gitOut(t, dir, "add", "-A")
 	gitOut(t, dir, "commit", "-q", "-m", "Quick fix")
 	x := binding.NewIndex("mbp", nil)
-	rec, _ := json.Marshal(wire.WorktreeBinding{Key: "APP-7", Machine: "mbp", Root: root, Group: "quick-fix", Parent: "APP-1", Mode: wire.WorktreeOwn, Source: "link"})
-	x.Apply([]wire.StoreOp{{Collection: wire.CollectionWorktreeBindings, ID: "APP-7", Op: wire.StorePut, Record: rec}})
+	rec, _ := json.Marshal(binding.WorktreeBinding{Key: "APP-7", Machine: "mbp", Root: root, Group: "quick-fix", Parent: "APP-1", Mode: binding.WorktreeOwn, Source: "link"})
+	x.Apply([]fleet.StoreOp{{Collection: binding.CollectionWorktreeBindings, ID: "APP-7", Op: fleet.StorePut, Record: rec}})
 	book, _ := reviewDaemonWith(t, c, x)
 	ctx := context.Background()
 	c.wd = dir
@@ -681,7 +682,7 @@ func TestReviewMergeSubItems(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"review", "ready", "--key", "APP-1"}); err != nil {
 		t.Fatal(err)
 	}
-	h1, working := "h1", wire.PhaseWorking
+	h1, working := "h1", session.PhaseWorking
 	book.Apply(session.Patch{ID: "cli:h1", Source: session.FromHook, HarnessSession: &h1, Cwd: &root, State: &working})
 	c.wd = root
 	out.Reset()

@@ -10,11 +10,12 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify/alerts"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // fakeLinkDaemon answers POST /v1/alerts/link on the port of the config.
-func fakeLinkDaemon(t *testing.T, c *cli, cfg config.Config, got *wire.AlertsLink) {
+func fakeLinkDaemon(t *testing.T, c *cli, cfg config.Config, got *alerts.AlertsLink) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/alerts/link" {
@@ -22,7 +23,7 @@ func fakeLinkDaemon(t *testing.T, c *cli, cfg config.Config, got *wire.AlertsLin
 			return
 		}
 		json.NewDecoder(r.Body).Decode(got)
-		json.NewEncoder(w).Encode(wire.DaemonAlerts{State: wire.AlertsReporting, Device: "DEV1"})
+		json.NewEncoder(w).Encode(alerts.DaemonAlerts{State: alerts.AlertsReporting, Device: "DEV1"})
 	}))
 	t.Cleanup(srv.Close)
 	off := false
@@ -36,7 +37,7 @@ func TestPairReporterCodeKeepsTheRoles(t *testing.T) {
 	var body map[string]string
 	srv := fakePair(t, "reporter", &body)
 	c, out, _ := testCLI(t, "")
-	var link wire.AlertsLink
+	var link alerts.AlertsLink
 	fakeLinkDaemon(t, c, config.Config{Roles: []string{config.RoleServe}, Name: "mbp"}, &link)
 	if err := c.pair(context.Background(), []string{"ABCD-1234", "--hub", srv.URL, "--name", "mbp daemon"}); err != nil {
 		t.Fatal(err)
@@ -60,7 +61,7 @@ func TestPairRunnerCodeAddsTheRunnerRole(t *testing.T) {
 	var body map[string]string
 	srv := fakePair(t, "runner", &body)
 	c, _, _ := testCLI(t, "")
-	var link wire.AlertsLink
+	var link alerts.AlertsLink
 	fakeLinkDaemon(t, c, config.Config{Roles: []string{config.RoleServe}}, &link)
 	if err := c.pair(context.Background(), []string{"ABCD-1234", "--hub", srv.URL}); err != nil {
 		t.Fatal(err)
@@ -78,7 +79,7 @@ func TestHubCredentialsKeepTheRoles(t *testing.T) {
 	if _, _, _, ok := creds.Load(context.Background()); ok {
 		t.Fatal("an unpaired daemon has a credential")
 	}
-	if err := creds.Save(context.Background(), "https://hub", wire.PairResult{Token: "t1", DeviceID: "DEV2", Role: "reporter"}); err != nil {
+	if err := creds.Save(context.Background(), "https://hub", vendors.PairResult{Token: "t1", DeviceID: "DEV2", Role: "reporter"}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _, _ := c.paths.LoadConfig()

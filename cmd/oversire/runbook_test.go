@@ -16,13 +16,14 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
+	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -222,19 +223,19 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	acts.Add(webserver.NewFindingRoutes(findings, nil, fixer).Actions()...)
 
 	events := session.NewBook("mbp", "", eventlog.New(10), nil)
-	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(context.Context, wire.RunbookRun) {}, nil)
+	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(context.Context, runbook.RunbookRun) {}, nil)
 	engine.Log = c.log
-	app := appDaemon(t, c, append(acts.Routes(), runbook.NewRoutes(engine, func() string { return "" }).Routes()...)...)
+	app := appDaemon(t, c, append(acts.Routes(), webserver.NewRunbookRuns(engine, func() string { return "" }).Routes()...)...)
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+	if err := machines.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.Start(t.Context(), wire.RunbookStart{Item: wire.ItemRef{Key: "OVERSIRE-12"}, Repo: t.TempDir(),
-		Runbook: wire.Runbook{ID: "one", Name: "One", Steps: []wire.RunbookStep{{ID: "do", Name: "Do", Agent: "claude", Prompt: "Do {done}"}}},
-		Agents:  map[string]wire.AgentLaunch{"claude": {CLI: "claude"}}}); err != nil {
+	if _, err := engine.Start(t.Context(), runbook.RunbookStart{Item: session.ItemRef{Key: "OVERSIRE-12"}, Repo: t.TempDir(),
+		Runbook: settings.Runbook{ID: "one", Name: "One", Steps: []settings.RunbookStep{{ID: "do", Name: "Do", Agent: "claude", Prompt: "Do {done}"}}},
+		Agents:  map[string]session.AgentLaunch{"claude": {CLI: "claude"}}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -363,15 +364,15 @@ func TestRunbookStepPatch(t *testing.T) {
 	_, frames := stepDaemon(t, c)
 	ctx := context.Background()
 	d, _ := c.daemonClient()
-	start := wire.RunbookStart{
-		Item: wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "OVERSIRE"}, ID: "i1", Key: "OVERSIRE-341"},
-		Repo: "/r/app", Agents: map[string]wire.AgentLaunch{"claude": {CLI: "claude"}},
-		Runbook: wire.Runbook{ID: "two", Name: "Two", Steps: []wire.RunbookStep{
+	start := runbook.RunbookStart{
+		Item: session.ItemRef{Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "OVERSIRE"}, ID: "i1", Key: "OVERSIRE-341"},
+		Repo: "/r/app", Agents: map[string]session.AgentLaunch{"claude": {CLI: "claude"}},
+		Runbook: settings.Runbook{ID: "two", Name: "Two", Steps: []settings.RunbookStep{
 			{ID: "plan", Name: "Plan", Agent: "claude", Prompt: "Plan {key}. {done}"},
 			{ID: "build", Name: "Build", Agent: "claude", Prompt: "Build {key}. {done}"},
 		}},
 	}
-	var run wire.RunbookRun
+	var run runbook.RunbookRun
 	if err := d.call(ctx, "POST", "/v1/runbook-runs", start, &run); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +392,7 @@ func TestRunbookStepPatch(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"runbook", "runs", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var list []wire.RunbookRun
+	var list []runbook.RunbookRun
 	if err := json.Unmarshal(out.Bytes(), &list); err != nil || len(list) != 1 {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -411,7 +412,7 @@ func TestRunbookStepPatch(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"runbook", "step", run.ID, "build", "--prompt-file", prompt}); err != nil {
 		t.Fatal(err)
 	}
-	var got wire.RunbookRun
+	var got runbook.RunbookRun
 	if err := d.call(ctx, "GET", "/v1/runbook-runs/"+run.ID, nil, &got); err != nil {
 		t.Fatal(err)
 	}

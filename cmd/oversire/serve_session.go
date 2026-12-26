@@ -19,7 +19,7 @@ import (
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/session/keepgoing"
 	"github.com/oversire/cli/internal/session/questions"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // buildSessionBook builds the session book, the event hints, the capture writer and the accounts of the sessions.
@@ -105,7 +105,7 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.SessionAskRoutes(asker)...)
 	summaries := aijobs.NewSummaries(aijobs.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
 		Screen: jobsRead.sessions.screen, AI: jobOptions.AI, Out: jobOptions.Out, Group: store, Now: time.Now,
-		Item: func(s wire.DaemonSession) (string, string) {
+		Item: func(s session.DaemonSession) (string, string) {
 			key := keyOf(s)
 			it, err := p.board.Item(key)
 			if err != nil {
@@ -206,7 +206,7 @@ type sessionHints struct {
 	signals *webserver.Signals
 }
 
-func (h sessionHints) Append(e wire.ProviderEvent) {
+func (h sessionHints) Append(e vendors.ProviderEvent) {
 	h.Log.Append(e)
 	h.signals.Changed(webserver.SignalSessions)
 }

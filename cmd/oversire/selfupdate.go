@@ -14,7 +14,6 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
 )
 
 // errNoRoute: the daemon runs a CLI without POST /v1/update.
@@ -30,7 +29,7 @@ func (c *cli) update(ctx context.Context) error {
 	s, err := askUpdate(ctx, cfg)
 	if err != nil {
 		r, err = c.newUpdater().Check(ctx)
-		s = wire.UpdateStatus{Latest: r.Latest, Installed: r.Installed}
+		s = fleet.UpdateStatus{Latest: r.Latest, Installed: r.Installed}
 		if err != nil {
 			s.Error = err.Error()
 		}
@@ -76,8 +75,8 @@ func (c *cli) restartAfterUpdate(ctx context.Context, r fleet.Result) string {
 	return ""
 }
 
-func askUpdate(ctx context.Context, cfg config.Config) (wire.UpdateStatus, error) {
-	var s wire.UpdateStatus
+func askUpdate(ctx context.Context, cfg config.Config) (fleet.UpdateStatus, error) {
+	var s fleet.UpdateStatus
 	if !cfg.Has(config.RoleServe) {
 		return s, errNoRoute
 	}

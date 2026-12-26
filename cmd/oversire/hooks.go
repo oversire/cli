@@ -17,9 +17,9 @@ import (
 	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
 )
 
 const hooksUsage = `Usage:
@@ -88,14 +88,14 @@ func (c *cli) hooks(ctx context.Context, args []string) error {
 }
 
 // newPlugin tells if the install made the hooks of a plugin harness (OpenCode): a running session does not load them.
-func newPlugin(before, after []wire.HarnessHooks) bool {
-	was := map[string]wire.HookState{}
+func newPlugin(before, after []session.HarnessHooks) bool {
+	was := map[string]session.HookState{}
 	for _, h := range before {
 		was[h.Name] = h.Hooks
 	}
 	for _, h := range after {
 		hs, ok := sessionhooks.Lookup(h.Name)
-		if _, optional := hs.(sessionhooks.Optional); ok && optional && h.Hooks == wire.HooksInstalled && was[h.Name] != wire.HooksInstalled {
+		if _, optional := hs.(sessionhooks.Optional); ok && optional && h.Hooks == session.HooksInstalled && was[h.Name] != session.HooksInstalled {
 			return true
 		}
 	}
@@ -103,11 +103,11 @@ func newPlugin(before, after []wire.HarnessHooks) bool {
 }
 
 // hookSettings reads the hook switches. A config that does not load gives the defaults.
-func (c *cli) hookSettings() wire.HookSettings {
+func (c *cli) hookSettings() session.HookSettings {
 	v, err := sessionhooks.NewSettings(c.paths).Get()
 	if err != nil {
 		on := true
-		return wire.HookSettings{CIRedirect: true, VerifyRedirect: &on}
+		return session.HookSettings{CIRedirect: true, VerifyRedirect: &on}
 	}
 	return v
 }
@@ -127,7 +127,7 @@ func (c *cli) ciRedirect(args []string) error {
 		fmt.Fprintf(c.out, "CI redirect: %s\n", onOff(c.hookSettings().CIRedirect))
 		return nil
 	case len(args) == 1 && (args[0] == "on" || args[0] == "off"):
-		v, err := s.Set(wire.HookSettings{CIRedirect: args[0] == "on"})
+		v, err := s.Set(session.HookSettings{CIRedirect: args[0] == "on"})
 		if err != nil {
 			return err
 		}
@@ -150,7 +150,7 @@ func (c *cli) verifyRedirect(args []string) error {
 			return err
 		}
 		on := args[0] == "on"
-		v, err := s.Set(wire.HookSettings{CIRedirect: cur.CIRedirect, VerifyRedirect: &on})
+		v, err := s.Set(session.HookSettings{CIRedirect: cur.CIRedirect, VerifyRedirect: &on})
 		if err != nil {
 			return err
 		}
@@ -166,12 +166,12 @@ func (c *cli) verifySetting() bool {
 }
 
 // hookStatus asks the local daemon, which also knows the hook calls. Without a daemon, it reads the files.
-func (c *cli) hookStatus(ctx context.Context, i *sessionhooks.Installer) []wire.HarnessHooks {
+func (c *cli) hookStatus(ctx context.Context, i *sessionhooks.Installer) []session.HarnessHooks {
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil || !cfg.Has(config.RoleServe) {
 		return i.Status()
 	}
-	var st []wire.HarnessHooks
+	var st []session.HarnessHooks
 	if getLocal(ctx, cfg, "/v1/hooks/install", &st) {
 		return st
 	}
@@ -179,7 +179,7 @@ func (c *cli) hookStatus(ctx context.Context, i *sessionhooks.Installer) []wire.
 	return i.Status()
 }
 
-func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON bool) error {
+func (c *cli) printHooks(st []session.HarnessHooks, set session.HookSettings, asJSON bool) error {
 	if asJSON {
 		b, _ := json.MarshalIndent(st, "", "  ")
 		fmt.Fprintln(c.out, string(b))
@@ -188,15 +188,15 @@ func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON b
 	for _, h := range st {
 		fmt.Fprintf(c.out, "%-8s %s\n", h.Name, h.Hooks)
 		switch {
-		case h.Problem == wire.HookExeMissing:
+		case h.Problem == session.HookExeMissing:
 			fmt.Fprintf(c.out, "         The hooks call %s, which is missing. Run `oversire hooks install`. The daemon also repairs this at start and each hour.\n", h.Exe)
-		case h.Problem == wire.HookStale:
+		case h.Problem == session.HookStale:
 			fmt.Fprintf(c.out, "         No %s hook call for 15 min while %s sessions ran. The Verify gate does not run. Restart the sessions, or run `oversire hooks install`.\n", h.Name, h.Name)
-		case h.Problem == wire.HookRemoved:
+		case h.Problem == session.HookRemoved:
 			fmt.Fprintf(c.out, "         You removed these hooks. The daemon does not install them again. Run `oversire hooks install --harness %s` to add them.\n", h.Name)
-		case h.Hooks == wire.HooksUntrusted:
+		case h.Hooks == session.HooksUntrusted:
 			fmt.Fprintf(c.out, "         Start %s and approve the new hooks when it asks. OverSire does not approve them for you.\n", h.Name)
-		case h.Hooks == wire.HooksOutdated:
+		case h.Hooks == session.HooksOutdated:
 			fmt.Fprintln(c.out, "         Run `oversire hooks install` to update the hooks.")
 		}
 		if h.LastCall != nil {

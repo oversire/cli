@@ -8,14 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // spanSink keeps the span reports that a fake daemon gets. status 0 answers 202.
 type spanSink struct {
 	mu     sync.Mutex
-	got    []wire.AgentSpanReport
+	got    []usage.AgentSpanReport
 	status int
 }
 
@@ -28,7 +29,7 @@ func spansFor(c *cli) *spanSink {
 }
 
 func (s *spanSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var rep wire.AgentSpanReport
+	var rep usage.AgentSpanReport
 	_ = json.NewDecoder(r.Body).Decode(&rep)
 	s.mu.Lock()
 	s.got = append(s.got, rep)
@@ -45,10 +46,10 @@ func (s *spanSink) route() server.Route {
 	return server.Route{Pattern: "POST /v1/spans", Access: server.LoopbackOnly, Handle: s.ServeHTTP}
 }
 
-func (s *spanSink) reports() []wire.AgentSpanReport {
+func (s *spanSink) reports() []usage.AgentSpanReport {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]wire.AgentSpanReport(nil), s.got...)
+	return append([]usage.AgentSpanReport(nil), s.got...)
 }
 
 // withSpans sends POST /v1/spans to the sink of c, and the other calls to h.
@@ -71,7 +72,7 @@ func inClaude(c *cli, session string) {
 	}
 }
 
-func oneReport(t *testing.T, c *cli, kind wire.SpanKind, sub, name string) wire.AgentSpanReport {
+func oneReport(t *testing.T, c *cli, kind usage.SpanKind, sub, name string) usage.AgentSpanReport {
 	t.Helper()
 	got := spansFor(c).reports()
 	if len(got) != 1 {
@@ -87,17 +88,21 @@ func oneReport(t *testing.T, c *cli, kind wire.SpanKind, sub, name string) wire.
 func TestCIWaitReportsItsSpan(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	inClaude(c, "h1")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, withSpans(c, d))
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
 	}
-	oneReport(t, c, wire.SpanRemote, "ci", "oversire ci wait")
+	oneReport(t, c, usage.SpanRemote, "ci", "oversire ci wait")
 }
 
 func TestReportWithNoSessionSendsNothing(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, withSpans(c, d))
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
@@ -111,7 +116,9 @@ func TestReportFailureKeepsTheExitCode(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	inClaude(c, "h1")
 	spansFor(c).status = http.StatusInternalServerError
-	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, rollupOf(wire.CISuccess, true, "r")) }}
+	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, rollupOf(checks.CISuccess, true, "r"))
+	}}
 	fakeDaemon(t, c, withSpans(c, d))
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"}); err != nil {
 		t.Fatalf("exit %v", err)
@@ -121,10 +128,10 @@ func TestReportFailureKeepsTheExitCode(t *testing.T) {
 	}
 }
 
-func verifyWith(t *testing.T, run wire.VerifyRun, answer wire.VerifyAnswer) (*cli, error) {
+func verifyWith(t *testing.T, run checks.VerifyRun, answer checks.VerifyAnswer) (*cli, error) {
 	t.Helper()
 	c, _, _ := verifyCLI(t)
-	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: answer, Run: run}, final: run, logs: []wire.VerifyLog{{Done: true}}}
+	f := &fakeVerifyDaemon{answer: checks.VerifyRunAnswer{Answer: answer, Run: run}, final: run, logs: []checks.VerifyLog{{Done: true}}}
 	f.spans = spansFor(c)
 	f.serve(t, c)
 	inClaude(c, "h1")
@@ -134,12 +141,12 @@ func verifyWith(t *testing.T, run wire.VerifyRun, answer wire.VerifyAnswer) (*cl
 func TestVerifyReportsRemotePlacement(t *testing.T) {
 	q := time.Now().Add(-time.Hour)
 	st, end := time.Now().Add(time.Second), time.Now().Add(9*time.Second)
-	c, err := verifyWith(t, wire.VerifyRun{ID: "vr_1", Machine: "mba", Requester: "mbp", State: wire.VerifyPassed, Tool: "go test", QueuedAt: q,
-		StartedAt: &st, EndedAt: &end}, wire.VerifyRan)
+	c, err := verifyWith(t, checks.VerifyRun{ID: "vr_1", Machine: "mba", Requester: "mbp", State: checks.VerifyPassed, Tool: "go test", QueuedAt: q,
+		StartedAt: &st, EndedAt: &end}, checks.VerifyRan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := oneReport(t, c, wire.SpanRemote, "verify", "oversire verify -- go test")
+	r := oneReport(t, c, usage.SpanRemote, "verify", "oversire verify -- go test")
 	if r.Host != "mba" || !r.End.Equal(end) || r.Start.Before(time.Now().Add(-time.Minute)) {
 		t.Fatalf("report %+v", r)
 	}
@@ -148,12 +155,12 @@ func TestVerifyReportsRemotePlacement(t *testing.T) {
 func TestVerifyReportsTheLocalQueue(t *testing.T) {
 	q := time.Now().Add(-time.Hour)
 	st, end := time.Now().Add(3*time.Second), time.Now().Add(9*time.Second)
-	c, err := verifyWith(t, wire.VerifyRun{ID: "vr_1", Machine: "mbp", Requester: "mbp", State: wire.VerifyPassed, Tool: "go test", QueuedAt: q,
-		StartedAt: &st, EndedAt: &end}, wire.VerifyRan)
+	c, err := verifyWith(t, checks.VerifyRun{ID: "vr_1", Machine: "mbp", Requester: "mbp", State: checks.VerifyPassed, Tool: "go test", QueuedAt: q,
+		StartedAt: &st, EndedAt: &end}, checks.VerifyRan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := oneReport(t, c, wire.SpanMachine, "queue", "oversire verify -- go test")
+	r := oneReport(t, c, usage.SpanMachine, "queue", "oversire verify -- go test")
 	// The run was queued before the command started: the span starts at the command.
 	if r.Host != "" || !r.End.Equal(st) || r.Start.Before(time.Now().Add(-time.Minute)) {
 		t.Fatalf("report %+v", r)
@@ -162,7 +169,7 @@ func TestVerifyReportsTheLocalQueue(t *testing.T) {
 
 func TestVerifyCachedReportsNothing(t *testing.T) {
 	end := time.Now()
-	c, err := verifyWith(t, wire.VerifyRun{ID: "vr_1", Machine: "mba", Requester: "mbp", State: wire.VerifyPassed, EndedAt: &end}, wire.VerifyCached)
+	c, err := verifyWith(t, checks.VerifyRun{ID: "vr_1", Machine: "mba", Requester: "mbp", State: checks.VerifyPassed, EndedAt: &end}, checks.VerifyCached)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +184,7 @@ func TestAppCallReportsTrackerSpan(t *testing.T) {
 		appDaemon(t, c, spansFor(c).route())
 		inClaude(c, "h1")
 		_ = c.dispatch(context.Background(), args)
-		oneReport(t, c, wire.SpanRemote, "tracker", "oversire "+args[0]+" "+args[1])
+		oneReport(t, c, usage.SpanRemote, "tracker", "oversire "+args[0]+" "+args[1])
 	}
 }
 
@@ -190,7 +197,7 @@ func TestReviewReportsItsSpan(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"review", "ready", "--note", "Adds N."}); err != nil {
 		t.Fatal(err)
 	}
-	oneReport(t, c, wire.SpanRemote, "review", "oversire review ready")
+	oneReport(t, c, usage.SpanRemote, "review", "oversire review ready")
 
 	m, _, _ := testCLI(t, "")
 	mergeSetup(t, m, nil)
@@ -198,5 +205,5 @@ func TestReviewReportsItsSpan(t *testing.T) {
 	if err := m.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
 		t.Fatal(err)
 	}
-	oneReport(t, m, wire.SpanRemote, "review", "oversire review merge")
+	oneReport(t, m, usage.SpanRemote, "review", "oversire review merge")
 }

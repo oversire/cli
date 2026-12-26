@@ -11,7 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify/problems"
 )
 
 const problemsUsage = `usage:
@@ -41,7 +41,7 @@ func (c *cli) problems(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "%s is hidden.\n", pos[1])
 		return nil
 	}
-	var page wire.ProblemsPage
+	var page problems.ProblemsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/problems", nil, &page); err != nil {
 		return err
 	}

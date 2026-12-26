@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/wire"
 )
 
@@ -184,7 +185,7 @@ func (c *cli) keyOfAddress(ctx context.Context, f *appFlags, address string) (st
 }
 
 func (c *cli) printItemFiles(data json.RawMessage) error {
-	var list []wire.ItemAttachment
+	var list []work.ItemAttachment
 	if err := json.Unmarshal(data, &list); err != nil {
 		return err
 	}
@@ -195,7 +196,7 @@ func (c *cli) printItemFiles(data json.RawMessage) error {
 }
 
 func (c *cli) printItemComments(data json.RawMessage) error {
-	var list []wire.ItemComment
+	var list []work.ItemComment
 	if err := json.Unmarshal(data, &list); err != nil {
 		return err
 	}

@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // sessionOptions prints what a new session can have. It runs the action session.options.
@@ -40,19 +40,19 @@ func (c *cli) sessionNew(ctx context.Context, args []string) error {
 		a["prompt"] = pos[0]
 	}
 	if len(files) > 0 {
-		var body wire.WorkspaceFiles
+		var body session.WorkspaceFiles
 		for _, p := range files {
 			data, err := os.ReadFile(p)
 			if err != nil {
 				return &exitError{1, err}
 			}
-			body.Files = append(body.Files, wire.WorkspaceFile{Name: filepath.Base(p), Data: data})
+			body.Files = append(body.Files, session.WorkspaceFile{Name: filepath.Base(p), Data: data})
 		}
 		d, err := c.sessionClient()
 		if err != nil {
 			return err
 		}
-		var res wire.WorkspaceFilesResult
+		var res session.WorkspaceFilesResult
 		if err := d.call(ctx, http.MethodPost, "/v1/files", body, &res); err != nil {
 			return err
 		}

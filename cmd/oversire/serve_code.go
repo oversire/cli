@@ -12,16 +12,16 @@ import (
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
 
@@ -35,7 +35,7 @@ func (c *cli) buildBindings(ctx context.Context, p *parts) error {
 		c.log.Warn("worktree bindings", "err", err)
 	}
 	boundOps := followBindings(bindings, syncer.Share("/v1/worktree-bindings", bindings.Page))
-	oplog.OnApply(func(ops []wire.StoreOp, _ int) {
+	oplog.OnApply(func(ops []fleet.StoreOp, _ int) {
 		pageSignals.Changed(webserver.SignalStore)
 		secretHome.Forget(ops)
 		boundOps(ops)
@@ -58,7 +58,7 @@ func (c *cli) buildReviews(ctx context.Context, p *parts) error {
 	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
 	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
-		Notify: func(ev wire.ReviewEvent) {
+		Notify: func(ev review.ReviewEvent) {
 			pageSignals.Changed(webserver.SignalReviews)
 			p.auto.Wake()
 			if p.arborKeeper != nil {
@@ -85,7 +85,7 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 	cfg, capt, rows, ciFwd, store, prefs := p.cfg, p.capt, p.rows, p.ciFwd, p.store, p.prefs
 	srv, acts, itemOf, landing, jobOptions, status := p.srv, p.acts, p.itemOf, p.landing, p.jobOptions, p.status
 	reviews, scanner, runtimeAPI := p.reviews, p.scanner, p.runtimeAPI
-	srv.Handle(webserver.NewReviewRoutes(reviews, webserver.ReviewDeps{Machines: store, Acts: acts, Settings: prefs.book.Now, Arbor: func() *wire.ArborInfo {
+	srv.Handle(webserver.NewReviewRoutes(reviews, webserver.ReviewDeps{Machines: store, Acts: acts, Settings: prefs.book.Now, Arbor: func() *arbor.ArborInfo {
 		if p.arborKeeper != nil { // made after the routes
 			return p.arborKeeper.Info()
 		}

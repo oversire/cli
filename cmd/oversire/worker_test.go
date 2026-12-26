@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
 
@@ -59,10 +61,10 @@ func (w *workerDaemon) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 func sampleRead() worker.Read {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	return worker.Read{
-		Header: worker.Header{Session: "s1", Key: "work:OVERSIRE-12", Harness: "codex", State: wire.PhaseWorking, First: 4, Last: 5},
-		Turns: []wire.SessionTurn{
-			{Seq: 4, Role: wire.RoleUser, At: at, Text: "Run the tests.", Origin: wire.OriginOverseer},
-			{Seq: 5, Role: wire.RoleAssistant, At: at, Text: "I run them now."},
+		Header: worker.Header{Session: "s1", Key: "work:OVERSIRE-12", Harness: "codex", State: session.PhaseWorking, First: 4, Last: 5},
+		Turns: []session.SessionTurn{
+			{Seq: 4, Role: session.RoleUser, At: at, Text: "Run the tests.", Origin: session.OriginOverseer},
+			{Seq: 5, Role: session.RoleAssistant, At: at, Text: "I run them now."},
 		},
 		Next: 5,
 	}
@@ -107,8 +109,8 @@ func TestWorkerReadJSONPrintsTheRawTurns(t *testing.T) {
 	if err := c.worker(context.Background(), []string{"read", "OVERSIRE-12", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var turns []wire.SessionTurn
-	if err := json.Unmarshal(out.Bytes(), &turns); err != nil || len(turns) != 2 || turns[0].Origin != wire.OriginOverseer || turns[1].Seq != 5 {
+	var turns []session.SessionTurn
+	if err := json.Unmarshal(out.Bytes(), &turns); err != nil || len(turns) != 2 || turns[0].Origin != session.OriginOverseer || turns[1].Seq != 5 {
 		t.Fatalf("%v %s", err, out)
 	}
 	if len(d.puts) != 1 {
@@ -193,8 +195,8 @@ func TestWorkerWaitSaysAStall(t *testing.T) {
 
 func TestWorkerWaitExits3OnTimeout(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	hdr := worker.Header{Session: "s1", Key: "work:OVERSIRE-12", Harness: "codex", State: wire.PhaseWorking}
-	read := worker.Read{Header: hdr, Turns: []wire.SessionTurn{{Seq: 4}, {Seq: 9}}, Next: 9}
+	hdr := worker.Header{Session: "s1", Key: "work:OVERSIRE-12", Harness: "codex", State: session.PhaseWorking}
+	read := worker.Read{Header: hdr, Turns: []session.SessionTurn{{Seq: 4}, {Seq: 9}}, Next: 9}
 	read.Header.First, read.Header.Last = 4, 9
 	d := &waitDaemon{workerDaemon: workerDaemon{read: read}, waits: []worker.WakeReason{worker.WakeNone}, header: hdr}
 	fakeDaemon(t, c, d)
@@ -225,12 +227,12 @@ func TestWorkerBriefPrintsTheSections(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	d := &waitDaemon{brief: worker.Brief{
-		Header: worker.Header{Key: "work:OVERSIRE-12", State: wire.PhaseWaiting, Reason: wire.ReasonPermission, Request: "permission Bash npm test",
-			Repos: []wire.ReviewRepo{{Name: "cli", Added: 10, Removed: 2, Files: 3}}},
+		Header: worker.Header{Key: "work:OVERSIRE-12", State: session.PhaseWaiting, Reason: session.ReasonPermission, Request: "permission Bash npm test",
+			Repos: []review.ReviewRepo{{Name: "cli", Added: 10, Removed: 2, Files: 3}}},
 		Plan:   "Build the thing.",
-		Notes:  []wire.SessionTurn{{Seq: 3, Role: wire.RoleUser, At: at, Text: "Use sqlite.", Origin: wire.OriginOverseer}},
+		Notes:  []session.SessionTurn{{Seq: 3, Role: session.RoleUser, At: at, Text: "Use sqlite.", Origin: session.OriginOverseer}},
 		Last:   "Part one is done.",
-		Failed: []wire.SessionTurn{{Seq: 4, Role: wire.RoleTool, At: at, Tool: &wire.TurnTool{Name: "Bash", Status: wire.ToolFailed, Input: "go test", Summary: "FAIL"}}},
+		Failed: []session.SessionTurn{{Seq: 4, Role: session.RoleTool, At: at, Tool: &session.TurnTool{Name: "Bash", Status: session.ToolFailed, Input: "go test", Summary: "FAIL"}}},
 	}}
 	fakeDaemon(t, c, d)
 	if err := c.worker(context.Background(), []string{"brief", "OVERSIRE-12"}); err != nil {
@@ -269,9 +271,9 @@ func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	// OVERSIRE-1068 works as the session w-a and never wakes. OVERSIRE-1091 is parked as w-b and wakes at its second
 	// call. OVERSIRE-1098 is open: the command does not wait on it.
-	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
-	run.Tickets[0].Kind, run.Tickets[0].Session = wire.ConductSession, "w-a"
-	run.Tickets[1].Kind, run.Tickets[1].Session = wire.ConductSession, "w-b"
+	run := conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0)
+	run.Tickets[0].Kind, run.Tickets[0].Session = conduct.ConductSession, "w-a"
+	run.Tickets[1].Kind, run.Tickets[1].Session = conduct.ConductSession, "w-b"
 	// serve answers the read of the run and the worker routes of w-a and w-b.
 	serve := func() *recorder {
 		rec := &recorder{}
@@ -287,8 +289,8 @@ func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
 				json.NewEncoder(w).Encode(worker.Wake{Reason: reason})
 			case strings.HasSuffix(x.Path, "/read"):
 				id := strings.TrimSuffix(strings.TrimPrefix(x.Path, "/v1/workers/"), "/read")
-				json.NewEncoder(w).Encode(worker.Read{Header: worker.Header{Session: id, Key: "work:" + strings.ToUpper(id), Harness: "codex", State: wire.PhaseWorking, First: 4, Last: 4},
-					Turns: []wire.SessionTurn{{Seq: 4, Role: wire.RoleAssistant, Text: "The map is drawn."}}, Next: 4})
+				json.NewEncoder(w).Encode(worker.Read{Header: worker.Header{Session: id, Key: "work:" + strings.ToUpper(id), Harness: "codex", State: session.PhaseWorking, First: 4, Last: 4},
+					Turns: []session.SessionTurn{{Seq: 4, Role: session.RoleAssistant, Text: "The map is drawn."}}, Next: 4})
 			case strings.Contains(x.Path, "/cursors/"):
 				w.WriteHeader(http.StatusNoContent)
 			default:
@@ -312,7 +314,7 @@ func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
 		t.Fatalf("calls %+v", rec.calls)
 	}
 	// At the timeout, the key of a worker and the header of its unread turns come out, and the exit is 3.
-	run.Tickets[1].State, rec = wire.WorkerOpen, serve()
+	run.Tickets[1].State, rec = conduct.WorkerOpen, serve()
 	out.Reset()
 	var e *exitError
 	err := c.worker(context.Background(), []string{"wait", "--run", "r-4a44bd", "--reader", "main", "--timeout", "60ms"})
@@ -320,7 +322,7 @@ func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
 		t.Fatalf("err %v, output %q", err, out)
 	}
 	// No session worker works or is parked: the command says so and exits with 0.
-	run.Tickets[0].State, rec = wire.WorkerOpen, serve()
+	run.Tickets[0].State, rec = conduct.WorkerOpen, serve()
 	out.Reset()
 	if err := c.worker(context.Background(), []string{"wait", "--run", "r-4a44bd"}); err != nil || out.String() != "No session worker of the run r-4a44bd works or is parked.\n" || len(rec.calls) != 1 {
 		t.Fatalf("%v %q %+v", err, out, rec.calls)
@@ -341,7 +343,7 @@ type recorder struct {
 	calls  []call
 	status int
 	reply  any
-	runs   []wire.ConductRun
+	runs   []conduct.ConductRun
 	answer func(w http.ResponseWriter, c call) bool
 }
 
@@ -475,7 +477,7 @@ func TestWorkerDoneSendsTheReportToTheRun(t *testing.T) {
 	if err := os.WriteFile(file, []byte(reportJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rec := &recorder{runs: []wire.ConductRun{{ID: "r-4a44bd"}}, reply: worker.Record{Session: "s1"}}
+	rec := &recorder{runs: []conduct.ConductRun{{ID: "r-4a44bd"}}, reply: worker.Record{Session: "s1"}}
 	fakeDaemon(t, c, rec)
 	args := []string{"done", "--verdict", "done", "--note", "Tests pass.", "--report-file", file}
 	if err := c.worker(context.Background(), args); err != nil {
@@ -517,7 +519,7 @@ func TestWorkerDoneSendsTheReportToTheRun(t *testing.T) {
 func TestWorkerDoneNeedsTheReportInARun(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	groupWD(t, c, "OVERSIRE-12")
-	rec := &recorder{runs: []wire.ConductRun{{ID: "r-4a44bd"}}}
+	rec := &recorder{runs: []conduct.ConductRun{{ID: "r-4a44bd"}}}
 	fakeDaemon(t, c, rec)
 	err := c.worker(context.Background(), []string{"done", "--verdict", "done", "--note", "Tests pass."})
 	if exitCode(err) != 2 || err.Error() != "Give --report-file: OVERSIRE-12 is a ticket of the open run r-4a44bd." {
@@ -538,7 +540,7 @@ func TestWorkerDoneRefusesABadReport(t *testing.T) {
 		if err := os.WriteFile(file, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		rec := &recorder{runs: []wire.ConductRun{{ID: "r-4a44bd"}}, reply: worker.Record{Session: "s1"}}
+		rec := &recorder{runs: []conduct.ConductRun{{ID: "r-4a44bd"}}, reply: worker.Record{Session: "s1"}}
 		fakeDaemon(t, c, rec)
 		err := c.worker(context.Background(), []string{"done", "--verdict", "done", "--report-file", file})
 		if exitCode(err) != 2 || !strings.HasPrefix(err.Error(), "The file "+file+" is not a report: ") {
@@ -625,8 +627,8 @@ func TestWorkerStartHeldExits4(t *testing.T) {
 	c.wd = t.TempDir()
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(worker.HeldReply{Error: "Claude Max …3f2a is ahead of its pace.", Held: wire.PaceHold{
-			Account: "claude-0a1b2c3d4e5f60718293", State: wire.PaceAhead, Text: "Claude Max …3f2a is ahead of its pace."}})
+		json.NewEncoder(w).Encode(worker.HeldReply{Error: "Claude Max …3f2a is ahead of its pace.", Held: pace.PaceHold{
+			Account: "claude-0a1b2c3d4e5f60718293", State: pace.PaceAhead, Text: "Claude Max …3f2a is ahead of its pace."}})
 	}))
 	var e *exitError
 	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1"})
@@ -644,7 +646,7 @@ func TestWorkerStartHeldExits4(t *testing.T) {
 		{&tomorrow, "Held by the pace: Ahead. Start again after Tue 22 Dec 01:00."},
 		{nil, "Held by the pace: Ahead. Start again later."},
 	} {
-		if got := heldMessage(wire.PaceHold{Text: "Ahead.", Until: c.until}, now); got != c.want {
+		if got := heldMessage(pace.PaceHold{Text: "Ahead.", Until: c.until}, now); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
 		}
 	}
@@ -670,10 +672,10 @@ func TestWorkerStartNoDaemonExits3(t *testing.T) {
 
 // sessionRun makes a run with session workers: OVERSIRE-1068 starts and has a prompt file, OVERSIRE-1091 is parked
 // and OVERSIRE-1098 is open. The daemon knows the agent codex-general.
-func sessionRun(t *testing.T) (wire.ConductRun, *recorder) {
+func sessionRun(t *testing.T) (conduct.ConductRun, *recorder) {
 	t.Helper()
-	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
-	run.Files, run.Workers, run.Agent = t.TempDir(), wire.ConductSession, "codex-general"
+	run := conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0)
+	run.Files, run.Workers, run.Agent = t.TempDir(), conduct.ConductSession, "codex-general"
 	prompt := filepath.Join(run.Files, "prompts", "OVERSIRE-1068.md")
 	if err := os.MkdirAll(filepath.Dir(prompt), 0o755); err != nil {
 		t.Fatal(err)
@@ -681,7 +683,7 @@ func sessionRun(t *testing.T) (wire.ConductRun, *recorder) {
 	if err := os.WriteFile(prompt, []byte("# OVERSIRE-1068 Map canvas\n\nDraw the map.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run.Tickets[0].State, run.Tickets[0].Group = wire.WorkerStarting, filepath.Join(run.Files, ".wt", "oversire-1068")
+	run.Tickets[0].State, run.Tickets[0].Group = conduct.WorkerStarting, filepath.Join(run.Files, ".wt", "oversire-1068")
 	rec := &recorder{reply: worker.Started{Record: worker.Record{Session: "s1"}}}
 	rec.answer = func(w http.ResponseWriter, x call) bool {
 		switch {
@@ -689,7 +691,7 @@ func sessionRun(t *testing.T) (wire.ConductRun, *recorder) {
 			x.Method == http.MethodPatch && strings.HasPrefix(x.Path, "/v1/runs/r-4a44bd/workers/"):
 			json.NewEncoder(w).Encode(run)
 		case x.Method == http.MethodGet && strings.HasPrefix(x.Path, "/v1/agents/"):
-			json.NewEncoder(w).Encode(wire.AgentView{Def: wire.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm"}})
+			json.NewEncoder(w).Encode(agent.AgentView{Def: agent.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm"}})
 		default:
 			return false
 		}
@@ -786,7 +788,7 @@ func TestWorkerStartResolvesTheAgent(t *testing.T) {
 	}
 	// An agent with no CLI cannot be a worker.
 	rec.answer = func(w http.ResponseWriter, x call) bool {
-		json.NewEncoder(w).Encode(wire.AgentView{Def: wire.AgentDef{Name: "terminal", Account: "codex:glm"}})
+		json.NewEncoder(w).Encode(agent.AgentView{Def: agent.AgentDef{Name: "terminal", Account: "codex:glm"}})
 		return true
 	}
 	err := c.worker(ctx, []string{"start", "OVERSIRE-12", "--agent", "terminal", "--session", "ov1"})
@@ -828,11 +830,11 @@ func remoteRoute(got *conduct.RemoteWorker) server.Route {
 
 // remoteRun makes the run of nextRun with session workers: OVERSIRE-1070 starts and has its group on this machine,
 // and the run lets workers start on the other machine.
-func remoteRun(t *testing.T, c *cli, machine string) (wire.ConductRun, []server.Route, *conduct.RemoteWorker) {
+func remoteRun(t *testing.T, c *cli, machine string) (conduct.ConductRun, []server.Route, *conduct.RemoteWorker) {
 	t.Helper()
 	r, _ := nextRun(t, c)
-	r.Workers, r.Agent, r.WorkerMachines = wire.ConductSession, "codex-general", []string{machine}
-	r.Tickets[0].State, r.Tickets[0].Branch = wire.WorkerStarting, "oversire-1070"
+	r.Workers, r.Agent, r.WorkerMachines = conduct.ConductSession, "codex-general", []string{machine}
+	r.Tickets[0].State, r.Tickets[0].Branch = conduct.WorkerStarting, "oversire-1070"
 	r.Tickets[0].Group = filepath.Join(r.Root, ".wt", "oversire-1070")
 	ctx := context.Background()
 	kit := conduct.NewKit(proc.Local{}, verify.NewGit())
@@ -884,7 +886,7 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 	if _, err := exec.Command("git", "-C", filepath.Join(r.Root, "cli"), "rev-parse", "--verify", "--quiet", "refs/heads/oversire-1070").Output(); err == nil {
 		t.Fatal("the branch of the ticket stays on this machine")
 	}
-	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[0]; w.State != wire.WorkerWorking || w.Session != "s-mini" || w.Machine != "other-mac" ||
+	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[0]; w.State != conduct.WorkerWorking || w.Session != "s-mini" || w.Machine != "other-mac" ||
 		w.Root != "/m" || w.Harness != "codex" || w.Account != "codex:glm" {
 		t.Fatalf("%+v", w)
 	}
@@ -933,12 +935,12 @@ func TestWorkerStartRefusesAMachineThatTheRunDoesNotList(t *testing.T) {
 func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC
-	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
-	run.Tickets[0].Kind, run.Tickets[0].Session, run.Tickets[0].Machine = wire.ConductSession, "s-mini", "other-mac"
+	run := conductRunOf("r-4a44bd", conduct.ConductRunning, "ses_1", 0)
+	run.Tickets[0].Kind, run.Tickets[0].Session, run.Tickets[0].Machine = conduct.ConductSession, "s-mini", "other-mac"
 	until := conductT0.Add(time.Hour)
 	// serve answers the read of the run. reads says how many reads see the ticket working; then it is reported
 	// with the verdict. A call to a worker route fails the test: the worker has no record here.
-	serve := func(reads int, state wire.ConductWorkerState) *recorder {
+	serve := func(reads int, state conduct.ConductWorkerState) *recorder {
 		rec := &recorder{}
 		n := 0
 		rec.answer = func(w http.ResponseWriter, x call) bool {
@@ -947,10 +949,10 @@ func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 				return false
 			}
 			n++
-			run.Tickets[0].State = wire.WorkerWorking
+			run.Tickets[0].State = conduct.WorkerWorking
 			if n > reads {
 				run.Tickets[0].State = state
-				if state == wire.WorkerParked {
+				if state == conduct.WorkerParked {
 					run.Tickets[0].Until = &until
 				}
 			}
@@ -962,18 +964,18 @@ func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 	}
 	ctx := context.Background()
 	// The worker reports done: the key and the new state come out.
-	rec := serve(2, wire.WorkerReported)
+	rec := serve(2, conduct.WorkerReported)
 	if err := c.worker(ctx, []string{"wait", "--run", "r-4a44bd", "--reader", "main"}); err != nil ||
 		out.String() != "OVERSIRE-1068\nOVERSIRE-1068 reported done on other-mac.\n" || rec.count("/v1/runs/r-4a44bd") != 3 {
 		t.Fatalf("%v output %q calls %+v", err, out, rec.calls)
 	}
 	// Blocked and parked say so.
 	for _, tc := range []struct {
-		state wire.ConductWorkerState
+		state conduct.ConductWorkerState
 		text  string
 	}{
-		{wire.WorkerBlocked, "OVERSIRE-1068 reported blocked on other-mac.\n"},
-		{wire.WorkerParked, fmt.Sprintf("OVERSIRE-1068 is parked on other-mac until %s.\n", until.Format("01-02 15:04"))},
+		{conduct.WorkerBlocked, "OVERSIRE-1068 reported blocked on other-mac.\n"},
+		{conduct.WorkerParked, fmt.Sprintf("OVERSIRE-1068 is parked on other-mac until %s.\n", until.Format("01-02 15:04"))},
 	} {
 		out.Reset()
 		serve(1, tc.state)
@@ -983,7 +985,7 @@ func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 	}
 	// The worker works on: the timeout prints the key and says so, and the exit is 3.
 	out.Reset()
-	serve(1000, wire.WorkerReported)
+	serve(1000, conduct.WorkerReported)
 	var e *exitError
 	err := c.worker(ctx, []string{"wait", "--run", "r-4a44bd", "--timeout", "60ms"})
 	if !errors.As(err, &e) || e.code != exitWaitTimeout || out.String() != "OVERSIRE-1068\nThe worker works on other-mac.\n" {
@@ -991,7 +993,7 @@ func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 	}
 	// A parked worker on another machine is not waited on: it stays so until the conductor continues it there.
 	out.Reset()
-	run.Tickets[0].State = wire.WorkerParked
+	run.Tickets[0].State = conduct.WorkerParked
 	rec = &recorder{}
 	rec.answer = func(w http.ResponseWriter, _ call) bool {
 		json.NewEncoder(w).Encode(run)
@@ -1014,7 +1016,7 @@ func TestWorkerStartOfARunHeldExits4(t *testing.T) {
 			return answer(w, x)
 		}
 		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(worker.HeldReply{Held: wire.PaceHold{Account: "codex:glm", State: wire.PaceAhead, Text: "Codex Plus …1111 is ahead of its pace."}})
+		json.NewEncoder(w).Encode(worker.HeldReply{Held: pace.PaceHold{Account: "codex:glm", State: pace.PaceAhead, Text: "Codex Plus …1111 is ahead of its pace."}})
 		return true
 	}
 	fakeDaemon(t, c, rec)

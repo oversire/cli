@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/usage"
 )
 
 // A real daemon starts with the events.db of an old daemon. The old rows keep their seqs.
@@ -100,12 +102,12 @@ func TestDaemonMovesTheOldEvents(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	var events wire.EventPage
+	var events event.EventPage
 	get("/v1/events/rows?limit=1", &events)
 	if len(events.Events) != 1 || events.Events[0].ID != "old:event" || events.Events[0].Seq != 41 {
 		t.Errorf("events: %+v", events.Events)
 	}
-	var usage wire.TokenUsageRowsPage
+	var usage usage.TokenUsageRowsPage
 	get("/v1/usage/rows", &usage)
 	if len(usage.Rows) != 1 || usage.Rows[0].ID != "claude:old" || usage.Next != 7 {
 		t.Errorf("usage: %+v", usage)
@@ -127,11 +129,11 @@ func TestDaemonMovesTheOldEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 		run("ticket", "applied", "groom", "--file", file, "--session", "s1")
-		var row wire.Event
-		var page wire.EventPage
+		var row event.Record
+		var page event.EventPage
 		get("/v1/events/rows?limit=100", &page)
 		for _, e := range page.Events {
-			if e.Kind == wire.KindGroomApplied {
+			if e.Kind == groom.KindGroomApplied {
 				row = e
 			}
 		}

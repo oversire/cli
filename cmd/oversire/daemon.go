@@ -17,6 +17,8 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session"
@@ -224,8 +226,8 @@ func (d daemonClient) statusError(resp *http.Response, data []byte) *daemonError
 }
 
 // Sessions reads GET /v1/sessions.
-func (d daemonClient) Sessions(ctx context.Context) ([]wire.DaemonSession, error) {
-	var p wire.DaemonSessionsPage
+func (d daemonClient) Sessions(ctx context.Context) ([]session.DaemonSession, error) {
+	var p session.DaemonSessionsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/sessions?schema=3", nil, &p); err != nil {
 		return nil, err
 	}
@@ -240,8 +242,8 @@ func (d daemonClient) Claim(ctx context.Context, r orders.ClaimRequest) (session
 }
 
 // Turns reads GET /v1/sessions/{id}/turns: one page of the turns after seq `after`.
-func (d daemonClient) Turns(ctx context.Context, id string, after, limit int) (wire.SessionTurnsPage, error) {
-	var p wire.SessionTurnsPage
+func (d daemonClient) Turns(ctx context.Context, id string, after, limit int) (session.SessionTurnsPage, error) {
+	var p session.SessionTurnsPage
 	q := url.Values{"after": {strconv.Itoa(after)}, "limit": {strconv.Itoa(limit)}}
 	err := d.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"/turns?"+q.Encode(), nil, &p)
 	return p, err
@@ -255,7 +257,7 @@ func (d daemonClient) Worker(ctx context.Context, key string) (worker.Record, er
 }
 
 // AppendEvents posts rows to POST /v1/events, at most events.MaxAppend in one call.
-func (d daemonClient) AppendEvents(ctx context.Context, rows []wire.EventDraft) (wire.EventAppendResult, error) {
+func (d daemonClient) AppendEvents(ctx context.Context, rows []event.Draft) (wire.EventAppendResult, error) {
 	var sum wire.EventAppendResult
 	for len(rows) > 0 {
 		n := min(len(rows), events.MaxAppend)
@@ -271,15 +273,15 @@ func (d daemonClient) AppendEvents(ctx context.Context, rows []wire.EventDraft) 
 }
 
 // Reviews reads GET /v1/reviews.
-func (d daemonClient) Reviews(ctx context.Context) (wire.ReviewsPage, error) {
-	var p wire.ReviewsPage
+func (d daemonClient) Reviews(ctx context.Context) (review.ReviewsPage, error) {
+	var p review.ReviewsPage
 	err := d.call(ctx, http.MethodGet, "/v1/reviews", nil, &p)
 	return p, err
 }
 
 // Review reads the code review of key. A 404 gives ticket.ErrNoReview.
-func (d daemonClient) Review(ctx context.Context, key string) (wire.ReviewDetail, error) {
-	var r wire.ReviewDetail
+func (d daemonClient) Review(ctx context.Context, key string) (review.ReviewDetail, error) {
+	var r review.ReviewDetail
 	err := d.call(ctx, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+"?kind=code", nil, &r)
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
 		return r, ticket.ErrNoReview
@@ -291,16 +293,16 @@ func (d daemonClient) Review(ctx context.Context, key string) (wire.ReviewDetail
 var sessionStopWait = 30 * time.Second
 
 // Stop ends a daemon session with a sessionStop order and waits for its result.
-func (d daemonClient) Stop(ctx context.Context, s wire.DaemonSession) error {
+func (d daemonClient) Stop(ctx context.Context, s session.DaemonSession) error {
 	id := fmt.Sprintf("ticket-stop-%d", time.Now().UnixMilli())
-	if _, err := d.order(ctx, s, id, wire.StopPayload{Session: orderRef(s)}, sessionStopWait); err != nil {
+	if _, err := d.order(ctx, s, id, session.StopPayload{Session: orderRef(s)}, sessionStopWait); err != nil {
 		return fmt.Errorf("The daemon did not stop the session: %w", err)
 	}
 	return nil
 }
 
 // orderRef is the ref of a session in an order: its terminal when it has one.
-func orderRef(s wire.DaemonSession) wire.SessionRef {
+func orderRef(s session.DaemonSession) session.SessionRef {
 	ref := s.Ref()
 	if s.Terminal != "" {
 		ref.ID = s.Terminal
@@ -309,11 +311,11 @@ func orderRef(s wire.DaemonSession) wire.SessionRef {
 }
 
 // order gives the daemon a direct order for a session and waits for its result.
-func (d daemonClient) order(ctx context.Context, s wire.DaemonSession, id string, p wire.Payload, wait time.Duration) (wire.WorkOrderResult, error) {
-	var none wire.WorkOrderResult
+func (d daemonClient) order(ctx context.Context, s session.DaemonSession, id string, p session.Payload, wait time.Duration) (session.WorkOrderResult, error) {
+	var none session.WorkOrderResult
 	now := time.Now().UTC()
 	// A direct order names itself as its suggestion, as the app does.
-	o := wire.WorkOrder{ID: id, Runner: s.Machine, Runtime: s.Runtime, Suggestion: id, CreatedAt: now,
+	o := orders.WorkOrder{ID: id, Runner: s.Machine, Runtime: s.Runtime, Suggestion: id, CreatedAt: now,
 		ExpiresAt: now.Add(5 * time.Minute), Payload: p}
 	if err := d.call(ctx, http.MethodPost, "/v1/orders", o, nil); err != nil {
 		return none, err
@@ -325,12 +327,12 @@ func (d daemonClient) order(ctx context.Context, s wire.DaemonSession, id string
 			return none, err
 		}
 		switch st.State {
-		case wire.StateDone:
+		case orders.StateDone:
 			if st.Result == nil {
 				return none, nil
 			}
 			return *st.Result, nil
-		case wire.StateFailed, wire.StateExpired:
+		case orders.StateFailed, orders.StateExpired:
 			if st.Result != nil && st.Result.Error != "" {
 				return none, errors.New(st.Result.Error)
 			}

@@ -11,7 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify/alerts"
 )
 
 const alertsUsage = `usage:
@@ -120,7 +120,7 @@ func parseRequests(s string) ([]string, error) {
 		if p == "" {
 			continue
 		}
-		if !slices.Contains(wire.AlertRequests, wire.AlertRequest(p)) {
+		if !slices.Contains(alerts.AlertRequests, alerts.AlertRequest(p)) {
 			return nil, fmt.Errorf("unknown request %q: use permission, question, plan, turnQuestion or verifyQueue", p)
 		}
 		if !slices.Contains(out, p) {

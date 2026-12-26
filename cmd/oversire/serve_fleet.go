@@ -30,7 +30,6 @@ import (
 
 	"github.com/oversire/cli/internal/usage/transcript"
 	homestore "github.com/oversire/cli/store"
-	"github.com/oversire/cli/wire"
 )
 
 // buildFleet builds the group store, its joins and syncer, the home store and the CI forward.
@@ -53,7 +52,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
 	noHome := ""
 	if goruntime.GOOS == "windows" {
-		noHome = wire.NoWindowsHome
+		noHome = fleet.NoWindowsHome
 	}
 	inHome := func() bool {
 		id, home := store.Info()
@@ -63,7 +62,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if err := store.Load(); err != nil {
 		return err
 	}
-	self := wire.GroupMember{Machine: cfg.Machine(), Host: cfg.Machine(), Addrs: []string{}, Port: serveCfg.ListenPort(), Roles: cfg.Roles, Version: version}
+	self := fleet.GroupMember{Machine: cfg.Machine(), Host: cfg.Machine(), Addrs: []string{}, Port: serveCfg.ListenPort(), Roles: cfg.Roles, Version: version}
 	if serveCfg.UseTailscale() {
 		if addrs, err := tailnet.Addrs(ctx); err == nil {
 			for _, a := range addrs {
@@ -135,13 +134,13 @@ func (c *cli) buildCloud(ctx context.Context, p *parts) error {
 			_, home := store.Info()
 			return false, home
 		},
-		plan: plan, accounts: func() []wire.VendorAccountState { return p.poller.Accounts() },
+		plan: plan, accounts: func() []vendors.VendorAccountState { return p.poller.Accounts() },
 		hints: cloudHints, acts: acts, srv: srv, store: oplog, owns: keeper.Owns,
 		hookPlan: hookPlan, unset: prefs.book.Unset, vendors: desk})
 	if err != nil {
 		return err
 	}
-	oplog.OnApply(func([]wire.StoreOp, int) { stateSync.Kick() })
+	oplog.OnApply(func([]fleet.StoreOp, int) { stateSync.Kick() })
 	p.stateSync = stateSync
 	return nil
 }
@@ -158,7 +157,7 @@ type cloudServe struct {
 	unset                      func() bool              // there are no settings yet
 	owns                       func() bool              // this daemon owns the automatic work (lease.Keeper.Owns)
 	vendors                    vendors.HookVendors
-	accounts                   func() []wire.VendorAccountState // of the poll
+	accounts                   func() []vendors.VendorAccountState // of the poll
 	hints                      *homeHints
 	acts                       *action.Book
 	srv                        *server.Server

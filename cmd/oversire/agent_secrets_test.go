@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 // secretsDaemon serves the secret routes and keeps what it gets.
@@ -18,7 +18,7 @@ type secretsDaemon struct {
 	mu     sync.Mutex
 	calls  []string
 	bodies []string
-	list   []wire.AgentSecretKey
+	list   []agent.AgentSecretKey
 	status int
 }
 
@@ -26,7 +26,7 @@ func (s *secretsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, r.Method+" "+r.URL.EscapedPath())
-	var b wire.AgentSecretSet
+	var b agent.AgentSecretSet
 	json.NewDecoder(r.Body).Decode(&b)
 	s.bodies = append(s.bodies, b.Value)
 	if s.status != 0 {
@@ -36,9 +36,9 @@ func (s *secretsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-secrets":
-		json.NewEncoder(w).Encode(wire.AgentSecretList{Secrets: s.list})
+		json.NewEncoder(w).Encode(agent.AgentSecretList{Secrets: s.list})
 	case r.Method == http.MethodPut:
-		json.NewEncoder(w).Encode(wire.AgentSecretKey{Scope: "shared", Agent: "claude", Key: "TOKEN", SetAt: time.Now()})
+		json.NewEncoder(w).Encode(agent.AgentSecretKey{Scope: "shared", Agent: "claude", Key: "TOKEN", SetAt: time.Now()})
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -81,7 +81,7 @@ func TestSecretsSetRefusals(t *testing.T) {
 		"no agent":     {"v\n", []string{"set", "TOKEN"}},
 		"bad key":      {"v\n", []string{"set", "9BAD", "--agent", "claude"}},
 		"reserved key": {"v\n", []string{"set", "OVERSIRE_X", "--agent", "claude"}},
-		"too long":     {strings.Repeat("a", wire.MaxEnvValue+1), []string{"set", "TOKEN", "--agent", "claude"}},
+		"too long":     {strings.Repeat("a", agent.MaxEnvValue+1), []string{"set", "TOKEN", "--agent", "claude"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _, _ := testCLI(t, tc.stdin)
@@ -119,7 +119,7 @@ func TestSecretsSetKeepsDaemonRefusal(t *testing.T) {
 
 func TestSecretsLsNoValues(t *testing.T) {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	d := &secretsDaemon{list: []wire.AgentSecretKey{
+	d := &secretsDaemon{list: []agent.AgentSecretKey{
 		{Scope: "shared", Agent: "claude", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: at},
 		{Scope: "shared", Agent: "codex", Key: "OPENAI_API_KEY", SetAt: at},
 	}}
@@ -139,7 +139,7 @@ func TestSecretsLsNoValues(t *testing.T) {
 	if err := c.agent(context.Background(), []string{"secret", "ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	var list wire.AgentSecretList
+	var list agent.AgentSecretList
 	if err := json.Unmarshal(out.Bytes(), &list); err != nil || len(list.Secrets) != 2 || strings.Contains(out.String(), "value") {
 		t.Fatalf("json %q err %v", out.String(), err)
 	}

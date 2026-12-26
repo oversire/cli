@@ -9,7 +9,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const orcaUsage = `Usage:
@@ -27,7 +27,7 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var rt wire.DaemonRuntime
+	var rt session.DaemonRuntime
 	switch {
 	case args[0] == "pair" && len(args) == 1:
 		fmt.Fprintln(c.out, "Paste the Orca pairing link, then press Return:")
@@ -35,7 +35,7 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
-		if err := d.call(ctx, "POST", "/v1/runtimes/orca/pair", wire.RuntimePair{Link: line}, &rt); err != nil {
+		if err := d.call(ctx, "POST", "/v1/runtimes/orca/pair", session.RuntimePair{Link: line}, &rt); err != nil {
 			return err
 		}
 	case args[0] == "unpair" && len(args) == 1:
@@ -43,11 +43,11 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 			return err
 		}
 	case args[0] == "status" && (len(args) == 1 || len(args) == 2 && args[1] == "--json"):
-		var page wire.DaemonRuntimesPage
+		var page session.DaemonRuntimesPage
 		if err := d.call(ctx, "GET", "/v1/runtimes", nil, &page); err != nil {
 			return err
 		}
-		i := slices.IndexFunc(page.Runtimes, func(r wire.DaemonRuntime) bool { return r.ID == "orca" })
+		i := slices.IndexFunc(page.Runtimes, func(r session.DaemonRuntime) bool { return r.ID == "orca" })
 		if i < 0 {
 			return errors.New("The daemon has no Orca runtime.")
 		}
@@ -61,13 +61,13 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 	return c.printOrca(rt)
 }
 
-func (c *cli) printOrca(rt wire.DaemonRuntime) error {
+func (c *cli) printOrca(rt session.DaemonRuntime) error {
 	switch st := rt.Stream; {
 	case !rt.Reachable:
 		fmt.Fprintln(c.out, "Orca: not reachable.", rt.Error)
 	case st == nil:
 		fmt.Fprintln(c.out, "Orca: no live view.")
-	case st.State == wire.StreamLive:
+	case st.State == session.StreamLive:
 		fmt.Fprintln(c.out, "Orca: paired. The view is live.")
 	default:
 		fmt.Fprintln(c.out, "Orca: text only.", st.Reason)

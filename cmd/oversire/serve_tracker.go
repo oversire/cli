@@ -21,8 +21,10 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
@@ -54,7 +56,7 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 	var reads []action.Spec
 	p.board, relations, binder, reads = openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
-		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+		Refresh: func(ctx context.Context, r vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
 			return p.poller.Refresh(ctx, r)
 		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings, dbs.tickets)
 	acts.Add(reads...)
@@ -76,7 +78,7 @@ func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
 	book, places, rows, oplog, store, device := p.book, p.places, p.rows, p.oplog, p.store, p.device
 	bindings, acts, relations, asked, keyOf, starts := p.bindings, p.acts, p.relations, p.asked, p.keyOf, p.starts
 	itemCtx, sessions := itemContext(work.ContextOptions{Board: p.board, Docs: p.feed, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
-		Orders: fleet.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
+		Orders: fleet.NewCollection[orders.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
 	parts := work.NewItemParts(p.board, sessions)
 	acts.Add(itemCtx.Actions()...)
 	acts.Add(parts.Actions()...)
@@ -122,9 +124,9 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			it, err := b.Item(key)
 			return it.Subject(), err == nil
 		},
-		Records: fleet.NewCollection[wire.WorktreeBinding](o.Store, wire.CollectionWorktreeBindings, o.Machine),
-		Rows: func(ctx context.Context, who server.Who, row wire.EventDraft) error {
-			b.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
+		Records: fleet.NewCollection[binding.WorktreeBinding](o.Store, binding.CollectionWorktreeBindings, o.Machine),
+		Rows: func(ctx context.Context, who server.Who, row event.Draft) error {
+			b.Wrote(ctx, who, "worktree", &row, vendors.VendorRefresh{})
 			return nil
 		}})
 	writes := work.Writes{Items: work.NewItemWrites(b, rel), Epics: work.NewEpicWrites(b), Intake: work.NewIntakeWrites(b, binder),
@@ -149,7 +151,7 @@ func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.C
 }
 
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
-func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(wire.DaemonSession) string,
+func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(session.DaemonSession) string,
 	places *events.Resolver, members *fleet.Roster) (*work.Context, func(string) []work.SessionFact) {
 	o.Sessions = func(key string) (out []work.SessionFact) {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
@@ -161,7 +163,7 @@ func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Bo
 					continue
 				}
 				state := string(s.State)
-				if s.Reason == wire.ReasonQuestion {
+				if s.Reason == session.ReasonQuestion {
 					state = "needsInput"
 				}
 				out = append(out, work.SessionFact{Machine: m.Machine, Local: strings.EqualFold(m.Machine, here), Agent: s.Harness,
@@ -190,10 +192,10 @@ func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Bo
 
 // followBindings puts the store ops on the index of the bindings. A change of a binding calls changed, the sender of
 // the bindings page.
-func followBindings(x *binding.Index, changed func()) func([]wire.StoreOp) {
-	return func(ops []wire.StoreOp) {
+func followBindings(x *binding.Index, changed func()) func([]fleet.StoreOp) {
+	return func(ops []fleet.StoreOp) {
 		x.Apply(ops)
-		if slices.ContainsFunc(ops, func(o wire.StoreOp) bool { return o.Collection == wire.CollectionWorktreeBindings }) {
+		if slices.ContainsFunc(ops, func(o fleet.StoreOp) bool { return o.Collection == binding.CollectionWorktreeBindings }) {
 			changed()
 		}
 	}
@@ -206,7 +208,7 @@ func ticketLink(acts *action.Book, machine string) func(ctx context.Context, age
 		if err != nil {
 			return err
 		}
-		res, err := acts.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: machine}, "item.link", wire.ActionRequest{Args: args, Agent: agent})
+		res, err := acts.Command(ctx, server.Who{Type: event.ActorHuman, Via: "cli", Machine: machine}, "item.link", wire.ActionRequest{Args: args, Agent: agent})
 		switch {
 		case err != nil:
 			return err
@@ -247,7 +249,7 @@ func findingFixer(o finding.FixOptions, acts *action.Book, creates *work.Creates
 
 // openEnhance makes the Enhance of the daemon (OVERSIRE-1287). The file of its automatic start is in the folder data.
 func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string, data string) *enhance.Enhance {
-	o.Reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
+	o.Reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Path, o.Now = filepath.Join(data, "enhance.json"), time.Now
 	return enhance.New(o)
 }
@@ -260,7 +262,7 @@ func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() 
 		app = filepath.Dir(c.paths.Dir)
 	}
 	journal := groom.NewJournal(filepath.Join(data, "groom"), automation.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
-	o.Reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
+	o.Reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Files, o.Now = filepath.Join(data, "files"), time.Now
 	o.Writes = groom.New(o.Board, journal, o.Reviews)
 	return o.Writes, groom.NewRuns(o)
@@ -352,7 +354,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 
 	icons := icon.NewBook(icon.Options{
 		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Fetcher: webimage.New(), Log: c.log,
-		Hosts: func(ref wire.ProjectRef) (out []string) {
+		Hosts: func(ref session.ProjectRef) (out []string) {
 			for _, r := range d.accounts.List() {
 				if r.Account != ref.Account {
 					continue

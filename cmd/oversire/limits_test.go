@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 // limitsDaemon serves the agent account routes from a fixture page and keeps the calls.
@@ -49,17 +49,17 @@ func (d *limitsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/agent-accounts/ack":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
-		var req wire.AgentAccountAckRequest
+		var req agent.AgentAccountAckRequest
 		json.Unmarshal(body, &req)
-		res := wire.AgentAccountAckResult{Acks: []wire.AgentAccountAck{}}
+		res := agent.AgentAccountAckResult{Acks: []agent.AgentAccountAck{}}
 		if req.Account != "" || req.Undo {
-			res.Acks = append(res.Acks, wire.AgentAccountAck{Account: req.Account, Window: "five_hour", Level: wire.AgentLevelWarn})
+			res.Acks = append(res.Acks, agent.AgentAccountAck{Account: req.Account, Window: "five_hour", Level: agent.AgentLevelWarn})
 		}
 		json.NewEncoder(w).Encode(res)
 	case r.Method == http.MethodPut && r.URL.Path == "/v1/agent-accounts/levels":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
-		var lv wire.AgentLimitLevels
+		var lv agent.AgentLimitLevels
 		json.Unmarshal(body, &lv)
 		lv.Via = ""
 		json.NewEncoder(w).Encode(lv)
@@ -69,12 +69,12 @@ func (d *limitsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // ackBody gives the one ack body that the daemon got.
-func (d *limitsDaemon) ackBody(t *testing.T) wire.AgentAccountAckRequest {
+func (d *limitsDaemon) ackBody(t *testing.T) agent.AgentAccountAckRequest {
 	t.Helper()
 	if len(d.bodies) != 1 {
 		t.Fatalf("bodies %v calls %v", d.bodies, d.calls)
 	}
-	var req wire.AgentAccountAckRequest
+	var req agent.AgentAccountAckRequest
 	if err := json.Unmarshal([]byte(d.bodies[0]), &req); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestLimitsAckShortID(t *testing.T) {
 	if err := c.limits(context.Background(), []string{"ack", "3f2a", "--window", "five_hour"}); err != nil {
 		t.Fatal(err)
 	}
-	want := wire.AgentAccountAckRequest{Account: "claude-7c1e9a40b25d3f8e3f2a", Window: "five_hour", Level: wire.AgentLevelWarn, Via: "cli"}
+	want := agent.AgentAccountAckRequest{Account: "claude-7c1e9a40b25d3f8e3f2a", Window: "five_hour", Level: agent.AgentLevelWarn, Via: "cli"}
 	if got := d.ackBody(t); got != want {
 		t.Fatalf("body %+v", got)
 	}

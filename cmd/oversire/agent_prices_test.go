@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type priceCall struct {
@@ -22,24 +23,24 @@ type priceCall struct {
 type pricesDaemon struct {
 	mu       sync.Mutex
 	calls    []priceCall
-	cards    map[string]wire.RateCard
-	pricing  map[string]wire.AccountPricing
-	page     wire.PricesPage
-	view     wire.AccountPriceView
+	cards    map[string]usage.RateCard
+	pricing  map[string]usage.AccountPricing
+	page     usage.PricesPage
+	view     usage.AccountPriceView
 	staleOne bool // the next PUT of a card answers 409
 	usedBy   []string
 }
 
-func rrow(model, from string, in, out, w5, w1, cr float64) wire.RateRow {
-	return wire.RateRow{Model: model, ValidFrom: from, Input: in, Output: out, Write5m: w5, Write1h: w1, CacheRead: cr}
+func rrow(model, from string, in, out, w5, w1, cr float64) usage.RateRow {
+	return usage.RateRow{Model: model, ValidFrom: from, Input: in, Output: out, Write5m: w5, Write1h: w1, CacheRead: cr}
 }
 
 func newPricesDaemon() *pricesDaemon {
 	return &pricesDaemon{
-		cards: map[string]wire.RateCard{"zai": {ID: "zai", Name: "Z.ai", Rows: []wire.RateRow{
+		cards: map[string]usage.RateCard{"zai": {ID: "zai", Name: "Z.ai", Rows: []usage.RateRow{
 			rrow("glm-5.3", "2026-11-01", 1, 3, 1, 1, 0.1), rrow("glm-5.3", "2026-12-10", 2, 4, 2, 2, 0.2), rrow("glm-air", "2026-11-01", 0.5, 1, 0.5, 0.5, 0.05)},
 			UpdatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}},
-		pricing: map[string]wire.AccountPricing{},
+		pricing: map[string]usage.AccountPricing{},
 	}
 }
 
@@ -90,8 +91,8 @@ func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.calls = append(p.calls, priceCall{r.Method, r.URL.RequestURI(), r.Header.Get(server.AgentHeader), body.String()})
 	switch {
 	case r.URL.Path == "/v1/agent-accounts":
-		jsonReply(w, 200, wire.AgentAccountsPage{Defined: []wire.AgentAccountView{
-			{Def: wire.AgentAccountDef{ID: "claude:personal"}}, {Def: wire.AgentAccountDef{ID: "claude:zai"}}}})
+		jsonReply(w, 200, agent.AgentAccountsPage{Defined: []agent.AgentAccountView{
+			{Def: agent.AgentAccountDef{ID: "claude:personal"}}, {Def: agent.AgentAccountDef{ID: "claude:zai"}}}})
 	case r.URL.Path == "/v1/prices":
 		jsonReply(w, 200, p.page)
 	case strings.HasPrefix(r.URL.Path, "/v1/prices/cards/"):
@@ -103,17 +104,17 @@ func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				jsonReply(w, 404, map[string]string{"error": "No card " + id + "."})
 				return
 			}
-			jsonReply(w, 200, wire.RateCardView{Card: c, Dates: []string{"2026-11-01", "2026-12-10"}, UsedBy: p.usedBy})
+			jsonReply(w, 200, usage.RateCardView{Card: c, Dates: []string{"2026-11-01", "2026-12-10"}, UsedBy: p.usedBy})
 		case "PUT":
 			if p.staleOne {
 				p.staleOne = false
 				jsonReply(w, 409, map[string]string{"error": "The card changed after you read it. Read it again."})
 				return
 			}
-			var in wire.RateCard
+			var in usage.RateCard
 			json.Unmarshal([]byte(body.String()), &in)
 			p.cards[id] = in
-			jsonReply(w, 200, wire.RateCardView{Card: in})
+			jsonReply(w, 200, usage.RateCardView{Card: in})
 		case "DELETE":
 			if len(p.usedBy) > 0 {
 				jsonReply(w, 409, map[string]string{"error": "The card " + id + " is used by the accounts " + strings.Join(p.usedBy, ", ") + ". Change them first."})
@@ -130,14 +131,14 @@ func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if pr, ok := p.pricing[id]; ok {
 				v.Pricing = pr
 			} else if v.Pricing.Kind == "" {
-				v.Pricing = wire.AccountPricing{Account: id, Kind: wire.PricingNone}
+				v.Pricing = usage.AccountPricing{Account: id, Kind: usage.PricingNone}
 			}
 			jsonReply(w, 200, v)
 		case "PUT":
-			var in wire.AccountPricing
+			var in usage.AccountPricing
 			json.Unmarshal([]byte(body.String()), &in)
 			p.pricing[id] = in
-			jsonReply(w, 200, wire.AccountPriceView{Account: id, Pricing: in})
+			jsonReply(w, 200, usage.AccountPriceView{Account: id, Pricing: in})
 		}
 	default:
 		http.NotFound(w, r)
@@ -162,15 +163,15 @@ func f64(v float64) *float64 { return &v }
 func TestPricesLs(t *testing.T) {
 	_, d, run := newPricesCLI(t)
 	since, until := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)
-	d.page = wire.PricesPage{
-		Accounts: []wire.AccountPriceView{
-			{Account: "claude:personal", Pricing: wire.AccountPricing{Kind: wire.PricingSubscription, Fee: f64(200), RenewDay: func() *int { v := 3; return &v }()},
-				Period: wire.AccountPeriod{Since: since, Until: until}, Tokens: 29_800_000_000, Cost: wire.UsageCost{USD: 200, ListUSD: 6610, Provisional: true}, Factor: f64(0.0303)},
-			{Account: "claude:zai", Pricing: wire.AccountPricing{Kind: wire.PricingCard, Card: "zai", DiscountPct: f64(20)},
-				Period: wire.AccountPeriod{Since: since, Until: until}, Tokens: 1_000_000, Cost: wire.UsageCost{USD: 4.5, ListUSD: 5.6}},
+	d.page = usage.PricesPage{
+		Accounts: []usage.AccountPriceView{
+			{Account: "claude:personal", Pricing: usage.AccountPricing{Kind: usage.PricingSubscription, Fee: f64(200), RenewDay: func() *int { v := 3; return &v }()},
+				Period: usage.AccountPeriod{Since: since, Until: until}, Tokens: 29_800_000_000, Cost: usage.UsageCost{USD: 200, ListUSD: 6610, Provisional: true}, Factor: f64(0.0303)},
+			{Account: "claude:zai", Pricing: usage.AccountPricing{Kind: usage.PricingCard, Card: "zai", DiscountPct: f64(20)},
+				Period: usage.AccountPeriod{Since: since, Until: until}, Tokens: 1_000_000, Cost: usage.UsageCost{USD: 4.5, ListUSD: 5.6}},
 		},
-		Cards:    []wire.RateCardView{{Card: d.cards["zai"], Dates: []string{"2026-11-01", "2026-12-10"}, UsedBy: []string{"claude:zai"}}},
-		Unpriced: []wire.UnpricedModel{{Model: "gpt-5.5", Tokens: 400_000_000, Accounts: []string{"codex:personal"}}},
+		Cards:    []usage.RateCardView{{Card: d.cards["zai"], Dates: []string{"2026-11-01", "2026-12-10"}, UsedBy: []string{"claude:zai"}}},
+		Unpriced: []usage.UnpricedModel{{Model: "gpt-5.5", Tokens: 400_000_000, Accounts: []string{"codex:personal"}}},
 	}
 	out, err := run("prices", "ls")
 	if err != nil {
@@ -190,10 +191,10 @@ func TestPricesLs(t *testing.T) {
 func TestPricesLsLoginRow(t *testing.T) {
 	_, d, run := newPricesCLI(t)
 	since, until := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	d.page = wire.PricesPage{Accounts: []wire.AccountPriceView{
-		{Account: "claude:login", Label: "Claude · Mac login", MacLogin: true, Pricing: wire.AccountPricing{Kind: wire.PricingNone},
-			Period: wire.AccountPeriod{Since: since, Until: until}, Tokens: 2_400_000_000, Cost: wire.UsageCost{UnpricedTokens: 2_400_000_000},
-			ReferenceUSD: f64(1843.2), ReferenceCard: wire.BuiltInCard},
+	d.page = usage.PricesPage{Accounts: []usage.AccountPriceView{
+		{Account: "claude:login", Label: "Claude · Mac login", MacLogin: true, Pricing: usage.AccountPricing{Kind: usage.PricingNone},
+			Period: usage.AccountPeriod{Since: since, Until: until}, Tokens: 2_400_000_000, Cost: usage.UsageCost{UnpricedTokens: 2_400_000_000},
+			ReferenceUSD: f64(1843.2), ReferenceCard: usage.BuiltInCard},
 	}}
 	out, err := run("prices", "ls")
 	if err != nil {
@@ -212,13 +213,13 @@ func TestAccountPriceLogin(t *testing.T) {
 	if _, err := run("account", "price", "claude:login", "--subscription", "200"); err != nil {
 		t.Fatal(err)
 	}
-	if p := d.pricing["claude:login"]; p.Kind != wire.PricingSubscription || *p.Fee != 200 || d.last().uri != "/v1/agent-accounts/claude:login/price" {
+	if p := d.pricing["claude:login"]; p.Kind != usage.PricingSubscription || *p.Fee != 200 || d.last().uri != "/v1/agent-accounts/claude:login/price" {
 		t.Fatalf("%+v %+v", p, d.last())
 	}
 	if _, err := run("account", "price", "login", "--none"); exitCode(err) != 2 || !strings.Contains(err.Error(), "claude:login") {
 		t.Errorf("bare login: %v", err)
 	}
-	d.view = wire.AccountPriceView{Label: "Codex · Mac login", MacLogin: true, Tokens: 1000, ReferenceUSD: f64(0.5), ReferenceCard: "openai"}
+	d.view = usage.AccountPriceView{Label: "Codex · Mac login", MacLogin: true, Tokens: 1000, ReferenceUSD: f64(0.5), ReferenceCard: "openai"}
 	out, err := run("account", "price", "codex:login")
 	if err != nil {
 		t.Fatal(err)
@@ -248,9 +249,9 @@ func TestPricesShowAt(t *testing.T) {
 	}
 }
 
-func sentCard(t *testing.T, d *pricesDaemon) wire.RateCard {
+func sentCard(t *testing.T, d *pricesDaemon) usage.RateCard {
 	t.Helper()
-	var c wire.RateCard
+	var c usage.RateCard
 	if err := json.Unmarshal([]byte(d.last().body), &c); err != nil || d.last().method != "PUT" {
 		t.Fatalf("last call %+v %v", d.last(), err)
 	}
@@ -454,20 +455,20 @@ func TestAccountPriceSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := d.pricing["claude:personal"]
-	if p.Kind != wire.PricingSubscription || p.Fee == nil || *p.Fee != 200 || p.RenewDay == nil || *p.RenewDay != 3 || p.Period != "" || p.WeighCard != "" {
+	if p.Kind != usage.PricingSubscription || p.Fee == nil || *p.Fee != 200 || p.RenewDay == nil || *p.RenewDay != 3 || p.Period != "" || p.WeighCard != "" {
 		t.Fatalf("%+v", p)
 	}
 	if _, err := run("account", "price", "claude:personal", "--subscription", "2000", "--period", "yearly", "--renews", "03-14", "--weigh", "zai"); err != nil {
 		t.Fatal(err)
 	}
 	p = d.pricing["claude:personal"]
-	if p.Period != wire.PeriodYearly || p.RenewMonth == nil || *p.RenewMonth != 3 || *p.RenewDay != 14 || p.WeighCard != "zai" {
+	if p.Period != usage.PeriodYearly || p.RenewMonth == nil || *p.RenewMonth != 3 || *p.RenewDay != 14 || p.WeighCard != "zai" {
 		t.Fatalf("%+v", p)
 	}
 	if _, err := run("account", "price", "claude:personal", "--subscription", "100"); err != nil {
 		t.Fatal(err)
 	}
-	if p = d.pricing["claude:personal"]; p.WeighCard != "zai" || p.Period != wire.PeriodYearly || *p.Fee != 100 {
+	if p = d.pricing["claude:personal"]; p.WeighCard != "zai" || p.Period != usage.PeriodYearly || *p.Fee != 100 {
 		t.Fatalf("kept: %+v", p)
 	}
 	if _, err := run("account", "price", "claude:personal", "--subscription", "100", "--renews", "03-14", "--period", "monthly"); exitCode(err) != 2 {
@@ -480,13 +481,13 @@ func TestAccountPriceCardAndNone(t *testing.T) {
 	if _, err := run("account", "price", "zai", "--card", "zai", "--discount", "20"); err != nil {
 		t.Fatal(err)
 	}
-	if p := d.pricing["claude:zai"]; p.Kind != wire.PricingCard || p.Card != "zai" || p.DiscountPct == nil || *p.DiscountPct != 20 || p.Fee != nil {
+	if p := d.pricing["claude:zai"]; p.Kind != usage.PricingCard || p.Card != "zai" || p.DiscountPct == nil || *p.DiscountPct != 20 || p.Fee != nil {
 		t.Fatalf("%+v", p)
 	}
 	if _, err := run("account", "price", "zai", "--none"); err != nil {
 		t.Fatal(err)
 	}
-	if p := d.pricing["claude:zai"]; p.Kind != wire.PricingNone || p.Card != "" || p.DiscountPct != nil {
+	if p := d.pricing["claude:zai"]; p.Kind != usage.PricingNone || p.Card != "" || p.DiscountPct != nil {
 		t.Fatalf("%+v", p)
 	}
 	for _, args := range [][]string{
@@ -503,11 +504,11 @@ func TestAccountPriceCardAndNone(t *testing.T) {
 
 func TestAccountPriceShowMath(t *testing.T) {
 	_, d, run := newPricesCLI(t)
-	d.pricing["claude:personal"] = wire.AccountPricing{Account: "claude:personal", Kind: wire.PricingSubscription, Fee: f64(200), RenewDay: func() *int { v := 3; return &v }()}
-	d.view = wire.AccountPriceView{Label: "Claude · Personal",
-		Period: wire.AccountPeriod{Since: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Until: time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)}, Tokens: 29_800_000_000,
-		Cost: wire.UsageCost{USD: 200, ListUSD: 6610, Provisional: true}, Factor: f64(0.0303), WeighedUSD: f64(6610),
-		Example: &wire.CostExample{Item: "OVERSIRE-859", ListUSD: 6.59, USD: 0.2}}
+	d.pricing["claude:personal"] = usage.AccountPricing{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: f64(200), RenewDay: func() *int { v := 3; return &v }()}
+	d.view = usage.AccountPriceView{Label: "Claude · Personal",
+		Period: usage.AccountPeriod{Since: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Until: time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)}, Tokens: 29_800_000_000,
+		Cost: usage.UsageCost{USD: 200, ListUSD: 6610, Provisional: true}, Factor: f64(0.0303), WeighedUSD: f64(6610),
+		Example: &usage.CostExample{Item: "OVERSIRE-859", ListUSD: 6.59, USD: 0.2}}
 	out, err := run("account", "price", "personal")
 	if err != nil {
 		t.Fatal(err)
@@ -554,11 +555,11 @@ func TestPricesOldHome(t *testing.T) {
 }
 
 func TestUsageCostColumns(t *testing.T) {
-	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
 	d.page = usagePage()
-	d.page.Total.Cost = &wire.UsageCost{USD: 6.59, ListUSD: 7000, Provisional: true}
-	d.page.Groups[0].Cost = &wire.UsageCost{USD: 0.2, ListUSD: 6.59, Provisional: true}
-	d.page.Groups[1].Cost = &wire.UsageCost{UnpricedTokens: 1_200_000}
+	d.page.Total.Cost = &usage.UsageCost{USD: 6.59, ListUSD: 7000, Provisional: true}
+	d.page.Groups[0].Cost = &usage.UsageCost{USD: 0.2, ListUSD: 6.59, Provisional: true}
+	d.page.Groups[1].Cost = &usage.UsageCost{UnpricedTokens: 1_200_000}
 	out, err := run("agent", "usage", "--cost")
 	if err != nil {
 		t.Fatal(err)

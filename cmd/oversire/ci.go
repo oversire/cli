@@ -18,11 +18,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/gitremote"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const ciUsage = `usage:
@@ -157,13 +159,13 @@ func (cl ciClient) call(ctx context.Context, method, path string, body, out any)
 	return err
 }
 
-func (cl ciClient) Explain(ctx context.Context, id string, req wire.CIExplainRequest) (e wire.CIExplanation, err error) {
+func (cl ciClient) Explain(ctx context.Context, id string, req checks.CIExplainRequest) (e checks.CIExplanation, err error) {
 	err = cl.post(ctx, "/v1/ci/runs/"+url.PathEscape(id)+"/explain", req, &e)
 	return e, err
 }
 
 // Saved gives the saved explanation of a run. It starts no AI job.
-func (cl ciClient) Saved(ctx context.Context, id string, req wire.CIExplainRequest) (e wire.CIExplanation, err error) {
+func (cl ciClient) Saved(ctx context.Context, id string, req checks.CIExplainRequest) (e checks.CIExplanation, err error) {
 	q := url.Values{"repo": {req.Repo}}
 	if req.Attempt > 0 {
 		q.Set("attempt", strconv.Itoa(req.Attempt))
@@ -183,19 +185,19 @@ func repoQuery(repo string, fresh bool) url.Values {
 	return q
 }
 
-func (cl ciClient) Status(ctx context.Context, repo, ref string, fresh bool) (r wire.CIRollup, err error) {
+func (cl ciClient) Status(ctx context.Context, repo, ref string, fresh bool) (r checks.CIRollup, err error) {
 	q := repoQuery(repo, fresh)
 	q.Set("ref", ref)
 	err = cl.get(ctx, "/v1/ci/status", q, &r)
 	return r, err
 }
 
-func (cl ciClient) Runs(ctx context.Context, q url.Values) (p wire.CIRunsPage, err error) {
+func (cl ciClient) Runs(ctx context.Context, q url.Values) (p checks.CIRunsPage, err error) {
 	err = cl.get(ctx, "/v1/ci/runs", q, &p)
 	return p, err
 }
 
-func (cl ciClient) Run(ctx context.Context, repo, id string, attempt int, fresh bool) (a wire.CIRunAnswer, err error) {
+func (cl ciClient) Run(ctx context.Context, repo, id string, attempt int, fresh bool) (a checks.CIRunAnswer, err error) {
 	q := repoQuery(repo, fresh)
 	if attempt > 0 {
 		q.Set("attempt", strconv.Itoa(attempt))
@@ -204,12 +206,12 @@ func (cl ciClient) Run(ctx context.Context, repo, id string, attempt int, fresh 
 	return a, err
 }
 
-func (cl ciClient) Failures(ctx context.Context, repo, id string) (a wire.CIFailuresAnswer, err error) {
+func (cl ciClient) Failures(ctx context.Context, repo, id string) (a checks.CIFailuresAnswer, err error) {
 	err = cl.get(ctx, "/v1/ci/runs/"+url.PathEscape(id)+"/failures", repoQuery(repo, false), &a)
 	return a, err
 }
 
-func (cl ciClient) Log(ctx context.Context, repo, job string, lines int, fresh bool) (v wire.CILogView, err error) {
+func (cl ciClient) Log(ctx context.Context, repo, job string, lines int, fresh bool) (v checks.CILogView, err error) {
 	q := repoQuery(repo, fresh)
 	if lines > 0 {
 		q.Set("lines", strconv.Itoa(lines))
@@ -218,7 +220,7 @@ func (cl ciClient) Log(ctx context.Context, repo, job string, lines int, fresh b
 	return v, err
 }
 
-func (cl ciClient) Workflows(ctx context.Context, repo string, fresh bool) (w wire.CIWorkflows, err error) {
+func (cl ciClient) Workflows(ctx context.Context, repo string, fresh bool) (w checks.CIWorkflows, err error) {
 	err = cl.get(ctx, "/v1/ci/workflows", repoQuery(repo, fresh), &w)
 	return w, err
 }
@@ -227,15 +229,15 @@ func (cl ciClient) Workflows(ctx context.Context, repo string, fresh bool) (w wi
 type waitQuery struct {
 	Repo, Ref, Since string
 	Timeout, Settle  time.Duration
-	Until            wire.CIWaitUntil
+	Until            checks.CIWaitUntil
 	Started          time.Time
 	Workflows        []string
 }
 
-func (cl ciClient) Wait(ctx context.Context, w waitQuery) (r wire.CIRollup, err error) {
+func (cl ciClient) Wait(ctx context.Context, w waitQuery) (r checks.CIRollup, err error) {
 	q := url.Values{"repo": {w.Repo}, "ref": {w.Ref},
 		"timeout": {strconv.Itoa(int(w.Timeout / time.Second))}, "settle": {strconv.Itoa(int(w.Settle / time.Second))},
-		"started": {strconv.FormatInt(w.Started.Unix(), 10)}, "until": {string(cmp.Or(w.Until, wire.CIUntilJob))}}
+		"started": {strconv.FormatInt(w.Started.Unix(), 10)}, "until": {string(cmp.Or(w.Until, checks.CIUntilJob))}}
 	if w.Since != "" {
 		q.Set("since", w.Since)
 	}
@@ -247,13 +249,13 @@ func (cl ciClient) Wait(ctx context.Context, w waitQuery) (r wire.CIRollup, err 
 }
 
 // AddWatch asks home to keep the CI data of a ref fresh.
-func (cl ciClient) AddWatch(ctx context.Context, req wire.CIWatchRequest) (a wire.CIWatchAnswer, err error) {
+func (cl ciClient) AddWatch(ctx context.Context, req checks.CIWatchRequest) (a checks.CIWatchAnswer, err error) {
 	err = cl.post(ctx, "/v1/ci/watches", req, &a)
 	return a, err
 }
 
 // Notify asks the local daemon to type the result into the agent session when the CI ends.
-func (cl ciClient) Notify(ctx context.Context, req wire.CIWatchRequest) (a wire.CIWatchAnswer, err error) {
+func (cl ciClient) Notify(ctx context.Context, req checks.CIWatchRequest) (a checks.CIWatchAnswer, err error) {
 	err = cl.post(ctx, "/v1/ci/notify", req, &a)
 	return a, err
 }
@@ -277,7 +279,7 @@ func (c *cli) ciDigest(ctx context.Context, args []string) error {
 	if len(words) != 0 {
 		return ciUsageErr()
 	}
-	var d wire.CIDigest
+	var d work.CIDigest
 	if err := c.daemonCall(ctx, http.MethodGet, "/v1/ci/digest", nil, &d); err != nil {
 		return err
 	}
@@ -328,7 +330,7 @@ func (c *cli) ciStats(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var s wire.CIStats
+	var s checks.CIStats
 	if err := newCIClient(dc).get(ctx, "/v1/ci/stats", q, &s); err != nil {
 		return err
 	}
@@ -343,7 +345,7 @@ func (c *cli) ciStats(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) printCIStats(s wire.CIStats, repo string) {
+func (c *cli) printCIStats(s checks.CIStats, repo string) {
 	cur, prev := s.Current, s.Previous
 	fmt.Fprintf(c.out, "CI in the last %d days: %d runs, %.0f min, %.0f%% passed, median %.1f min, p90 %.1f min, %d reruns, %d hung.\n",
 		s.Days, cur.Runs, cur.Minutes, cur.PassRate*100, cur.MedianMinutes, cur.P90Minutes, cur.Reruns, cur.Hung)
@@ -634,8 +636,8 @@ func (c *cli) ciExplain(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	req := wire.CIExplainRequest{Repo: repo, Attempt: *attempt, Job: *job, Force: *force, Agent: f.agent()}
-	var e wire.CIExplanation
+	req := checks.CIExplainRequest{Repo: repo, Attempt: *attempt, Job: *job, Force: *force, Agent: f.agent()}
+	var e checks.CIExplanation
 	if *cached {
 		e, err = cl.Saved(ctx, id, req)
 	} else {
@@ -664,7 +666,7 @@ func (c *cli) ciLogs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var views []wire.CILogView
+	var views []checks.CILogView
 	if *failed {
 		id, err := ciRunID(pos[0])
 		if err != nil {
@@ -730,8 +732,8 @@ func (c *cli) ciWorkflows(ctx context.Context, args []string) error {
 }
 
 // withTails adds the end of the job log to each failure that has none. A failed log call keeps the failure as it is.
-func (cl ciClient) withTails(ctx context.Context, repo string, fs []wire.CIFailureView, lines int) []wire.CIFailureView {
-	out := make([]wire.CIFailureView, len(fs))
+func (cl ciClient) withTails(ctx context.Context, repo string, fs []checks.CIFailureView, lines int) []checks.CIFailureView {
+	out := make([]checks.CIFailureView, len(fs))
 	for i, f := range fs {
 		if len(f.LogTail) == 0 && f.JobID != "" && lines > 0 {
 			if v, err := cl.Log(ctx, repo, f.JobID, lines, false); err == nil {
@@ -761,7 +763,7 @@ func (c *cli) ciWait(ctx context.Context, args []string) error {
 	_, repoFlag, asJSON, pos, err := c.ciFlags("wait", args, func(fs *flag.FlagSet) {
 		timeout = fs.Duration("timeout", defaultCITimeout, "the longest wait")
 		settle = fs.Duration("settle", time.Minute, "how long to wait for a first run")
-		untilFlag, events = fs.String("until", string(wire.CIUntilJob), "job, run or all"), fs.Bool("events", false, "print one JSON line for each change")
+		untilFlag, events = fs.String("until", string(checks.CIUntilJob), "job, run or all"), fs.Bool("events", false, "print one JSON line for each change")
 		logLines = fs.Int("log-lines", defaultCILogs, "log lines for each failed job")
 		notify = fs.Bool("notify", false, "end at once; OverSire types the result into this agent session")
 		harness, session = fs.String("harness", "", "the harness of this agent"), fs.String("session", "", "the harness session id of this agent")
@@ -770,7 +772,7 @@ func (c *cli) ciWait(ctx context.Context, args []string) error {
 	if err != nil || *timeout <= 0 || *settle < 0 || *logLines < 0 || *asJSON && *events || *notify && (*events || len(workflows) > 0) {
 		return ciUsageErr()
 	}
-	until, err := wire.ParseCIWaitUntil(*untilFlag)
+	until, err := checks.ParseCIWaitUntil(*untilFlag)
 	if err != nil {
 		return ciUsageErr()
 	}
@@ -802,9 +804,9 @@ func (c *cli) ciWatches(ctx context.Context, args []string) error {
 	}
 	cl := newCIClient(d)
 	out := struct {
-		Watches []wire.CIWatch `json:"watches"`
-		Notify  []ci.NotifyJob `json:"notify"`
-	}{[]wire.CIWatch{}, []ci.NotifyJob{}}
+		Watches []checks.CIWatch `json:"watches"`
+		Notify  []ci.NotifyJob   `json:"notify"`
+	}{[]checks.CIWatch{}, []ci.NotifyJob{}}
 	if err := cl.get(ctx, "/v1/ci/watches", nil, &out.Watches); err != nil {
 		return err
 	}
@@ -824,12 +826,12 @@ type ciWaiter struct {
 	c               *cli
 	repo, ref       string
 	timeout, settle time.Duration
-	until           wire.CIWaitUntil
+	until           checks.CIWaitUntil
 	workflows       []string
 	logLines        int
 	json, events    bool
 	pr              ciPrinter
-	prev            *wire.CIRollup
+	prev            *checks.CIRollup
 	shown           string
 	staleSince      time.Time
 	watched         time.Time
@@ -845,12 +847,12 @@ func (w *ciWaiter) watch(ctx context.Context, deadline time.Time) {
 	ttl := min(max(int(time.Until(deadline).Round(time.Second)/time.Second)+60, 60), 7200)
 	ctx, cancel := context.WithTimeout(ctx, ciWatchCall)
 	defer cancel()
-	_, _ = w.cl.AddWatch(ctx, wire.CIWatchRequest{Repo: w.repo, Ref: w.ref, TTL: ttl})
+	_, _ = w.cl.AddWatch(ctx, checks.CIWatchRequest{Repo: w.repo, Ref: w.ref, TTL: ttl})
 }
 
 // notify queues the result for this agent session. If the CI has ended, it works as a wait.
 func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
-	target := &wire.CINotifyTarget{Session: w.c.env("OVERSIRE_SESSION"), PaneKey: w.c.orcaEnv("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
+	target := &checks.CINotifyTarget{Session: w.c.env("OVERSIRE_SESSION"), PaneKey: w.c.orcaEnv("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
 	if h := w.c.agentSession().harness; target.Session == "" && target.PaneKey == "" &&
 		(h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name()) {
 		return &exitError{exitCIUsage, errors.New("OpenCode does not give its Orca pane, so OverSire cannot type the result into this session. Use oversire ci wait without --notify.")}
@@ -866,8 +868,8 @@ func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
 	if ttl < 60 || ttl > 7200 {
 		return &exitError{exitCIUsage, errors.New("With --notify, give --timeout from 1m to 2h.")}
 	}
-	req := wire.CIWatchRequest{Repo: w.repo, Ref: w.ref, TTL: ttl, Notify: target}
-	if w.until != wire.CIUntilJob {
+	req := checks.CIWatchRequest{Repo: w.repo, Ref: w.ref, TTL: ttl, Notify: target}
+	if w.until != checks.CIUntilJob {
 		req.Until = w.until
 	}
 	ans, err := w.cl.Notify(ctx, req)
@@ -895,11 +897,11 @@ func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
 }
 
 // ciExit gives the exit code for a rollup that has ended.
-func ciExit(r wire.CIRollup, ref string) error {
+func ciExit(r checks.CIRollup, ref string) error {
 	switch r.State {
-	case wire.CISuccess:
+	case checks.CISuccess:
 		return nil
-	case wire.CINone:
+	case checks.CINone:
 		return &exitError{exitCINoRuns, errors.New("No CI run started for " + ref + ".")}
 	}
 	return &exitError{exitCIFailed, errSilent}
@@ -907,7 +909,7 @@ func ciExit(r wire.CIRollup, ref string) error {
 
 func (w *ciWaiter) run(ctx context.Context) error {
 	started := time.Now()
-	defer func() { w.c.reportSpan(ctx, wire.SpanRemote, "ci", "oversire ci wait", "", started, time.Now()) }()
+	defer func() { w.c.reportSpan(ctx, usage.SpanRemote, "ci", "oversire ci wait", "", started, time.Now()) }()
 	deadline := started.Add(w.timeout)
 	var since string
 	for {
@@ -948,7 +950,7 @@ func (w *ciWaiter) run(ctx context.Context) error {
 }
 
 // checkStale gives exit 3 when the answers stay stale for ciStaleGrace.
-func (w *ciWaiter) checkStale(r wire.CIRollup) error {
+func (w *ciWaiter) checkStale(r checks.CIRollup) error {
 	if !r.Stale {
 		w.staleSince = time.Time{}
 		return nil
@@ -962,7 +964,7 @@ func (w *ciWaiter) checkStale(r wire.CIRollup) error {
 	return nil
 }
 
-func (w *ciWaiter) progress(r wire.CIRollup) {
+func (w *ciWaiter) progress(r checks.CIRollup) {
 	switch {
 	case w.events:
 		for _, e := range ciEvents(w.prev, r, w.pr.now()) {
@@ -974,7 +976,7 @@ func (w *ciWaiter) progress(r wire.CIRollup) {
 }
 
 func (w *ciWaiter) timedOut() error {
-	state := wire.CINone
+	state := checks.CINone
 	if w.prev != nil {
 		state = w.prev.State
 	}
@@ -985,11 +987,11 @@ func (w *ciWaiter) timedOut() error {
 }
 
 // finish prints the end of the wait and gives the exit code.
-func (w *ciWaiter) finish(ctx context.Context, r wire.CIRollup) error {
+func (w *ciWaiter) finish(ctx context.Context, r checks.CIRollup) error {
 	switch r.State {
-	case wire.CISuccess:
+	case checks.CISuccess:
 		return w.report(r, nil)
-	case wire.CINone:
+	case checks.CINone:
 		err := w.report(r, nil)
 		if err == nil {
 			err = &exitError{exitCINoRuns, errors.New("No CI run started for " + w.ref + ".")}
@@ -1004,8 +1006,8 @@ func (w *ciWaiter) finish(ctx context.Context, r wire.CIRollup) error {
 }
 
 // failuresOf gives the failures of the failed runs of r, with log tails. A run with no conclusion counts when a job failed.
-func (cl ciClient) failuresOf(ctx context.Context, r wire.CIRollup, lines int) []wire.CIFailureView {
-	var out []wire.CIFailureView
+func (cl ciClient) failuresOf(ctx context.Context, r checks.CIRollup, lines int) []checks.CIFailureView {
+	var out []checks.CIFailureView
 	for _, run := range r.Runs {
 		if !ciRunFailed(run) {
 			continue
@@ -1025,25 +1027,25 @@ func (cl ciClient) failuresOf(ctx context.Context, r wire.CIRollup, lines int) [
 }
 
 // withFailedJobs adds a view for each failed job of run that has none.
-func withFailedJobs(fs []wire.CIFailureView, run wire.CIRunView) []wire.CIFailureView {
+func withFailedJobs(fs []checks.CIFailureView, run checks.CIRunView) []checks.CIFailureView {
 	fs = slices.Clone(fs)
 	for _, j := range run.FailedJobs() {
-		if !slices.ContainsFunc(fs, func(f wire.CIFailureView) bool { return f.JobID == j.ID }) {
-			fs = append(fs, wire.CIFailureView{Job: j.Name, JobID: j.ID, Messages: []string{}, URL: j.URL})
+		if !slices.ContainsFunc(fs, func(f checks.CIFailureView) bool { return f.JobID == j.ID }) {
+			fs = append(fs, checks.CIFailureView{Job: j.Name, JobID: j.ID, Messages: []string{}, URL: j.URL})
 		}
 	}
 	return fs
 }
 
-func (w *ciWaiter) report(r wire.CIRollup, fails []wire.CIFailureView) error {
+func (w *ciWaiter) report(r checks.CIRollup, fails []checks.CIFailureView) error {
 	switch {
 	case w.json:
 		for i := range r.Runs {
 			r.Runs[i].Failures = nil
 		}
 		return w.c.ciJSON(struct {
-			wire.CIRollup
-			FailureViews []wire.CIFailureView `json:"failureViews,omitempty"`
+			checks.CIRollup
+			FailureViews []checks.CIFailureView `json:"failureViews,omitempty"`
 		}{r, fails})
 	case w.events:
 		for _, f := range fails {
@@ -1103,14 +1105,14 @@ type ciEvent struct {
 	tie  int // sort order at one time: 0 run not ended, 1 job, 2 run ended
 }
 
-func jobState(j wire.CIJob) string {
+func jobState(j checks.CIJob) string {
 	if j.Conclusion != "" {
 		return j.Conclusion
 	}
 	return j.Status
 }
 
-func runState(r wire.CIRunView) string {
+func runState(r checks.CIRunView) string {
 	if r.Conclusion != "" {
 		return r.Conclusion
 	}
@@ -1118,12 +1120,12 @@ func runState(r wire.CIRunView) string {
 }
 
 // ciRunFailed tells if a run failed. A run with no conclusion has failed when a job failed.
-func ciRunFailed(r wire.CIRunView) bool {
+func ciRunFailed(r checks.CIRunView) bool {
 	return ciFailedState(r.Conclusion) || r.Conclusion == "" && len(r.FailedJobs()) > 0
 }
 
 // ciCounts gives the failed and the total number of runs and checks.
-func ciCounts(r wire.CIRollup) (failed, total int) {
+func ciCounts(r checks.CIRollup) (failed, total int) {
 	for _, run := range r.Runs {
 		total++
 		if ciRunFailed(run) {
@@ -1142,7 +1144,7 @@ func ciCounts(r wire.CIRollup) (failed, total int) {
 // ciEvents gives the changes from prev to next: run and job lines in time order, then one rollup line.
 // A nil prev is the first answer. It gives the current state only, with no missed states.
 // seen is the time of the answer. It stands in for a change time that GitHub did not give.
-func ciEvents(prev *wire.CIRollup, next wire.CIRollup, seen time.Time) []ciEvent {
+func ciEvents(prev *checks.CIRollup, next checks.CIRollup, seen time.Time) []ciEvent {
 	type was struct {
 		state string
 		rank  int
@@ -1198,8 +1200,8 @@ func ciEvents(prev *wire.CIRollup, next wire.CIRollup, seen time.Time) []ciEvent
 			if cur == 2 {
 				e.secs = jobSeconds(j)
 			}
-			if wire.CIFailedConclusion(j.Conclusion) {
-				if i := slices.IndexFunc(j.Steps, func(s wire.CIStep) bool { return wire.CIFailedConclusion(s.Conclusion) }); i >= 0 {
+			if checks.CIFailedConclusion(j.Conclusion) {
+				if i := slices.IndexFunc(j.Steps, func(s checks.CIStep) bool { return checks.CIFailedConclusion(s.Conclusion) }); i >= 0 {
 					e.Step = j.Steps[i].Name
 				}
 			}
@@ -1248,7 +1250,7 @@ func ciStateWord(state string) (symbol, word string) {
 		return "▶", "started"
 	case state == "success":
 		return "✓", "success"
-	case wire.CIFailedConclusion(state):
+	case checks.CIFailedConclusion(state):
 		return "✗", strings.ReplaceAll(state, "_", " ")
 	case slices.Contains([]string{"cancelled", "skipped", "neutral", "action_required", "stale", "completed"}, state):
 		return "–", strings.ReplaceAll(state, "_", " ")
@@ -1264,7 +1266,7 @@ type ciPrinter struct {
 }
 
 // Fresh prints a line when the answer is old or the quota is low.
-func (p ciPrinter) Fresh(f wire.CIFreshness) {
+func (p ciPrinter) Fresh(f checks.CIFreshness) {
 	if f.Stale && !f.AsOf.IsZero() {
 		fmt.Fprintf(p.w, "The CI state is %d min old. The daemon does not poll it. Run: oversire status\n", int(p.now().Sub(f.AsOf)/time.Minute))
 	} else if f.Stale {
@@ -1276,7 +1278,7 @@ func (p ciPrinter) Fresh(f wire.CIFreshness) {
 }
 
 // Watches prints the watches of the group and the notify jobs of this machine.
-func (p ciPrinter) Watches(ws []wire.CIWatch, jobs []ci.NotifyJob) {
+func (p ciPrinter) Watches(ws []checks.CIWatch, jobs []ci.NotifyJob) {
 	if len(ws) == 0 && len(jobs) == 0 {
 		fmt.Fprintln(p.w, "No watches and no notify jobs.")
 		return
@@ -1317,7 +1319,7 @@ func ciDuration(s int) string {
 
 func short(sha string) string { return sha[:min(len(sha), 7)] }
 
-func (p ciPrinter) runLine(r wire.CIRunView) string {
+func (p ciPrinter) runLine(r checks.CIRunView) string {
 	name := r.Workflow
 	if name == "" {
 		name = r.Name
@@ -1332,7 +1334,7 @@ func (p ciPrinter) runLine(r wire.CIRunView) string {
 	return s
 }
 
-func (p ciPrinter) Rollup(r wire.CIRollup) error {
+func (p ciPrinter) Rollup(r checks.CIRollup) error {
 	p.Fresh(r.CIFreshness)
 	fmt.Fprintf(p.w, "%s %s (%s): %s\n", r.Repo, short(r.SHA), r.Ref, r.State)
 	for _, run := range r.Runs {
@@ -1341,7 +1343,7 @@ func (p ciPrinter) Rollup(r wire.CIRollup) error {
 	for _, ck := range r.Checks {
 		fmt.Fprintf(p.w, "  check %s  %s  %s\n", ck.Name, ck.State, ck.URL)
 	}
-	if r.State == wire.CINone {
+	if r.State == checks.CINone {
 		fmt.Fprintln(p.w, "  No CI run found for this commit.")
 	}
 	return nil
@@ -1351,7 +1353,7 @@ func (p ciPrinter) Rollup(r wire.CIRollup) error {
 type ciOpenItem struct{ name, eta string }
 
 // ciOpen lists the runs with no conclusion, with their running jobs and the count of queued jobs, and the checks that are pending or running.
-func ciOpen(r wire.CIRollup) []ciOpenItem {
+func ciOpen(r checks.CIRollup) []ciOpenItem {
 	var out []ciOpenItem
 	for _, run := range r.Runs {
 		if run.Conclusion != "" {
@@ -1385,7 +1387,7 @@ func ciOpen(r wire.CIRollup) []ciOpenItem {
 		out = append(out, it)
 	}
 	for _, ck := range r.Checks {
-		if ck.State == wire.CICheckPending || ck.State == wire.CICheckRunning {
+		if ck.State == checks.CICheckPending || ck.State == checks.CICheckRunning {
 			out = append(out, ciOpenItem{name: ck.Name})
 		}
 	}
@@ -1393,7 +1395,7 @@ func ciOpen(r wire.CIRollup) []ciOpenItem {
 }
 
 // ciOpenNames names the runs and checks that have not ended, in rollup order.
-func ciOpenNames(r wire.CIRollup) []string {
+func ciOpenNames(r checks.CIRollup) []string {
 	var out []string
 	for _, it := range ciOpen(r) {
 		out = append(out, it.name)
@@ -1402,7 +1404,7 @@ func ciOpenNames(r wire.CIRollup) []string {
 }
 
 // ciJobCounts counts the units of a rollup: each job, a run with no jobs data, and each check.
-func ciJobCounts(r wire.CIRollup) (done, failed, total int) {
+func ciJobCounts(r checks.CIRollup) (done, failed, total int) {
 	for _, run := range r.Runs {
 		if len(run.Jobs) == 0 {
 			total++
@@ -1419,14 +1421,14 @@ func ciJobCounts(r wire.CIRollup) (done, failed, total int) {
 			if j.Conclusion != "" || run.Conclusion != "" {
 				done++
 			}
-			if wire.CIFailedConclusion(j.Conclusion) {
+			if checks.CIFailedConclusion(j.Conclusion) {
 				failed++
 			}
 		}
 	}
 	for _, ck := range r.Checks {
 		total++
-		if ck.State != wire.CICheckPending && ck.State != wire.CICheckRunning {
+		if ck.State != checks.CICheckPending && ck.State != checks.CICheckRunning {
 			done++
 		}
 		if ciFailedState(string(ck.State)) {
@@ -1460,7 +1462,7 @@ func (p ciPrinter) Events(es []ciEvent) {
 }
 
 // jobSeconds gives the run time of a job in seconds, or 0 when a time is missing.
-func jobSeconds(j wire.CIJob) int {
+func jobSeconds(j checks.CIJob) int {
 	start, err1 := time.Parse(time.RFC3339, j.StartedAt)
 	end, err2 := time.Parse(time.RFC3339, j.CompletedAt)
 	if err1 != nil || err2 != nil || !end.After(start) {
@@ -1472,7 +1474,7 @@ func jobSeconds(j wire.CIJob) int {
 // Progress prints one line for each run or job state change since prev, also on the first answer.
 // Then it prints one wait line that names the open runs and checks.
 // It skips the wait line when its key is shown. The key is the line with no ETA, so a new ETA alone prints nothing.
-func (p ciPrinter) Progress(prev *wire.CIRollup, r wire.CIRollup, shown string) string {
+func (p ciPrinter) Progress(prev *checks.CIRollup, r checks.CIRollup, shown string) string {
 	p.Fresh(r.CIFreshness)
 	p.Events(ciEvents(prev, r, p.now()))
 	done, failed, total := ciJobCounts(r)
@@ -1500,7 +1502,7 @@ func (p ciPrinter) Progress(prev *wire.CIRollup, r wire.CIRollup, shown string) 
 	return key
 }
 
-func (p ciPrinter) Runs(page wire.CIRunsPage) error {
+func (p ciPrinter) Runs(page checks.CIRunsPage) error {
 	p.Fresh(page.CIFreshness)
 	if len(page.Runs) == 0 {
 		fmt.Fprintln(p.w, "No runs found.")
@@ -1514,7 +1516,7 @@ func (p ciPrinter) Runs(page wire.CIRunsPage) error {
 	return nil
 }
 
-func (p ciPrinter) Run(a wire.CIRunAnswer, repo string, jobs bool) error {
+func (p ciPrinter) Run(a checks.CIRunAnswer, repo string, jobs bool) error {
 	p.Fresh(a.CIFreshness)
 	r := a.Run
 	fmt.Fprintf(p.w, "%s  attempt %d  %s %s\n  %s\n", p.runLine(r), r.Attempt, short(r.SHA), r.Branch, r.URL)
@@ -1532,7 +1534,7 @@ func (p ciPrinter) Run(a wire.CIRunAnswer, repo string, jobs bool) error {
 	return nil
 }
 
-func ciStepState(s wire.CIStep) string {
+func ciStepState(s checks.CIStep) string {
 	if s.Conclusion != "" {
 		return s.Conclusion
 	}
@@ -1540,7 +1542,7 @@ func ciStepState(s wire.CIStep) string {
 }
 
 // Failure prints one failed job and the command that reads its log.
-func (p ciPrinter) Failure(f wire.CIFailureView, repo string) {
+func (p ciPrinter) Failure(f checks.CIFailureView, repo string) {
 	fmt.Fprintf(p.w, "FAILED job %s", f.Job)
 	if f.Step != "" {
 		fmt.Fprintf(p.w, ", step %s", f.Step)
@@ -1563,7 +1565,7 @@ func (p ciPrinter) Failure(f wire.CIFailureView, repo string) {
 	}
 }
 
-func (p ciPrinter) Failures(a wire.CIFailuresAnswer, repo string) error {
+func (p ciPrinter) Failures(a checks.CIFailuresAnswer, repo string) error {
 	p.Fresh(a.CIFreshness)
 	if len(a.Failures) == 0 {
 		fmt.Fprintf(p.w, "Run %s has no failed job.\n", a.Run)
@@ -1578,7 +1580,7 @@ func (p ciPrinter) Failures(a wire.CIFailuresAnswer, repo string) error {
 }
 
 // Explanation prints the cause, the fix, the confidence and the next command.
-func (p ciPrinter) Explanation(e wire.CIExplanation) error {
+func (p ciPrinter) Explanation(e checks.CIExplanation) error {
 	fix := e.Fix
 	if fix == "" {
 		fix = "none"
@@ -1596,7 +1598,7 @@ func (p ciPrinter) Explanation(e wire.CIExplanation) error {
 	return nil
 }
 
-func (p ciPrinter) Workflows(w wire.CIWorkflows) error {
+func (p ciPrinter) Workflows(w checks.CIWorkflows) error {
 	p.Fresh(w.CIFreshness)
 	for _, wf := range w.Workflows {
 		fmt.Fprintf(p.w, "%s  %s  %s  %s\n", wf.ID, wf.Name, wf.State, wf.Path)

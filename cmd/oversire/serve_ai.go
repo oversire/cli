@@ -14,7 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/usage"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
@@ -38,7 +41,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
 
@@ -95,7 +97,7 @@ func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	})
 	d.acts.Add(webserver.AIActions(client)...)
 	d.srv.Handle(webserver.AIRoutes(client, d.machine)...)
-	out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
+	out := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
 	return client, ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
 		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: c.log}
 }
@@ -107,9 +109,9 @@ type aiSpend struct {
 }
 
 func (a aiSpend) AddSpend(ctx context.Context, s ai.Spend) error {
-	_, err := a.rows.Usage().AppendUsage(ctx, []wire.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
-		Session: s.Session, Phase: wire.UsageOther, Item: s.Item,
-		Tokens: wire.TokenCounts{Input: s.Input, Output: s.Output, CacheRead: s.CacheRead}}})
+	_, err := a.rows.Usage().AppendUsage(ctx, []usage.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
+		Session: s.Session, Phase: usage.UsageOther, Item: s.Item,
+		Tokens: usage.TokenCounts{Input: s.Input, Output: s.Output, CacheRead: s.CacheRead}}})
 	return err
 }
 
@@ -121,9 +123,9 @@ type jobsServe struct {
 	ci       *ci.Book
 	oplog    *fleet.Records
 	device   func() string
-	explain  func(ctx context.Context, repo string, run wire.CIRun) error
+	explain  func(ctx context.Context, repo string, run checks.CIRun) error
 	findings *finding.Store
-	changed  func(wire.VerifyFinding)
+	changed  func(checks.VerifyFinding)
 	acts     *action.Book
 	board    *work.Board
 	rows     *events.Store
@@ -163,7 +165,7 @@ func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.
 			return n
 		},
 	}
-	stats := func(_ context.Context, days int) (current, previous wire.CITotals, since, until time.Time, err error) {
+	stats := func(_ context.Context, days int) (current, previous checks.CITotals, since, until time.Time, err error) {
 		st, err := d.ci.Stats(ci.StatsQuery{Days: days})
 		return st.Current, st.Previous, st.Since, st.Until, err
 	}
@@ -179,7 +181,7 @@ func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.
 func (d jobsServe) itemWork() map[string]automation.WorkState {
 	plan := d.plan()
 	out := map[string]automation.WorkState{}
-	latest := map[[3]string]wire.CIRun{} // by item, repo and workflow
+	latest := map[[3]string]checks.CIRun{} // by item, repo and workflow
 	for _, repo := range plan.Repos {
 		links := plan.Links
 		list, _ := d.feed.Changes(repo.Path)
@@ -205,7 +207,7 @@ func (d jobsServe) itemWork() map[string]automation.WorkState {
 	}
 	delete(out, "") // no item
 	for _, w := range out {
-		slices.SortFunc(w.Runs, func(a, b wire.CIRun) int {
+		slices.SortFunc(w.Runs, func(a, b checks.CIRun) int {
 			return cmp.Or(cmp.Compare(b.CreatedAt, a.CreatedAt), cmp.Compare(a.URL, b.URL))
 		})
 	}
@@ -244,11 +246,11 @@ func (d jobsServe) links(key string) (pr, ci string) {
 }
 
 // watched tells if a working or waiting session is on the item or on the branch of a run.
-func (d jobsServe) watched(repo string, run wire.CIRun) bool {
+func (d jobsServe) watched(repo string, run checks.CIRun) bool {
 	links := d.plan().Links
 	busy := map[string]bool{}
 	for _, s := range d.sessions.all() {
-		if s.State != wire.PhaseWorking && s.State != wire.PhaseWaiting {
+		if s.State != session.PhaseWorking && s.State != session.PhaseWaiting {
 			continue
 		}
 		if s.Branch == run.HeadBranch && s.Branch != "" && s.Branch != "main" && s.Branch != "develop" {
@@ -281,7 +283,7 @@ func (h sessionHost) remote() (daemonClient, bool) {
 	return daemonClient{base: base, token: token, http: &http.Client{Timeout: 10 * time.Second}}, ok
 }
 
-func (h sessionHost) all() []wire.DaemonSession {
+func (h sessionHost) all() []session.DaemonSession {
 	if _, ok := h.remote(); !ok {
 		return h.book.All()
 	}
@@ -289,7 +291,7 @@ func (h sessionHost) all() []wire.DaemonSession {
 }
 
 // others gives the sessions of the sessions machine when that is another machine.
-func (h sessionHost) others() []wire.DaemonSession {
+func (h sessionHost) others() []session.DaemonSession {
 	d, ok := h.remote()
 	if !ok {
 		return nil
@@ -302,8 +304,8 @@ func (h sessionHost) others() []wire.DaemonSession {
 }
 
 // read runs a read order of a session: on this machine, or through the daemon of its machine.
-func (h sessionHost) read(ctx context.Context, s wire.DaemonSession, p wire.Payload) (wire.WorkOrderResult, error) {
-	var none wire.WorkOrderResult
+func (h sessionHost) read(ctx context.Context, s session.DaemonSession, p session.Payload) (session.WorkOrderResult, error) {
+	var none session.WorkOrderResult
 	if s.Machine == h.machine {
 		if !h.reg.Has(s.Runtime) {
 			return none, runtime.ErrUnsupported
@@ -319,22 +321,22 @@ func (h sessionHost) read(ctx context.Context, s wire.DaemonSession, p wire.Payl
 		return none, errors.New("No daemon of " + s.Machine + " is in the group.")
 	}
 	d := daemonClient{base: base, token: token, http: &http.Client{Timeout: 10 * time.Second}}
-	return d.order(ctx, s, "status-"+wire.RandomHex(8), p, readWait)
+	return d.order(ctx, s, "status-"+app.RandomHex(8), p, readWait)
 }
 
-func (h sessionHost) history(ctx context.Context, s wire.DaemonSession, b wire.HistoryBudget) (wire.SessionDigest, error) {
-	res, err := h.read(ctx, s, wire.HistoryPayload{Session: orderRef(s), Budget: &b})
+func (h sessionHost) history(ctx context.Context, s session.DaemonSession, b session.HistoryBudget) (session.SessionDigest, error) {
+	res, err := h.read(ctx, s, session.HistoryPayload{Session: orderRef(s), Budget: &b})
 	if err == nil && res.Digest == nil {
 		err = errors.New("The session gave no history.")
 	}
 	if err != nil {
-		return wire.SessionDigest{}, err
+		return session.SessionDigest{}, err
 	}
 	return *res.Digest, nil
 }
 
-func (h sessionHost) screen(ctx context.Context, s wire.DaemonSession) ([]string, error) {
-	res, err := h.read(ctx, s, wire.ReadPayload{Session: orderRef(s), Lines: 200})
+func (h sessionHost) screen(ctx context.Context, s session.DaemonSession) ([]string, error) {
+	res, err := h.read(ctx, s, session.ReadPayload{Session: orderRef(s), Lines: 200})
 	return res.Lines, err
 }
 
@@ -375,7 +377,7 @@ func (c *cli) buildJobs(ctx context.Context, p *parts) error {
 	oplog, store, device, prefs, ciBook, srv := p.oplog, p.store, p.device, p.prefs, p.ciBook, p.srv
 	acts, feed, starts, plan, findings, jobOptions := p.acts, p.feed, p.starts, p.plan, p.findings, p.jobOptions
 	explainer := p.explainer
-	findingNotify := func(wire.VerifyFinding) { pageSignals.Changed(webserver.SignalFindings) }
+	findingNotify := func(checks.VerifyFinding) { pageSignals.Changed(webserver.SignalFindings) }
 	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: p.board, rows: rows}

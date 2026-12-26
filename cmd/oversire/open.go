@@ -41,7 +41,7 @@ func (c *cli) openPage(ctx context.Context, command, start string, args []string
 	if err != nil {
 		return err
 	}
-	res, err := d.Open(ctx, wire.OpenRequest{Path: p.Route, Focus: p.Focus, On: *on, Agent: f.agent()})
+	res, err := d.Open(ctx, fleet.OpenRequest{Path: p.Route, Focus: p.Focus, On: *on, Agent: f.agent()})
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {
 		return &exitError{1, errors.New("Update the daemon: oversire update")}
 	}
@@ -57,7 +57,7 @@ func (c *cli) openPage(ctx context.Context, command, start string, args []string
 		return enc.Encode(res)
 	}
 	switch {
-	case res.How == wire.OpenByInput && res.Idle != nil:
+	case res.How == fleet.OpenByInput && res.Idle != nil:
 		fmt.Fprintf(c.out, "Opened on %s (active %d s ago, from the %q group)\n", res.Machine, *res.Idle, res.Group)
 	default:
 		fmt.Fprintf(c.out, "Opened on %s\n", res.Machine)
@@ -90,8 +90,8 @@ func (c *cli) openHere(ctx context.Context, link string, asJSON bool) error {
 }
 
 // Open posts POST /v1/open.
-func (d daemonClient) Open(ctx context.Context, r wire.OpenRequest) (wire.OpenResult, error) {
-	var res wire.OpenResult
+func (d daemonClient) Open(ctx context.Context, r fleet.OpenRequest) (fleet.OpenResult, error) {
+	var res fleet.OpenResult
 	err := d.call(ctx, http.MethodPost, "/v1/open", r, &res)
 	return res, err
 }

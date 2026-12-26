@@ -20,8 +20,8 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/flow/pace"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage/prices"
-	"github.com/oversire/cli/wire"
 )
 
 // addAgentActions adds the actions of the agents, the accounts, the limits, the prices and the time ties.
@@ -49,7 +49,7 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 	}
 	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: agentSessions{book}, Log: c.log})
 	linker := agentaccount.NewLinker(agentSessions{book}, accBook, local.SessionAccounts(), c.log)
-	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {
+	book.OnSend(func(s session.DaemonSession, action string, at time.Time) {
 		sessionRows.OnSend(s, action, at)
 		watch.OnSession(s, action, at)
 		linker.Kick()

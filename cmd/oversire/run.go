@@ -24,8 +24,8 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -276,7 +276,7 @@ func (c *cli) hubTask(client *hub.Client) func(context.Context) error {
 // orderRuntimes gives the work orders of the hub and of the apps to the runtimes.
 type orderRuntimes struct{ *runtime.Registry }
 
-func (o orderRuntimes) Do(ctx context.Context, w wire.WorkOrder) (*wire.WorkOrderResult, error) {
+func (o orderRuntimes) Do(ctx context.Context, w orders.WorkOrder) (*session.WorkOrderResult, error) {
 	return o.Registry.Do(ctx, w.Runtime, runtime.Order{ID: w.ID, ExpiresAt: w.ExpiresAt}, w.Payload)
 }
 
@@ -288,10 +288,10 @@ type reports struct {
 }
 
 // reporter gets the session reports of the oversire runtime. A pathsReporter also gets the changed paths.
-type reporter interface{ Report(s wire.RunnerSession) }
+type reporter interface{ Report(s session.RunnerSession) }
 
 type pathsReporter interface {
-	ReportPaths(order string, p wire.ChangedPaths)
+	ReportPaths(order string, p session.ChangedPaths)
 }
 
 func (r *reports) add(s reporter) {
@@ -306,7 +306,7 @@ func (r *reports) all() []reporter {
 	return slices.Clone(r.sinks)
 }
 
-func (r *reports) Report(s wire.RunnerSession) {
+func (r *reports) Report(s session.RunnerSession) {
 	for _, sink := range r.all() {
 		sink.Report(s)
 	}
@@ -326,7 +326,7 @@ func (r *reports) booted(known func(id string) bool) {
 	}
 }
 
-func (r *reports) ReportPaths(order string, p wire.ChangedPaths) {
+func (r *reports) ReportPaths(order string, p session.ChangedPaths) {
 	for _, sink := range r.all() {
 		if pr, ok := sink.(pathsReporter); ok {
 			pr.ReportPaths(order, p)
