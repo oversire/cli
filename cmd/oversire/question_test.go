@@ -161,10 +161,10 @@ func TestQuestionAnswerOutcomes(t *testing.T) {
 		res := result
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
-				json.NewEncoder(w).Encode(session.DaemonQuestionsPage{Questions: sampleQuestions()})
+				_ = json.NewEncoder(w).Encode(session.DaemonQuestionsPage{Questions: sampleQuestions()})
 				return
 			}
-			json.NewEncoder(w).Encode(session.DaemonAnswerResult{Result: res})
+			_ = json.NewEncoder(w).Encode(session.DaemonAnswerResult{Result: res})
 		}))
 		out.Reset()
 		if err := c.dispatch(context.Background(), []string{"question", "answer", "q1", "x"}); err != nil || !strings.Contains(out.String(), want) {
@@ -207,10 +207,10 @@ func TestQuestionDismissAndShow(t *testing.T) {
 	c2, out2, _ := testCLI(t, "")
 	fakeDaemon(t, c2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/questions/q1/given" {
-			json.NewEncoder(w).Encode(map[string]any{"answer": session.QuestionAnswer{ID: "q1", Note: "n", Items: []session.QuestionAnswerItem{{ID: "i1", Choices: []string{"SQLite"}}}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"answer": session.QuestionAnswer{ID: "q1", Note: "n", Items: []session.QuestionAnswerItem{{ID: "i1", Choices: []string{"SQLite"}}}}})
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"answer": nil})
+		_ = json.NewEncoder(w).Encode(map[string]any{"answer": nil})
 	}))
 	if err := c2.dispatch(context.Background(), []string{"question", "show", "q1"}); err != nil {
 		t.Fatal(err)
