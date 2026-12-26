@@ -10,7 +10,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// Rows writes the rows of the daemon (capture.Writer).
+// Rows writes the rows of the daemon (session.Writer).
 type Rows interface {
 	Add(ctx context.Context, d event.Draft)
 }
