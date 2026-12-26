@@ -76,8 +76,8 @@ func (s *Store) Save(r *record) error {
 	return s.write(string(r.Kind)+"-"+r.Key+".json", r)
 }
 
-// Load reads each record file. A bad file is in the error, and the other records load.
-func (s *Store) Load() ([]*record, error) {
+// load reads each record file. A bad file is in the error, and the other records load.
+func (s *Store) load() ([]*record, error) {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

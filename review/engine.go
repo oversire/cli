@@ -131,7 +131,7 @@ func NewEngine(d Deps) *Engine {
 		d.Notify = func(wire.ReviewEvent) {}
 	}
 	e := &Engine{Log: slog.Default(), d: d, cache: NewCache(d.Git, d.Order, d.Clock), recs: map[string]*record{}, sent: map[string]time.Time{}, working: map[string]bool{}}
-	recs, err := d.Store.Load()
+	recs, err := d.Store.load()
 	if err != nil {
 		e.Log.Warn("review load", "err", err)
 	}
@@ -156,7 +156,7 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 	roots := e.allRoots(ctx)
 	if kind != wire.ReviewPlan {
 		gs := e.groups(roots)
-		states := e.cache.Groups(ctx, gs)
+		states := e.cache.states(ctx, gs)
 		var rows []wire.ReviewSummary
 		for _, g := range gs {
 			st, ok := states[g.Dir()]
@@ -378,7 +378,7 @@ func (e *Engine) repoOf(ctx context.Context, key, repo string) (group, wire.Revi
 
 // codeSummary gives the summary of the group g and its repos in merge order, computed live.
 func (e *Engine) codeSummary(ctx context.Context, g group) (wire.ReviewSummary, []wire.ReviewRepo, error) {
-	st := e.cache.Group(ctx, g)
+	st := e.cache.state(ctx, g)
 	if st.Err != nil {
 		return wire.ReviewSummary{}, nil, st.Err
 	}
