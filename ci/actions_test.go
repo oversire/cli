@@ -279,7 +279,7 @@ func TestForwardPostsBody(t *testing.T) {
 	self := func() wire.GroupMember { return wire.GroupMember{Machine: "mba"} }
 	fwd := NewForward(homeIs{machine: "mba", home: "mbp", base: hs.URL, token: "tok"}, &http.Client{Timeout: 5 * time.Second})
 	mine := &fakeCaller{}
-	routes := NewRoutes(home.x, nil, mine, nil, NewLimiter(time.Second, home.clk.now), fwd, self, nil)
+	routes := NewRoutes(home.x, NewDesk(home.x, mine, nil, NewLimiter(time.Second, home.clk.now), self, nil), nil, fwd)
 	mux := http.NewServeMux()
 	for _, r := range routes.Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)

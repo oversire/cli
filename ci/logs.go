@@ -112,7 +112,7 @@ func (l *Logs) run(ctx context.Context, key string, f *flight, repo, jobID strin
 	lim := "log:" + key
 	if fresh {
 		if retry, ok := l.lim.Allow(lim); !ok {
-			f.err = tooSoonError{retry: retry, window: l.lim.Window(), what: "log"}
+			f.err = &TooSoonError{retry: retry, window: l.lim.Window(), what: "log"}
 			return
 		}
 	}

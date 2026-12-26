@@ -1,8 +1,6 @@
 package ci
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/oversire/cli/action"
@@ -41,7 +39,7 @@ func (r *Routes) write(name string, fill func(in *wire.CIActionRequest, id strin
 		if !server.Decode(w, req, action.MaxCallBody, "", &in) {
 			return
 		}
-		repo, err := checkRepo(in.Repo)
+		repo, err := CheckRepo(in.Repo)
 		if err == nil {
 			err = fill(&in, req.PathValue("id"))
 		}
@@ -49,39 +47,8 @@ func (r *Routes) write(name string, fill func(in *wire.CIActionRequest, id strin
 			r.fail(w, err)
 			return
 		}
-		st, err := r.x.Repo(repo)
-		if err != nil {
-			r.fail(w, err)
-			return
-		}
-		in.Repo = st.Repo
-		res, err := r.act(req.Context(), name, in, server.WhoCalls(req, r.self().Machine))
-		if err != nil {
-			r.fail(w, err)
-			return
-		}
-		if (name == CallRerun || name == CallRerunJob) && !res.Noop && res.Run != nil {
-			r.x.ExpectAttempt(st.Repo, in.Run, res.Run.Attempt+1)
-		}
-		server.WriteJSON(w, http.StatusOK, res)
+		in.Repo = repo
+		res, err := r.desk.Write(req.Context(), server.WhoCalls(req, r.desk.Self()), name, in)
+		r.reply(w, res, err)
 	}
-}
-
-// act runs one ci.* write and gives its data. The agent goes in the request, not in the args.
-func (r *Routes) act(ctx context.Context, id string, in wire.CIActionRequest, who server.Who) (wire.CIActionResult, error) {
-	agent := in.Agent
-	in.Agent = ""
-	args, err := json.Marshal(in)
-	if err != nil {
-		return wire.CIActionResult{}, err
-	}
-	data, err := r.send(ctx, who, id, agent, args)
-	if err != nil {
-		return wire.CIActionResult{}, err
-	}
-	var res wire.CIActionResult
-	if err := json.Unmarshal(data, &res); err != nil {
-		return wire.CIActionResult{}, &RefusedCall{Summary: "OverSire sent no result for " + id + "."}
-	}
-	return res, nil
 }

@@ -156,7 +156,7 @@ func (e *Explainer) Explain(ctx context.Context, runID string, req wire.CIExplai
 // name and the attempt number.
 func (e *Explainer) failedRun(runID string, req wire.CIExplainRequest) (wire.CIRun, wire.CIExplainRequest, error) {
 	none := wire.CIRun{}
-	repo, err := checkRepo(req.Repo)
+	repo, err := CheckRepo(req.Repo)
 	if err != nil {
 		return none, req, err
 	}
@@ -231,7 +231,7 @@ func (e *Explainer) explain(ctx context.Context, key string, run wire.CIRun, req
 			return res, err
 		}
 	} else if retry, ok := e.lim.Allow("explain:" + key); !ok {
-		return wire.CIExplanation{}, tooSoonError{retry: retry, window: e.lim.Window(), what: "explanation"}
+		return wire.CIExplanation{}, &TooSoonError{retry: retry, window: e.lim.Window(), what: "explanation"}
 	}
 	var res wire.CIExplanation
 	var err error

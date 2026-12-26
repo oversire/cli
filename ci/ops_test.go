@@ -326,7 +326,8 @@ func TestOps(t *testing.T) {
 	t.Run("the typed route with no app", func(t *testing.T) {
 		r := newOpsRig(t)
 		a := newAPI(t)
-		a.env, a.routes.x, a.routes.calls = r.env, r.x, bookCalls{r.book}
+		a.env, a.routes.x = r.env, r.x
+		a.routes.desk = NewDesk(r.x, bookCalls{r.book}, nil, NewLimiter(time.Second, r.clk.now), func() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }, nil)
 		resp, err := http.Post(a.srv.URL+"/v1/ci/runs/4/rerun", "application/json", strings.NewReader(`{"repo":"fake/app"}`))
 		if err != nil {
 			t.Fatal(err)

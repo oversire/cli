@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -70,7 +71,7 @@ func (w *Watches) Add(req wire.CIWatchRequest, machine string) (wire.CIWatchAnsw
 		return wire.CIWatchAnswer{}, ErrBadTTL
 	}
 	repo := strings.TrimSpace(req.Repo)
-	if parts := strings.Split(repo, "/"); len(parts) < 2 || slicesHasEmpty(parts) {
+	if parts := strings.Split(repo, "/"); len(parts) < 2 || slices.Contains(parts, "") {
 		return wire.CIWatchAnswer{}, invalid("Give the repo as owner/name.")
 	}
 	st, err := w.index.Repo(repo)

@@ -2,7 +2,6 @@ package ci
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -20,7 +19,6 @@ import (
 const (
 	defaultRuns = 30
 	maxRuns     = 200
-	freshWait   = 10 * time.Second
 )
 
 var (
@@ -34,46 +32,29 @@ type capabilityError struct{ ci, capability string }
 func (e capabilityError) Error() string      { return e.ci + " has no " + e.capability + "." }
 func (capabilityError) Is(target error) bool { return target == ErrMissingCapability }
 
-// tooSoonError tells that a fresh read of the same thing ran less than a window ago.
-type tooSoonError struct {
+// TooSoonError tells that a fresh read of the same thing ran less than a window ago.
+type TooSoonError struct {
 	retry, window time.Duration
 	what          string
 }
 
-func (e tooSoonError) wait() int { return int(math.Ceil(e.retry.Seconds())) }
-func (e tooSoonError) Error() string {
-	return fmt.Sprintf("Wait %d s. OverSire fetched this %s %d s ago.", e.wait(), e.what, int(e.window.Seconds())-e.wait())
+// Wait is the time to wait, in seconds.
+func (e *TooSoonError) Wait() int { return int(math.Ceil(e.retry.Seconds())) }
+func (e *TooSoonError) Error() string {
+	return fmt.Sprintf("Wait %d s. OverSire fetched this %s %d s ago.", e.Wait(), e.what, int(e.window.Seconds())-e.Wait())
 }
-func (tooSoonError) Is(target error) bool { return target == ErrTooSoon }
-
-// Reader reads from the vendor in this daemon. The VendorReader of internal/checks/ci has it.
-type Reader interface {
-	Active() bool
-	Refresh(ctx context.Context, repo string) error
-	Jobs(ctx context.Context, repo, run string, attempt int) (wire.CIJobsDoc, error)
-	Log(ctx context.Context, repo, job string) (string, error) // raw
-	Workflows(ctx context.Context, repo string) (wire.CIWorkflows, error)
-	Watch(ws []wire.CIWatch)
-}
-
-func active(r Reader) bool { return r != nil && r.Active() }
+func (*TooSoonError) Is(target error) bool { return target == ErrTooSoon }
 
 // Routes serves /v1/ci: the reads, the wait and the writes.
 type Routes struct {
-	appCalls
 	x    *Index
+	desk *Desk
 	logs *Logs
-	read Reader
-	lim  *Limiter
 	fwd  *Forward
-	// findings gives the open findings of a repo. Nil gives 0.
-	findings func(repo string) int
-
-	freshWait time.Duration
 }
 
-func NewRoutes(x *Index, logs *Logs, calls Calls, read Reader, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
-	return &Routes{appCalls: appCalls{calls: calls, self: self}, x: x, logs: logs, read: read, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
+func NewRoutes(x *Index, desk *Desk, logs *Logs, fwd *Forward) *Routes {
+	return &Routes{x: x, desk: desk, logs: logs, fwd: fwd}
 }
 
 // Routes gives the routes. A member daemon sends each request to home.
@@ -98,28 +79,7 @@ func (r *Routes) Routes() []server.Route {
 // query reads the parameters of a request.
 type query struct{ url.Values }
 
-func invalid(format string, a ...any) error { return server.Refuse(server.Invalid, format, a...) }
-
-func (q query) repo() (string, error) { return checkRepo(q.Get("repo")) }
-
-// checkRepo checks that repo is owner/name.
-func checkRepo(repo string) (string, error) {
-	repo = strings.TrimSpace(repo)
-	parts := strings.Split(repo, "/")
-	if len(parts) < 2 || slicesHasEmpty(parts) {
-		return "", invalid("Give the repo as owner/name.")
-	}
-	return repo, nil
-}
-
-func slicesHasEmpty(parts []string) bool {
-	for _, p := range parts {
-		if p == "" {
-			return true
-		}
-	}
-	return false
-}
+func (q query) repo() (string, error) { return CheckRepo(q.Get("repo")) }
 
 // intIn reads an integer from lo to hi. A missing parameter gives def.
 func (q query) intIn(name string, def, lo, hi int) (int, error) {
@@ -139,11 +99,11 @@ func (q query) flag(name string) bool {
 	return v == "1" || v == "true"
 }
 
-func (r *Routes) fail(w http.ResponseWriter, err error) { failWith(w, err, r.x.SourceMachine()) }
+func (r *Routes) fail(w http.ResponseWriter, err error) { failWith(w, err, r.desk.SourceMachine()) }
 
 // failWith writes the status of an error. source is the machine of the source app.
 func failWith(w http.ResponseWriter, err error, source string) {
-	var soon tooSoonError
+	var soon *TooSoonError
 	var refused *RefusedCall
 	var call *CallError
 	var vendor *provider.Error
@@ -161,7 +121,7 @@ func failWith(w http.ResponseWriter, err error, source string) {
 	case errors.Is(err, ErrMissingCapability):
 		server.WriteError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.As(err, &soon):
-		w.Header().Set("Retry-After", strconv.Itoa(soon.wait()))
+		w.Header().Set("Retry-After", strconv.Itoa(soon.Wait()))
 		server.WriteError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		server.WriteError(w, http.StatusGatewayTimeout, "The daemon on "+source+" did not answer in time. Try again.")
@@ -176,60 +136,6 @@ func failWith(w http.ResponseWriter, err error, source string) {
 	}
 }
 
-// limited runs fetch when the window of key is free. A fetch that fails frees the window.
-func (r *Routes) limited(key, what string, fetch func() error) error {
-	if retry, ok := r.lim.Allow(key); !ok {
-		return tooSoonError{retry: retry, window: r.lim.Window(), what: what}
-	}
-	if err := fetch(); err != nil {
-		r.lim.Forget(key)
-		return err
-	}
-	return nil
-}
-
-// refresh reads the runs of the repo once, from the vendor or with an action. It then waits for the next change of the index.
-func (r *Routes) refresh(ctx context.Context, repo string) error {
-	return r.limited("refresh:"+repo, "repo", func() error {
-		changed := r.x.Changed()
-		var err error
-		if active(r.read) {
-			err = r.read.Refresh(ctx, repo)
-		} else {
-			_, err = r.call(ctx, "ci.refresh", map[string]any{"repo": repo})
-		}
-		if err != nil {
-			return err
-		}
-		r.x.Wake()
-		select {
-		case <-changed:
-		case <-time.After(r.freshWait):
-		case <-ctx.Done():
-		}
-		return nil
-	})
-}
-
-// fetchJobs reads the jobs of one attempt, from the vendor or with an action.
-func (r *Routes) fetchJobs(ctx context.Context, repo, run string, attempt int, fresh bool) (doc wire.CIJobsDoc, err error) {
-	err = r.limited("run:"+repo+"/"+run, "run", func() error {
-		if active(r.read) {
-			doc, err = r.read.Jobs(ctx, repo, run, attempt)
-			return err
-		}
-		data, err := r.call(ctx, "ci.jobs", map[string]any{"repo": repo, "runId": run, "attempt": attempt, "fresh": fresh})
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return &RefusedCall{Summary: "OverSire sent no jobs for run " + run + "."}
-		}
-		return nil
-	})
-	return doc, err
-}
-
 func (r *Routes) status(w http.ResponseWriter, req *http.Request) {
 	q := query{req.URL.Query()}
 	repo, err := q.repo()
@@ -237,35 +143,17 @@ func (r *Routes) status(w http.ResponseWriter, req *http.Request) {
 		r.fail(w, err)
 		return
 	}
-	text := q.Get("ref")
-	ref, err := ParseRef(text)
-	if err != nil {
-		r.fail(w, invalid("Give the ref."))
-		return
-	}
-	st, err := r.x.Repo(repo)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	if q.flag("fresh") {
-		if err := r.refresh(req.Context(), st.Repo); err != nil {
-			r.fail(w, err)
-			return
-		}
-	}
-	t, err := r.x.Resolve(st.Repo, ref)
+	roll, err := r.desk.Status(req.Context(), repo, q.Get("ref"), q.flag("fresh"))
+	r.reply(w, roll, err)
+}
+
+// reply writes v, or the error of the call.
+func (r *Routes) reply(w http.ResponseWriter, v any, err error) {
 	if err != nil {
 		r.fail(w, err)
 		return
 	}
-	roll, err := r.x.Rollup(st.Repo, t, nil)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	roll.Ref = text
-	server.WriteJSON(w, http.StatusOK, roll)
+	server.WriteJSON(w, http.StatusOK, v)
 }
 
 // runQuery reads the filters of a list of runs.
@@ -299,75 +187,37 @@ func (r *Routes) runs(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	page, err := r.x.Runs(rq)
-	if err != nil {
-		r.fail(w, err)
-		return
+	r.reply(w, page, err)
+}
+
+// attempt reads the repo and the attempt of a request for one run. No attempt is 0.
+func (q query) attempt() (repo string, attempt int, err error) {
+	if repo, err = q.repo(); err != nil {
+		return "", 0, err
 	}
-	server.WriteJSON(w, http.StatusOK, page)
+	attempt, err = q.intIn("attempt", 0, 1, math.MaxInt32)
+	return repo, attempt, err
 }
 
 func (r *Routes) run(w http.ResponseWriter, req *http.Request) {
 	q := query{req.URL.Query()}
-	repo, err := q.repo()
+	repo, attempt, err := q.attempt()
 	if err != nil {
 		r.fail(w, err)
 		return
 	}
-	attempt, err := q.intIn("attempt", 0, 1, math.MaxInt32)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	st, err := r.x.Repo(repo)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	id := req.PathValue("id")
-	ans, err := r.x.RunAnswer(st.Repo, id, attempt)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	if _, has := r.x.JobsDoc(st.Repo, id, ans.Run.Attempt); !has || q.flag("fresh") {
-		doc, err := r.fetchJobs(req.Context(), st.Repo, id, ans.Run.Attempt, q.flag("fresh"))
-		if err != nil {
-			r.fail(w, err)
-			return
-		}
-		ans.Run.Jobs, ans.Run.Failures = doc.Jobs, doc.Failures
-	}
-	server.WriteJSON(w, http.StatusOK, ans)
+	ans, err := r.desk.Run(req.Context(), repo, req.PathValue("id"), attempt, q.flag("fresh"))
+	r.reply(w, ans, err)
 }
 
 func (r *Routes) failures(w http.ResponseWriter, req *http.Request) {
-	q := query{req.URL.Query()}
-	repo, err := q.repo()
+	repo, attempt, err := query{req.URL.Query()}.attempt()
 	if err != nil {
 		r.fail(w, err)
 		return
 	}
-	attempt, err := q.intIn("attempt", 0, 1, math.MaxInt32)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	id := req.PathValue("id")
-	ans, err := r.x.Failures(repo, id, attempt)
-	if errors.Is(err, ErrNoJobs) {
-		var doc wire.CIJobsDoc
-		if doc, err = r.fetchJobs(req.Context(), ans.Repo, id, ans.Attempt, false); err == nil {
-			ans.Failures = doc.Failures
-			if ans.Failures == nil {
-				ans.Failures = []wire.CIFailureView{}
-			}
-		}
-	}
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, ans)
+	ans, err := r.desk.Failures(req.Context(), repo, req.PathValue("id"), attempt)
+	r.reply(w, ans, err)
 }
 
 func (r *Routes) workflows(w http.ResponseWriter, req *http.Request) {
@@ -377,60 +227,16 @@ func (r *Routes) workflows(w http.ResponseWriter, req *http.Request) {
 		r.fail(w, err)
 		return
 	}
-	st, err := r.x.Repo(repo)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	wf, ok, err := r.x.book.Workflows(st.Repo)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	if !ok || q.flag("fresh") {
-		err = r.limited("workflows:"+st.Repo, "repo", func() error {
-			if active(r.read) {
-				if wf, err = r.read.Workflows(req.Context(), st.Repo); err != nil {
-					return err
-				}
-			} else {
-				data, err := r.call(req.Context(), "ci.workflows", map[string]any{"repo": st.Repo})
-				if err != nil {
-					return err
-				}
-				if err := json.Unmarshal(data, &wf); err != nil {
-					return &RefusedCall{Summary: "OverSire sent no workflows."}
-				}
-			}
-			wf.Repo = st.Repo
-			return r.x.book.PutWorkflows(wf)
-		})
-		if err != nil {
-			r.fail(w, err)
-			return
-		}
-	}
-	if wf.Workflows == nil {
-		wf.Workflows = []wire.CIWorkflow{}
-	}
-	wf.CIFreshness = r.x.Freshness(st.Repo)
-	server.WriteJSON(w, http.StatusOK, wf)
+	wf, err := r.desk.Workflows(req.Context(), repo, q.flag("fresh"))
+	r.reply(w, wf, err)
 }
 
-// waitParams are the parameters of GET /v1/ci/wait.
-type waitParams struct {
-	repo, ref, since string
-	timeout, settle  time.Duration
-	until            wire.CIWaitUntil
-	started          time.Time
-	workflows        []string
-}
-
-func (q query) waitParams(now time.Time) (p waitParams, err error) {
-	if p.repo, err = q.repo(); err != nil {
+// waitQuery reads the parameters of GET /v1/ci/wait.
+func (q query) waitQuery(now time.Time) (p WaitQuery, err error) {
+	if p.Repo, err = q.repo(); err != nil {
 		return p, err
 	}
-	if p.ref = q.Get("ref"); p.ref == "" {
+	if p.Ref = q.Get("ref"); p.Ref == "" {
 		return p, invalid("Give the ref.")
 	}
 	timeout, err := q.intIn("timeout", 60, 1, 300)
@@ -441,80 +247,31 @@ func (q query) waitParams(now time.Time) (p waitParams, err error) {
 	if err != nil {
 		return p, err
 	}
-	if p.until, err = wire.ParseCIWaitUntil(q.Get("until")); err != nil {
+	if p.Until, err = wire.ParseCIWaitUntil(q.Get("until")); err != nil {
 		return p, invalid("%s", err)
 	}
-	p.since, p.workflows = q.Get("since"), q.Values["workflow"]
-	p.timeout, p.settle, p.started = time.Duration(timeout)*time.Second, time.Duration(settle)*time.Second, now
+	p.Since, p.Workflows = q.Get("since"), q.Values["workflow"]
+	p.Timeout, p.Settle, p.Started = time.Duration(timeout)*time.Second, time.Duration(settle)*time.Second, now
 	if s := q.Get("started"); s != "" {
 		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil || n < 0 {
 			return p, invalid("Give started as Unix seconds.")
 		}
-		p.started = time.Unix(n, 0)
+		p.Started = time.Unix(n, 0)
 	}
 	return p, nil
 }
 
-// wait holds the request until the rollup differs from since, is done, or the timeout ends. It holds no lock while it waits.
+// wait is the long poll of Index.Await. A caller that leaves gets no answer.
 func (r *Routes) wait(w http.ResponseWriter, req *http.Request) {
-	p, err := query{req.URL.Query()}.waitParams(r.x.now())
+	p, err := query{req.URL.Query()}.waitQuery(r.x.now())
 	if err != nil {
 		r.fail(w, err)
 		return
 	}
-	ref, err := ParseRef(p.ref)
-	if err != nil {
-		r.fail(w, invalid("Give the ref."))
-		return
-	}
-	st, err := r.x.Repo(p.repo)
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	deadline := time.NewTimer(p.timeout)
-	defer deadline.Stop()
-	settleAt := p.started.Add(p.settle)
-	for {
-		changed := r.x.Changed()
-		t, err := r.x.Resolve(st.Repo, ref)
-		// The app can poll a new run or PR after the wait starts. Until the settle time ends, it counts as no runs.
-		if server.NotFound.Of(err) && r.x.now().Before(settleAt) {
-			t, err = Target{}, nil
-		}
-		if err != nil {
-			r.fail(w, err)
-			return
-		}
-		roll, err := r.x.Rollup(st.Repo, t, p.workflows)
-		if err != nil {
-			r.fail(w, err)
-			return
-		}
-		roll.Ref = p.ref
-		if roll.State == wire.CINone && r.x.now().After(settleAt) || endsEarly(roll, p.until) {
-			roll.Done = true
-		}
-		if roll.Rev != p.since || roll.Done {
-			server.WriteJSON(w, http.StatusOK, roll)
-			return
-		}
-		var settled <-chan time.Time
-		if roll.State == wire.CINone {
-			timer := time.NewTimer(settleAt.Sub(r.x.now()) + time.Millisecond)
-			defer timer.Stop()
-			settled = timer.C
-		}
-		select {
-		case <-changed:
-		case <-settled:
-		case <-deadline.C:
-			server.WriteJSON(w, http.StatusOK, roll)
-			return
-		case <-req.Context().Done():
-			return
-		}
+	roll, ok, err := r.x.Await(req.Context(), p)
+	if ok || err != nil {
+		r.reply(w, roll, err)
 	}
 }
 
@@ -530,11 +287,7 @@ func (r *Routes) log(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	view, err := r.logs.Get(req.Context(), repo, req.PathValue("id"), lines, q.flag("fresh"))
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, view)
+	r.reply(w, view, err)
 }
 
 // stats serves GET /v1/ci/stats?days=7|30&org=.
@@ -549,13 +302,6 @@ func (r *Routes) stats(w http.ResponseWriter, req *http.Request) {
 		}
 		days = n
 	}
-	s, err := r.x.book.Stats(StatsQuery{Days: days, Org: strings.TrimSpace(q.Get("org")), Now: r.x.now(), Findings: r.findings})
-	if err != nil {
-		r.fail(w, err)
-		return
-	}
-	if q.flag("report") {
-		s.Report = report(s)
-	}
-	server.WriteJSON(w, http.StatusOK, s)
+	s, err := r.desk.Stats(days, strings.TrimSpace(q.Get("org")), q.flag("report"))
+	r.reply(w, s, err)
 }

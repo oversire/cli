@@ -98,7 +98,8 @@ func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
 		return err
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self)
-	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, ciCalls{acts}, p.ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	desk := ci.NewDesk(ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self, findings.ActiveCount)
+	srv.Handle(ci.NewRoutes(ciIndex, desk, ciLogs, ciFwd).Routes()...)
 	p.findings, p.ciLogs = findings, ciLogs
 	return nil
 }

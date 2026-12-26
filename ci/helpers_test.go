@@ -183,8 +183,9 @@ func newAPI(t *testing.T) *api {
 	self := func() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
 	lim := NewLimiter(20*time.Second, a.clk.now)
 	a.logs = NewLogs(a.book, a.x, a.calls, a.read, lim, self)
-	a.routes = NewRoutes(a.x, a.logs, a.calls, a.read, lim, NewForward(homeIs{machine: "mbp", home: "mbp"}, http.DefaultClient), self, func(repo string) int { return a.open[repo] })
-	a.routes.freshWait = 20 * time.Millisecond
+	desk := NewDesk(a.x, a.calls, a.read, lim, self, func(repo string) int { return a.open[repo] })
+	desk.FreshWait = 20 * time.Millisecond
+	a.routes = NewRoutes(a.x, desk, a.logs, NewForward(homeIs{machine: "mbp", home: "mbp"}, http.DefaultClient))
 	a.srv = httptest.NewServer(a.mux())
 	t.Cleanup(a.srv.Close)
 	return a
