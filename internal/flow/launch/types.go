@@ -7,6 +7,9 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
+// KindPlanStarted is the event kind of the start of a plan. Contract: event-kinds.json.
+const KindPlanStarted = "plan.started"
+
 // NewSession is a session with no item that a person starts (session.new).
 type NewSession struct {
 	Project string   `json:"project"`

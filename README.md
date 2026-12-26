@@ -2129,6 +2129,7 @@ The layout:
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
 | `internal/flow/snap` | The types of the screenshot baskets of the home. |
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
+| `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
 | `internal/code/review` | The types of the review gate. |

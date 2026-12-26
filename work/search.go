@@ -12,6 +12,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/session"
+	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -19,7 +20,7 @@ import (
 
 // Search finds one text in the loaded work, then in the trackers and the code hosts.
 type Search struct {
-	b        *Board
+	b        *twork.Board
 	docs     *docs.Book
 	repos    Repos
 	sessions *session.Book
@@ -27,7 +28,7 @@ type Search struct {
 }
 
 // NewSearch makes the search. wait is the longest wait for one service; 0 is 8 s.
-func NewSearch(b *Board, d *docs.Book, repos Repos, sessions *session.Book, wait time.Duration) *Search {
+func NewSearch(b *twork.Board, d *docs.Book, repos Repos, sessions *session.Book, wait time.Duration) *Search {
 	return &Search{b: b, docs: d, repos: repos, sessions: sessions, wait: cmp.Or(wait, 8*time.Second)}
 }
 
@@ -61,12 +62,12 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 	if query == "" {
 		return action.Answer{}, action.NotAllowed("The query is empty.")
 	}
-	limit := min(25, LimitOf(in.Limit, 10))
+	limit := min(25, twork.LimitOf(in.Limit, 10))
 	projects, err := s.b.Projects()
 	if in.Project != "" {
-		var p Snap
+		var p twork.Snap
 		p, err = s.b.Project(in.Project)
-		projects = []Snap{p}
+		projects = []twork.Snap{p}
 	}
 	if err != nil {
 		return action.Answer{}, err

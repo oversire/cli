@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -63,9 +63,9 @@ func (e *Engine) approvable(ctx context.Context, key string) ([]wire.ReviewHead,
 	}
 	switch cur.State {
 	case wire.ReviewWaiting:
-		return nil, server.Refuse(server.Conflict, "The agent works on %s. Approve when it is done.", key)
+		return nil, app.Refuse(app.Conflict, "The agent works on %s. Approve when it is done.", key)
 	case wire.ReviewConflict:
-		return nil, server.Refuse(server.Conflict, "%s has a merge conflict. Fix it first.", key)
+		return nil, app.Refuse(app.Conflict, "%s has a merge conflict. Fix it first.", key)
 	}
 	return headsOf(cur.Repos), nil
 }
@@ -73,7 +73,7 @@ func (e *Engine) approvable(ctx context.Context, key string) ([]wire.ReviewHead,
 // Unapprove withdraws the approval of the code review of key. The round and its comments stay.
 func (e *Engine) Unapprove(ctx context.Context, key string) error {
 	if !validKey(key) {
-		return server.Refuse(server.Invalid, "The key %q is not valid.", key)
+		return app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
 	if err := e.closed(wire.ReviewCode, key); err != nil {
 		return err
@@ -82,7 +82,7 @@ func (e *Engine) Unapprove(ctx context.Context, key string) error {
 	r := e.recs[id(wire.ReviewCode, key)]
 	if r == nil || r.Approval == nil {
 		e.mu.Unlock()
-		return server.Refuse(server.NotFound, "%s has no approval.", key)
+		return app.Refuse(app.NotFound, "%s has no approval.", key)
 	}
 	n := r.Approval.Round
 	r.Approval = nil
@@ -96,7 +96,14 @@ func (e *Engine) Unapprove(ctx context.Context, key string) error {
 // moved follows a change of the session sid in the book. It tells review.changed when a review flips between
 // working and not working, and it latches an approval that the agent worked on, even in a short turn.
 func (e *Engine) moved(ctx context.Context, sid string) {
-	dirs := map[string]string{} // candidate keys and their group folders
+	for key, dir := range e.reviewsOf(ctx, sid) {
+		e.follow(key, dir)
+	}
+}
+
+// reviewsOf gives the keys of the code reviews that the session sid can change, each with its group folder or "".
+func (e *Engine) reviewsOf(ctx context.Context, sid string) map[string]string {
+	dirs := map[string]string{}
 	if s, ok := e.d.Sessions.Get(sid); ok {
 		if k, found := strings.CutPrefix(s.Key, "work:"); found && validKey(strings.ToUpper(k)) {
 			dirs[strings.ToUpper(k)] = ""
@@ -110,6 +117,7 @@ func (e *Engine) moved(ctx context.Context, sid string) {
 		}
 	}
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	for _, r := range e.recs {
 		if r.Kind == wire.ReviewCode && r.Session == sid && r.MergedAt == nil {
 			if _, ok := dirs[r.Key]; !ok {
@@ -117,22 +125,24 @@ func (e *Engine) moved(ctx context.Context, sid string) {
 			}
 		}
 	}
+	return dirs
+}
+
+// follow keeps the working flag of the code review of key and latches its approval.
+func (e *Engine) follow(key, dir string) {
+	ses, rs := e.sessionOf(wire.ReviewCode, key, dir)
+	working := rs.State == wire.ReviewSessionWorking
+	e.mu.Lock()
+	flipped := e.working[key] != working
+	e.working[key] = working
+	latched := false
+	if r := e.recs[id(wire.ReviewCode, key)]; r != nil && r.Approval != nil && !r.Approval.Worked &&
+		ses.State == wire.PhaseWorking && ses.StateSince.After(r.Approval.At) {
+		r.Approval.Worked, latched = true, true
+		e.save(r)
+	}
 	e.mu.Unlock()
-	for key, dir := range dirs {
-		ses, rs := e.sessionOf(wire.ReviewCode, key, dir)
-		working := rs.State == wire.ReviewSessionWorking
-		e.mu.Lock()
-		flipped := e.working[key] != working
-		e.working[key] = working
-		latched := false
-		if r := e.recs[id(wire.ReviewCode, key)]; r != nil && r.Approval != nil && !r.Approval.Worked &&
-			ses.State == wire.PhaseWorking && ses.StateSince.After(r.Approval.At) {
-			r.Approval.Worked, latched = true, true
-			e.save(r)
-		}
-		e.mu.Unlock()
-		if flipped || latched {
-			e.d.Notify(wire.ReviewEvent{Type: "review", Event: wire.EventReviewChanged, Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine})
-		}
+	if flipped || latched {
+		e.d.Notify(wire.ReviewEvent{Type: "review", Event: wire.EventReviewChanged, Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine})
 	}
 }

@@ -335,24 +335,24 @@ func TestCacheRecomputesOnModeChange(t *testing.T) {
 	c := NewCache(NewGit(run), nil, time.Now)
 	ctx := context.Background()
 	gr, _ := readGroup(w.root, "app-1")
-	c.Groups(ctx, []group{gr})
+	c.states(ctx, []group{gr})
 	n := run.calls.Load()
-	c.Groups(ctx, []group{gr})
+	c.states(ctx, []group{gr})
 	if run.calls.Load() != n {
 		t.Fatal("no change must make no git call")
 	}
 	gr.pr = true
-	c.Groups(ctx, []group{gr})
+	c.states(ctx, []group{gr})
 	if run.calls.Load() == n {
 		t.Fatal("a new mode must compute again")
 	}
 	n = run.calls.Load()
-	c.Groups(ctx, []group{gr})
+	c.states(ctx, []group{gr})
 	if run.calls.Load() != n {
 		t.Fatal("the same mode must make no git call")
 	}
 	gr.prBase = map[string]string{"app": "dev"}
-	c.Groups(ctx, []group{gr})
+	c.states(ctx, []group{gr})
 	if run.calls.Load() == n {
 		t.Fatal("a new base must compute again")
 	}

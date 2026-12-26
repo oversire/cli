@@ -3,6 +3,7 @@ package capture
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -143,4 +144,9 @@ func finishOutcome(r wire.ConductRun) string {
 		return "stopped"
 	}
 	return "merged"
+}
+
+func payload(m map[string]any) json.RawMessage {
+	b, _ := json.Marshal(m)
+	return b
 }

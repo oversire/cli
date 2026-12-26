@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agents"
@@ -97,7 +96,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	srv.Handle(claims.Routes()...)
 	reports.add(book)
 	reports.add(direct)
-	runbookRows := capture.NewRunbookRows(capt)
+	runbookRows := runbook.NewRunRows(capt)
 	p.runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(ctx context.Context, r wire.RunbookRun) {
 		runbookRows.OnChange(ctx, r)
 		pageSignals.Changed(webserver.SignalRuns)

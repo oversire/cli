@@ -25,24 +25,12 @@ func parseDiff(out string, d *wire.FileDiff, limit int) {
 	oldLine, newLine, n := 0, 0, 0
 	for _, l := range strings.Split(out, "\n") {
 		if h == nil || strings.HasPrefix(l, "@@") || strings.HasPrefix(l, "diff --git ") {
-			switch {
-			case strings.HasPrefix(l, "@@"):
-				m := hunkHead.FindStringSubmatch(l)
-				if m == nil {
-					continue
-				}
-				d.Hunks = append(d.Hunks, wire.DiffHunk{OldStart: atoi(m[1]), OldLines: count(m[2]), NewStart: atoi(m[3]), NewLines: count(m[4]),
-					Header: m[5], Lines: []wire.DiffLine{}})
+			if !strings.HasPrefix(l, "@@") {
+				fileHeader(l, d)
+			} else if next, ok := hunkOf(l); ok {
+				d.Hunks = append(d.Hunks, next)
 				h = &d.Hunks[len(d.Hunks)-1]
 				oldLine, newLine = h.OldStart, h.NewStart
-			case strings.HasPrefix(l, "new file mode"):
-				d.Status = wire.FileAdded
-			case strings.HasPrefix(l, "deleted file mode"):
-				d.Status = wire.FileDeleted
-			case strings.HasPrefix(l, "rename from "):
-				d.Status, d.OldPath = wire.FileRenamed, strings.TrimPrefix(l, "rename from ")
-			case strings.HasPrefix(l, "Binary files ") || l == "GIT binary patch":
-				d.Binary = true
 			}
 			continue
 		}
@@ -71,6 +59,30 @@ func parseDiff(out string, d *wire.FileDiff, limit int) {
 	}
 	if d.Binary {
 		d.Hunks = []wire.DiffHunk{}
+	}
+}
+
+// hunkOf reads the first line of a hunk. ok is false when it is not one.
+func hunkOf(l string) (h wire.DiffHunk, ok bool) {
+	m := hunkHead.FindStringSubmatch(l)
+	if m == nil {
+		return h, false
+	}
+	return wire.DiffHunk{OldStart: atoi(m[1]), OldLines: count(m[2]), NewStart: atoi(m[3]), NewLines: count(m[4]),
+		Header: m[5], Lines: []wire.DiffLine{}}, true
+}
+
+// fileHeader reads one line of the file header into d.
+func fileHeader(l string, d *wire.FileDiff) {
+	switch {
+	case strings.HasPrefix(l, "new file mode"):
+		d.Status = wire.FileAdded
+	case strings.HasPrefix(l, "deleted file mode"):
+		d.Status = wire.FileDeleted
+	case strings.HasPrefix(l, "rename from "):
+		d.Status, d.OldPath = wire.FileRenamed, strings.TrimPrefix(l, "rename from ")
+	case strings.HasPrefix(l, "Binary files ") || l == "GIT binary patch":
+		d.Binary = true
 	}
 }
 
