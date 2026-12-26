@@ -644,13 +644,14 @@ func writeReferences(t *testing.T, home string) {
 
 	projectJSON, itemJSON := marshal(t, fritz), marshal(t, one)
 	for name, text := range map[string]string{
-		"data/automation/epics.json":   `{"` + key + `/m1":{"closed":true},"acme/` + pidX + `/m9":{}}`,
-		"data/sessions.json":           `{"sessions":[{"item":` + itemJSON + `}]}`,
-		"data/groom/FRITZ.jsonl":       `{"project":` + projectJSON + `,"item":` + itemJSON + "}\n" + `{"project":` + marshal(t, other) + "}\n",
-		"data/snaps/s1/basket.json":    `{"id":"` + fid(1) + `","url":"https://app.plane.so/acme/browse/FRITZ-1/"}`,
-		"data/runbooks/r1.json":        `{"item":` + itemJSON + `}`,
-		"data/usage-state.json":        `{"items":[` + itemJSON + `]}`,
-		"data/relations.json":          `{"FRITZ-1":{},"TREBI-1":{"relations":[{"item":{"key":"FRITZ-2"}}]},"TREBI-2":{"relations":[]}}`,
+		"data/automation/epics.json": `{"` + key + `/m1":{"closed":true},"acme/` + pidX + `/m9":{}}`,
+		"data/sessions.json":         `{"sessions":[{"item":` + itemJSON + `}]}`,
+		"data/groom/FRITZ.jsonl":     `{"project":` + projectJSON + `,"item":` + itemJSON + "}\n" + `{"project":` + marshal(t, other) + "}\n",
+		"data/snaps/s1/basket.json":  `{"id":"` + fid(1) + `","url":"https://app.plane.so/acme/browse/FRITZ-1/"}`,
+		"data/runbooks/r1.json":      `{"item":` + itemJSON + `}`,
+		"data/usage-state.json":      `{"items":[` + itemJSON + `]}`,
+		// The last record names two items that Plane got after the pull.
+		"data/relations.json":          `{"FRITZ-1":{},"TREBI-1":{"relations":[{"item":{"key":"FRITZ-2"}}]},"TREBI-2":{"relations":[]},"FRITZ-98":{"relations":[{"item":{"key":"FRITZ-99","project":` + projectJSON + `}}]}}`,
 		"data/catalog.json":            `{"projects":["` + key + `"]}`,
 		"data/visor/session/log.jsonl": `{"text":"` + key + `"}`,
 	} {

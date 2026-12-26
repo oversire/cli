@@ -203,7 +203,8 @@ func (r *rewriter) document(name string, data []byte) (out []byte, values []any,
 	return out, values, nil
 }
 
-// relationsCache drops the records of moved items, and of the items that relate to them.
+// relationsCache drops the records of moved items, and of the items that relate to them. It also drops a record that
+// names a moved project: Plane can have an item that the pull does not have.
 func (r *rewriter) relationsCache(data []byte) ([]byte, []any, error) {
 	found, err := decodeJSON(data)
 	records, ok := found.(map[string]any)
@@ -213,7 +214,7 @@ func (r *rewriter) relationsCache(data []byte) ([]byte, []any, error) {
 	moved := func(key string) bool { return r.moved.ids[strings.ToUpper(key)] != "" }
 	n := len(records)
 	maps.DeleteFunc(records, func(key string, record any) bool {
-		if moved(key) {
+		if moved(key) || r.holds(record) {
 			return true
 		}
 		m, _ := record.(map[string]any)
