@@ -33,12 +33,12 @@ func (u *usageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/usage":
 		u.queries = append(u.queries, r.URL.Query())
 		if u.raw != "" {
-			w.Write([]byte(u.raw))
+			_, _ = w.Write([]byte(u.raw))
 			return
 		}
-		json.NewEncoder(w).Encode(u.page)
+		_ = json.NewEncoder(w).Encode(u.page)
 	case "/v1/agent-accounts":
-		json.NewEncoder(w).Encode(agent.AgentAccountsPage{Accounts: []agent.AgentAccount{{ID: "claude:abcd3f2a", Harness: "claude"}, {ID: "codex:zzzz9999", Harness: "codex"}}})
+		_ = json.NewEncoder(w).Encode(agent.AgentAccountsPage{Accounts: []agent.AgentAccount{{ID: "claude:abcd3f2a", Harness: "claude"}, {ID: "codex:zzzz9999", Harness: "codex"}}})
 	default:
 		http.NotFound(w, r)
 	}
@@ -254,7 +254,7 @@ func TestUsageDaemonRefusal(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "bad usage query: tz"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad usage query: tz"})
 	}))
 	err := c.dispatch(context.Background(), []string{"agent", "usage"})
 	if exitCode(err) != 2 || !strings.Contains(err.Error(), "bad usage query") {
@@ -277,13 +277,13 @@ func TestAgentTable(t *testing.T) {
 	}
 	c, _, _ := testCLI(t, "")
 	ctx := context.Background()
-	table.run(c, ctx, []string{"account", "usage", "x"})
-	table.run(c, ctx, []string{"account", "set"})
-	table.run(c, ctx, []string{"usage"})
+	_ = table.run(ctx, c, []string{"account", "usage", "x"})
+	_ = table.run(ctx, c, []string{"account", "set"})
+	_ = table.run(ctx, c, []string{"usage"})
 	if strings.Join(ran, " ") != "account usage|x account|set usage|" {
 		t.Fatalf("%v", ran)
 	}
-	if err := table.run(c, ctx, []string{"nope"}); exitCode(err) != 2 {
+	if err := table.run(ctx, c, []string{"nope"}); exitCode(err) != 2 {
 		t.Fatalf("%v", err)
 	}
 	c.getenv = func(k string) string {
@@ -292,7 +292,7 @@ func TestAgentTable(t *testing.T) {
 		}
 		return ""
 	}
-	if err := table.run(c, ctx, []string{"account", "set"}); err == nil || exitCode(err) != -1 {
+	if err := table.run(ctx, c, []string{"account", "set"}); err == nil || exitCode(err) != -1 {
 		t.Fatalf("%v", err)
 	}
 }

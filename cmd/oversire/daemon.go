@@ -82,7 +82,7 @@ func (c *cli) daemonClient() (daemonClient, error) {
 }
 
 // clientTransport dials a paired daemon with a short timeout, so that the next base gets its turn.
-var clientTransport = func() http.RoundTripper {
+var clientTransport = func() http.RoundTripper { //nolint:gochecknoglobals // one connection pool for each client of the process
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	return t
@@ -290,7 +290,7 @@ func (d daemonClient) Review(ctx context.Context, key string) (review.ReviewDeta
 }
 
 // sessionStopWait is how long Stop waits for the daemon to end the session.
-var sessionStopWait = 30 * time.Second
+const sessionStopWait = 30 * time.Second
 
 // Stop ends a daemon session with a sessionStop order and waits for its result.
 func (d daemonClient) Stop(ctx context.Context, s session.DaemonSession) error {

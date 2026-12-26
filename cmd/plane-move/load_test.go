@@ -333,11 +333,11 @@ func TestLoadBody(t *testing.T) {
 	f := fullPulls(t)
 	const address = "https://app.plane.so/acme/browse/FRITZ-2/"
 	f.put("FRITZ/items/0002.json", v1List(v1Item(fid(8), 8, "FRITZ-backlog", "description_html",
-		"<pre><code>curl "+address+"</code></pre><p>Run <code>open "+address+"</code> or see "+address+"</p>")))
+		"<pre><code>curl "+address+"</code></pre><p><code>```sh "+address+"</code></p><p>Run <code>open "+address+"</code> or see "+address+"</p>")))
 	f.mustLoad(home, "FRITZ")
 	code, _ := find(t, rows(t, home, "items"), "number", "8")["body"].(string)
 	// An address in code stays.
-	want := "```\ncurl " + address + "\n```\n\nRun `open " + address + "` or see [FRITZ-2](http://127.0.0.1:7699/ui/item/FRITZ-2)"
+	want := "```\ncurl " + address + "\n```\n\n```` ```sh " + address + " ````\n\nRun `open " + address + "` or see [FRITZ-2](http://127.0.0.1:7699/ui/item/FRITZ-2)"
 	if code != want {
 		t.Errorf("the body with code = %q, want %q", code, want)
 	}

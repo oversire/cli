@@ -110,15 +110,25 @@ func (c *cli) secretsLs(ctx context.Context, args []string) error {
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-secrets", nil, &list); err != nil {
 		return err
 	}
-	rows := []agentdef.AgentSecretKey{}
-	for _, s := range list.Secrets {
-		if (*agent == "" || s.Agent == *agent) && (scope == "" || s.Scope == scope) {
-			rows = append(rows, s)
-		}
-	}
+	rows := secretRows(list.Secrets, *agent, scope)
 	if *asJSON {
 		return json.NewEncoder(c.out).Encode(agentdef.AgentSecretList{Secrets: rows})
 	}
+	return c.printSecrets(rows)
+}
+
+// secretRows gives the secrets of an agent and a scope. An empty value is no filter.
+func secretRows(secrets []agentdef.AgentSecretKey, agent, scope string) []agentdef.AgentSecretKey {
+	rows := []agentdef.AgentSecretKey{}
+	for _, s := range secrets {
+		if (agent == "" || s.Agent == agent) && (scope == "" || s.Scope == scope) {
+			rows = append(rows, s)
+		}
+	}
+	return rows
+}
+
+func (c *cli) printSecrets(rows []agentdef.AgentSecretKey) error {
 	noun := "secrets"
 	if len(rows) == 1 {
 		noun = "secret"

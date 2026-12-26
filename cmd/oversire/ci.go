@@ -74,7 +74,7 @@ const (
 var ciStaleGrace = 2 * time.Minute
 
 // ciStalePoll is the poll time of wait while the answers are stale.
-var ciStalePoll = 30 * time.Second
+const ciStalePoll = 30 * time.Second
 
 func ciUsageErr() error { return &exitError{exitCIUsage, errors.New(ciUsage)} }
 
@@ -83,42 +83,15 @@ func (c *cli) ci(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return ciUsageErr()
 	}
-	rest := args[1:]
-	switch args[0] {
-	case "status":
-		return c.ciStatus(ctx, rest)
-	case "ls":
-		return c.ciLs(ctx, rest)
-	case "show":
-		return c.ciShow(ctx, rest)
-	case "why":
-		return c.ciWhy(ctx, rest)
-	case "explain":
-		return c.ciExplain(ctx, rest)
-	case "logs":
-		return c.ciLogs(ctx, rest)
-	case "workflows":
-		return c.ciWorkflows(ctx, rest)
-	case "wait":
-		return c.ciWait(ctx, rest)
-	case "watches":
-		return c.ciWatches(ctx, rest)
-	case "rerun":
-		return c.ciRerun(ctx, rest)
-	case "cancel":
-		return c.ciCancel(ctx, rest)
-	case "dispatch":
-		return c.ciDispatch(ctx, rest)
-	case "approve":
-		return c.ciApprove(ctx, rest)
-	case "ignore":
-		return c.ciIgnore(ctx, rest)
-	case "stats":
-		return c.ciStats(ctx, rest)
-	case "digest":
-		return c.ciDigest(ctx, rest)
+	run, ok := map[string]func(context.Context, []string) error{
+		"status": c.ciStatus, "ls": c.ciLs, "show": c.ciShow, "why": c.ciWhy, "explain": c.ciExplain, "logs": c.ciLogs,
+		"workflows": c.ciWorkflows, "wait": c.ciWait, "watches": c.ciWatches, "rerun": c.ciRerun, "cancel": c.ciCancel,
+		"dispatch": c.ciDispatch, "approve": c.ciApprove, "ignore": c.ciIgnore, "stats": c.ciStats, "digest": c.ciDigest,
+	}[args[0]]
+	if !ok {
+		return ciUsageErr()
 	}
-	return ciUsageErr()
+	return run(ctx, args[1:])
 }
 
 // ciClient calls the CI routes of the daemon. Its HTTP client waits longer than a long poll.
@@ -672,16 +645,8 @@ func (c *cli) ciLogs(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		a, err := cl.Failures(ctx, repo, id)
-		if err != nil {
+		if views, err = cl.failedLogs(ctx, repo, id, *lines, *fresh); err != nil {
 			return err
-		}
-		for _, f := range a.Failures {
-			v, err := cl.Log(ctx, repo, f.JobID, *lines, *fresh)
-			if err != nil {
-				return err
-			}
-			views = append(views, v)
 		}
 		if len(views) == 0 {
 			fmt.Fprintf(c.out, "Run %s has no failed job.\n", id)
@@ -729,6 +694,23 @@ func (c *cli) ciWorkflows(ctx context.Context, args []string) error {
 		return c.ciJSON(w)
 	}
 	return c.ciPrinter().Workflows(w)
+}
+
+// failedLogs gives the log of each failed job of a run.
+func (cl ciClient) failedLogs(ctx context.Context, repo, run string, lines int, fresh bool) ([]checks.CILogView, error) {
+	a, err := cl.Failures(ctx, repo, run)
+	if err != nil {
+		return nil, err
+	}
+	var views []checks.CILogView
+	for _, f := range a.Failures {
+		v, err := cl.Log(ctx, repo, f.JobID, lines, fresh)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
+	}
+	return views, nil
 }
 
 // withTails adds the end of the job log to each failure that has none. A failed log call keeps the failure as it is.
@@ -852,17 +834,9 @@ func (w *ciWaiter) watch(ctx context.Context, deadline time.Time) {
 
 // notify queues the result for this agent session. If the CI has ended, it works as a wait.
 func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
-	target := &checks.CINotifyTarget{Session: w.c.env("OVERSIRE_SESSION"), PaneKey: w.c.orcaEnv("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
-	if h := w.c.agentSession().harness; target.Session == "" && target.PaneKey == "" &&
-		(h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name()) {
-		return &exitError{exitCIUsage, errors.New("OpenCode does not give its Orca pane, so OverSire cannot type the result into this session. Use oversire ci wait without --notify.")}
-	}
-	if target.Session == "" && target.PaneKey == "" {
-		return &exitError{exitCIUsage, errors.New("This is not an agent session of OverSire. Use oversire ci wait without --notify.")}
-	}
-	if target.HarnessSession == "" {
-		as := w.c.agentSession()
-		target.HarnessSession, target.Harness = as.id, cmp.Or(target.Harness, as.harness)
+	target, err := w.c.ciNotifyTarget(harness, session)
+	if err != nil {
+		return err
 	}
 	ttl := int(w.timeout / time.Second)
 	if ttl < 60 || ttl > 7200 {
@@ -894,6 +868,23 @@ func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
 	}
 	fmt.Fprintln(w.c.out, "OverSire sends the result into this session when the runs end. Do other work now.")
 	return nil
+}
+
+// ciNotifyTarget gives the agent session that gets the result of notify.
+func (c *cli) ciNotifyTarget(harness, session string) (*checks.CINotifyTarget, error) {
+	target := &checks.CINotifyTarget{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
+	if h := c.agentSession().harness; target.Session == "" && target.PaneKey == "" &&
+		(h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name()) {
+		return nil, &exitError{exitCIUsage, errors.New("OpenCode does not give its Orca pane, so OverSire cannot type the result into this session. Use oversire ci wait without --notify.")}
+	}
+	if target.Session == "" && target.PaneKey == "" {
+		return nil, &exitError{exitCIUsage, errors.New("This is not an agent session of OverSire. Use oversire ci wait without --notify.")}
+	}
+	if target.HarnessSession == "" {
+		as := c.agentSession()
+		target.HarnessSession, target.Harness = as.id, cmp.Or(target.Harness, as.harness)
+	}
+	return target, nil
 }
 
 // ciExit gives the exit code for a rollup that has ended.
@@ -1053,7 +1044,7 @@ func (w *ciWaiter) report(r checks.CIRollup, fails []checks.CIFailureView) error
 		}
 		return nil
 	}
-	w.pr.Rollup(r)
+	_ = w.pr.Rollup(r)
 	for _, f := range fails {
 		w.pr.Failure(f, r.Repo)
 	}
@@ -1145,67 +1136,12 @@ func ciCounts(r checks.CIRollup) (failed, total int) {
 // A nil prev is the first answer. It gives the current state only, with no missed states.
 // seen is the time of the answer. It stands in for a change time that GitHub did not give.
 func ciEvents(prev *checks.CIRollup, next checks.CIRollup, seen time.Time) []ciEvent {
-	type was struct {
-		state string
-		rank  int
-	}
-	oldRuns := map[string]was{}
-	oldJobs := map[string]was{}
-	if prev != nil {
-		for _, r := range prev.Runs {
-			oldRuns[r.ID] = was{runState(r), ciRank(r.Status, r.Conclusion)}
-			for _, j := range r.Jobs {
-				oldJobs[r.ID+"/"+j.ID] = was{jobState(j), ciRank(j.Status, j.Conclusion)}
-			}
-		}
-	}
-	// change tells if a line prints, if the start was missed, and the time of the current state.
-	change := func(o was, known bool, state string, cur int, started string, times [3]string) (print, missed bool, at time.Time) {
-		if known && o.state == state {
-			return false, false, time.Time{}
-		}
-		missed = prev != nil && cur == 2 && (!known || o.rank < 1) && started != ""
-		t := times[cur]
-		if known && o.rank == cur {
-			t = ""
-		}
-		return true, missed, ciEventTime(t, seen)
-	}
+	d := newCIDiff(prev, seen)
 	var out []ciEvent
 	for _, r := range next.Runs {
-		flow := cmp.Or(r.Workflow, r.Name)
-		cur := ciRank(r.Status, r.Conclusion)
-		o, known := oldRuns[r.ID]
-		if ok, missed, at := change(o, known, runState(r), cur, r.StartedAt, [3]string{r.StartedAt, r.StartedAt, r.UpdatedAt}); ok {
-			if missed {
-				out = append(out, ciEvent{Type: "run", At: ciEventTime(r.StartedAt, seen), Run: r.ID, Workflow: flow, State: "in_progress", URL: r.URL})
-			}
-			e := ciEvent{Type: "run", At: at, Run: r.ID, Workflow: flow, State: runState(r), URL: r.URL}
-			if cur == 2 {
-				e.tie, e.secs = 2, r.DurationS
-			}
-			out = append(out, e)
-		}
+		out = append(out, d.runEvents(r)...)
 		for _, j := range r.Jobs {
-			cur := ciRank(j.Status, j.Conclusion)
-			o, known := oldJobs[r.ID+"/"+j.ID]
-			ok, missed, at := change(o, known, jobState(j), cur, j.StartedAt, [3]string{j.CreatedAt, j.StartedAt, j.CompletedAt})
-			if !ok {
-				continue
-			}
-			if missed {
-				out = append(out, ciEvent{Type: "job", At: ciEventTime(j.StartedAt, seen), Run: r.ID, Workflow: flow, Job: j.Name, JobID: j.ID, State: "in_progress", URL: j.URL, tie: 1})
-			}
-			e := ciEvent{Type: "job", At: at, Run: r.ID, Workflow: flow, Job: j.Name, JobID: j.ID, State: jobState(j), URL: j.URL, tie: 1}
-			if cur == 2 {
-				e.secs = jobSeconds(j)
-			}
-			if checks.CIFailedConclusion(j.Conclusion) {
-				if i := slices.IndexFunc(j.Steps, func(s checks.CIStep) bool { return checks.CIFailedConclusion(s.Conclusion) }); i >= 0 {
-					e.Step = j.Steps[i].Name
-				}
-			}
-			out = append(out, e)
+			out = append(out, d.jobEvents(r, j)...)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b ciEvent) int {
@@ -1222,6 +1158,92 @@ func ciEvents(prev *checks.CIRollup, next checks.CIRollup, seen time.Time) []ciE
 		out = append(out, roll)
 	}
 	return out
+}
+
+// ciWas is the state of a run or a job in the answer before.
+type ciWas struct {
+	state string
+	rank  int
+}
+
+// ciDiff compares the runs and the jobs of an answer with the answer before.
+type ciDiff struct {
+	first      bool // there is no answer before
+	seen       time.Time
+	runs, jobs map[string]ciWas
+}
+
+func newCIDiff(prev *checks.CIRollup, seen time.Time) ciDiff {
+	d := ciDiff{first: prev == nil, seen: seen, runs: map[string]ciWas{}, jobs: map[string]ciWas{}}
+	if prev == nil {
+		return d
+	}
+	for _, r := range prev.Runs {
+		d.runs[r.ID] = ciWas{runState(r), ciRank(r.Status, r.Conclusion)}
+		for _, j := range r.Jobs {
+			d.jobs[r.ID+"/"+j.ID] = ciWas{jobState(j), ciRank(j.Status, j.Conclusion)}
+		}
+	}
+	return d
+}
+
+// change tells if a line prints, if the start was missed, and the time of the current state.
+// times holds the time of each rank; times[1] is the start.
+func (d ciDiff) change(o ciWas, known bool, state string, cur int, times [3]string) (print, missed bool, at time.Time) {
+	if known && o.state == state {
+		return false, false, time.Time{}
+	}
+	missed = !d.first && cur == 2 && (!known || o.rank < 1) && times[1] != ""
+	t := times[cur]
+	if known && o.rank == cur {
+		t = ""
+	}
+	return true, missed, ciEventTime(t, d.seen)
+}
+
+// runEvents gives the lines of a run that changed.
+func (d ciDiff) runEvents(r checks.CIRunView) []ciEvent {
+	flow := cmp.Or(r.Workflow, r.Name)
+	cur := ciRank(r.Status, r.Conclusion)
+	o, known := d.runs[r.ID]
+	ok, missed, at := d.change(o, known, runState(r), cur, [3]string{r.StartedAt, r.StartedAt, r.UpdatedAt})
+	if !ok {
+		return nil
+	}
+	var out []ciEvent
+	if missed {
+		out = append(out, ciEvent{Type: "run", At: ciEventTime(r.StartedAt, d.seen), Run: r.ID, Workflow: flow, State: "in_progress", URL: r.URL})
+	}
+	e := ciEvent{Type: "run", At: at, Run: r.ID, Workflow: flow, State: runState(r), URL: r.URL}
+	if cur == 2 {
+		e.tie, e.secs = 2, r.DurationS
+	}
+	return append(out, e)
+}
+
+// jobEvents gives the lines of a job that changed.
+func (d ciDiff) jobEvents(r checks.CIRunView, j checks.CIJob) []ciEvent {
+	flow := cmp.Or(r.Workflow, r.Name)
+	cur := ciRank(j.Status, j.Conclusion)
+	o, known := d.jobs[r.ID+"/"+j.ID]
+	ok, missed, at := d.change(o, known, jobState(j), cur, [3]string{j.CreatedAt, j.StartedAt, j.CompletedAt})
+	if !ok {
+		return nil
+	}
+	var out []ciEvent
+	if missed {
+		out = append(out, ciEvent{Type: "job", At: ciEventTime(j.StartedAt, d.seen), Run: r.ID, Workflow: flow, Job: j.Name, JobID: j.ID, State: "in_progress", URL: j.URL, tie: 1})
+	}
+	e := ciEvent{Type: "job", At: at, Run: r.ID, Workflow: flow, Job: j.Name, JobID: j.ID, State: jobState(j), URL: j.URL, tie: 1}
+	if cur == 2 {
+		e.secs = jobSeconds(j)
+	}
+	if checks.CIFailedConclusion(j.Conclusion) {
+		if i := slices.IndexFunc(j.Steps, func(s checks.CIStep) bool { return checks.CIFailedConclusion(s.Conclusion) }); i >= 0 {
+			e.Step = j.Steps[i].Name
+		}
+	}
+	return append(out, e)
 }
 
 // ciRank gives 0 before the start, 1 when started and 2 when ended.

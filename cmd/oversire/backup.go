@@ -39,26 +39,42 @@ func (c *cli) backup(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(usage, err)
 	}
-	switch {
-	case sub == "now" && len(pos) == 0:
+	switch len(pos) {
+	case 0:
+		return c.backupPlain(ctx, f, sub, usage)
+	case 1:
+		return c.backupWith(ctx, f, sub, pos[0], usage)
+	}
+	return f.usage(usage, nil)
+}
+
+// backupPlain runs a backup command that has no word.
+func (c *cli) backupPlain(ctx context.Context, f *appFlags, sub, usage string) error {
+	switch sub {
+	case "now":
 		return c.runAction(ctx, f, "backup.now", map[string]any{}, nil)
-	case sub == "ls" && len(pos) == 0:
+	case "ls":
 		return c.runAction(ctx, f, "backup.ls", map[string]any{}, c.printBackups)
-	case sub == "status" && len(pos) == 0:
+	case "status":
 		return c.runAction(ctx, f, "backup.status", map[string]any{}, nil)
-	case sub == "check" && len(pos) <= 1:
-		call := map[string]any{}
-		if len(pos) == 1 {
-			call["name"] = pos[0]
-		}
-		return c.runAction(ctx, f, "backup.check", call, nil)
-	case sub == "folder" && len(pos) == 0:
+	case "check":
+		return c.runAction(ctx, f, "backup.check", map[string]any{}, nil)
+	case "folder":
 		return c.backupFolder(ctx, f)
-	case sub == "folder" && len(pos) == 1:
-		values := map[string]any{"folder": pos[0]}
+	}
+	return f.usage(usage, nil)
+}
+
+// backupWith runs a backup command that has one word.
+func (c *cli) backupWith(ctx context.Context, f *appFlags, sub, word, usage string) error {
+	switch sub {
+	case "check":
+		return c.runAction(ctx, f, "backup.check", map[string]any{"name": word}, nil)
+	case "folder":
+		values := map[string]any{"folder": word}
 		return c.runAction(ctx, f, "settings.set", map[string]any{"section": settings.Backup, "values": values}, nil)
-	case sub == "restore" && len(pos) == 1:
-		return c.backupRestore(ctx, f, pos[0])
+	case "restore":
+		return c.backupRestore(ctx, f, word)
 	}
 	return f.usage(usage, nil)
 }

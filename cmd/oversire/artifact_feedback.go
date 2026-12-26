@@ -58,7 +58,28 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 		return err
 	}
 	as := c.agentSession()
-	deadline := time.Now().Add(wait)
+	in := artifact.ArtifactFeedbackWait{Session: cmp.Or(*f.session, as.id), Harness: cmp.Or(*f.harness, as.harness)}
+	page, err := d.nextFeedback(ctx, pos[0], in, time.Now().Add(wait))
+	if err != nil {
+		return err
+	}
+	if len(page.Batches) == 0 {
+		if _, err := fmt.Fprintf(c.out, "No feedback on %s in %s.\n", pos[0], wait); err != nil {
+			return err
+		}
+		return &exitError{exitFeedbackTimeout, errSilent}
+	}
+	if *f.json {
+		return c.ciJSON(page)
+	}
+	_, err = fmt.Fprintln(c.out, page.Batches[0].Message)
+	return err
+}
+
+// nextFeedback calls the daemon until a batch comes or the deadline is past. A page with no batch is the end of
+// the time.
+func (d daemonClient) nextFeedback(ctx context.Context, ref string, in artifact.ArtifactFeedbackWait, deadline time.Time) (artifact.ArtifactFeedbackPage, error) {
+	var none artifact.ArtifactFeedbackPage
 	var failing time.Time
 	var lastErr error
 	for {
@@ -66,9 +87,9 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 		if left <= 0 {
 			break
 		}
-		in := artifact.ArtifactFeedbackWait{Session: cmp.Or(*f.session, as.id), Harness: cmp.Or(*f.harness, as.harness), Max: min(left, maxDaemonWait).String()}
+		in.Max = min(left, maxDaemonWait).String()
 		began := time.Now()
-		page, err := d.ArtifactFeedbackWait(ctx, pos[0], in)
+		page, err := d.ArtifactFeedbackWait(ctx, ref, in)
 		lastErr = nil
 		switch {
 		case errors.Is(err, session.ErrNoDaemon):
@@ -78,16 +99,12 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 				failing = began
 			}
 			if time.Since(failing) >= feedbackRetryFor {
-				return artifactErr(err)
+				return none, artifactErr(err)
 			}
 		case err != nil:
-			return artifactErr(err)
+			return none, artifactErr(err)
 		case len(page.Batches) > 0:
-			if *f.json {
-				return c.ciJSON(page)
-			}
-			_, err = fmt.Fprintln(c.out, page.Batches[0].Message)
-			return err
+			return page, nil
 		default:
 			failing = time.Time{}
 		}
@@ -95,18 +112,15 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 		if gap := waitFloor - time.Since(began); gap > 0 {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return none, ctx.Err()
 			case <-time.After(min(gap, time.Until(deadline))):
 			}
 		}
 	}
 	if lastErr != nil {
-		return artifactErr(lastErr)
+		return none, artifactErr(lastErr)
 	}
-	if _, err := fmt.Fprintf(c.out, "No feedback on %s in %s.\n", pos[0], wait); err != nil {
-		return err
-	}
-	return &exitError{exitFeedbackTimeout, errSilent}
+	return none, nil
 }
 
 // cropWait is how long the daemon holds the crop of a comment that is still in the queue.

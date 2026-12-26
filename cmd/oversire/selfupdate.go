@@ -62,7 +62,7 @@ func (c *cli) restartAfterUpdate(ctx context.Context, r fleet.Result) string {
 		}
 	} else {
 		if _, err := hooks.NewInstaller(c.home, r.Exe).Adopt(r.From); err != nil {
-			c.log.Warn("hooks not moved to the new binary", "err", err)
+			c.log.WarnContext(ctx, "hooks not moved to the new binary", "err", err)
 		}
 		if !svc.Status(ctx).Installed {
 			return ""

@@ -38,7 +38,7 @@ func TestDaemonCallStatus(t *testing.T) {
 func TestDaemonReview404(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte(`{"error":"no review A-1"}`))
+		_, _ = w.Write([]byte(`{"error":"no review A-1"}`))
 	}))
 	defer srv.Close()
 	d := daemonClient{base: srv.URL, http: srv.Client()}

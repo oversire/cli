@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -43,16 +44,7 @@ func (c *cli) verifyPushCheck(ctx context.Context, args []string) error {
 	if !ok {
 		return nil
 	}
-	type pushRef struct{ sha, branch string }
-	var refs []pushRef
-	sc := bufio.NewScanner(c.in)
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) != 4 || f[1] == zeroSHA || strings.Trim(f[1], "0") == "" {
-			continue
-		}
-		refs = append(refs, pushRef{sha: f[1], branch: strings.TrimPrefix(f[2], "refs/heads/")})
-	}
+	refs := readPushRefs(c.in)
 	if len(refs) == 0 {
 		return nil
 	}
@@ -63,6 +55,33 @@ func (c *cli) verifyPushCheck(ctx context.Context, args []string) error {
 		return nil
 	}
 	d.http = &http.Client{}
+	if c.pushBlocked(ctx, &d, repo, refs) {
+		fmt.Fprintln(c.stderr(), "To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.")
+		return &exitError{1, errSilent}
+	}
+	return nil
+}
+
+// verifyPushRef is a ref that the push sends.
+type verifyPushRef struct{ sha, branch string }
+
+// readPushRefs reads the lines of the pre-push hook. A ref that the push deletes is not in the result.
+func readPushRefs(in io.Reader) []verifyPushRef {
+	var refs []verifyPushRef
+	sc := bufio.NewScanner(in)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 4 || f[1] == zeroSHA || strings.Trim(f[1], "0") == "" {
+			continue
+		}
+		refs = append(refs, verifyPushRef{sha: f[1], branch: strings.TrimPrefix(f[2], "refs/heads/")})
+	}
+	return refs
+}
+
+// pushBlocked writes one line for each ref with no full pass, and tells if one of them blocks the push.
+// A call with no answer stops the check. The refs before it still count.
+func (c *cli) pushBlocked(ctx context.Context, d *daemonClient, repo string, refs []verifyPushRef) bool {
 	wd, _ := c.workdir()
 	blocked := false
 	var settings *checks.VerifyRepoSettings
@@ -75,7 +94,7 @@ func (c *cli) verifyPushCheck(ctx context.Context, args []string) error {
 		q := url.Values{"repo": {repo}, "tree": {tree}}
 		if err := d.call(ctx, http.MethodGet, "/v1/verify/covered?"+q.Encode(), nil, &a); err != nil {
 			c.pushCheckSkipped(err)
-			return nil
+			return blocked
 		}
 		if a.Covered || a.Mode == checks.PushCheckOff {
 			continue
@@ -84,19 +103,18 @@ func (c *cli) verifyPushCheck(ctx context.Context, args []string) error {
 			settings = &checks.VerifyRepoSettings{}
 			_ = d.call(ctx, http.MethodGet, "/v1/verify/settings?"+url.Values{"repo": {repo}}.Encode(), nil, settings)
 		}
-		msg := fmt.Sprintf("OverSire Verify: no full pass for %s (%s) on this tree.", r.sha[:min(7, len(r.sha))], r.branch)
-		if len(a.Missing) > 0 {
-			msg += " Jobs with no pass: " + strings.Join(a.Missing, ", ") + "."
-		}
-		msg += " Run: oversire verify --full -- " + missingCommand(*settings, a.Missing) + "."
-		fmt.Fprintln(c.stderr(), msg)
+		fmt.Fprintln(c.stderr(), r.noPassLine(*settings, a.Missing))
 		blocked = blocked || a.Mode == checks.PushCheckBlock
 	}
-	if blocked {
-		fmt.Fprintln(c.stderr(), "To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.")
-		return &exitError{1, errSilent}
+	return blocked
+}
+
+func (r verifyPushRef) noPassLine(s checks.VerifyRepoSettings, missing []string) string {
+	msg := fmt.Sprintf("OverSire Verify: no full pass for %s (%s) on this tree.", r.sha[:min(7, len(r.sha))], r.branch)
+	if len(missing) > 0 {
+		msg += " Jobs with no pass: " + strings.Join(missing, ", ") + "."
 	}
-	return nil
+	return msg + " Run: oversire verify --full -- " + missingCommand(s, missing) + "."
 }
 
 // pushCheckSkipped writes one line when the daemon or its home does not answer. A timeout or an old daemon gives no line.
@@ -105,10 +123,10 @@ func (c *cli) pushCheckSkipped(err error) {
 	if !errors.As(err, &de) {
 		return
 	}
-	switch {
-	case de.Status == 0:
+	switch de.Status {
+	case 0:
 		fmt.Fprintln(c.stderr(), "OverSire Verify: the daemon does not answer. No push check.")
-	case de.Status == http.StatusServiceUnavailable || de.Status == http.StatusBadGateway:
+	case http.StatusServiceUnavailable, http.StatusBadGateway:
 		fmt.Fprintln(c.stderr(), "OverSire Verify: the home daemon is offline. No push check.")
 	}
 }
@@ -168,6 +186,51 @@ func (c *cli) verifyPushCheckStatus(ctx context.Context, args []string) error {
 
 // verifyRepo shows or changes the Verify settings of a repo.
 func (c *cli) verifyRepo(ctx context.Context, args []string) error {
+	cmd, err := c.parseVerifyRepo(ctx, args)
+	if err != nil {
+		return err
+	}
+	repo, err := c.ciRepo(ctx, cmd.repo)
+	if err != nil {
+		return err
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	path := "/v1/verify/settings?" + url.Values{"repo": {repo}}.Encode()
+	var s checks.VerifyRepoSettings
+	if err := cl.call(ctx, http.MethodGet, path, 0, nil, &s); err != nil {
+		return err
+	}
+	if len(cmd.set) > 0 {
+		if err := applyRepoFlags(&s, cmd.flags); err != nil {
+			return &exitError{exitVerifyUsage, err}
+		}
+		if err := cl.call(ctx, http.MethodPut, path, 0, s, &s); err != nil {
+			return err
+		}
+	}
+	if here := checks.VerifyOSName(runtime.GOOS); cmd.set["os"] && len(s.OS) > 0 && !slices.Contains(s.OS, here) {
+		fmt.Fprintf(c.stderr(), "Note: this machine (%s) is not in the list. Verify refuses its test runs.\n", here)
+	}
+	if cmd.asJSON {
+		return c.ciJSON(s)
+	}
+	c.printVerifyRepo(s)
+	return nil
+}
+
+// verifyRepoCmd is a `verify repo` command that was read.
+type verifyRepoCmd struct {
+	repo   string
+	asJSON bool
+	set    map[string]bool // the given flags that change a setting
+	flags  repoFlags
+}
+
+func (c *cli) parseVerifyRepo(ctx context.Context, args []string) (verifyRepoCmd, error) {
+	var cmd verifyRepoCmd
 	fs := flag.NewFlagSet("verify repo", flag.ContinueOnError)
 	fs.SetOutput(new(strings.Builder))
 	repoFlag := fs.String("repo", "", "")
@@ -186,52 +249,35 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	asJSON := fs.Bool("json", false, "")
 	pos, err := workerParse(fs, args)
 	if err != nil || len(pos) > 0 {
-		return verifyUsageErr()
+		return cmd, verifyUsageErr()
 	}
 	switch checks.VerifyPushCheck(*push) {
 	case "", checks.PushCheckWarn, checks.PushCheckBlock, checks.PushCheckOff:
 	default:
-		return verifyUsageErr()
+		return cmd, verifyUsageErr()
 	}
-	set := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if set["prepare"] && strings.TrimSpace(*prepare) == "" || set["os"] && strings.TrimSpace(*oses) == "" {
-		return verifyUsageErr()
+	cmd.set = map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "repo" && f.Name != "json" {
+			cmd.set[f.Name] = true
+		}
+	})
+	if cmd.set["prepare"] && strings.TrimSpace(*prepare) == "" || cmd.set["os"] && strings.TrimSpace(*oses) == "" {
+		return cmd, verifyUsageErr()
 	}
 	if wraps, err = c.repoRelatives(ctx, wraps); err != nil {
-		return &exitError{exitVerifyUsage, err}
+		return cmd, &exitError{exitVerifyUsage, err}
 	}
 	if unwraps, err = c.repoRelatives(ctx, unwraps); err != nil {
-		return &exitError{exitVerifyUsage, err}
+		return cmd, &exitError{exitVerifyUsage, err}
 	}
-	repo, err := c.ciRepo(ctx, *repoFlag)
-	if err != nil {
-		return err
-	}
-	cl, err := c.verifyClient()
-	if err != nil {
-		return err
-	}
-	path := "/v1/verify/settings?" + url.Values{"repo": {repo}}.Encode()
-	var s checks.VerifyRepoSettings
-	if err := cl.call(ctx, http.MethodGet, path, 0, nil, &s); err != nil {
-		return err
-	}
-	if len(set) > 0 {
-		if err := applyRepoFlags(&s, repoFlags{push: checks.VerifyPushCheck(*push), covers: covers, uncovers: uncovers, envs: envs, links: links,
-			pins: pins, unpins: unpins, wraps: wraps, unwraps: unwraps, prepare: strings.TrimSpace(*prepare), os: strings.TrimSpace(*oses)}); err != nil {
-			return &exitError{exitVerifyUsage, err}
-		}
-		if err := cl.call(ctx, http.MethodPut, path, 0, s, &s); err != nil {
-			return err
-		}
-	}
-	if here := checks.VerifyOSName(runtime.GOOS); set["os"] && len(s.OS) > 0 && !slices.Contains(s.OS, here) {
-		fmt.Fprintf(c.stderr(), "Note: this machine (%s) is not in the list. Verify refuses its test runs.\n", here)
-	}
-	if *asJSON {
-		return c.ciJSON(s)
-	}
+	cmd.repo, cmd.asJSON = *repoFlag, *asJSON
+	cmd.flags = repoFlags{push: checks.VerifyPushCheck(*push), covers: covers, uncovers: uncovers, envs: envs, links: links,
+		pins: pins, unpins: unpins, wraps: wraps, unwraps: unwraps, prepare: strings.TrimSpace(*prepare), os: strings.TrimSpace(*oses)}
+	return cmd, nil
+}
+
+func (c *cli) printVerifyRepo(s checks.VerifyRepoSettings) {
 	fmt.Fprintf(c.out, "%s  push check: %s\n", s.Repo, cmp.Or(s.PushCheck, checks.PushCheckWarn))
 	for _, j := range s.Jobs {
 		name := j.Job
@@ -262,7 +308,6 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	if len(s.Wrappers) > 0 {
 		fmt.Fprintf(c.out, "  wrappers %s\n", strings.Join(s.Wrappers, ", "))
 	}
-	return nil
 }
 
 // repoFlags are the values of the flags of `verify repo` that change the settings. A zero field changes nothing.
@@ -281,23 +326,8 @@ func applyRepoFlags(s *checks.VerifyRepoSettings, f repoFlags) error {
 	if f.push != "" {
 		s.PushCheck = f.push
 	}
-	for _, name := range f.uncovers {
-		s.Jobs = slices.DeleteFunc(s.Jobs, func(j checks.VerifyJobCover) bool { return j.Name() == name })
-	}
-	for _, cv := range f.covers {
-		job, cmd, ok := strings.Cut(cv, "=")
-		job, cmd = strings.TrimSpace(job), strings.TrimSpace(cmd)
-		if !ok || job == "" || cmd == "" {
-			return fmt.Errorf("Give --cover as JOB=[DIR:]COMMAND, not %q.", cv)
-		}
-		i := slices.IndexFunc(s.Jobs, func(j checks.VerifyJobCover) bool { return j.Workflow == "" && j.Job == job })
-		if i < 0 {
-			s.Jobs = append(s.Jobs, checks.VerifyJobCover{Job: job})
-			i = len(s.Jobs) - 1
-		}
-		if !slices.Contains(s.Jobs[i].Commands, cmd) {
-			s.Jobs[i].Commands = append(s.Jobs[i].Commands, cmd)
-		}
+	if err := f.applyCovers(s); err != nil {
+		return err
 	}
 	if len(f.envs) > 0 {
 		s.Env = f.envs
@@ -333,6 +363,37 @@ func applyRepoFlags(s *checks.VerifyRepoSettings, f repoFlags) error {
 		return err
 	}
 	s.Pins = pins
+	f.applyWraps(s)
+	if s.Jobs == nil {
+		s.Jobs = []checks.VerifyJobCover{}
+	}
+	return nil
+}
+
+// applyCovers removes the jobs of --uncover, then adds the command of each --cover to its job.
+func (f repoFlags) applyCovers(s *checks.VerifyRepoSettings) error {
+	for _, name := range f.uncovers {
+		s.Jobs = slices.DeleteFunc(s.Jobs, func(j checks.VerifyJobCover) bool { return j.Name() == name })
+	}
+	for _, cv := range f.covers {
+		job, cmd, ok := strings.Cut(cv, "=")
+		job, cmd = strings.TrimSpace(job), strings.TrimSpace(cmd)
+		if !ok || job == "" || cmd == "" {
+			return fmt.Errorf("Give --cover as JOB=[DIR:]COMMAND, not %q.", cv)
+		}
+		i := slices.IndexFunc(s.Jobs, func(j checks.VerifyJobCover) bool { return j.Workflow == "" && j.Job == job })
+		if i < 0 {
+			s.Jobs = append(s.Jobs, checks.VerifyJobCover{Job: job})
+			i = len(s.Jobs) - 1
+		}
+		if !slices.Contains(s.Jobs[i].Commands, cmd) {
+			s.Jobs[i].Commands = append(s.Jobs[i].Commands, cmd)
+		}
+	}
+	return nil
+}
+
+func (f repoFlags) applyWraps(s *checks.VerifyRepoSettings) {
 	if slices.Contains(f.wraps, "none") {
 		s.Wrappers = nil
 	}
@@ -344,10 +405,6 @@ func applyRepoFlags(s *checks.VerifyRepoSettings, f repoFlags) error {
 	for _, w := range f.unwraps {
 		s.Wrappers = slices.DeleteFunc(s.Wrappers, func(x string) bool { return x == w })
 	}
-	if s.Jobs == nil {
-		s.Jobs = []checks.VerifyJobCover{}
-	}
-	return nil
 }
 
 // repoRelatives gives each path as a slash path from the repo root. "none" stays as it is. A missing file gives a warning.

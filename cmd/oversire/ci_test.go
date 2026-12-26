@@ -30,7 +30,7 @@ type ciDaemon struct {
 func (d *ciDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/ci/watches" {
 		var body checks.CIWatchRequest
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		d.mu.Lock()
 		d.watches = append(d.watches, body)
 		d.mu.Unlock()
@@ -93,7 +93,7 @@ func jobFailedRollup() checks.CIRollup {
 	return r
 }
 
-func writeJSON(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
+func writeJSON(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 
 func TestCIStatusDefaultsToHead(t *testing.T) {
 	c, out, _ := testCLI(t, "")
@@ -195,12 +195,12 @@ func TestCIEventsTimes(t *testing.T) {
 	}})
 	want := map[string]string{"queued": "15:00:01", "started": "15:00:02", "ended": "15:00:03", "bad": "15:42:12"}
 	for _, e := range ciEvents(nil, next, seen) {
-		switch {
-		case e.Type == "job":
+		switch e.Type {
+		case "job":
 			if got := e.At.Format("15:04:05"); got != want[e.Job] || e.At.Location() != time.UTC {
 				t.Errorf("job %s at %v, want %s", e.Job, e.At, want[e.Job])
 			}
-		case e.Type == "run":
+		case "run":
 			if got := e.At.Format("15:04:05"); got != "15:00:05" {
 				t.Errorf("run end at %s", got)
 			}
@@ -690,7 +690,7 @@ func notifyDaemon(status int, ans checks.CIWatchAnswer, msg string) (*ciDaemon, 
 			return
 		}
 		var req checks.CIWatchRequest
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		mu.Lock()
 		got = append(got, req)
 		mu.Unlock()

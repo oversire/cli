@@ -41,35 +41,8 @@ func splitPair(flagName string, pairs []string) (map[string]string, error) {
 }
 
 func (c *cli) accountImport(ctx context.Context, args []string) error {
-	usage := accountImportLine + accountImportNote
-	fs := flag.NewFlagSet("agent account import", flag.ContinueOnError)
-	dryRun := fs.Bool("dry-run", false, "show the plan and change nothing")
-	agents := fs.Bool("agents", false, "also make an agent for each script")
-	asJSON := fs.Bool("json", false, "print the answer as JSON")
-	var from, names, agentNames listFlag
-	fs.Var(&from, "from", "a script name or a file")
-	fs.Var(&names, "name", "SCRIPT=ID")
-	fs.Var(&agentNames, "agent-name", "SCRIPT=NAME")
-	words, err := parseMixed(fs, args, usage)
+	req, asJSON, err := c.accountImportRequest(args)
 	if err != nil {
-		return err
-	}
-	if len(words) > 0 {
-		return agentUsageError(usage)
-	}
-	if !*dryRun && c.agentCaller() != "" {
-		return errors.New("An agent cannot run oversire agent account import. Ask the user to run it, or add --dry-run.")
-	}
-	req := agent.AgentAccountImportRequest{From: from, DryRun: *dryRun, Agents: *agents}
-	if req.Names, err = splitPair("name", names); err != nil {
-		return err
-	}
-	for _, id := range req.Names {
-		if !agent.ValidAccountID(id) {
-			return &exitError{2, fmt.Errorf("The account id is <harness>:<name>, for example claude:btd, not %q.", id)}
-		}
-	}
-	if req.AgentNames, err = splitPair("agent-name", agentNames); err != nil {
 		return err
 	}
 	d, err := c.agentClient()
@@ -81,7 +54,7 @@ func (c *cli) accountImport(ctx context.Context, args []string) error {
 	if err := d.call(ctx, http.MethodPost, "/v1/agent-accounts/import", req, &raw); err != nil {
 		return agentErr(err)
 	}
-	if *asJSON {
+	if asJSON {
 		if err := c.printRaw(raw); err != nil {
 			return err
 		}
@@ -90,19 +63,53 @@ func (c *cli) accountImport(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
-	if *dryRun {
-		if !*asJSON {
+	if req.DryRun {
+		if !asJSON {
 			c.printImportPlan(res.Plan)
 		}
 		return nil
 	}
-	if !*asJSON {
+	if !asJSON {
 		c.printImported(res)
 	}
 	if len(res.Failed) > 0 {
 		return &exitError{1, fmt.Errorf("%d of the scripts failed.", len(res.Failed))}
 	}
 	return nil
+}
+
+// accountImportRequest reads the words of `agent account import`.
+func (c *cli) accountImportRequest(args []string) (req agent.AgentAccountImportRequest, asJSON bool, err error) {
+	usage := accountImportLine + accountImportNote
+	fs := flag.NewFlagSet("agent account import", flag.ContinueOnError)
+	fs.BoolVar(&req.DryRun, "dry-run", false, "show the plan and change nothing")
+	fs.BoolVar(&req.Agents, "agents", false, "also make an agent for each script")
+	fs.BoolVar(&asJSON, "json", false, "print the answer as JSON")
+	var from, names, agentNames listFlag
+	fs.Var(&from, "from", "a script name or a file")
+	fs.Var(&names, "name", "SCRIPT=ID")
+	fs.Var(&agentNames, "agent-name", "SCRIPT=NAME")
+	words, err := parseMixed(fs, args, usage)
+	if err != nil {
+		return req, false, err
+	}
+	if len(words) > 0 {
+		return req, false, agentUsageError(usage)
+	}
+	if !req.DryRun && c.agentCaller() != "" {
+		return req, false, errors.New("An agent cannot run oversire agent account import. Ask the user to run it, or add --dry-run.")
+	}
+	req.From = from
+	if req.Names, err = splitPair("name", names); err != nil {
+		return req, false, err
+	}
+	for _, id := range req.Names {
+		if !agent.ValidAccountID(id) {
+			return req, false, &exitError{2, fmt.Errorf("The account id is <harness>:<name>, for example claude:btd, not %q.", id)}
+		}
+	}
+	req.AgentNames, err = splitPair("agent-name", agentNames)
+	return req, asJSON, err
 }
 
 func hostOf(u string) string {

@@ -32,10 +32,10 @@ func (d *importDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req agent.AgentAccountImportRequest
-	json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	d.bodies = append(d.bodies, req)
 	d.hdr = append(d.hdr, r.Header.Get("X-OverSire-Agent"))
-	json.NewEncoder(w).Encode(d.result)
+	_ = json.NewEncoder(w).Encode(d.result)
 }
 
 func importFixture(t *testing.T) agent.AgentAccountImportResult {

@@ -197,12 +197,28 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	item := ""
-	if c.paths.Dir != "" {
-		item, _ = c.ledger().Current(cmp.Or(c.agentSession().id, c.env("OVERSIRE_SESSION")))
+	a, err := cl.post(ctx, checks.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION"), Item: c.verifyItem()})
+	if err != nil {
+		return c.verifyUnsent(ctx, argv, err)
 	}
-	a, err := cl.post(ctx, checks.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION"), Item: item})
-	if err != nil && ctx.Err() != nil {
+	if a.Answer == checks.VerifyCached {
+		return c.verifyCached(a, *asJSON)
+	}
+	return c.verifyFollow(ctx, cl, a, !*asJSON, begun)
+}
+
+// verifyItem gives the item of the session that asks, or "".
+func (c *cli) verifyItem() string {
+	if c.paths.Dir == "" {
+		return ""
+	}
+	item, _ := c.ledger().Current(cmp.Or(c.agentSession().id, c.env("OVERSIRE_SESSION")))
+	return item
+}
+
+// verifyUnsent ends a run that the daemon did not take. With no daemon or a slow one, the command runs directly.
+func (c *cli) verifyUnsent(ctx context.Context, argv []string, err error) error {
+	if ctx.Err() != nil {
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
 	}
 	if errors.Is(err, errVerifySlow) {
@@ -213,17 +229,11 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.stderr(), "Verify: no daemon; the command runs directly. "+verifyAsk)
 		return c.verifyDirect(ctx, argv)
 	}
-	if err != nil {
-		var de *daemonError
-		if errors.As(err, &de) && de.Status == http.StatusConflict {
-			return err // the repo settings refuse the run: Verify is not broken
-		}
-		return verifyBroken(err)
+	var de *daemonError
+	if errors.As(err, &de) && de.Status == http.StatusConflict {
+		return err // the repo settings refuse the run: Verify is not broken
 	}
-	if a.Answer == checks.VerifyCached {
-		return c.verifyCached(a, *asJSON)
-	}
-	return c.verifyFollow(ctx, cl, a, !*asJSON, begun)
+	return verifyBroken(err)
 }
 
 func envMap(env []string) map[string]string {
@@ -255,52 +265,21 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a checks.Verify
 	if stream && a.Run.Machine != "" && a.Run.Requester != "" && a.Run.Machine != a.Run.Requester {
 		fmt.Fprintf(c.stderr(), "Verify: runs on %s.\n", a.Run.Machine)
 	}
-	interrupted := func() error {
-		cl.leave(id, a.Waiter)
-		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped. The run stays for other requests.")}
-	}
 	if stream && a.Run.State == checks.VerifyQueued {
-		if l, err := cl.load(ctx); err == nil {
-			if n := l.Running + l.Queued - 1; n > 0 {
-				fmt.Fprintf(c.stderr(), "Verify: queued (%d ahead)\n", n)
-			}
-		}
+		c.tellQueue(ctx, cl)
 	}
-	var after int64
-	var told time.Time
-	for {
-		var done bool
-		if stream {
-			l, err := cl.log(ctx, id, after, 0, verifyLogWait)
-			if err != nil {
-				if ctx.Err() != nil {
-					return interrupted()
-				}
-				return verifyBroken(err)
-			}
-			io.WriteString(c.out, l.Data)
-			after, done = l.Next, l.Done
-			if !done && l.Data == "" {
-				c.tellStall(ctx, cl, id, &told)
-				select {
-				case <-ctx.Done():
-					return interrupted()
-				case <-time.After(verifyIdle):
-				}
-			}
-		} else {
-			r, err := cl.run(ctx, id, verifyRunWait)
-			if err != nil {
-				if ctx.Err() != nil {
-					return interrupted()
-				}
-				return verifyBroken(err)
-			}
-			done = r.State.Done()
+	var err error
+	if stream {
+		err = c.streamVerify(ctx, cl, id)
+	} else {
+		err = cl.waitDone(ctx, id)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			cl.leave(id, a.Waiter)
+			return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped. The run stays for other requests.")}
 		}
-		if done {
-			break
-		}
+		return verifyBroken(err)
 	}
 	r, err := cl.run(ctx, id, 0)
 	if err != nil {
@@ -317,6 +296,53 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a checks.Verify
 		return &exitError{verifyExit(r), errSilent}
 	}
 	return c.verifyResult(r)
+}
+
+// tellQueue prints how many runs are ahead of a queued run.
+func (c *cli) tellQueue(ctx context.Context, cl verifyClient) {
+	if l, err := cl.load(ctx); err == nil {
+		if n := l.Running + l.Queued - 1; n > 0 {
+			fmt.Fprintf(c.stderr(), "Verify: queued (%d ahead)\n", n)
+		}
+	}
+}
+
+// streamVerify prints the log of a run until the run ends.
+func (c *cli) streamVerify(ctx context.Context, cl verifyClient, id string) error {
+	var after int64
+	var told time.Time
+	for {
+		l, err := cl.log(ctx, id, after, 0, verifyLogWait)
+		if err != nil {
+			return err
+		}
+		_, _ = io.WriteString(c.out, l.Data)
+		after = l.Next
+		if !l.Done && l.Data == "" {
+			c.tellStall(ctx, cl, id, &told)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(verifyIdle):
+			}
+		}
+		if l.Done {
+			return nil
+		}
+	}
+}
+
+// waitDone polls a run until it ends.
+func (cl verifyClient) waitDone(ctx context.Context, id string) error {
+	for {
+		r, err := cl.run(ctx, id, verifyRunWait)
+		if err != nil {
+			return err
+		}
+		if r.State.Done() {
+			return nil
+		}
+	}
 }
 
 // tellStall prints one line to stderr when the run has a new stall mark. told is the start of the last mark that it printed.
@@ -458,26 +484,8 @@ func (c *cli) verifySlots(ctx context.Context, args []string) error {
 	if slices.Equal(args, []string{"--all"}) {
 		return c.verifyMachines(ctx)
 	}
-	var slots int
-	var take string
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--take-remote" && i+1 < len(args):
-			i++
-			take = args[i]
-		case strings.HasPrefix(a, "--take-remote="):
-			take = strings.TrimPrefix(a, "--take-remote=")
-		case slots == 0:
-			n, err := strconv.Atoi(a)
-			if err != nil || n < 1 {
-				return verifyUsageErr()
-			}
-			slots = n
-		default:
-			return verifyUsageErr()
-		}
-	}
-	if take != "" && take != "on" && take != "off" {
+	slots, take, ok := verifySlotWords(args)
+	if !ok {
 		return verifyUsageErr()
 	}
 	cl, err := c.verifyClient()
@@ -505,6 +513,28 @@ func (c *cli) verifySlots(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "Verify: %d slots. Take runs from other machines: %s.\n", cur.Slots, state)
 	return nil
+}
+
+// verifySlotWords reads [N] [--take-remote on|off]. 0 and "" are not given.
+func verifySlotWords(args []string) (slots int, take string, ok bool) {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--take-remote" && i+1 < len(args):
+			i++
+			take = args[i]
+		case strings.HasPrefix(a, "--take-remote="):
+			take = strings.TrimPrefix(a, "--take-remote=")
+		case slots == 0:
+			n, err := strconv.Atoi(a)
+			if err != nil || n < 1 {
+				return 0, "", false
+			}
+			slots = n
+		default:
+			return 0, "", false
+		}
+	}
+	return slots, take, take == "" || take == "on" || take == "off"
 }
 
 // verifyOrder shows or sets the machine order of the group. The daemon of the group home keeps it.
@@ -580,55 +610,81 @@ func (c *cli) verifyPlacement(ctx context.Context, cl verifyClient, asJSON, set 
 }
 
 func (c *cli) verifyShow(ctx context.Context, args []string) error {
-	var asLog, asJSON bool
-	var tail int64
-	var pos []string
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; a {
-		case "--log":
-			asLog = true
-		case "--json":
-			asJSON = true
-		case "--tail":
-			i++
-			if i < len(args) {
-				tail, _ = strconv.ParseInt(args[i], 10, 64)
-			}
-			if tail <= 0 {
-				return verifyUsageErr()
-			}
-		default:
-			pos = append(pos, a)
-		}
-	}
-	if len(pos) != 1 || strings.HasPrefix(pos[0], "-") || tail > 0 && !asLog {
+	w, ok := verifyShowWords(args)
+	if !ok {
 		return verifyUsageErr()
 	}
 	cl, err := c.verifyClient()
 	if err != nil {
 		return err
 	}
-	if asLog {
-		var after int64
-		for {
-			l, err := cl.log(ctx, pos[0], after, tail, 0)
-			if err != nil {
-				return err
-			}
-			io.WriteString(c.out, l.Data)
-			after, tail = l.Next, 0
-			if l.Done || l.Data == "" {
-				return nil
-			}
-		}
+	if w.log {
+		return c.printVerifyLog(ctx, cl, w.id, w.tail)
 	}
-	r, err := cl.run(ctx, pos[0], 0)
+	r, err := cl.run(ctx, w.id, 0)
 	if err != nil {
 		return err
 	}
-	if asJSON {
+	if w.asJSON {
 		return c.ciJSON(r)
 	}
+	c.printVerifyRun(r)
+	return nil
+}
+
+// verifyShowArgs is what `oversire verify show` asks for.
+type verifyShowArgs struct {
+	id          string
+	log, asJSON bool
+	tail        int64
+}
+
+// verifyShowWords reads RUN [--log [--tail BYTES]] [--json].
+func verifyShowWords(args []string) (verifyShowArgs, bool) {
+	var w verifyShowArgs
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "--log":
+			w.log = true
+		case "--json":
+			w.asJSON = true
+		case "--tail":
+			i++
+			if i < len(args) {
+				w.tail, _ = strconv.ParseInt(args[i], 10, 64)
+			}
+			if w.tail <= 0 {
+				return w, false
+			}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) != 1 || strings.HasPrefix(pos[0], "-") || w.tail > 0 && !w.log {
+		return w, false
+	}
+	w.id = pos[0]
+	return w, true
+}
+
+// printVerifyLog prints the log that the run has now. tail limits the first part.
+func (c *cli) printVerifyLog(ctx context.Context, cl verifyClient, id string, tail int64) error {
+	var after int64
+	for {
+		l, err := cl.log(ctx, id, after, tail, 0)
+		if err != nil {
+			return err
+		}
+		_, _ = io.WriteString(c.out, l.Data)
+		after, tail = l.Next, 0
+		if l.Done || l.Data == "" {
+			return nil
+		}
+	}
+}
+
+func (c *cli) printVerifyRun(r checks.VerifyRun) {
 	fmt.Fprintf(c.out, "run %s  %s  %s\n", r.ID, r.State, r.Repo)
 	fmt.Fprintf(c.out, "tool %s  machine %s  duration %s\n", r.Tool, r.Machine, verifyDuration(r.DurationMs))
 	if r.Command != "" {
@@ -650,7 +706,6 @@ func (c *cli) verifyShow(ctx context.Context, args []string) error {
 	for _, t := range r.FailedTests {
 		fmt.Fprintf(c.out, "failed %s\n", t)
 	}
-	return nil
 }
 
 // verifyAgain runs the command of an ended run again, and follows it as `verify -- <command>` does.
@@ -755,6 +810,11 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.ciJSON(s)
 	}
+	return c.printVerifyStats(s)
+}
+
+// printVerifyStats prints the use of Verify as text.
+func (c *cli) printVerifyStats(s checks.VerifyStats) error {
 	fmt.Fprintf(c.out, "Verify in the last %d days: %d requests, %d ran, %d cached, %d shared, %.0f min saved.\n",
 		s.Days, s.Requests, s.Ran, s.Cached, s.Shared, s.SavedSeconds/60)
 	fmt.Fprintf(c.out, "Before that: %d requests, %d ran, %d cached, %d shared.\n", s.Previous.Requests, s.Previous.Ran, s.Previous.Cached, s.Previous.Shared)
@@ -772,7 +832,11 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	if err := tw.Flush(); err != nil || s.Bypass == nil {
 		return err
 	}
-	b := s.Bypass
+	return c.printVerifyBypass(*s.Bypass)
+}
+
+// printVerifyBypass prints what the agents ran out of Verify.
+func (c *cli) printVerifyBypass(b checks.VerifyBypass) error {
 	all, share := b.Verified+b.Local, 0.0
 	if all > 0 {
 		share = float64(b.Verified) / float64(all) * 100
@@ -785,7 +849,7 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	if b.UnseenTurns > 0 {
 		fmt.Fprintf(c.out, "The hooks did not see %d agent turns in Orca. Run `oversire hooks status`.\n", b.UnseenTurns)
 	}
-	tw = tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	for _, list := range []struct {
 		head, empty string
 		rows        []checks.VerifyBypassRow

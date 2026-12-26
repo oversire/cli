@@ -75,7 +75,7 @@ func (p *pricesDaemon) gets(path string) (n int) {
 func jsonReply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var in usage.RateCard
-			json.Unmarshal([]byte(body.String()), &in)
+			_ = json.Unmarshal([]byte(body.String()), &in)
 			p.cards[id] = in
 			jsonReply(w, 200, usage.RateCardView{Card: in})
 		case "DELETE":
@@ -136,7 +136,7 @@ func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			jsonReply(w, 200, v)
 		case "PUT":
 			var in usage.AccountPricing
-			json.Unmarshal([]byte(body.String()), &in)
+			_ = json.Unmarshal([]byte(body.String()), &in)
 			p.pricing[id] = in
 			jsonReply(w, 200, usage.AccountPriceView{Account: id, Pricing: in})
 		}

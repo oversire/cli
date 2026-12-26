@@ -128,29 +128,42 @@ func (c *cli) vendorChange(ctx context.Context, action string, args []string) er
 
 // vendorRun writes the stdout and the stderr of the vendor CLI as they are. A vendor exit that is not 0 gives exit 1.
 func (c *cli) vendorRun(ctx context.Context, args []string) error {
+	f, call, err := c.vendorRunCall(args)
+	if err != nil {
+		return err
+	}
+	res, err := c.callAction(ctx, f, "vendor.run", call)
+	if err != nil {
+		return err
+	}
+	return c.printVendorRun(f, res)
+}
+
+// vendorRunCall reads the words of `oversire vendor run` and gives the arguments of the action.
+func (c *cli) vendorRunCall(args []string) (*appFlags, map[string]any, error) {
 	flags, rest, ok := splitDash(args)
 	switch {
 	case !ok:
-		return &exitError{2, fmt.Errorf("give -- before the command of the vendor CLI\n%s", vendorUsage)}
+		return nil, nil, &exitError{2, fmt.Errorf("give -- before the command of the vendor CLI\n%s", vendorUsage)}
 	case len(rest) == 0:
-		return &exitError{2, fmt.Errorf("give the command of the vendor CLI after --\n%s", vendorUsage)}
+		return nil, nil, &exitError{2, fmt.Errorf("give the command of the vendor CLI after --\n%s", vendorUsage)}
 	}
 	f := c.newAppFlags("vendor run")
 	account := f.fs.String("account", "", "the account, <provider>:<id> or <id>")
 	if err := f.fs.Parse(flags); err != nil {
-		return f.usage(vendorUsage, err)
+		return nil, nil, f.usage(vendorUsage, err)
 	}
 	if f.fs.NArg() > 0 {
-		return f.usage(vendorUsage, fmt.Errorf("unexpected argument %q before --", f.fs.Arg(0)))
+		return nil, nil, f.usage(vendorUsage, fmt.Errorf("unexpected argument %q before --", f.fs.Arg(0)))
 	}
 	if (*f.project == "") == (*account == "") {
-		return f.usage(vendorUsage, errors.New("give --project or --account, not both"))
+		return nil, nil, f.usage(vendorUsage, errors.New("give --project or --account, not both"))
 	}
 	call := map[string]any{"args": rest}
 	if *f.project != "" {
 		p, err := groom.NormalProject(*f.project)
 		if err != nil {
-			return f.usage(vendorUsage, err)
+			return nil, nil, f.usage(vendorUsage, err)
 		}
 		call["project"] = p
 	} else {
@@ -160,15 +173,15 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 	if c.clientTarget() == "" {
 		wd, err := c.workdir()
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		call["cwd"] = wd
 	}
+	return f, call, nil
+}
 
-	res, err := c.callAction(ctx, f, "vendor.run", call)
-	if err != nil {
-		return err
-	}
+// printVendorRun prints the answer of vendor.run.
+func (c *cli) printVendorRun(f *appFlags, res app.AppCallResult) error {
 	var out vendors.VendorRunOutput
 	hasOut := len(res.Data) > 0 && json.Unmarshal(res.Data, &out) == nil && out.Vendor != ""
 	if *f.json {

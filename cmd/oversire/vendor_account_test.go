@@ -241,14 +241,14 @@ func TestVendorAccountNoDaemon(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	for _, args := range [][]string{{"ls"}, {"check", "acme"}, {"rm", "acme"}} {
 		if err := c.dispatch(context.Background(), append([]string{"vendor", "account"}, args...)); exitCode(err) != 3 {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
 	c, _, _ = testCLI(t, "tok\n")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"}); exitCode(err) != 3 {
 		t.Errorf("add: %v", err)
 	}
