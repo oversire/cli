@@ -329,7 +329,7 @@ func (r *Relations) scan(ctx context.Context) {
 		for _, i := range s.Items {
 			k := strings.ToUpper(i.Key)
 			rec, ok := r.records[k]
-			if s.finished(i, below) || queued[k] || (ok && !rec.stale(i, now)) || now.Sub(r.failed[k].at) < relationsRetry {
+			if s.Finished(i, below) || queued[k] || (ok && !rec.stale(i, now)) || now.Sub(r.failed[k].at) < relationsRetry {
 				continue
 			}
 			r.queue = append(r.queue, k)

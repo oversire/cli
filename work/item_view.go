@@ -95,13 +95,13 @@ func (s Snap) mine(who string) bool {
 }
 
 func (x extras) row(s Snap, i provider.Item, below map[string]bool) wire.ItemRow {
-	row := s.row(i)
+	row := s.Row(i)
 	_, row.Favorite = x.favorites[pinID(i.Key)]
 	row.Unread = x.unread[i.Key]
 	if n := slices.IndexFunc(s.Epics, func(e provider.Epic) bool { return e.ID == i.EpicID }); n >= 0 {
 		row.Epic = x.epics[epicSlot(s.Epics[n])]
 	}
-	row.SubDone, row.SubTotal = s.progress(i.ID, below)
+	row.SubDone, row.SubTotal = s.SubProgress(i.ID, below)
 	return row
 }
 
@@ -115,7 +115,7 @@ type pageData struct {
 }
 
 func (r *Reads) pageData(list []*reading, relations error) (*pageData, error) {
-	p := &pageData{finished: r.b.outside(), below: map[string]map[string]bool{}, relations: relations}
+	p := &pageData{finished: r.b.Outside(), below: map[string]map[string]bool{}, relations: relations}
 	var projects []Snap
 	for _, x := range list {
 		if key := x.s.Summary.Ref.StoreKey(); p.below[key] == nil {
@@ -157,7 +157,7 @@ func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
 	if p.relations != nil || !loaded {
 		out.Notes = append(out.Notes, "The relations did not load.")
 	}
-	titles, err := r.b.titles(list)
+	titles, err := r.b.Titles(list)
 	if err != nil {
 		out.Notes = append(out.Notes, "The titles of the relations did not load.")
 	}
@@ -168,9 +168,9 @@ func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
 	}
 }
 
-// titles gives the title of the other item of each relation by upper-case key. Those of built-in items that are not
+// Titles gives the title of the other item of each relation by upper-case key. Those of built-in items that are not
 // loaded come from the ticket store in one read.
-func (b *Board) titles(list []wire.ItemRelation) (map[string]string, error) {
+func (b *Board) Titles(list []wire.ItemRelation) (map[string]string, error) {
 	loaded, err := b.items()
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire
 func fileRows(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, files []provider.Attachment,
 	note func(string)) (out []wire.ItemAttachment) {
 	for _, f := range files {
-		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt), URL: f.URL}
+		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: Stamp(f.CreatedAt), URL: f.URL}
 		if a.URL == "" {
 			var err error
 			if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
@@ -243,16 +243,16 @@ func (s Snap) family(i provider.Item, below map[string]bool) (*wire.ParentInfo, 
 	if !ok {
 		return nil, nil
 	}
-	o, _ := s.option(parent.StatusOptionID)
+	o, _ := s.Option(parent.StatusOptionID)
 	info := &wire.ParentInfo{Key: parent.Key, Title: parent.Title, Status: o.Name, Closed: s.Closed(parent.StatusOptionID)}
 	siblings := s.Children(parent.ID)
 	for _, k := range siblings {
 		info.Total++
-		if s.finished(k, below) {
+		if s.Finished(k, below) {
 			info.Done++
 		}
 	}
-	return info, s.subRows(siblings)
+	return info, s.SubRows(siblings)
 }
 
 func (s Snap) epicInfo(id, shortID string) *wire.EpicInfo {
@@ -262,7 +262,7 @@ func (s Snap) epicInfo(id, shortID string) *wire.EpicInfo {
 	}
 	e := s.Epics[n]
 	r := s.rollup(e, 0)
-	return &wire.EpicInfo{ID: e.ID, ShortID: shortID, Title: e.Title, Done: r.done, Total: r.total, TargetDate: stamp(e.TargetDate)}
+	return &wire.EpicInfo{ID: e.ID, ShortID: shortID, Title: e.Title, Done: r.done, Total: r.total, TargetDate: Stamp(e.TargetDate)}
 }
 
 // projectList gives the tracked projects with their counts.
@@ -277,7 +277,7 @@ func (r *Reads) projectList(_ context.Context, _ action.Call) (action.Answer, er
 		row := wire.ProjectRow{Identifier: s.Summary.Identifier, Name: s.Summary.Title, Account: ref.Account.ID, Vendor: ref.Account.Provider,
 			URL: s.Summary.URL}
 		for _, i := range s.Items {
-			switch s.group(i.StatusOptionID) {
+			switch s.Group(i.StatusOptionID) {
 			case provider.StatusDone:
 				continue
 			case provider.StatusProgress, provider.StatusReview:

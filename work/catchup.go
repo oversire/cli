@@ -87,7 +87,7 @@ func (c *CatchUps) marks() fleet.Collection[wire.ReadMark] {
 }
 
 func (c *CatchUps) item(ctx context.Context, key string) (Item, error) {
-	it, err := c.b.ask(ctx, key)
+	it, err := c.b.Ask(ctx, key)
 	if action.Refused(err) {
 		err = server.Refuse(server.NotFound, "%s", err)
 	}
@@ -100,7 +100,7 @@ func (c *CatchUps) tree(ctx context.Context, key string) (*tree, error) {
 		return nil, err
 	}
 	t := &tree{key: strings.ToUpper(it.Item.Key), item: it, now: c.b.now(), titles: map[string]string{}, closed: map[string]bool{}}
-	s := withCategories(it.Project, c.b.o.Settings.Now())
+	s := WithCategories(it.Project, c.b.o.Settings.Now())
 	for _, sub := range s.Children(it.Item.ID) {
 		k := strings.ToUpper(sub.Key)
 		t.subs, t.titles[k], t.closed[k] = append(t.subs, k), sub.Title, s.Closed(sub.StatusOptionID)

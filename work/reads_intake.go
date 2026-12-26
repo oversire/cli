@@ -66,7 +66,7 @@ func (r *Reads) intake(ctx context.Context, c action.Call) (action.Answer, error
 		return action.Answer{}, action.NotAllowed("No intake item %s in %s.", in.ID, cmp.Or(in.Project, "the loaded projects"))
 	}
 	slices.SortStableFunc(all, func(a, b intakeFound) int { return a.hit.Item.CreatedAt.Compare(b.hit.Item.CreatedAt) })
-	shown := all[:min(len(all), limitOf(in.Limit, 50))]
+	shown := all[:min(len(all), LimitOf(in.Limit, 50))]
 	var details map[string]provider.IntakeDetail
 	if in.Detail {
 		details = r.details(ctx, shown)
@@ -75,9 +75,9 @@ func (r *Reads) intake(ctx context.Context, c action.Call) (action.Answer, error
 	for n, f := range shown {
 		i := f.hit.Item
 		rows[n] = wire.IntakeRow{Project: f.s.Summary.Identifier, Tracker: r.b.o.Vendors.Name(f.s.Summary.Ref.Account.Provider),
-			ID: i.ID, WorkItemID: i.WorkItemID, Title: i.Name, CreatedAt: stamp(i.CreatedAt),
+			ID: i.ID, WorkItemID: i.WorkItemID, Title: i.Name, CreatedAt: Stamp(i.CreatedAt),
 			Status: string(cmp.Or(i.Status, provider.IntakePending)), Key: f.hit.Key, Priority: i.Priority, Author: i.Author,
-			Source: i.Source, SnoozedUntil: stamp(i.SnoozedUntil), Enhance: r.enhanceState(cmp.Or(f.hit.Key, i.ID)),
+			Source: i.Source, SnoozedUntil: Stamp(i.SnoozedUntil), Enhance: r.enhanceState(cmp.Or(f.hit.Key, i.ID)),
 			Session: r.session(f.hit.Key)}
 		if t, err := r.b.triager(ctx, f.s); err == nil {
 			rows[n].URL = t.IntakeURL(f.s.Summary.Ref)

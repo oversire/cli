@@ -27,11 +27,11 @@ type People struct {
 	machines func() []wire.GroupMember
 
 	mu   sync.Mutex
-	kept map[string]memberList // by store key of the project, or "*" for all
+	kept map[string]MemberList // by store key of the project, or "*" for all
 }
 
 func NewPeople(b *Board, d *docs.Book, repos Repos, machines func() []wire.GroupMember) *People {
-	return &People{b: b, docs: d, repos: repos, machines: machines, kept: map[string]memberList{}}
+	return &People{b: b, docs: d, repos: repos, machines: machines, kept: map[string]MemberList{}}
 }
 
 // Actions gives the entries of the table.
@@ -97,12 +97,12 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 		key, projects = s.Summary.Ref.StoreKey(), []Snap{s}
 	}
-	now := p.b.o.Now()
+	now := p.b.Options().Now()
 	p.mu.Lock()
 	kept, ok := p.kept[key]
 	p.mu.Unlock()
-	if ok && now.Sub(kept.at) < membersKept {
-		return kept.list, nil
+	if ok && now.Sub(kept.At) < MembersKept {
+		return kept.List, nil
 	}
 
 	ctx = provider.WithUser(ctx)
@@ -122,7 +122,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		ref := s.Summary.Ref
 		t, err := p.b.Tracker(ctx, ref.Account)
 		if err != nil {
-			p.b.o.Log.Warn("people: no tracker", "project", s.Summary.Identifier, "err", err)
+			p.b.Options().Log.Warn("people: no tracker", "project", s.Summary.Identifier, "err", err)
 			continue
 		}
 		reader, ok := t.(provider.SettingsReader)
@@ -131,7 +131,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 		set, err := reader.Settings(ctx, ref)
 		if err != nil {
-			p.b.o.Log.Warn("people: no members", "project", s.Summary.Identifier, "err", err)
+			p.b.Options().Log.Warn("people: no members", "project", s.Summary.Identifier, "err", err)
 		}
 		for _, m := range set.Members {
 			add(m.Person, ref.Account)
@@ -149,7 +149,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 		found, err := lister.Collaborators(ctx, h.RepoRef(repo))
 		if err != nil {
-			p.b.o.Log.Warn("people: no collaborators", "repo", repo, "err", err)
+			p.b.Options().Log.Warn("people: no collaborators", "repo", repo, "err", err)
 		}
 		for _, r := range found {
 			add(r, h.Account())
@@ -173,7 +173,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 	}
 	p.mu.Lock()
-	p.kept[key] = memberList{at: now, list: list}
+	p.kept[key] = MemberList{At: now, List: list}
 	p.mu.Unlock()
 	return list, nil
 }

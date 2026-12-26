@@ -24,7 +24,7 @@ const (
 	historyKept  = 200
 	activityRead = 500
 	detailCap    = 50
-	membersKept  = 10 * time.Minute
+	MembersKept  = 10 * time.Minute
 
 	keysMost   = 200 // the most keys of one item.get or item.markdown
 	eachMost   = 20  // the most items of one call whose tracker reads one item at a time
@@ -39,16 +39,16 @@ type Reads struct {
 	rel *Relations
 
 	mu      sync.Mutex
-	members map[wire.AccountID]memberList
+	members map[wire.AccountID]MemberList
 }
 
-type memberList struct {
-	at   time.Time
-	list []wire.PersonDetail
+type MemberList struct {
+	At   time.Time
+	List []wire.PersonDetail
 }
 
 func NewReads(b *Board, rel *Relations) *Reads {
-	return &Reads{b: b, rel: rel, members: map[wire.AccountID]memberList{}}
+	return &Reads{b: b, rel: rel, members: map[wire.AccountID]MemberList{}}
 }
 
 // Actions gives the entries of the table.
@@ -110,31 +110,31 @@ func (r *Reads) Actions() []action.Spec {
 	}
 }
 
-// stamp is a time as the app wrote it: UTC with no fraction. The zero time is empty.
-func stamp(t time.Time) string {
+// Stamp is a time as the app wrote it: UTC with no fraction. The zero time is empty.
+func Stamp(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
 }
 
-// row gives the facts of an item that each read has.
-func (s Snap) row(i provider.Item) wire.ItemRow {
-	o, _ := s.option(i.StatusOptionID)
+// Row gives the facts of an item that each read has.
+func (s Snap) Row(i provider.Item) wire.ItemRow {
+	o, _ := s.Option(i.StatusOptionID)
 	parent, _ := s.item(i.ParentID)
 	return wire.ItemRow{Key: i.Key, Title: i.Title, URL: i.URL, Project: s.Summary.Identifier, Status: o.Name, StatusID: i.StatusOptionID,
-		Group: string(s.group(i.StatusOptionID)), Priority: i.Fields[provider.FieldPriority],
+		Group: string(s.Group(i.StatusOptionID)), Priority: i.Fields[provider.FieldPriority],
 		Assignees: append([]string{}, i.Assignees...), Labels: append([]string{}, i.Labels...), Parent: parent.Key,
-		UpdatedAt: stamp(i.UpdatedAt), StartDate: i.Fields[provider.FieldStart], DueDate: i.Fields[provider.FieldDue],
-		Estimate: i.Fields[provider.FieldEstimate], CreatedAt: stamp(i.CreatedAt)}
+		UpdatedAt: Stamp(i.UpdatedAt), StartDate: i.Fields[provider.FieldStart], DueDate: i.Fields[provider.FieldDue],
+		Estimate: i.Fields[provider.FieldEstimate], CreatedAt: Stamp(i.CreatedAt)}
 }
 
-// subRows gives items as sub-items or siblings.
-func (s Snap) subRows(items []provider.Item) []wire.SubItemRow {
+// SubRows gives items as sub-items or siblings.
+func (s Snap) SubRows(items []provider.Item) []wire.SubItemRow {
 	below, out := s.OpenBelow(), []wire.SubItemRow{}
 	for _, k := range items {
-		o, _ := s.option(k.StatusOptionID)
-		out = append(out, wire.SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.finished(k, below)})
+		o, _ := s.Option(k.StatusOptionID)
+		out = append(out, wire.SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.Finished(k, below)})
 	}
 	return out
 }
@@ -240,13 +240,13 @@ func (r *Reads) find(ctx context.Context, in itemRead) (list []*reading, missing
 		seen[k] = true
 		var it Item
 		if len(in.Keys) == 0 {
-			it, err = r.b.ask(ctx, k)
+			it, err = r.b.Ask(ctx, k)
 		} else {
 			it, err = r.b.Item(k)
 		}
 		switch {
 		case err == nil:
-			list = append(list, &reading{key: k, it: it, s: withCategories(it.Project, set)})
+			list = append(list, &reading{key: k, it: it, s: WithCategories(it.Project, set)})
 		case len(in.Keys) == 0 || !action.Refused(err):
 			return nil, nil, err
 		default:
@@ -351,7 +351,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 	if action.Refused(err) && len(in.Keys) == 0 && in.Full {
 		key := strings.ToUpper(strings.TrimSpace(in.Key))
 		if it, ok := r.b.deleted(ctx, key); ok {
-			list, err = []*reading{{key: key, it: it, s: withCategories(it.Project, r.b.o.Settings.Now())}}, nil
+			list, err = []*reading{{key: key, it: it, s: WithCategories(it.Project, r.b.o.Settings.Now())}}, nil
 		}
 	}
 	if err != nil {
@@ -370,8 +370,8 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 // view gives one item of item.get. p is nil with no full.
 func (r *Reads) view(x *reading, p *pageData) any {
 	it, s := x.it, x.s
-	out := wire.ItemView{ItemRow: s.row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
-		CommentCount: it.Item.CommentCount, SubItems: s.subRows(s.Children(it.Item.ID))}
+	out := wire.ItemView{ItemRow: s.Row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
+		CommentCount: it.Item.CommentCount, SubItems: s.SubRows(s.Children(it.Item.ID))}
 	// The list holds no current comment data, so the comments come from this read.
 	last := it.Item.LastComment
 	if x.silent {
@@ -383,7 +383,7 @@ func (r *Reads) view(x *reading, p *pageData) any {
 		}
 	}
 	if last != nil {
-		out.LastComment = &wire.LastComment{ID: last.ID, Author: last.Author, CreatedAt: stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
+		out.LastComment = &wire.LastComment{ID: last.ID, Author: last.Author, CreatedAt: Stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
 	}
 	if p == nil {
 		return action.Clip(out, action.ReadLimit)
@@ -401,14 +401,14 @@ func (r *Reads) view(x *reading, p *pageData) any {
 		}
 	}
 	if !it.Item.DeletedAt.IsZero() {
-		out.Deleted = &wire.ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: stamp(it.Item.DeletedAt),
-			Until: stamp(it.Item.RestoreBy)}
+		out.Deleted = &wire.ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: Stamp(it.Item.DeletedAt),
+			Until: Stamp(it.Item.RestoreBy)}
 	}
 	return action.Clip(out, cliLimit)
 }
 
 func commentRow(c provider.Comment) wire.ItemComment {
-	return wire.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
+	return wire.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: Stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
 }
 
 func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, error) {
@@ -438,7 +438,7 @@ func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, err
 
 // markdown gives the item for a coding agent: title, facts, link, description and the comments, oldest first.
 func (s Snap) markdown(i provider.Item, comments []provider.Comment) string {
-	o, _ := s.option(i.StatusOptionID)
+	o, _ := s.Option(i.StatusOptionID)
 	lines := []string{"Project: " + s.Summary.Ref.Account.ID + "/" + s.Summary.Title, "Work item: " + i.Key, "Status: " + cmp.Or(o.Name, "None")}
 	if i.Revision > 0 { // for item edit --revision
 		lines = append(lines, "Revision: "+strconv.FormatInt(i.Revision, 10))
@@ -486,8 +486,8 @@ func cutLines(text string, limit int) string {
 	return fmt.Sprintf("%s\n\n_The text is cut at %d bytes._\n", strings.ToValidUTF8(head, "\uFFFD"), limit)
 }
 
-// limitOf gives a limit from 1 to 200.
-func limitOf(given *int, fallback int) int {
+// LimitOf gives a limit from 1 to 200.
+func LimitOf(given *int, fallback int) int {
 	if given != nil {
 		fallback = *given
 	}
@@ -511,7 +511,7 @@ func (r *Reads) history(ctx context.Context, c action.Call) (action.Answer, erro
 	if err != nil {
 		return action.Answer{}, err
 	}
-	present, _ := s.option(it.Item.StatusOptionID)
+	present, _ := s.Option(it.Item.StatusOptionID)
 	all, err := timeline.Timeline(provider.WithUser(ctx), it.Ref(), s.StatusOptions, present.Name)
 	data := map[string]any{"entries": []any{}}
 	if err != nil {
@@ -522,14 +522,14 @@ func (r *Reads) history(ctx context.Context, c action.Call) (action.Answer, erro
 	}
 	slices.SortStableFunc(all, func(a, b provider.ActivityEntry) int { return a.At.Compare(b.At) })
 	all = all[max(0, len(all)-historyKept):]
-	all = all[max(0, len(all)-limitOf(in.Limit, 50)):]
+	all = all[max(0, len(all)-LimitOf(in.Limit, 50)):]
 	rows := make([]map[string]any, len(all))
 	for n, e := range all {
 		kind := e.Change.Kind
 		if kind == "comments" {
 			kind = "comment"
 		}
-		rows[n] = map[string]any{"at": stamp(e.At), "actor": orNull(e.Actor), "kind": kind, "text": e.Text, "itemKey": it.Item.Key}
+		rows[n] = map[string]any{"at": Stamp(e.At), "actor": orNull(e.Actor), "kind": kind, "text": e.Text, "itemKey": it.Item.Key}
 	}
 	data["entries"] = rows
 	return action.Answer{Summary: entries(len(rows)) + " for " + it.Item.Key + ".", Data: action.Clip(data, action.ReadLimit)}, nil
@@ -602,7 +602,7 @@ func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) 
 	}
 	text := strings.ToLower(strings.TrimSpace(in.Text))
 	matches := func(s Snap, i provider.Item) bool {
-		if len(groups) > 0 && !groups[string(s.group(i.StatusOptionID))] {
+		if len(groups) > 0 && !groups[string(s.Group(i.StatusOptionID))] {
 			return false
 		}
 		if who := in.Assignee; who != "" && !slices.ContainsFunc(i.Assignees, func(a string) bool {
@@ -672,7 +672,7 @@ func (r *Reads) every(ctx context.Context, s Snap, since time.Time) (Snap, []pro
 		return s, nil, err
 	}
 	list := s.Sorted()
-	done := slices.IndexFunc(list, func(i provider.Item) bool { return s.group(i.StatusOptionID) == provider.StatusDone })
+	done := slices.IndexFunc(list, func(i provider.Item) bool { return s.Group(i.StatusOptionID) == provider.StatusDone })
 	if done >= 0 { // the done items are last
 		slices.SortStableFunc(list[done:], func(a, b provider.Item) int { return b.ActivityAt.Compare(a.ActivityAt) })
 	}
@@ -723,7 +723,7 @@ func (r *Reads) activity(_ context.Context, c action.Call) (action.Answer, error
 	for _, s := range projects {
 		loaded[s.Summary.Ref.StoreKey()] = s
 	}
-	rows, limit := []map[string]any{}, limitOf(in.Limit, 30)
+	rows, limit := []map[string]any{}, LimitOf(in.Limit, 30)
 	for _, e := range all[:min(len(all), activityRead)] {
 		s := loaded[e.ProjectKey]
 		item, _ := s.item(e.ItemID)
@@ -732,7 +732,7 @@ func (r *Reads) activity(_ context.Context, c action.Call) (action.Answer, error
 		if in.Unread && !unread {
 			continue
 		}
-		rows = append(rows, map[string]any{"at": stamp(e.At), "key": orNull(item.Key), "text": e.Text, "actor": orNull(e.Actor),
+		rows = append(rows, map[string]any{"at": Stamp(e.At), "key": orNull(item.Key), "text": e.Text, "actor": orNull(e.Actor),
 			"unread": unread, "url": e.URL})
 		if len(rows) == limit {
 			break
@@ -829,8 +829,8 @@ func (r *Reads) memberList(ctx context.Context, account wire.AccountID) ([]wire.
 	r.mu.Lock()
 	kept, ok := r.members[account]
 	r.mu.Unlock()
-	if ok && now.Sub(kept.at) < membersKept {
-		return kept.list, nil
+	if ok && now.Sub(kept.At) < MembersKept {
+		return kept.List, nil
 	}
 	t, err := r.b.Tracker(ctx, account)
 	if err != nil {
@@ -846,6 +846,6 @@ func (r *Reads) memberList(ctx context.Context, account wire.AccountID) ([]wire.
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.members[account] = memberList{now, list}
+	r.members[account] = MemberList{now, list}
 	return list, nil
 }

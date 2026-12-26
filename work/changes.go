@@ -33,7 +33,7 @@ func Changes(b *Board, d *docs.Book, repo string) (user string, out []RepoChange
 func TrackedRepos(b *Board, d *docs.Book) []string {
 	c, _ := d.Catalog()
 	var out []string
-	for _, r := range docs.PlanOf(b.o.Settings.Now(), c, nil, func(string) bool { return false }).Repos {
+	for _, r := range docs.PlanOf(b.Options().Settings.Now(), c, nil, func(string) bool { return false }).Repos {
 		out = append(out, r.Path)
 	}
 	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })

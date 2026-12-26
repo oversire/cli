@@ -18,7 +18,7 @@ type Snap struct {
 	categories poll.Categories // the user set these
 }
 
-func (s Snap) option(id string) (provider.StatusOption, bool) {
+func (s Snap) Option(id string) (provider.StatusOption, bool) {
 	n := slices.IndexFunc(s.StatusOptions, func(o provider.StatusOption) bool { return o.ID == id })
 	if n < 0 {
 		return provider.StatusOption{}, false
@@ -30,9 +30,9 @@ func (s Snap) category(o provider.StatusOption) provider.StatusCategory {
 	return cmp.Or(s.categories[o.ID], o.Category())
 }
 
-// group gives the category of a status id. An unknown status is todo.
-func (s Snap) group(statusID string) provider.StatusCategory {
-	if o, ok := s.option(statusID); ok {
+// Group gives the category of a status id. An unknown status is todo.
+func (s Snap) Group(statusID string) provider.StatusCategory {
+	if o, ok := s.Option(statusID); ok {
 		return s.category(o)
 	}
 	return provider.StatusTodo
@@ -40,7 +40,7 @@ func (s Snap) group(statusID string) provider.StatusCategory {
 
 // Closed tells that the status is in the done category.
 func (s Snap) Closed(statusID string) bool {
-	o, ok := s.option(statusID)
+	o, ok := s.Option(statusID)
 	return ok && s.category(o) == provider.StatusDone
 }
 
@@ -63,8 +63,8 @@ func (s Snap) Children(id string) []provider.Item {
 	return s.sorted(out)
 }
 
-// progress counts the direct sub-items, also those that only the index has. below is OpenBelow.
-func (s Snap) progress(id string, below map[string]bool) (done, total int) {
+// SubProgress counts the direct sub-items, also those that only the index has. below is OpenBelow.
+func (s Snap) SubProgress(id string, below map[string]bool) (done, total int) {
 	states := map[string]string{}
 	for _, i := range s.Index {
 		if i.ParentID == id {
@@ -204,8 +204,8 @@ func (s Snap) CloseRefusal(id, statusID string) string {
 	return fmt.Sprintf("%s has %d open sub-items. Close them first.", item.Key, n)
 }
 
-// finished tells that the item is closed, and all its sub-items at all levels are closed. below is OpenBelow.
-func (s Snap) finished(item provider.Item, below map[string]bool) bool {
+// Finished tells that the item is closed, and all its sub-items at all levels are closed. below is OpenBelow.
+func (s Snap) Finished(item provider.Item, below map[string]bool) bool {
 	return s.Closed(item.StatusOptionID) && !below[item.ID]
 }
 

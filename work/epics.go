@@ -195,7 +195,7 @@ func (s Snap) rollup(e provider.Epic, today int) rollup {
 		if s.Closed(m.status) {
 			r.done++
 		}
-		if o, ok := s.option(m.status); ok {
+		if o, ok := s.Option(m.status); ok {
 			if c := s.category(o); c == provider.StatusProgress || c == provider.StatusReview {
 				r.started++
 			}
@@ -222,7 +222,7 @@ func (s Snap) Progress(e provider.Epic) (open int, readyToClose bool) {
 // first, then the page order.
 func (s Snap) nextReady(epic string, blocked map[string]bool) []string {
 	ready := slices.DeleteFunc(s.Sorted(), func(i provider.Item) bool {
-		c := s.group(i.StatusOptionID)
+		c := s.Group(i.StatusOptionID)
 		return i.EpicID != epic || blocked[i.ID] || c == provider.StatusProgress || c == provider.StatusReview || c == provider.StatusDone
 	})
 	rank := func(i provider.Item) int {
@@ -302,7 +302,7 @@ func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error
 		}
 		projects = []Snap{s}
 	}
-	ids, outside, today := r.b.shortIDs(), r.b.outside(), civilDay(r.b.o.Now())
+	ids, outside, today := r.b.shortIDs(), r.b.Outside(), civilDay(r.b.o.Now())
 	rows := []map[string]any{}
 	for _, s := range projects {
 		blocked := map[string]bool{}
@@ -321,7 +321,7 @@ func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error
 				"started": p.started, "total": p.total, "done": p.done}
 			s.owner(e, row)
 			if !e.TargetDate.IsZero() {
-				row["targetDate"] = stamp(e.TargetDate)
+				row["targetDate"] = Stamp(e.TargetDate)
 			}
 			if p.lateDays > 0 {
 				row["lateDays"] = p.lateDays
@@ -446,7 +446,7 @@ func (r *EpicReads) scope(ctx context.Context, c action.Call) (action.Answer, er
 	if err != nil {
 		return action.Answer{}, err
 	}
-	s := withCategories(it.Project, r.b.o.Settings.Now())
+	s := WithCategories(it.Project, r.b.o.Settings.Now())
 	if !s.OpenBelow()[it.Item.ID] {
 		return action.Answer{}, action.NotAllowed("%s is one ticket. A run of one ticket is a Ship.", it.Item.Key)
 	}

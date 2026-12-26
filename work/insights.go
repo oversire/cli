@@ -105,7 +105,7 @@ func midnight(t time.Time) time.Time {
 }
 
 func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, error) {
-	now := in.b.o.Now().Local()
+	now := in.b.Options().Now().Local()
 	var w week
 	start := midnight(now).AddDate(0, 0, -(int(now.Weekday())-int(in.first)+7)%7)
 	for d := range w {
@@ -158,7 +158,7 @@ func sum(days []int) (n int) {
 
 // runs counts the failing and the running runs, and the pass rate of 7 rolling days. It also gives the failing count.
 func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, error) {
-	ignored, err := in.b.o.Store.Records("ignored-failures")
+	ignored, err := in.b.Options().Store.Records("ignored-failures")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -229,7 +229,7 @@ func (in *Insights) pulls(repos []string) (map[string]any, int) {
 	}
 	var first any
 	if !oldest.IsZero() {
-		first = stamp(oldest)
+		first = Stamp(oldest)
 	}
 	return map[string]any{"open": open, "reviewsWaiting": reviews, "oldestReview": first}, reviews
 }
@@ -249,8 +249,8 @@ func (in *Insights) items(projects []Snap, w week) (map[string]any, int, error) 
 			}
 			mine[p.Summary.Ref.StoreKey()+"|"+i.ID] = true
 			switch {
-			case loaded[i.ParentID] || p.finished(i, below):
-			case p.group(i.StatusOptionID) == provider.StatusTodo:
+			case loaded[i.ParentID] || p.Finished(i, below):
+			case p.Group(i.StatusOptionID) == provider.StatusTodo:
 				todo++
 			default:
 				progress++
@@ -342,7 +342,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 	// The search row has no merge time. The event of the merge gives the day when the daemon saw it.
 	merged, err := in.events.Between(ctx, []string{"pr.merged"}, w[0], w[7], events.MaxLimit)
 	if err != nil {
-		in.b.o.Log.Warn("insights: no merge events", "err", err)
+		in.b.Options().Log.Warn("insights: no merge events", "err", err)
 	}
 	seen := map[string]time.Time{}
 	for _, e := range merged {
@@ -378,7 +378,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 
 // search gives the merged pull requests of one owner since the start of the week. It keeps them for 30 minutes.
 func (in *Insights) search(ctx context.Context, owner, repo string, since time.Time) ([]provider.ChangeRequest, bool) {
-	now := in.b.o.Now()
+	now := in.b.Options().Now()
 	in.mu.Lock()
 	kept, ok := in.merged[owner]
 	in.mu.Unlock()
@@ -393,7 +393,7 @@ func (in *Insights) search(ctx context.Context, owner, repo string, since time.T
 	}
 	list, err := searcher.SearchChanges(provider.WithUser(ctx), "author:@me is:merged merged:>="+since.Format(time.DateOnly), 100)
 	if err != nil {
-		in.b.o.Log.Warn("insights: no merged pull requests", "owner", owner, "err", err)
+		in.b.Options().Log.Warn("insights: no merged pull requests", "owner", owner, "err", err)
 		return kept.list, ok // an old list of this week is better than none
 	}
 	in.mu.Lock()

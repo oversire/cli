@@ -164,7 +164,7 @@ func (b *Board) write(ctx context.Context, who server.Who, it Item) (*write, err
 	if err != nil {
 		return nil, err
 	}
-	return &write{b: b, who: who, item: it, s: withCategories(it.Project, b.o.Settings.Now()), t: t}, nil
+	return &write{b: b, who: who, item: it, s: WithCategories(it.Project, b.o.Settings.Now()), t: t}, nil
 }
 
 // target decodes the args into in and gives the write of the item of the key.
@@ -201,7 +201,7 @@ func (w *write) row(kind, summary string, payload map[string]any) *wire.EventDra
 
 func (w *write) stateRow(to provider.StatusOption, why provider.Cause) *wire.EventDraft {
 	payload, from := map[string]any{"to": to.Name}, "None"
-	if o, ok := w.s.option(w.item.Item.StatusOptionID); ok {
+	if o, ok := w.s.Option(w.item.Item.StatusOptionID); ok {
 		from, payload["from"] = o.Name, o.Name
 	}
 	if to.Group != "" {

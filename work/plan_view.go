@@ -24,7 +24,7 @@ func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) wire.ProjectPlan {
 			dependents[a] = append(dependents[a], k)
 		}
 	}
-	waiting := p.waitingOutside(rel.all(), s.selection("").leaves, b.outside())
+	waiting := p.waitingOutside(rel.all(), s.selection("").leaves, b.Outside())
 	for _, k := range p.order {
 		n := p.nodes[k]
 		i := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, k) })
@@ -66,7 +66,7 @@ func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) wire.ProjectPlan {
 		e := wire.PlanExternal{Key: k, Project: prefix}
 		if it, err := b.Item(k); err == nil {
 			other := Snap{ProjectSnapshot: it.Project}
-			o, _ := other.option(it.Item.StatusOptionID)
+			o, _ := other.Option(it.Item.StatusOptionID)
 			e.Title, e.Project, e.State = it.Item.Title, it.Project.Summary.Identifier, o.Name
 		}
 		out.External = append(out.External, e)
@@ -141,3 +141,6 @@ func PlanViewActions(b *Board, rel *Relations, sig func() Signals,
 		Help: "Gives the plan of a project for the map and the timeline: each item with its dates, slack and links, the open " +
 			"epics, the items of other projects that have a link, and how many relations are loaded."}}
 }
+
+// nonNil keeps an empty list a list on the wire.
+func nonNil[T any](s []T) []T { return append([]T{}, s...) }

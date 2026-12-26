@@ -67,6 +67,9 @@ type Options struct {
 	Log  *slog.Logger
 }
 
+// Options gives the parts of the board, with the defaults set.
+func (b *Board) Options() Options { return b.o }
+
 // Item is a loaded item with its project.
 type Item struct {
 	Project docs.ProjectSnapshot
@@ -142,25 +145,25 @@ func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 	return s, ok
 }
 
-// withCategories adds the categories that the user set for the statuses of the project.
-func withCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
+// WithCategories adds the categories that the user set for the statuses of the project.
+func WithCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
 	return Snap{ProjectSnapshot: s, categories: poll.CategoriesOf(set.Project(s.Summary.Identifier).Categories)}
 }
 
 // Finished tells that the item is closed, and all its sub-items at all levels are closed.
 func (b *Board) Finished(i Item) bool {
-	s := withCategories(i.Project, b.o.Settings.Now())
-	return s.finished(i.Item, s.OpenBelow())
+	s := WithCategories(i.Project, b.o.Settings.Now())
+	return s.Finished(i.Item, s.OpenBelow())
 }
 
 // Named finds a status of the project of an item by id, by name or by category word.
 func (b *Board) Named(i Item, word string) (provider.StatusOption, bool) {
-	return withCategories(i.Project, b.o.Settings.Now()).named(word)
+	return WithCategories(i.Project, b.o.Settings.Now()).named(word)
 }
 
 // Category gives the category of the status of an item, with the categories of the user.
 func (b *Board) Category(i Item) provider.StatusCategory {
-	return withCategories(i.Project, b.o.Settings.Now()).group(i.Item.StatusOptionID)
+	return WithCategories(i.Project, b.o.Settings.Now()).Group(i.Item.StatusOptionID)
 }
 
 // Vision gives the north star of a project from the project memory, or "".
@@ -201,7 +204,7 @@ func (b *Board) Projects() ([]Snap, error) {
 	var out []Snap
 	for _, r := range refs {
 		if s, ok := b.snapshot(r.StoreKey()); ok {
-			out = append(out, withCategories(s, set))
+			out = append(out, WithCategories(s, set))
 		}
 	}
 	return out, nil
@@ -219,7 +222,7 @@ func (b *Board) Project(name string) (Snap, error) {
 				continue
 			}
 			if s, ok := b.snapshot(r.StoreKey()); ok && match(s) {
-				return withCategories(s, b.o.Settings.Now()), true
+				return WithCategories(s, b.o.Settings.Now()), true
 			}
 		}
 		return Snap{}, false
@@ -397,9 +400,9 @@ func (b *Board) filled(s docs.ProjectSnapshot, ids []string) docs.ProjectSnapsho
 	return s
 }
 
-// ask is Item for a call of a person or an agent with one key: it also reads an item of a linked tracker that is not
+// Ask is Item for a call of a person or an agent with one key: it also reads an item of a linked tracker that is not
 // loaded, and keeps it in view until the next read of its project.
-func (b *Board) ask(ctx context.Context, key string) (Item, error) {
+func (b *Board) Ask(ctx context.Context, key string) (Item, error) {
 	it, missed := b.Item(key)
 	if missed == nil || b.base != nil || !action.Refused(missed) {
 		return it, missed
@@ -514,11 +517,11 @@ func (b *Board) open(ctx context.Context, c action.Call, in any, key *string) (I
 	if err := c.Decode(in); err != nil {
 		return Item{}, Snap{}, err
 	}
-	it, err := b.ask(ctx, *key)
+	it, err := b.Ask(ctx, *key)
 	if err != nil {
 		return Item{}, Snap{}, err
 	}
-	return it, withCategories(it.Project, b.o.Settings.Now()), nil
+	return it, WithCategories(it.Project, b.o.Settings.Now()), nil
 }
 
 // Tracker gives the tracker adapter of an account.

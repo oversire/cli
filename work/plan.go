@@ -129,14 +129,14 @@ func (b *Board) Plan(s Snap, scope PlanScope, rel *Relations, sig Signals) Plan 
 			p.epics = append(p.epics, e)
 		}
 	}
-	p.build(s.selection(scope.root()), rel.all(), sig, b.outside())
+	p.build(s.selection(scope.root()), rel.all(), sig, b.Outside())
 	p.sort()
 	p.schedule()
 	return p
 }
 
-// outside tells if an item that is no node is finished. known is false when no loaded project has the key.
-func (b *Board) outside() func(key string) (done, known bool) {
+// Outside tells if an item that is no node is finished. known is false when no loaded project has the key.
+func (b *Board) Outside() func(key string) (done, known bool) {
 	var finished map[string]bool
 	return func(key string) (bool, bool) {
 		if finished == nil {
@@ -172,7 +172,7 @@ func (s Snap) finishedKeys() map[string]bool {
 	}
 	below := s.OpenBelow()
 	for _, i := range s.Items {
-		out[strings.ToUpper(i.Key)] = s.finished(i, below)
+		out[strings.ToUpper(i.Key)] = s.Finished(i, below)
 	}
 	return out
 }
@@ -180,7 +180,7 @@ func (s Snap) finishedKeys() map[string]bool {
 // Unplanned tells that the item is in the group backlog or triage, and gives the name of its state. A tracker with no
 // groups matches the state name.
 func (s Snap) Unplanned(i provider.Item) (state string, ok bool) {
-	o, found := s.option(i.StatusOptionID)
+	o, found := s.Option(i.StatusOptionID)
 	if !found {
 		return "", false
 	}
@@ -494,7 +494,7 @@ func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, si
 		default:
 			n.state = stateReady
 		}
-		group := p.snap.group(i.StatusOptionID)
+		group := p.snap.Group(i.StatusOptionID)
 		n.started = n.state != stateDone && (n.state == stateWorking || n.state == stateInput ||
 			group == provider.StatusProgress || group == provider.StatusReview)
 		if day, ok := fieldDay(i, provider.FieldStart); ok && n.started {
@@ -572,7 +572,7 @@ func (b *Board) Blockers(rel *Relations, key string) (open []string, loaded bool
 		}
 	}
 	slices.SortFunc(from, KeyOrder)
-	outside := b.outside()
+	outside := b.Outside()
 	for _, k := range slices.Compact(from) {
 		if done, _ := outside(k); !done && k != key {
 			open = append(open, k)
@@ -850,7 +850,7 @@ func (p Plan) EpicJSON(shortID string) map[string]any {
 			continue
 		}
 		row := map[string]any{"key": m.key, "title": p.title(m.key)}
-		if o, ok := p.snap.option(m.status); ok {
+		if o, ok := p.snap.Option(m.status); ok {
 			row["status"] = o.Name
 		}
 		if n, ok := p.nodes[strings.ToUpper(m.key)]; ok {
@@ -966,7 +966,7 @@ func (p Plan) ScopeJSON(shortID string) map[string]any {
 	rows, parents, seen := []map[string]any{}, []map[string]string{}, map[string]bool{}
 	for _, k := range leaves {
 		n := p.nodes[k]
-		status, _ := p.snap.option(items[k].StatusOptionID)
+		status, _ := p.snap.Option(items[k].StatusOptionID)
 		// A blocker of the plan that is not a leaf of the run waits outside the run.
 		inside, outside := []string{}, []string{}
 		for _, b := range n.blockers {
