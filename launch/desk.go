@@ -17,8 +17,9 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -195,7 +196,7 @@ func (d *Desk) agentOn(m, name string, p docs.ProjectSnapshot, v Vars) (wire.Age
 		return none, fmt.Errorf("The agent command is not valid: %w", err)
 	}
 	all, err := d.o.Agents.Get(wire.AllAgents)
-	if err != nil && !errors.Is(err, agents.ErrNotFound) {
+	if err != nil && !app.NotFound.Of(err) {
 		return none, err
 	}
 	l := wire.AgentLaunch{Profile: name, CLI: def.CLI, Command: command, Mode: string(def.Mode), DefinedAccount: def.Account}
@@ -222,7 +223,7 @@ func (d *Desk) def(name string) (wire.AgentDef, error) {
 	switch {
 	case err == nil && name != wire.AllAgents:
 		return view.Def, nil
-	case err != nil && !errors.Is(err, agents.ErrNotFound):
+	case err != nil && !app.NotFound.Of(err):
 		return wire.AgentDef{}, err
 	case harness != agentwire.Fake && harness != agentwire.Native && harness != agentwire.OpenCode2 && slices.Contains(agentwire.Harnesses(), harness):
 		return wire.AgentDef{Name: name, CLI: name}, nil
