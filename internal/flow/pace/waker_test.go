@@ -267,14 +267,14 @@ func TestWakerParksAtTurnEnd(t *testing.T) {
 	if !r.plan.wakes["os1"].Equal(*st.WakeAt) || r.plan.text("os1") != "continue: the pace is back. Ticket OVERSIRE-1068. Go on from commit 7d1e0a2. Run `oversire pace gate` at your next safe point." {
 		t.Fatalf("plan %v text %q", r.plan.wakes["os1"], r.plan.text("os1"))
 	}
-	r.assertRows(t, KindPaceParked)
+	r.assertRows(t, "pace.parked")
 	if row := r.rows.rows[0]; row.ID != "pace:os1:parked:"+strconv.FormatInt(r.now.Unix(), 10) || row.Summary != "Parked OVERSIRE-1068: opencode:glm-coding-max at 80%, wake at "+st.WakeAt.In(time.Local).Format("15:04") ||
 		!strings.Contains(string(row.Payload), `"kind":"session"`) || !strings.Contains(string(row.Payload), `"resume":"planned"`) {
 		t.Fatalf("row %+v %s", row, row.Payload)
 	}
 	// A second pass parks nothing again.
 	r.pass()
-	r.assertRows(t, KindPaceParked)
+	r.assertRows(t, "pace.parked")
 	if len(r.sends.sent) != 0 {
 		t.Fatalf("a park sent %v", r.sends.sent)
 	}
@@ -298,7 +298,7 @@ func TestWakerParkHasAPlannedResume(t *testing.T) {
 	if a, ok := r.entry("os1"); !ok || a.Until != nil {
 		t.Fatalf("entry %+v", a.Entry)
 	}
-	r.assertRows(t, KindPaceParked)
+	r.assertRows(t, "pace.parked")
 }
 
 func TestWakerWakesAtResetAndOnPace(t *testing.T) {
@@ -333,9 +333,9 @@ func TestWakerWakesAtResetAndOnPace(t *testing.T) {
 			t.Errorf("%s: woke %v, want %v (sends %v)", c.name, woke, c.wakes, r.sends.sent)
 		}
 		if c.wakes {
-			r.assertRows(t, KindPaceParked, KindPaceWoke)
+			r.assertRows(t, "pace.parked", "pace.woke")
 		} else {
-			r.assertRows(t, KindPaceParked)
+			r.assertRows(t, "pace.parked")
 		}
 	}
 }
@@ -356,7 +356,7 @@ func TestWakerWakesAWorkerBySend(t *testing.T) {
 	if r.plan.text("w1") != prompt || !slices.Equal(r.engine.wakes, []string{"w1: " + prompt}) || r.sends.sent != nil {
 		t.Fatalf("text %q wakes %v sends %v", r.plan.text("w1"), r.engine.wakes, r.sends.sent)
 	}
-	r.assertRows(t, KindPaceParked, KindPaceWoke)
+	r.assertRows(t, "pace.parked", "pace.woke")
 	if row := r.rows.rows[1]; !strings.Contains(string(row.Payload), `"how":"send"`) || !strings.Contains(string(row.Payload), `"kind":"session"`) ||
 		row.Summary != "Woke OVERSIRE-1068: opencode:glm-coding-max back on pace" {
 		t.Fatalf("row %+v %s", row, row.Payload)
@@ -372,7 +372,7 @@ func TestWakerWakesAWorkerBySend(t *testing.T) {
 	}
 	r.turn("w1", session.PhaseWaiting, session.ReasonTurnEnd)
 	r.pass()
-	r.assertRows(t, KindPaceParked, KindPaceWoke)
+	r.assertRows(t, "pace.parked", "pace.woke")
 	if s, _ := r.book.Get("w1"); s.State != session.PhaseWaiting {
 		t.Fatalf("the woken turn ended at go: %s", s.State)
 	}
@@ -397,7 +397,7 @@ func TestWakerPlansThePluginWake(t *testing.T) {
 	if s, _ := r.book.Get("pane9"); !paceLimited(s) {
 		t.Fatalf("session %+v", s)
 	}
-	r.assertRows(t, KindPaceParked)
+	r.assertRows(t, "pace.parked")
 	r.now = r.now.Add(time.Hour)
 	r.model.set(20)
 	r.pass()
@@ -405,10 +405,10 @@ func TestWakerPlansThePluginWake(t *testing.T) {
 	if !r.plan.wakes["pane9"].Equal(r.now) || r.sends.sent != nil || r.engine.wakes != nil {
 		t.Fatalf("plan %v sends %v wakes %v", r.plan.wakes, r.sends.sent, r.engine.wakes)
 	}
-	r.assertRows(t, KindPaceParked)
+	r.assertRows(t, "pace.parked")
 	raw, _ = json.Marshal(map[string]any{"hook_event_name": "LimitResumed", "session_id": "oc9", "ok": true})
 	r.waker.OnHook(hooks.Event{Harness: "opencode", Name: "LimitResumed", Session: "pane9", Payload: raw, At: r.now})
-	r.assertRows(t, KindPaceParked, KindPaceWoke)
+	r.assertRows(t, "pace.parked", "pace.woke")
 	if !strings.Contains(string(r.rows.rows[1].Payload), `"how":"plugin"`) {
 		t.Fatalf("row %s", r.rows.rows[1].Payload)
 	}
@@ -481,7 +481,7 @@ func TestWakerNeedsYouAfterThreeNoWork(t *testing.T) {
 	}
 	var stopped int
 	for _, d := range r.rows.rows {
-		if d.Kind == KindPaceParked && strings.Contains(string(d.Payload), `"resume":"stopped"`) {
+		if d.Kind == "pace.parked" && strings.Contains(string(d.Payload), `"resume":"stopped"`) {
 			stopped++
 		}
 	}

@@ -10,13 +10,8 @@ import (
 	"time"
 )
 
-// The pace kinds of the event rows.
-const (
-	KindPaceChanged = "pace.changed"
-	KindPaceHeld    = "pace.held"
-	KindPaceParked  = "pace.parked"
-	KindPaceWoke    = "pace.woke"
-)
+// KindPaceHeld is the event kind of a start that the pace holds. The automation writes it too.
+const KindPaceHeld = "pace.held"
 
 // PaceRule is the rule that makes a worker ask the pace at each safe point. The prompt of a worker ends with it,
 // and the prompt of each step of an autopilot run too.

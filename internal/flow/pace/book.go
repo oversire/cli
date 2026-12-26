@@ -337,7 +337,7 @@ func changedRow(st PaceState, from PaceLevel, now time.Time) event.Draft {
 	}
 	return event.Draft{
 		ID: "pace:" + st.Account + ":" + string(st.State) + ":" + strconv.FormatInt(now.Unix(), 10),
-		At: now.UTC(), Kind: KindPaceChanged, ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia,
+		At: now.UTC(), Kind: "pace.changed", ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia,
 		Summary: summary(st), Payload: payload(p),
 	}
 }

@@ -93,7 +93,7 @@ func TestBookWritesOneChangedRowPerChange(t *testing.T) {
 	}
 	rows := r.ev.take()
 	want := "pace:" + glm + ":ahead:" + strconv.FormatInt(t0.Unix(), 10)
-	if len(rows) != 1 || rows[0].ID != want || rows[0].Kind != KindPaceChanged || rows[0].ActorType != event.ActorSystem ||
+	if len(rows) != 1 || rows[0].ID != want || rows[0].Kind != "pace.changed" || rows[0].ActorType != event.ActorSystem ||
 		rows[0].Actor != "pace" || rows[0].Via != "daemon" || !rows[0].At.Equal(t0) {
 		t.Fatalf("rows %+v", rows)
 	}

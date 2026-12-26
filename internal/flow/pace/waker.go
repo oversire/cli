@@ -573,7 +573,7 @@ func (w *Waker) parkedRow(ctx context.Context, a Assessed, until time.Time, resu
 	}
 	p := parkedPayload{Account: a.Account, Window: a.Window, UsedPercent: a.UsedPercent, ReservePercent: a.ReservePercent, Until: a.Until,
 		Session: a.ID, Kind: a.Kind, Resume: resume, NoWork: noWork}
-	w.events.AddSession(ctx, a.Book, event.Draft{ID: "pace:" + a.ID + ":parked:" + strconv.FormatInt(now.Unix(), 10), At: now, Kind: KindPaceParked,
+	w.events.AddSession(ctx, a.Book, event.Draft{ID: "pace:" + a.ID + ":parked:" + strconv.FormatInt(now.Unix(), 10), At: now, Kind: "pace.parked",
 		Item: a.Key, ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia, Summary: app.Clip(text, event.MaxSummary), Payload: payload(p)})
 }
 
@@ -586,7 +586,7 @@ func (w *Waker) wokeRow(ctx context.Context, a Assessed, how string, woke time.T
 		waited = max(0, int(woke.Sub(*a.Parked).Seconds()))
 	}
 	p := wokePayload{Account: a.Account, How: how, Session: a.ID, Kind: a.Kind, WaitedSec: waited, Continues: continues}
-	w.events.AddSession(ctx, a.Book, event.Draft{ID: "pace:" + a.ID + ":woke:" + strconv.FormatInt(woke.Unix(), 10), At: woke, Kind: KindPaceWoke,
+	w.events.AddSession(ctx, a.Book, event.Draft{ID: "pace:" + a.ID + ":woke:" + strconv.FormatInt(woke.Unix(), 10), At: woke, Kind: "pace.woke",
 		Item: a.Key, ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia,
 		Summary: "Woke " + cmp.Or(a.Key, a.ID) + ": " + a.Label + " back on pace", Payload: payload(p)})
 }
