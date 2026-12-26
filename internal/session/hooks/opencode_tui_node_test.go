@@ -50,7 +50,7 @@ console.log(JSON.stringify({ id: plugin.id, ok: [first, second], afterSame, afte
 		Ok           []bool
 		AfterSame    int
 		AfterDispose int
-		Ids          []struct{ Name, Session string }
+		IDs          []struct{ Name, Session string }
 		Unsub        int
 		Noop         []bool
 	}
@@ -64,9 +64,9 @@ console.log(JSON.stringify({ id: plugin.id, ok: [first, second], afterSame, afte
 	if out.AfterSame != 1 || out.AfterDispose != 2 {
 		t.Fatalf("sends: same %d dispose %d", out.AfterSame, out.AfterDispose)
 	}
-	if len(out.Ids) != 2 || out.Ids[0].Name != "PaneSession" || out.Ids[0].Session != "R" ||
-		out.Ids[1].Name != "PaneSession" || out.Ids[1].Session != "C2" {
-		t.Fatalf("ids %+v", out.Ids)
+	if len(out.IDs) != 2 || out.IDs[0].Name != "PaneSession" || out.IDs[0].Session != "R" ||
+		out.IDs[1].Name != "PaneSession" || out.IDs[1].Session != "C2" {
+		t.Fatalf("ids %+v", out.IDs)
 	}
 	if out.Unsub != 1 {
 		t.Fatalf("unsub %d", out.Unsub)

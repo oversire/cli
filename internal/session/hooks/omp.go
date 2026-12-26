@@ -10,7 +10,7 @@ import (
 //go:embed plugins/omp.ts
 var ompTS []byte
 
-var ompPlugin = plugin{
+var ompPlugin = plugin{ //nolint:gochecknoglobals // a fixed table that no code changes
 	file:     ".omp/agent/extensions/oversire-hook.ts",
 	agentDir: ".omp/agent",
 	tmpl:     ompTS,

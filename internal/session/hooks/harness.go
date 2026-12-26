@@ -99,7 +99,7 @@ func Lookup(name string) (Harness, bool) {
 // Claude hooks ~/.claude/settings.json.
 type Claude struct{}
 
-var claudeTable = table{timeout: 5, events: []hookEvent{
+var claudeTable = table{timeout: 5, events: []hookEvent{ //nolint:gochecknoglobals // a fixed table that no code changes
 	{Name: "SessionStart"},
 	{Name: "UserPromptSubmit"},
 	{Name: "PreToolUse"},  // all tools: the pace gate refuses each tool near the reserve (OVERSIRE-1147)
@@ -113,7 +113,7 @@ var claudeTable = table{timeout: 5, events: []hookEvent{
 	{Name: "SessionEnd"},
 }}
 
-var claudeMap = eventMap{harness: "claude", questions: []string{"AskUserQuestion"}, plan: "ExitPlanMode"}
+var claudeMap = eventMap{harness: "claude", questions: []string{"AskUserQuestion"}, plan: "ExitPlanMode"} //nolint:gochecknoglobals // a fixed table that no code changes
 
 func (Claude) Name() string { return "claude" }
 
@@ -158,7 +158,7 @@ func (Claude) Feed(event string, it FeedItem, _ string) session.HookAnswer {
 // We never write that trust. Status reports untrusted until then.
 type Codex struct{}
 
-var codexTable = table{timeout: 5, events: []hookEvent{
+var codexTable = table{timeout: 5, events: []hookEvent{ //nolint:gochecknoglobals // a fixed table that no code changes
 	{Name: "SessionStart"},
 	{Name: "UserPromptSubmit"},
 	{Name: "PreToolUse", Matcher: "request_user_input|Bash"},
@@ -166,7 +166,7 @@ var codexTable = table{timeout: 5, events: []hookEvent{
 	{Name: "Stop"},
 }}
 
-var codexMap = eventMap{harness: "codex", questions: []string{"request_user_input"}}
+var codexMap = eventMap{harness: "codex", questions: []string{"request_user_input"}} //nolint:gochecknoglobals // a fixed table that no code changes
 
 func (Codex) Name() string { return "codex" }
 

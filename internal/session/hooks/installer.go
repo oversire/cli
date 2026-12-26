@@ -226,8 +226,17 @@ func (i *Installer) byName(name string) (Harness, bool) {
 // It also adds an Optional harness whose agent is on this machine, when the user uses the other hooks and did not remove it.
 func (i *Installer) RefreshOutdated() ([]Repair, error) {
 	i.warnings = nil
-	var done []Repair
 	status := i.status()
+	done, err := i.repairOutdated(status)
+	if err != nil || !i.consented(status) {
+		return done, err
+	}
+	added, err := i.addMissing(status)
+	return append(done, added...), err
+}
+
+func (i *Installer) repairOutdated(status []session.HarnessHooks) ([]Repair, error) {
+	var done []Repair
 	for _, st := range status {
 		if st.Hooks != session.HooksOutdated {
 			continue
@@ -247,9 +256,12 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 			i.record(r)
 		}
 	}
-	if !i.consented(status) {
-		return done, nil
-	}
+	return done, nil
+}
+
+// addMissing adds each Optional harness that is missing, when its agent is here and the user did not remove it.
+func (i *Installer) addMissing(status []session.HarnessHooks) ([]Repair, error) {
+	var done []Repair
 	removed := i.removedSet()
 	for _, st := range status {
 		h, ok := i.byName(st.Name)
@@ -354,52 +366,65 @@ func (i *Installer) status() []session.HarnessHooks {
 	out := make([]session.HarnessHooks, 0, len(i.harnesses))
 	removed := i.removedSet()
 	for _, h := range i.harnesses {
-		cfg, err := i.fs.ReadFile(h.ConfigPath(i.home))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			out = append(out, session.HarnessHooks{Name: h.Name(), Hooks: session.HooksMissing})
-			continue
+		if st, ok := i.harnessStatus(h, removed[h.Name()]); ok {
+			out = append(out, st)
 		}
-		if o, ok := h.(Optional); ok && err != nil && !i.fs.IsDir(o.AgentDir(i.home)) {
-			continue
-		}
-		var trust []byte
-		if t, ok := h.(Trusting); ok {
-			trust, _ = i.fs.ReadFile(t.TrustPath(i.home))
-		}
-		st := h.Status(cfg, trust)
-		if st.Hooks != session.HooksMissing {
-			for _, exe := range h.Exes(cfg) {
-				if !i.fs.Executable(exe) {
-					st.Hooks, st.Problem, st.Exe = session.HooksOutdated, session.HookExeMissing, exe
-					break
-				}
-			}
-		} else if removed[h.Name()] {
-			st.Problem = session.HookRemoved
-		}
-		if st.Hooks == session.HooksInstalled {
-			if c, ok := h.(Companion); ok {
-				for _, f := range c.Companions(i.home) {
-					cur, err := i.fs.ReadFile(f.Path)
-					if err != nil && !errors.Is(err, fs.ErrNotExist) {
-						i.warn(fmt.Errorf("%s: %w", f.Path, err))
-						continue
-					}
-					ready, err := f.State(cur, i.exe)
-					if err != nil {
-						i.warn(fmt.Errorf("%s: %w", f.Path, err))
-						continue
-					}
-					if !ready {
-						st.Hooks = session.HooksOutdated
-						break
-					}
-				}
-			}
-		}
-		out = append(out, st)
 	}
 	return i.watch.Annotate(out)
+}
+
+// harnessStatus gives the state of one harness. ok is false for a harness that Status leaves out.
+func (i *Installer) harnessStatus(h Harness, removed bool) (st session.HarnessHooks, ok bool) {
+	cfg, err := i.fs.ReadFile(h.ConfigPath(i.home))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return session.HarnessHooks{Name: h.Name(), Hooks: session.HooksMissing}, true
+	}
+	if o, optional := h.(Optional); optional && err != nil && !i.fs.IsDir(o.AgentDir(i.home)) {
+		return st, false
+	}
+	var trust []byte
+	if t, ok := h.(Trusting); ok {
+		trust, _ = i.fs.ReadFile(t.TrustPath(i.home))
+	}
+	st = h.Status(cfg, trust)
+	if st.Hooks != session.HooksMissing {
+		for _, exe := range h.Exes(cfg) {
+			if !i.fs.Executable(exe) {
+				st.Hooks, st.Problem, st.Exe = session.HooksOutdated, session.HookExeMissing, exe
+				break
+			}
+		}
+	} else if removed {
+		st.Problem = session.HookRemoved
+	}
+	if st.Hooks == session.HooksInstalled && !i.companionsReady(h) {
+		st.Hooks = session.HooksOutdated
+	}
+	return st, true
+}
+
+// companionsReady is false when a companion file needs an install. A file that it cannot check gives a warning.
+func (i *Installer) companionsReady(h Harness) bool {
+	c, ok := h.(Companion)
+	if !ok {
+		return true
+	}
+	for _, f := range c.Companions(i.home) {
+		cur, err := i.fs.ReadFile(f.Path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			i.warn(fmt.Errorf("%s: %w", f.Path, err))
+			continue
+		}
+		ready, err := f.State(cur, i.exe)
+		if err != nil {
+			i.warn(fmt.Errorf("%s: %w", f.Path, err))
+			continue
+		}
+		if !ready {
+			return false
+		}
+	}
+	return true
 }
 
 func (i *Installer) edit(h Harness, change func([]byte) ([]byte, error)) error {
@@ -438,7 +463,7 @@ func (i *Installer) pick(names []string) ([]Harness, error) {
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("The harness %q has no hook support.", n)
+			return nil, fmt.Errorf("The harness %q has no hook support.", n) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return out, nil

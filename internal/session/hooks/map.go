@@ -86,73 +86,88 @@ func (m eventMap) patch(ev Event) (session.Patch, bool) {
 		return out, p.AgentID == ""
 	}
 	// A subagent event changes the session only when it waits for the user.
-	if p.AgentID != "" && !(name == "PermissionRequest" || name == "PreToolUse" && question) {
+	if p.AgentID != "" && name != "PermissionRequest" && (name != "PreToolUse" || !question) {
 		return out, false
 	}
+	return out, m.change(&out, name, p, question)
+}
+
+// change sets the fields that the event changes. It is false for an event that changes no session.
+func (m eventMap) change(out *session.Patch, name string, p Payload, question bool) bool {
 	switch name {
 	case "SessionStart":
 		// A compact restart runs inside a turn.
 		if p.Source == "compact" {
-			return out, false
+			return false
 		}
-		set(&out, session.PhaseDone, session.ReasonTurnEnd)
+		set(out, session.PhaseDone, session.ReasonTurnEnd)
 	case "UserPromptSubmit":
-		set(&out, session.PhaseWorking, "")
+		set(out, session.PhaseWorking, "")
 		out.Prompt = &p.Prompt
 	case "PreToolUse":
-		switch {
-		case question:
-			set(&out, session.PhaseWaiting, session.ReasonQuestion)
-			m.tool(&out, p)
-		case m.plan != "" && p.ToolName == m.plan:
-			set(&out, session.PhaseWaiting, session.ReasonPermission)
-			m.tool(&out, p)
-		default:
-			set(&out, session.PhaseWorking, "")
-		}
+		m.preTool(out, p, question)
 	case "PostToolUse":
-		set(&out, session.PhaseWorking, "")
+		set(out, session.PhaseWorking, "")
 	case "PermissionRequest":
+		reason := session.ReasonPermission
 		if question {
-			set(&out, session.PhaseWaiting, session.ReasonQuestion)
-		} else {
-			set(&out, session.PhaseWaiting, session.ReasonPermission)
+			reason = session.ReasonQuestion
 		}
-		m.tool(&out, p)
+		set(out, session.PhaseWaiting, reason)
+		m.tool(out, p)
 	case "Notification":
 		if p.NotificationType == "permission_prompt" {
-			set(&out, session.PhaseWaiting, session.ReasonPermission)
+			set(out, session.PhaseWaiting, session.ReasonPermission)
 		}
 	case "Stop":
 		reason := session.ReasonTurnEnd
 		if p.IsInterrupt {
 			reason = session.ReasonInterrupted
 		}
-		set(&out, session.PhaseDone, reason)
+		set(out, session.PhaseDone, reason)
 		out.LastMessage = p.LastAssistantMessage
 	case "Interrupt":
-		set(&out, session.PhaseDone, session.ReasonInterrupted)
+		set(out, session.PhaseDone, session.ReasonInterrupted)
 	case "StopFailure":
-		e := usagelimit.Error{Provider: p.Provider}
-		if p.LimitError != nil {
-			e.Type, e.Message, e.Body, e.Status = p.LimitError.Type, p.LimitError.Message, p.LimitError.Body, p.LimitError.Status
-		}
-		if f := usagelimit.Rules.Find(e); f.Limit {
-			set(&out, session.PhaseLimited, "")
-			out.Limit = &session.SessionLimit{Provider: f.Provider, Code: f.Code, Message: f.Message}
-			if !f.ResetsAt.IsZero() {
-				at := f.ResetsAt
-				out.Limit.ResetsAt = &at
-			}
-		} else {
-			set(&out, session.PhaseDone, session.ReasonError)
-		}
+		stopFailure(out, p)
 	case "SessionEnd":
 		out.End = true
 	default:
-		return out, false
+		return false
 	}
-	return out, true
+	return true
+}
+
+func (m eventMap) preTool(out *session.Patch, p Payload, question bool) {
+	switch {
+	case question:
+		set(out, session.PhaseWaiting, session.ReasonQuestion)
+		m.tool(out, p)
+	case m.plan != "" && p.ToolName == m.plan:
+		set(out, session.PhaseWaiting, session.ReasonPermission)
+		m.tool(out, p)
+	default:
+		set(out, session.PhaseWorking, "")
+	}
+}
+
+// stopFailure gives the phase limited for a usage limit, else done with an error.
+func stopFailure(out *session.Patch, p Payload) {
+	e := usagelimit.Error{Provider: p.Provider}
+	if p.LimitError != nil {
+		e.Type, e.Message, e.Body, e.Status = p.LimitError.Type, p.LimitError.Message, p.LimitError.Body, p.LimitError.Status
+	}
+	f := usagelimit.Rules.Find(e)
+	if !f.Limit {
+		set(out, session.PhaseDone, session.ReasonError)
+		return
+	}
+	set(out, session.PhaseLimited, "")
+	out.Limit = &session.SessionLimit{Provider: f.Provider, Code: f.Code, Message: f.Message}
+	if !f.ResetsAt.IsZero() {
+		at := f.ResetsAt
+		out.Limit.ResetsAt = &at
+	}
 }
 
 // BookID gives the session book id of a hook call: the Orca pane, else "cli:" and the harness session id, else "".

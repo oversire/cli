@@ -18,14 +18,14 @@ var openCodeJS []byte
 //go:embed plugins/opencode-tui.js
 var openCodeTUIJS []byte
 
-var openCodePlugin = plugin{
+var openCodePlugin = plugin{ //nolint:gochecknoglobals // a fixed table that no code changes
 	file:     ".config/opencode/plugins/oversire-hook.js",
 	agentDir: ".config/opencode",
 	tmpl:     openCodeJS,
 	tools:    map[string]string{"shell": "Bash", "bash": "Bash", "edit": "Edit", "write": "Write", "task": "Task"},
 }
 
-var openCodeTUIPlugin = plugin{
+var openCodeTUIPlugin = plugin{ //nolint:gochecknoglobals // a fixed table that no code changes
 	file:     ".config/opencode/plugins/oversire-hook-tui/tui.js",
 	agentDir: ".config/opencode",
 	tmpl:     openCodeTUIJS,
@@ -168,24 +168,26 @@ func (s *jsoncScanner) skipSpace() error {
 				s.i++
 			}
 		case c == '/' && s.i+1 < len(s.src) && s.src[s.i+1] == '*':
-			s.i += 2
-			closed := false
-			for s.i+1 < len(s.src) {
-				if s.src[s.i] == '*' && s.src[s.i+1] == '/' {
-					s.i += 2
-					closed = true
-					break
-				}
-				s.i++
-			}
-			if !closed {
-				return ErrBadScreenConfig
+			if err := s.skipBlockComment(); err != nil {
+				return err
 			}
 		default:
 			return nil
 		}
 	}
 	return nil
+}
+
+func (s *jsoncScanner) skipBlockComment() error {
+	s.i += 2
+	for s.i+1 < len(s.src) {
+		if s.src[s.i] == '*' && s.src[s.i+1] == '/' {
+			s.i += 2
+			return nil
+		}
+		s.i++
+	}
+	return ErrBadScreenConfig
 }
 
 func (s *jsoncScanner) scanString() (string, int, int, error) {
@@ -220,22 +222,12 @@ func (s *jsoncScanner) scanNumber() error {
 	if s.i < len(s.src) && s.src[s.i] == '-' {
 		s.i++
 	}
-	digits := 0
-	for s.i < len(s.src) && s.src[s.i] >= '0' && s.src[s.i] <= '9' {
-		s.i++
-		digits++
-	}
-	if digits == 0 {
+	if s.digits() == 0 {
 		return ErrBadScreenConfig
 	}
 	if s.i < len(s.src) && s.src[s.i] == '.' {
 		s.i++
-		frac := 0
-		for s.i < len(s.src) && s.src[s.i] >= '0' && s.src[s.i] <= '9' {
-			s.i++
-			frac++
-		}
-		if frac == 0 {
+		if s.digits() == 0 {
 			return ErrBadScreenConfig
 		}
 	}
@@ -244,16 +236,20 @@ func (s *jsoncScanner) scanNumber() error {
 		if s.i < len(s.src) && (s.src[s.i] == '+' || s.src[s.i] == '-') {
 			s.i++
 		}
-		exp := 0
-		for s.i < len(s.src) && s.src[s.i] >= '0' && s.src[s.i] <= '9' {
-			s.i++
-			exp++
-		}
-		if exp == 0 {
+		if s.digits() == 0 {
 			return ErrBadScreenConfig
 		}
 	}
 	return nil
+}
+
+// digits reads the digits at the position and gives their count.
+func (s *jsoncScanner) digits() int {
+	start := s.i
+	for s.i < len(s.src) && s.src[s.i] >= '0' && s.src[s.i] <= '9' {
+		s.i++
+	}
+	return s.i - start
 }
 
 func (s *jsoncScanner) literal(word string) error {
@@ -324,20 +320,9 @@ func (s *jsoncScanner) scanObject(depth int) error {
 		if err := s.scanValue(depth + 1); err != nil {
 			return err
 		}
-		if err := s.skipSpace(); err != nil {
+		done, err := s.separator('}')
+		if done || err != nil {
 			return err
-		}
-		if s.i >= len(s.src) {
-			return ErrBadScreenConfig
-		}
-		switch s.src[s.i] {
-		case ',':
-			s.i++
-		case '}':
-			s.i++
-			return nil
-		default:
-			return ErrBadScreenConfig
 		}
 	}
 }
@@ -370,23 +355,68 @@ func (s *jsoncScanner) scanArray(depth int) (jsoncArray, error) {
 			return arr, err
 		}
 		arr.elems = append(arr.elems, jsoncSpan{start: start, end: s.i})
-		if err := s.skipSpace(); err != nil {
+		done, err := s.separator(']')
+		if err != nil {
 			return arr, err
 		}
-		if s.i >= len(s.src) {
-			return arr, ErrBadScreenConfig
-		}
-		switch s.src[s.i] {
-		case ',':
-			s.i++
-		case ']':
-			arr.close = s.i
-			s.i++
+		if done {
+			arr.close = s.i - 1
 			return arr, nil
-		default:
-			return arr, ErrBadScreenConfig
 		}
 	}
+}
+
+// separator reads the comma or the closing byte after a value. done is true after the closing byte.
+func (s *jsoncScanner) separator(closing byte) (done bool, err error) {
+	if err := s.skipSpace(); err != nil {
+		return false, err
+	}
+	if s.i >= len(s.src) || s.src[s.i] != ',' && s.src[s.i] != closing {
+		return false, ErrBadScreenConfig
+	}
+	s.i++
+	return s.src[s.i-1] == closing, nil
+}
+
+// end checks that only space and comments follow.
+func (s *jsoncScanner) end() error {
+	if err := s.skipSpace(); err != nil {
+		return err
+	}
+	if s.i != len(s.src) {
+		return ErrBadScreenConfig
+	}
+	return nil
+}
+
+// topMember reads one member of the top-level object. It keeps the plugin list in top.
+func (s *jsoncScanner) topMember(top *jsoncTop) error {
+	key, _, _, err := s.scanString()
+	if err != nil {
+		return err
+	}
+	if err := s.skipSpace(); err != nil {
+		return err
+	}
+	if s.i >= len(s.src) || s.src[s.i] != ':' {
+		return ErrBadScreenConfig
+	}
+	s.i++
+	if err := s.skipSpace(); err != nil {
+		return err
+	}
+	if key != "plugin" {
+		return s.scanValue(0)
+	}
+	if s.i >= len(s.src) || s.src[s.i] != '[' {
+		return ErrBadScreenConfig
+	}
+	arr, err := s.scanArray(0)
+	if err != nil {
+		return err
+	}
+	top.plugin = &arr
+	return nil
 }
 
 // scanJSONC reads the top-level object of a JSONC file and finds its plugin list.
@@ -406,13 +436,7 @@ func scanJSONC(src []byte) (jsoncTop, error) {
 	}
 	if s.i < len(src) && src[s.i] == '}' {
 		s.i++
-		if err := s.skipSpace(); err != nil {
-			return top, err
-		}
-		if s.i != len(src) {
-			return top, ErrBadScreenConfig
-		}
-		return top, nil
+		return top, s.end()
 	}
 	top.hasMembers = true
 	for {
@@ -421,58 +445,19 @@ func scanJSONC(src []byte) (jsoncTop, error) {
 		}
 		if s.i < len(src) && src[s.i] == '}' {
 			s.i++
-			break
+			return top, s.end()
 		}
-		key, _, _, err := s.scanString()
+		if err := s.topMember(&top); err != nil {
+			return top, err
+		}
+		done, err := s.separator('}')
 		if err != nil {
 			return top, err
 		}
-		if err := s.skipSpace(); err != nil {
-			return top, err
-		}
-		if s.i >= len(src) || src[s.i] != ':' {
-			return top, ErrBadScreenConfig
-		}
-		s.i++
-		if err := s.skipSpace(); err != nil {
-			return top, err
-		}
-		if key == "plugin" {
-			if s.i >= len(src) || src[s.i] != '[' {
-				return top, ErrBadScreenConfig
-			}
-			arr, err := s.scanArray(0)
-			if err != nil {
-				return top, err
-			}
-			top.plugin = &arr
-		} else if err := s.scanValue(0); err != nil {
-			return top, err
-		}
-		if err := s.skipSpace(); err != nil {
-			return top, err
-		}
-		if s.i >= len(src) {
-			return top, ErrBadScreenConfig
-		}
-		switch src[s.i] {
-		case ',':
-			s.i++
-		case '}':
-			s.i++
-			goto done
-		default:
-			return top, ErrBadScreenConfig
+		if done {
+			return top, s.end()
 		}
 	}
-done:
-	if err := s.skipSpace(); err != nil {
-		return top, err
-	}
-	if s.i != len(src) {
-		return top, ErrBadScreenConfig
-	}
-	return top, nil
 }
 
 // elementEntry gives the plugin URL of an array element: a string, or the first item of a tuple.
@@ -575,28 +560,9 @@ func screenConfigRemove(cur []byte, entry string) ([]byte, error) {
 	if idx < 0 {
 		return cur, nil
 	}
-	el := top.plugin.elems[idx]
-	var cuts []jsoncSpan
-	if len(top.plugin.elems) == 1 {
-		cuts = []jsoncSpan{el}
-	} else if idx < len(top.plugin.elems)-1 {
-		next := top.plugin.elems[idx+1].start
-		commas := commasBetween(cur, el.end, next)
-		if len(commas) == 0 {
-			return nil, ErrBadScreenConfig
-		}
-		cuts = []jsoncSpan{el, {start: commas[0], end: commas[0] + 1}}
-	} else {
-		prev := top.plugin.elems[idx-1].end
-		commas := commasBetween(cur, prev, el.start)
-		if len(commas) == 0 {
-			return nil, ErrBadScreenConfig
-		}
-		comma := commas[len(commas)-1]
-		cuts = []jsoncSpan{{start: comma, end: comma + 1}, el}
-	}
-	if cuts[0].start > cuts[len(cuts)-1].start {
-		cuts[0], cuts[len(cuts)-1] = cuts[len(cuts)-1], cuts[0]
+	cuts, err := removalSpans(cur, top.plugin.elems, idx)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]byte, 0, len(cur))
 	pos := 0
@@ -611,6 +577,34 @@ func screenConfigRemove(cur []byte, entry string) ([]byte, error) {
 	return out, nil
 }
 
+// removalSpans gives the spans to cut for the element idx: the element and one comma next to it, in file order.
+func removalSpans(cur []byte, elems []jsoncSpan, idx int) ([]jsoncSpan, error) {
+	el := elems[idx]
+	var cuts []jsoncSpan
+	if len(elems) == 1 {
+		cuts = []jsoncSpan{el}
+	} else if idx < len(elems)-1 {
+		next := elems[idx+1].start
+		commas := commasBetween(cur, el.end, next)
+		if len(commas) == 0 {
+			return nil, ErrBadScreenConfig
+		}
+		cuts = []jsoncSpan{el, {start: commas[0], end: commas[0] + 1}}
+	} else {
+		prev := elems[idx-1].end
+		commas := commasBetween(cur, prev, el.start)
+		if len(commas) == 0 {
+			return nil, ErrBadScreenConfig
+		}
+		comma := commas[len(commas)-1]
+		cuts = []jsoncSpan{{start: comma, end: comma + 1}, el}
+	}
+	if cuts[0].start > cuts[len(cuts)-1].start {
+		cuts[0], cuts[len(cuts)-1] = cuts[len(cuts)-1], cuts[0]
+	}
+	return cuts, nil
+}
+
 // commasBetween gives the indexes of commas between from and to, outside comments.
 func commasBetween(src []byte, from, to int) []int {
 	var out []int
@@ -623,7 +617,7 @@ func commasBetween(src []byte, from, to int) []int {
 			}
 		case src[i] == '/' && i+1 < to && src[i+1] == '*':
 			i += 2
-			for i+1 < to && !(src[i] == '*' && src[i+1] == '/') {
+			for i+1 < to && (src[i] != '*' || src[i+1] != '/') {
 				i++
 			}
 			i += 2
