@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
@@ -33,6 +36,9 @@ import (
 // the repositories of the user.
 var liveEnv = []string{"ORCA_", "OVERSIRE_", "AGENT_VISOR", "AGENTWIRE_", "CLAUDE", "CODEX", "ANTHROPIC_", "OPENAI_",
 	"XDG_", "GIT_", "PI_", "OMP_", "OPENCODE", "XPC_"}
+
+// holdPrompt is the prompt that keeps a turn of the fake claude open.
+const holdPrompt = "hold the turn"
 
 // liveMachine is one test home: the config, the data, the user home, one repository with one worktree
 // group, and one port.
@@ -54,8 +60,9 @@ func (l *liveLog) Write(p []byte) (int, error) {
 
 func newLiveMachine(t *testing.T) *liveMachine {
 	t.Helper()
-	// A short folder: a socket path has a limit of 103 bytes.
-	root, err := os.MkdirTemp("", "ov")
+	// A short folder: a socket path has a limit of 103 bytes. With a longer one, the visor puts its sockets
+	// in a folder of the user in /tmp.
+	root, err := os.MkdirTemp("/tmp", "ov")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,23 +212,6 @@ func (m *liveMachine) get(t *testing.T, path string, out any) {
 	}
 }
 
-func (m *liveMachine) sessions(t *testing.T) []wire.DaemonSession {
-	var page wire.DaemonSessionsPage
-	m.get(t, "/v1/sessions", &page)
-	return page.Sessions
-}
-
-// questions gives the open questions by session.
-func (m *liveMachine) questions(t *testing.T) map[string]wire.DaemonQuestion {
-	var page wire.DaemonQuestionsPage
-	m.get(t, "/v1/questions", &page)
-	out := map[string]wire.DaemonQuestion{}
-	for _, q := range page.Questions {
-		out[q.Session] = q
-	}
-	return out
-}
-
 // hook runs `oversire hooks` for one Claude Code event, as the agent does, and gives the reply.
 func (m *liveMachine) hook(t *testing.T, session, event string, fields map[string]any) string {
 	t.Helper()
@@ -247,14 +237,14 @@ type liveState struct {
 	ask    string           // the text of the first item of the question
 }
 
-// session gives the state of the session of one harness session. ok is false when the daemon has none.
-func (m *liveMachine) session(t *testing.T, harnessSession string) (wire.DaemonSession, liveState, bool) {
+// session gives the state of the session with this id or harness session. ok is false when the daemon has none.
+func (m *liveMachine) session(t *testing.T, name string) (wire.DaemonSession, liveState, bool) {
 	t.Helper()
 	var page wire.DaemonSessionsPage
 	var asked wire.DaemonQuestionsPage
 	m.get(t, "/v1/sessions", &page)
 	m.get(t, "/v1/questions", &asked)
-	i := slices.IndexFunc(page.Sessions, func(s wire.DaemonSession) bool { return s.HarnessSession == harnessSession })
+	i := slices.IndexFunc(page.Sessions, func(s wire.DaemonSession) bool { return s.ID == name || s.HarnessSession == name })
 	if i < 0 {
 		return wire.DaemonSession{}, liveState{}, false
 	}
@@ -271,11 +261,11 @@ func (m *liveMachine) session(t *testing.T, harnessSession string) (wire.DaemonS
 // waitState waits for the state of one session. again, if not nil, sends the last hook call again when
 // the general question took the place of the question of the hook. This is a known race of the daemon:
 // the questions channel can read the session before the hook call gets to it.
-func (m *liveMachine) waitState(t *testing.T, harnessSession string, want liveState, again func()) wire.DaemonSession {
+func (m *liveMachine) waitState(t *testing.T, name string, want liveState, again func()) wire.DaemonSession {
 	t.Helper()
 	var s wire.DaemonSession
-	waitFor(t, "state of "+harnessSession, func() error {
-		session, got, ok := m.session(t, harnessSession)
+	waitFor(t, "state of "+name, func() error {
+		session, got, ok := m.session(t, name)
 		s = session
 		if again != nil && got.via == wire.ViaWaiting && want.via != wire.ViaWaiting {
 			again()
@@ -290,10 +280,10 @@ func (m *liveMachine) waitState(t *testing.T, harnessSession string, want liveSt
 
 // waitRestored waits for the state of a session after a restart. A session that waits must ask again: the
 // text and the source of the question can change. A finished turn that asked gets no question again.
-func (m *liveMachine) waitRestored(t *testing.T, harnessSession string, want liveState) {
+func (m *liveMachine) waitRestored(t *testing.T, name string, want liveState) {
 	t.Helper()
-	waitFor(t, "session "+harnessSession+" after the restart", func() error {
-		_, got, ok := m.session(t, harnessSession)
+	waitFor(t, "session "+name+" after the restart", func() error {
+		_, got, ok := m.session(t, name)
 		if !ok || got.state != want.state || got.reason != want.reason || (want.state == wire.PhaseWaiting && got.via == "") {
 			return fmt.Errorf("got %+v (found %t), want %+v", got, ok, want)
 		}
@@ -302,16 +292,16 @@ func (m *liveMachine) waitRestored(t *testing.T, harnessSession string, want liv
 }
 
 // waitKinds waits until the events of one session have these kinds in this order. Other rows can be
-// between them.
-func (m *liveMachine) waitKinds(t *testing.T, session string, kinds ...string) {
+// between them. A row names a session by its id or by its start key.
+func (m *liveMachine) waitKinds(t *testing.T, ids []string, kinds ...string) {
 	t.Helper()
-	waitFor(t, "events of "+session, func() error {
+	waitFor(t, "events of "+ids[0], func() error {
 		var page wire.EventPage
 		m.get(t, "/v1/events/rows?limit=200", &page)
 		var got []string
 		n := 0
 		for _, e := range page.Events {
-			if e.Session != session {
+			if !slices.Contains(ids, e.Session) {
 				continue
 			}
 			got = append(got, e.Kind)
@@ -330,12 +320,28 @@ func bashCall(command string) map[string]any {
 	return map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": command}}
 }
 
-// TestLiveHookSessions follows a Claude Code session of the user from the hook program to /v1. Then a new
-// daemon reads the same data.
-func TestLiveHookSessions(t *testing.T) {
+// TestLiveSessions follows sessions of the hook program and of the built-in runtime to /v1. Then a new daemon
+// reads the same data. One test has one restart, because a new daemon asks again only after 10 s.
+func TestLiveSessions(t *testing.T) {
 	m := newLiveMachine(t)
+	m.fakeClaude(t)
 	stop := m.start(t)
+	hooksAfter := m.hookSessions(t)
+	builtinAfter := m.builtinSessions(t)
 
+	stop()
+	// No daemon takes these calls. The hook program keeps them for the next one.
+	m.hook(t, "s-away", "SessionStart", map[string]any{"source": "startup"})
+	m.hook(t, "s-away", "UserPromptSubmit", map[string]any{"prompt": "while you were away"})
+	m.start(t)
+	m.waitState(t, "s-away", liveState{state: wire.PhaseWorking}, nil)
+	builtinAfter()
+	hooksAfter()
+}
+
+// hookSessions runs Claude Code sessions of the user. The result checks them after a restart.
+func (m *liveMachine) hookSessions(t *testing.T) (after func()) {
+	t.Helper()
 	var settings wire.ApprovalSettings
 	m.get(t, "/v1/approvals/settings", &settings)
 	settings.AutoApprove = true
@@ -387,7 +393,7 @@ func TestLiveHookSessions(t *testing.T) {
 	if len(asked.Questions) != 1 || asked.Questions[0].KeepGoing == nil {
 		t.Errorf("no Keep going plan: %+v", asked.Questions)
 	}
-	m.waitKinds(t, s.ID, "session.started", "prompt.submitted", "turn.started", "approval.allowed", "approval.held",
+	m.waitKinds(t, []string{s.ID}, "session.started", "prompt.submitted", "turn.started", "approval.allowed", "approval.held",
 		"wait.started", "wait.ended", "wait.started", "wait.ended", "turn.ended")
 
 	// A second session stays on a permission question.
@@ -402,14 +408,170 @@ func TestLiveHookSessions(t *testing.T) {
 	for _, id := range []string{"s-live", "s-held"} {
 		_, before[id], _ = m.session(t, id)
 	}
-	stop()
-	// No daemon takes these calls. The hook program keeps them for the next one.
-	m.hook(t, "s-away", "SessionStart", map[string]any{"source": "startup"})
-	m.hook(t, "s-away", "UserPromptSubmit", map[string]any{"prompt": "while you were away"})
-	m.start(t)
-
-	for id, want := range before {
-		m.waitRestored(t, id, want)
+	return func() {
+		for id, want := range before {
+			m.waitRestored(t, id, want)
+		}
 	}
-	m.waitState(t, "s-away", working, nil)
+}
+
+// fakeClaude puts a claude program on the PATH of the machine. It speaks the stream-json of Claude Code and
+// gives one turn for each prompt. A prompt with holdPrompt keeps its turn open until the file release exists.
+func (m *liveMachine) fakeClaude(t *testing.T) {
+	t.Helper()
+	const script = `#!/bin/sh
+case "$*" in *--version*) echo '9.9.9 (Claude Code)'; exit 0;; esac
+while read -r line; do
+  case "$line" in
+    *'"type":"control_request"'*) id=${line#*'"request_id":"'}
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"'"${id%%%%\"*}"'","response":{}}}';;
+    *'"type":"user"'*)
+      echo '{"type":"system","subtype":"init","session_id":"s-fake"}'
+      text='Turn is done.'
+      case "$line" in *'%[1]s'*)
+        while [ -d '%[2]s' ] && [ ! -e '%[2]s/release' ]; do /bin/sleep 0.02; done
+        text='Held turn is done.';;
+      esac
+      echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"'"$text"'"}]}}'
+      echo '{"type":"result","subtype":"success","session_id":"s-fake"}';;
+  esac
+done
+`
+	if err := os.WriteFile(filepath.Join(m.root, "bin", "claude"), fmt.Appendf(nil, script, holdPrompt, m.root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// order sends one work order to /v1 and waits for its end.
+func (m *liveMachine) order(t *testing.T, id string, payload wire.Payload) wire.WorkOrderResult {
+	t.Helper()
+	now := time.Now()
+	o := wire.WorkOrder{ID: id, Runner: "test", Runtime: "oversire", Payload: payload, Suggestion: id,
+		CreatedAt: now, ExpiresAt: now.Add(time.Minute), State: wire.StateSent}
+	if err := m.call(http.MethodPost, "/v1/orders", o, nil); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		State  wire.State           `json:"state"`
+		Result wire.WorkOrderResult `json:"result"`
+	}
+	waitFor(t, "end of order "+id, func() error {
+		m.get(t, "/v1/orders/"+id, &got)
+		if got.State != wire.StateDone && got.State != wire.StateFailed {
+			return fmt.Errorf("state %s", got.State)
+		}
+		return nil
+	})
+	if got.State != wire.StateDone {
+		t.Fatalf("order %s %s: %s", id, got.State, got.Result.Error)
+	}
+	return got.Result
+}
+
+// waitTurns waits until the turns of the session have each of the texts.
+func (m *liveMachine) waitTurns(t *testing.T, session string, texts ...string) {
+	t.Helper()
+	waitFor(t, "turns of "+session, func() error {
+		var page wire.SessionTurnsPage
+		m.get(t, "/v1/sessions/"+url.PathEscape(session)+"/turns", &page)
+		return hasTexts(page.Turns, texts)
+	})
+}
+
+func hasTexts(turns []wire.SessionTurn, texts []string) error {
+	var got []string
+	for _, turn := range turns {
+		got = append(got, turn.Text)
+	}
+	for _, text := range texts {
+		if !slices.Contains(got, text) {
+			return fmt.Errorf("no %q in %q", text, got)
+		}
+	}
+	return nil
+}
+
+// chat attaches the chat view of the session and reads until it has each of the texts.
+func (m *liveMachine) chat(t *testing.T, session string, texts ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, m.url+"/v1/sessions/"+url.PathEscape(session)+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	attach, err := wire.Encode(wire.StreamAttach{View: wire.ViewChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, attach); err != nil {
+		t.Fatal(err)
+	}
+	var turns []wire.SessionTurn
+	for attached := false; ; {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("chat of %s: %v, %v", session, err, hasTexts(turns, texts))
+		}
+		frame, err := wire.DecodeDaemonFrame(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch f := frame.(type) {
+		case wire.StreamAttached:
+			attached = f.Writable
+		case wire.StreamTurns:
+			turns = append(turns, f.Turns...)
+		}
+		if attached && hasTexts(turns, texts) == nil {
+			return
+		}
+	}
+}
+
+// builtinSessions starts agents in the built-in runtime with work orders. At the restart, one session waits
+// and the turn of the other one runs in the visor. The result checks them after a restart.
+func (m *liveMachine) builtinSessions(t *testing.T) (after func()) {
+	t.Helper()
+	launch := func(name, prompt string) (string, wire.SessionRef) {
+		res := m.order(t, "o-"+name, wire.LaunchRequest{Repo: m.repo, Name: name, Agent: "claude", Prompt: prompt, Key: "work:" + name})
+		if res.Session == nil || res.PaneKey == "" {
+			t.Fatalf("result %+v", res)
+		}
+		return res.PaneKey, *res.Session
+	}
+	idle, idleRef := launch("t-2", "hello")
+	// A finished turn of this runtime gives the general question, not a question of the turn text.
+	waiting := liveState{wire.PhaseWaiting, wire.ReasonTurnEnd, wire.ViaWaiting, "The session waits for you. OverSire cannot read the prompt."}
+	s := m.waitState(t, idle, waiting, nil)
+	if s.Runtime != "oversire" || s.Harness != "claude" || s.Key != "work:t-2" || s.Branch != "t-2" || s.LastMessage != "Turn is done." {
+		t.Errorf("session %+v", s)
+	}
+	m.waitTurns(t, idle, "hello", "Turn is done.")
+	m.chat(t, idle, "hello", "Turn is done.")
+	busy, _ := launch("t-3", holdPrompt)
+	m.waitState(t, busy, liveState{state: wire.PhaseWorking}, nil)
+
+	return func() {
+		m.waitRestored(t, idle, waiting)
+		m.waitTurns(t, idle, "hello", "Turn is done.")
+		m.waitState(t, busy, liveState{state: wire.PhaseWorking}, nil)
+		if err := os.WriteFile(filepath.Join(m.root, "release"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.waitState(t, busy, waiting, nil)
+		m.waitTurns(t, busy, holdPrompt, "Held turn is done.")
+		m.chat(t, busy, "Held turn is done.")
+
+		// The next prompt of the waiting session starts its agent again.
+		m.order(t, "o-send", wire.SendPayload{Session: idleRef, Text: "go on"})
+		m.waitTurns(t, idle, "go on")
+		m.waitState(t, idle, waiting, nil)
+		m.order(t, "o-stop", wire.StopPayload{Session: idleRef})
+		m.waitState(t, idle, liveState{state: wire.PhaseDone}, nil)
+		// The rows of this runtime have no turn kinds now.
+		m.waitKinds(t, []string{idle, "work:t-2"}, "session.started")
+		m.waitKinds(t, []string{busy, "work:t-3"}, "session.started", "wait.started")
+	}
 }
