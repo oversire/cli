@@ -1,30 +1,24 @@
 package wire
 
 import (
-	"time"
-
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
 	CollectionIgnored        = "ignored-failures"
 	CollectionReadMarks      = work.CollectionReadMarks
-	CollectionQueueLaneState = "queue-lane-state"
+	CollectionQueueLaneState = queue.CollectionQueueLaneState
 	CollectionAgentLinks     = "agent-links"
 )
 
 // ReadMark is what the user saw of one item.
 type ReadMark = work.ReadMark
 
-// QueueLaneState is a record of queue-lane-state (store.json $defs.QueueLaneState). The id is the project.
-type QueueLaneState struct {
-	Project     string    `json:"project"`
-	LastStarted string    `json:"lastStarted,omitempty"` // item key
-	Error       string    `json:"error,omitempty"`       // why the lane cannot start
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
+// QueueLaneState is in internal/flow/queue.
+type QueueLaneState = queue.QueueLaneState
 
 // IgnoredFailure is in internal/checks.
 type IgnoredFailure = checks.IgnoredFailure

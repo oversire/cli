@@ -32,23 +32,23 @@ import (
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/notify/light"
+	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/needs"
-	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/popover"
-	"github.com/oversire/cli/problems"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	"github.com/oversire/cli/statuslight"
 
 	"github.com/oversire/cli/internal/checks/verify"
 	homestore "github.com/oversire/cli/store"
@@ -689,6 +689,7 @@ type noticesServe struct {
 // serveNotices adds the routes and gives the task of the notice desk.
 func (d noticesServe) serveNotices() func(context.Context) error {
 	needsNow := d.rows.List
+	clients := webserver.NewNotifyClients(d.srv)
 	desk := notices.NewDesk(notices.Sources{
 		Home:      func() bool { _, _, home := d.store.MirrorHome(); return home },
 		Settings:  d.settings,
@@ -700,8 +701,8 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 		Runs:      d.openVerifyRuns,
 		State:     d.state,
 		Flaky:     d.takesAgain,
-	}, d.srv, time.Now)
-	light := statuslight.NewLight(statuslight.Sources{
+	}, clients, time.Now)
+	statusLight := light.NewLight(light.Sources{
 		Needs: needsNow, Runs: d.repoRuns, Ignored: d.ignored, Tests: d.openVerifyRuns, Limits: d.accounts.Page,
 		Problem: func() int { return len(d.problems.Open()) },
 		Unread: func() int {
@@ -721,11 +722,11 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 			}
 			return n
 		},
-	}, d.srv, time.Now)
+	}, clients, time.Now)
 	d.snaps.OnChange(desk.Wake)
-	desk.After(light.Update)
-	d.srv.OnScreen(desk.Screen)
-	d.srv.OnScreen(light.Screen)
+	desk.After(statusLight.Update)
+	clients.OnScreen(desk.Screen)
+	clients.OnScreen(statusLight.Screen)
 	d.events.Subscribe(desk.Events)
 
 	pop := popover.New(popover.Sources{
@@ -761,8 +762,8 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 		},
 		Drafts: filepath.Join(d.artifacts, "drafts"), Logs: filepath.Join(d.data, "logs")}
 
-	d.srv.Handle(desk.Routes(d.wrap)...)
-	d.srv.Handle(light.Routes(d.wrap)...)
+	d.srv.Handle(webserver.NoticeRoutes(desk, d.srv.Do, d.wrap)...)
+	d.srv.Handle(webserver.StatusLightRoutes(statusLight, d.wrap)...)
 	d.srv.Handle(pop.Routes(d.wrap)...)
 	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)
 	d.srv.Handle(webserver.NewOpenRoutes(folders).Routes()...)

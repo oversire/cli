@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // mapOrder is the order of a queue: the pins first, then the map (critical items, least slack, most unblocked work),
@@ -88,11 +88,11 @@ func (o mapOrder) why(key string) (why string, slack *int) {
 
 // rank numbers a priority: urgent is 0, none and an unknown name come last.
 func rank(priority string) int {
-	i := slices.IndexFunc(provider.Priorities, func(o provider.StatusOption) bool {
+	i := slices.IndexFunc(source.Priorities, func(o source.StatusOption) bool {
 		return o.ID == strings.ToLower(priority) || o.Name == priority
 	})
 	if i < 0 {
-		return len(provider.Priorities)
+		return len(source.Priorities)
 	}
 	return i
 }

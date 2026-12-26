@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The Autopilot switch of each project (OVERSIRE-1273): the switch, the pauses and the ask of an agent. The engine of
@@ -47,12 +47,12 @@ type Scope struct {
 	Plans string // auto or review
 }
 
-func (s Scope) record() *wire.AutopilotScope {
+func (s Scope) record() *AutopilotScope {
 	switch {
 	case len(s.Keys) > 0:
-		return &wire.AutopilotScope{Keys: s.Keys}
+		return &AutopilotScope{Keys: s.Keys}
 	case s.Epic != "":
-		return &wire.AutopilotScope{Epic: s.Epic}
+		return &AutopilotScope{Epic: s.Epic}
 	}
 	return nil
 }
@@ -68,17 +68,17 @@ type AutopilotOptions struct {
 	Queue    *Queue
 	Board    *work.Board
 	Settings *settings.Book
-	Records  fleet.Collection[wire.QueueAutopilot]
-	Items    fleet.Collection[wire.QueueAutopilotItem]
-	Global   fleet.Collection[wire.QueueAutopilotGlobal]
+	Records  fleet.Collection[QueueAutopilot]
+	Items    fleet.Collection[QueueAutopilotItem]
+	Global   fleet.Collection[QueueAutopilotGlobal]
 	Books    *runbook.Definitions
 	Machine  string // the home, where autopilot runs
 	// Rows gives the autopilot.item_started rows of a project, the oldest first.
-	Rows   func(ctx context.Context, project string) ([]wire.Event, error)
+	Rows   func(ctx context.Context, project string) ([]event.Record, error)
 	Ready  func() bool // the sessions machine can run agents
-	Holds  func(project string) []wire.AutopilotHold
-	Limits func() []wire.AutopilotLimited
-	Runs   func(ctx context.Context) ([]wire.RunbookRun, error) // the open runs
+	Holds  func(project string) []AutopilotHold
+	Limits func() []AutopilotLimited
+	Runs   func(ctx context.Context) ([]runbook.RunbookRun, error) // the open runs
 	Now    func() time.Time
 }
 
@@ -94,26 +94,26 @@ func NewAutopilot(o AutopilotOptions) *Autopilot { return &Autopilot{o: o} }
 func (a *Autopilot) now() time.Time { return a.o.Now().UTC().Truncate(time.Second) }
 
 // record gives the switch of the project. A project with no record is off.
-func (a *Autopilot) record(p work.Snap) (wire.QueueAutopilot, error) {
+func (a *Autopilot) record(p work.Snap) (QueueAutopilot, error) {
 	pk := p.Summary.Ref.StoreKey()
 	r, ok, err := a.o.Records.Get(pk)
 	if !ok {
-		r = wire.QueueAutopilot{Project: pk, Identifier: p.Summary.Identifier, Mode: modeOff}
+		r = QueueAutopilot{Project: pk, Identifier: p.Summary.Identifier, Mode: modeOff}
 	}
 	return r, err
 }
 
-func (a *Autopilot) put(r wire.QueueAutopilot) error {
+func (a *Autopilot) put(r QueueAutopilot) error {
 	r.UpdatedAt = a.now()
 	return a.o.Records.Put(r.Project, r)
 }
 
-func (a *Autopilot) global() (wire.QueueAutopilotGlobal, error) {
+func (a *Autopilot) global() (QueueAutopilotGlobal, error) {
 	g, _, err := a.o.Global.Get("all")
 	return g, err
 }
 
-func (a *Autopilot) pause(r wire.QueueAutopilot, g wire.QueueAutopilotGlobal) Pause {
+func (a *Autopilot) pause(r QueueAutopilot, g QueueAutopilotGlobal) Pause {
 	var p Pause
 	if until := a.ahead(g.PausedUntil); until != nil {
 		p = Pause{Until: *until, All: true}
@@ -133,10 +133,10 @@ func (a *Autopilot) ahead(t *time.Time) *time.Time {
 }
 
 // State gives the switch of the project and the pause that holds.
-func (a *Autopilot) State(project string) (wire.QueueAutopilot, Pause, error) {
+func (a *Autopilot) State(project string) (QueueAutopilot, Pause, error) {
 	p, err := a.o.Board.Project(project)
 	if err != nil {
-		return wire.QueueAutopilot{}, Pause{}, err
+		return QueueAutopilot{}, Pause{}, err
 	}
 	r, err := a.record(p)
 	if err != nil {
@@ -169,17 +169,17 @@ func (a *Autopilot) refusal(p work.Snap) string {
 // check gives the scope of a call with upper case keys and 1 to 4 slots.
 func (a *Autopilot) check(s Scope) (Scope, error) {
 	if s.Epic != "" && s.Keys != nil {
-		return s, action.NotAllowed("Give --epic or --keys, not both.")
+		return s, app.NotAllowed("Give --epic or --keys, not both.")
 	}
 	for i, k := range s.Keys {
 		if _, err := a.o.Board.Item(k); err != nil {
-			return s, action.NotAllowed("OverSire has no loaded item %s.", k)
+			return s, app.NotAllowed("OverSire has no loaded item %s.", k)
 		}
 		s.Keys[i] = strings.ToUpper(k)
 	}
 	s.Plans = strings.ToLower(s.Plans)
 	if s.Plans != "" && s.Plans != "auto" && s.Plans != "review" {
-		return s, action.NotAllowed("plans is auto or review.")
+		return s, app.NotAllowed("plans is auto or review.")
 	}
 	if s.Slots != 0 {
 		s.Slots = min(4, max(1, s.Slots))
@@ -189,8 +189,8 @@ func (a *Autopilot) check(s Scope) (Scope, error) {
 
 // On turns autopilot on for the project. An agent with no right gets the ask of the status: the switch stays until a
 // person answers. A second ask joins the first.
-func (a *Autopilot) On(ctx context.Context, who server.Who, project string, s Scope) (wire.AutopilotStatus, error) {
-	var none wire.AutopilotStatus
+func (a *Autopilot) On(ctx context.Context, who event.Actor, project string, s Scope) (AutopilotStatus, error) {
+	var none AutopilotStatus
 	p, err := a.o.Board.Project(project)
 	if err != nil {
 		return none, err
@@ -199,7 +199,7 @@ func (a *Autopilot) On(ctx context.Context, who server.Who, project string, s Sc
 		return none, err
 	}
 	if why := a.refusal(p); why != "" {
-		return none, action.NotAllowed("%s", why)
+		return none, app.NotAllowed("%s", why)
 	}
 	asked, err := a.askOrTurnOn(ctx, who, p, s)
 	if err != nil {
@@ -212,27 +212,27 @@ func (a *Autopilot) On(ctx context.Context, who server.Who, project string, s Sc
 	return st, err
 }
 
-func (a *Autopilot) askOrTurnOn(ctx context.Context, who server.Who, p work.Snap, s Scope) (asked bool, err error) {
+func (a *Autopilot) askOrTurnOn(ctx context.Context, who event.Actor, p work.Snap, s Scope) (asked bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r, err := a.record(p)
 	if err != nil {
 		return false, err
 	}
-	agent := who.Type == wire.ActorAgent
+	agent := who.Type == event.ActorAgent
 	if !agent || r.AgentsMay {
 		return false, a.turnOn(ctx, who, p, s, agent, false)
 	}
-	if r.Ask != nil && r.Ask.State == wire.AskWaits {
+	if r.Ask != nil && r.Ask.State == askWaits {
 		return true, nil
 	}
-	r.Ask = &wire.QueueAutopilotAsk{Agent: cmp.Or(who.Name, "agent"), At: a.now(), State: wire.AskWaits,
+	r.Ask = &QueueAutopilotAsk{Agent: cmp.Or(who.Name, "agent"), At: a.now(), State: askWaits,
 		Slots: s.Slots, Epic: s.Epic, Keys: s.Keys, Plans: s.Plans}
 	return true, a.put(r)
 }
 
 // turnOn writes the switch. A global pause stays. A second on with the same values writes no row. The caller holds a.mu.
-func (a *Autopilot) turnOn(ctx context.Context, who server.Who, p work.Snap, s Scope, asked, confirmed bool) error {
+func (a *Autopilot) turnOn(ctx context.Context, who event.Actor, p work.Snap, s Scope, asked, confirmed bool) error {
 	r, err := a.record(p)
 	if err != nil {
 		return err
@@ -281,7 +281,7 @@ func (a *Autopilot) turnOn(ctx context.Context, who server.Who, p work.Snap, s S
 			summary += " (the agent asked)"
 		}
 	}
-	a.o.Queue.row(ctx, who, "on", wire.KindAutopilotTurnedOn, "", id, summary, payload)
+	a.o.Queue.row(ctx, who, "on", KindAutopilotTurnedOn, "", id, summary, payload)
 	return nil
 }
 
@@ -297,9 +297,9 @@ func (a *Autopilot) dropSkipped(pk string) error {
 }
 
 // answer is the answer of a person to the ask of an agent. always: agents turn autopilot on with no question from now on.
-func (a *Autopilot) answer(ctx context.Context, who server.Who, p work.Snap, answer string) (string, error) {
+func (a *Autopilot) answer(ctx context.Context, who event.Actor, p work.Snap, answer string) (string, error) {
 	if answer != "yes" && answer != "no" && answer != "always" {
-		return "", action.NotAllowed("answer is yes, no or always.")
+		return "", app.NotAllowed("answer is yes, no or always.")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -308,39 +308,39 @@ func (a *Autopilot) answer(ctx context.Context, who server.Who, p work.Snap, ans
 		return "", err
 	}
 	id, title := p.Summary.Identifier, name(p)
-	if r.Ask == nil || r.Ask.State != wire.AskWaits {
-		return "", action.NotAllowed("No agent waits for an answer in %s.", title)
+	if r.Ask == nil || r.Ask.State != askWaits {
+		return "", app.NotAllowed("No agent waits for an answer in %s.", title)
 	}
 	ask := *r.Ask
 	r.Ask.At = a.now()
 	if answer == "no" {
-		r.Ask.State = wire.AskDeclined
+		r.Ask.State = askDeclined
 		if err := a.put(r); err != nil {
 			return "", err
 		}
-		a.o.Queue.row(ctx, who, "autopilot.decline", wire.KindAutopilotDeclined, "", id,
+		a.o.Queue.row(ctx, who, "autopilot.decline", KindAutopilotDeclined, "", id,
 			"Autopilot of "+id+" declined for "+ask.Agent, map[string]any{"project": id, "agent": ask.Agent})
 		return "You said no. Autopilot of " + title + " does not change.", nil
 	}
 	// The ask waits on after a refusal: the person can answer again.
 	if why := a.refusal(p); why != "" {
-		return "", action.NotAllowed("%s", why)
+		return "", app.NotAllowed("%s", why)
 	}
 	if answer == "always" && !r.AgentsMay {
 		r.AgentsMay = true
 		a.settingsRow(ctx, who, id, "autopilotAgents")
 	}
-	r.Ask.State = wire.AskConfirmed
+	r.Ask.State = askConfirmed
 	if err := a.put(r); err != nil {
 		return "", err
 	}
-	agent := server.Who{Type: wire.ActorAgent, Name: ask.Agent, Via: who.Via, Machine: who.Machine}
+	agent := event.Actor{Type: event.ActorAgent, Name: ask.Agent, Via: who.Via, Machine: who.Machine}
 	err = a.turnOn(ctx, agent, p, Scope{Slots: ask.Slots, Epic: ask.Epic, Keys: ask.Keys, Plans: ask.Plans}, true, true)
 	return "Autopilot of " + title + " is on.", err
 }
 
 // edit changes the record of the project and writes it when the change tells that it changed something.
-func (a *Autopilot) edit(p work.Snap, change func(*wire.QueueAutopilot) (bool, error)) (bool, error) {
+func (a *Autopilot) edit(p work.Snap, change func(*QueueAutopilot) (bool, error)) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r, err := a.record(p)
@@ -354,14 +354,14 @@ func (a *Autopilot) edit(p work.Snap, change func(*wire.QueueAutopilot) (bool, e
 	return true, a.put(r)
 }
 
-func (a *Autopilot) settingsRow(ctx context.Context, who server.Who, project, field string) {
-	a.o.Queue.row(ctx, who, "settings", wire.KindProjectSettingsChanged, "", project,
+func (a *Autopilot) settingsRow(ctx context.Context, who event.Actor, project, field string) {
+	a.o.Queue.row(ctx, who, "settings", settings.KindProjectSettingsChanged, "", project,
 		"Settings of "+project+" changed: "+field, map[string]any{"project": project, "fields": []string{field}})
 }
 
 // setAgents keeps if agents turn autopilot on with no question.
-func (a *Autopilot) setAgents(ctx context.Context, who server.Who, p work.Snap, on bool) error {
-	changed, err := a.edit(p, func(r *wire.QueueAutopilot) (bool, error) {
+func (a *Autopilot) setAgents(ctx context.Context, who event.Actor, p work.Snap, on bool) error {
+	changed, err := a.edit(p, func(r *QueueAutopilot) (bool, error) {
 		was := r.AgentsMay
 		r.AgentsMay = on
 		return was != on, nil
@@ -373,8 +373,8 @@ func (a *Autopilot) setAgents(ctx context.Context, who server.Who, p work.Snap, 
 }
 
 // setPlans keeps what a plan that passes its review does. The switch and the pause stay.
-func (a *Autopilot) setPlans(ctx context.Context, who server.Who, p work.Snap, plans string) error {
-	changed, err := a.edit(p, func(r *wire.QueueAutopilot) (bool, error) {
+func (a *Autopilot) setPlans(ctx context.Context, who event.Actor, p work.Snap, plans string) error {
+	changed, err := a.edit(p, func(r *QueueAutopilot) (bool, error) {
 		if cmp.Or(r.Plans, "auto") == plans {
 			return false, nil
 		}
@@ -388,13 +388,13 @@ func (a *Autopilot) setPlans(ctx context.Context, who server.Who, p work.Snap, p
 }
 
 // Off turns autopilot off. The running steps finish. It is false when it was off. With a reason, the engine turns it off.
-func (a *Autopilot) Off(ctx context.Context, who server.Who, project, reason string) (bool, error) {
+func (a *Autopilot) Off(ctx context.Context, who event.Actor, project, reason string) (bool, error) {
 	p, err := a.o.Board.Project(project)
 	if err != nil {
 		return false, err
 	}
 	var since int64
-	changed, err := a.edit(p, func(r *wire.QueueAutopilot) (bool, error) {
+	changed, err := a.edit(p, func(r *QueueAutopilot) (bool, error) {
 		if r.Mode != modeOn {
 			return false, nil
 		}
@@ -412,37 +412,37 @@ func (a *Autopilot) Off(ctx context.Context, who server.Who, project, reason str
 	}
 	id := p.Summary.Identifier
 	if reason == "" {
-		a.o.Queue.row(ctx, who, "off", wire.KindAutopilotTurnedOff, "", id, "Autopilot of "+id+" off", map[string]any{"project": id})
+		a.o.Queue.row(ctx, who, "off", KindAutopilotTurnedOff, "", id, "Autopilot of "+id+" off", map[string]any{"project": id})
 		return true, nil
 	}
 	// The row of one period has a fixed id.
 	raw, _ := json.Marshal(map[string]string{"project": id, "reason": reason})
-	a.o.Board.Wrote(ctx, who, "off", &wire.EventDraft{ID: fmt.Sprintf("autopilot:%s:off:scope:%d", strings.ToLower(id), since),
-		Kind: wire.KindAutopilotTurnedOff, Project: strings.ToLower(id), Summary: "Autopilot of " + id + " off: the scope is done",
-		Payload: raw}, wire.VendorRefresh{})
+	a.o.Board.Wrote(ctx, who, "off", &event.Draft{ID: fmt.Sprintf("autopilot:%s:off:scope:%d", strings.ToLower(id), since),
+		Kind: KindAutopilotTurnedOff, Project: strings.ToLower(id), Summary: "Autopilot of " + id + " off: the scope is done",
+		Payload: raw}, vendors.VendorRefresh{})
 	return true, nil
 }
 
 // pauseProject pauses the new starts of the project until a time.
-func (a *Autopilot) pauseProject(ctx context.Context, who server.Who, p work.Snap, until time.Time, spec string) error {
+func (a *Autopilot) pauseProject(ctx context.Context, who event.Actor, p work.Snap, until time.Time, spec string) error {
 	id := p.Summary.Identifier
-	if _, err := a.edit(p, func(r *wire.QueueAutopilot) (bool, error) {
+	if _, err := a.edit(p, func(r *QueueAutopilot) (bool, error) {
 		if r.Mode != modeOn {
-			return false, action.NotAllowed("Autopilot is off for %s.", strings.ToLower(id))
+			return false, app.NotAllowed("Autopilot is off for %s.", strings.ToLower(id))
 		}
 		r.PausedUntil, r.By = &until, by(who)
 		return true, nil
 	}); err != nil {
 		return err
 	}
-	a.o.Queue.row(ctx, who, "pause", wire.KindAutopilotPaused, "", id, "Autopilot of "+id+" paused until "+a.when(until),
+	a.o.Queue.row(ctx, who, "pause", KindAutopilotPaused, "", id, "Autopilot of "+id+" paused until "+a.when(until),
 		map[string]any{"project": id, "until": until, "spec": spec})
 	return nil
 }
 
 // resume ends the pause of the project. It is false when no pause of the project holds.
-func (a *Autopilot) resume(ctx context.Context, who server.Who, p work.Snap) (bool, error) {
-	changed, err := a.edit(p, func(r *wire.QueueAutopilot) (bool, error) {
+func (a *Autopilot) resume(ctx context.Context, who event.Actor, p work.Snap) (bool, error) {
+	changed, err := a.edit(p, func(r *QueueAutopilot) (bool, error) {
 		if a.ahead(r.PausedUntil) == nil {
 			return false, nil
 		}
@@ -451,43 +451,43 @@ func (a *Autopilot) resume(ctx context.Context, who server.Who, p work.Snap) (bo
 	})
 	if changed {
 		id := p.Summary.Identifier
-		a.o.Queue.row(ctx, who, "resume", wire.KindAutopilotResumed, "", id, "Autopilot of "+id+" resumed", map[string]any{"project": id})
+		a.o.Queue.row(ctx, who, "resume", KindAutopilotResumed, "", id, "Autopilot of "+id+" resumed", map[string]any{"project": id})
 	}
 	return changed, err
 }
 
 // pauseAll pauses the new starts of all projects until a time. The switches stay.
-func (a *Autopilot) pauseAll(ctx context.Context, who server.Who, until time.Time, spec string) error {
+func (a *Autopilot) pauseAll(ctx context.Context, who event.Actor, until time.Time, spec string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.o.Global.Put("all", wire.QueueAutopilotGlobal{ID: "all", PausedUntil: &until, Spec: spec, By: by(who), UpdatedAt: a.now()}); err != nil {
+	if err := a.o.Global.Put("all", QueueAutopilotGlobal{ID: "all", PausedUntil: &until, Spec: spec, By: by(who), UpdatedAt: a.now()}); err != nil {
 		return err
 	}
-	a.o.Queue.row(ctx, who, "pause-all", wire.KindAutopilotPausedAll, "", "", "All projects paused until "+a.when(until),
+	a.o.Queue.row(ctx, who, "pause-all", KindAutopilotPausedAll, "", "", "All projects paused until "+a.when(until),
 		map[string]any{"until": until, "spec": spec})
 	return nil
 }
 
 // resumeAll ends the global pause. It is false when no global pause holds.
-func (a *Autopilot) resumeAll(ctx context.Context, who server.Who) (bool, error) {
+func (a *Autopilot) resumeAll(ctx context.Context, who event.Actor) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	g, err := a.global()
 	if err != nil || a.ahead(g.PausedUntil) == nil {
 		return false, err
 	}
-	if err := a.o.Global.Put("all", wire.QueueAutopilotGlobal{ID: "all", By: by(who), UpdatedAt: a.now()}); err != nil {
+	if err := a.o.Global.Put("all", QueueAutopilotGlobal{ID: "all", By: by(who), UpdatedAt: a.now()}); err != nil {
 		return false, err
 	}
-	a.o.Queue.row(ctx, who, "resume-all", wire.KindAutopilotResumedAll, "", "", "All projects resumed", map[string]any{})
+	a.o.Queue.row(ctx, who, "resume-all", KindAutopilotResumedAll, "", "", "All projects resumed", map[string]any{})
 	return true, nil
 }
 
 // skip makes autopilot drop the item until the next turn on. A running run goes on.
-func (a *Autopilot) skip(ctx context.Context, who server.Who, key string) (string, error) {
+func (a *Autopilot) skip(ctx context.Context, who event.Actor, key string) (string, error) {
 	it, err := a.o.Board.Item(key)
 	if err != nil {
-		return "", action.NotAllowed("OverSire has no loaded item %s.", key)
+		return "", app.NotAllowed("OverSire has no loaded item %s.", key)
 	}
 	p, err := a.o.Board.Project(it.Project.Summary.Ref.StoreKey())
 	if err != nil {
@@ -505,7 +505,7 @@ func (a *Autopilot) skip(ctx context.Context, who server.Who, key string) (strin
 		if _, unplanned := p.Unplanned(it.Item); unplanned {
 			step = StepPlan
 		}
-		r = wire.QueueAutopilotItem{Key: k, Project: p.Summary.Ref.StoreKey(), Step: string(step), StartedAt: a.now()}
+		r = QueueAutopilotItem{Key: k, Project: p.Summary.Ref.StoreKey(), Step: string(step), StartedAt: a.now()}
 	}
 	if r.State != "skipped" {
 		r.State, r.Stop, r.Note, r.UpdatedAt = "skipped", "", "", a.now()
@@ -514,41 +514,41 @@ func (a *Autopilot) skip(ctx context.Context, who server.Who, key string) (strin
 		}
 	}
 	id := p.Summary.Identifier
-	a.o.Queue.row(ctx, who, "skip", wire.KindAutopilotItemSkipped, k, id, k+" skipped until the next turn on", map[string]any{"project": id})
+	a.o.Queue.row(ctx, who, "skip", KindAutopilotItemSkipped, k, id, k+" skipped until the next turn on", map[string]any{"project": id})
 	return k + " is skipped until the next turn on.", nil
 }
 
 // items gives the items that autopilot took in the project of the store key, by key. An empty pk: all projects.
-func (a *Autopilot) items(pk string) ([]wire.QueueAutopilotItem, error) {
+func (a *Autopilot) items(pk string) ([]QueueAutopilotItem, error) {
 	all, err := a.o.Items.All()
-	var out []wire.QueueAutopilotItem
+	var out []QueueAutopilotItem
 	for _, i := range all {
 		if pk == "" || i.Project == pk {
 			out = append(out, i)
 		}
 	}
-	slices.SortFunc(out, func(x, y wire.QueueAutopilotItem) int { return work.KeyOrder(x.Key, y.Key) })
+	slices.SortFunc(out, func(x, y QueueAutopilotItem) int { return work.KeyOrder(x.Key, y.Key) })
 	return out, err
 }
 
 // The engine of the automations reads and changes the records through the next calls.
 
 // Records gives the switch of each project, by store key, and the global pause.
-func (a *Autopilot) Records() (map[string]wire.QueueAutopilot, wire.QueueAutopilotGlobal, error) {
+func (a *Autopilot) Records() (map[string]QueueAutopilot, QueueAutopilotGlobal, error) {
 	records, err := a.o.Records.All()
 	if err != nil {
-		return nil, wire.QueueAutopilotGlobal{}, err
+		return nil, QueueAutopilotGlobal{}, err
 	}
 	g, err := a.global()
 	return records, g, err
 }
 
 // Items gives the items that autopilot took in all projects, by key.
-func (a *Autopilot) Items() ([]wire.QueueAutopilotItem, error) { return a.items("") }
+func (a *Autopilot) Items() ([]QueueAutopilotItem, error) { return a.items("") }
 
 // EditItem changes the record of key and writes it when change tells so. ok is false when there is no record. A skip
 // of a person cannot come between the read and the write.
-func (a *Autopilot) EditItem(key string, change func(r *wire.QueueAutopilotItem, ok bool) bool) error {
+func (a *Autopilot) EditItem(key string, change func(r *QueueAutopilotItem, ok bool) bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r, ok, err := a.o.Items.Get(key)
@@ -567,8 +567,8 @@ func (a *Autopilot) DeleteItem(key string) error {
 }
 
 // by gives the writer of a record: human, or the name of the agent.
-func by(who server.Who) string {
-	if who.Type == wire.ActorHuman {
+func by(who event.Actor) string {
+	if who.Type == event.ActorHuman {
 		return "human"
 	}
 	return cmp.Or(who.Name, "agent")
@@ -635,64 +635,66 @@ func (in autopilotArgs) scope() Scope {
 }
 
 // Actions gives the entries of the table.
-func (a *Autopilot) Actions() []action.Spec {
-	str := func(name, help string) action.Arg { return action.Arg{Name: name, Type: action.String, Help: help} }
-	project := str("project", "The project identifier. Optional.")
-	dirs := action.Arg{Name: "dirs", Type: action.Strings, Help: "Folders of the caller. The workspace folder that holds one of them picks the project."}
-	slots := action.Arg{Name: "slots", Type: action.Int, Help: "1 to 4."}
-	epic := str("epic", "The id or the key of an epic: autopilot takes its ready items. Not with keys.")
-	keys := action.Arg{Name: "keys", Type: action.Strings, Help: "The keys of the items that autopilot takes. Not with epic."}
-	plans := str("plans", "auto: a plan that passes its review goes on to Ship. review: it stops for you.")
-	on := func(help string) action.Arg {
-		return action.Arg{Name: "on", Type: action.Bool, Help: help, Required: true}
+func (a *Autopilot) Actions() []app.Action {
+	str := func(name, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: app.ArgString, Help: help}
 	}
-	length := action.Arg{Name: "for", Type: action.String, Help: "How long: 1h to 72h, 1d to 7d, until HH:MM, until tomorrow, or until mon to sun.", Required: true}
-	key := action.Arg{Name: "key", Type: action.String, Help: "The key of an item, for example OVERSIRE-12.", Required: true}
-	return []action.Spec{
-		{ID: "autopilot.get", Title: "Autopilot status", Kind: action.Read, Command: "autopilot", Run: a.atProject(a.get),
-			Args: []action.Arg{project, dirs},
+	project := str("project", "The project identifier. Optional.")
+	dirs := app.ActionArg{Name: "dirs", Type: app.ArgStrings, Help: "Folders of the caller. The workspace folder that holds one of them picks the project."}
+	slots := app.ActionArg{Name: "slots", Type: app.ArgInt, Help: "1 to 4."}
+	epic := str("epic", "The id or the key of an epic: autopilot takes its ready items. Not with keys.")
+	keys := app.ActionArg{Name: "keys", Type: app.ArgStrings, Help: "The keys of the items that autopilot takes. Not with epic."}
+	plans := str("plans", "auto: a plan that passes its review goes on to Ship. review: it stops for you.")
+	on := func(help string) app.ActionArg {
+		return app.ActionArg{Name: "on", Type: app.ArgBool, Help: help, Required: true}
+	}
+	length := app.ActionArg{Name: "for", Type: app.ArgString, Help: "How long: 1h to 72h, 1d to 7d, until HH:MM, until tomorrow, or until mon to sun.", Required: true}
+	key := app.ActionArg{Name: "key", Type: app.ArgString, Help: "The key of an item, for example OVERSIRE-12.", Required: true}
+	return []app.Action{
+		{ID: "autopilot.get", Title: "Autopilot status", Kind: app.ActionRead, Command: "autopilot", Run: a.atProject(a.get),
+			Args: []app.ActionArg{project, dirs},
 			Help: "Gives the Autopilot switch of a project and what runs: on, paused until a time, or off. Give `project`, or `dirs` (folders) " +
 				"to find the project. Returns AutopilotStatus."},
-		{ID: "autopilot.preview", Title: "Autopilot dry run", Kind: action.Read, Command: "autopilot on", Run: a.atProject(a.previewAction),
-			Args: []action.Arg{project, dirs, slots, epic, keys, plans},
+		{ID: "autopilot.preview", Title: "Autopilot dry run", Kind: app.ActionRead, Command: "autopilot on", Run: a.atProject(a.previewAction),
+			Args: []app.ActionArg{project, dirs, slots, epic, keys, plans},
 			Help: "Gives what autopilot does in a project when it is on: the items that start first, the runbooks, the merge rule and the stop rules. " +
 				"It changes nothing. `slots`, `epic`, `keys` and `plans` are those of autopilot.set. Give `project`, or `dirs` (folders) to find the project. " +
 				"Returns AutopilotPreview."},
-		{ID: "autopilot.set", Title: "Turn autopilot on or off", Kind: action.Outward, Command: "autopilot on", Run: a.atProject(a.set),
-			Args: []action.Arg{project, dirs, on("True: turn autopilot on. False: turn it off."), {Name: "slots", Type: action.Int,
+		{ID: "autopilot.set", Title: "Turn autopilot on or off", Kind: app.ActionOutward, Command: "autopilot on", Run: a.atProject(a.set),
+			Args: []app.ActionArg{project, dirs, on("True: turn autopilot on. False: turn it off."), {Name: "slots", Type: app.ArgInt,
 				Help: "1 to 4. The other args apply with on."}, epic, keys, plans},
 			Help: "Turns autopilot on or off for a project. On: it plans, ships, merges on the home and sets Done, in `slots` (1 to 4); it never pushes. " +
 				"A person turns it on at once. An agent gets a question, unless the project lets agents do it: a person answers it in OverSire or " +
 				"with autopilot.answer. `epic` or `keys` limit the items, `plans` says what a passed plan does. `on` false with `plans` changes only " +
 				"the plans: the switch stays. Give `project`, or `dirs` (folders) to find the project. Returns AutopilotStatus."},
-		{ID: "autopilot.answer", Title: "Answer an agent", Kind: action.Outward, Command: "autopilot answer", HumanOnly: true,
-			Run: a.atProject(a.answerAction), Args: []action.Arg{project, dirs,
-				{Name: "answer", Type: action.String, Help: "yes, no or always. always: yes, and agents turn autopilot on with no question.", Required: true}},
+		{ID: "autopilot.answer", Title: "Answer an agent", Kind: app.ActionOutward, Command: "autopilot answer", HumanOnly: true,
+			Run: a.atProject(a.answerAction), Args: []app.ActionArg{project, dirs,
+				{Name: "answer", Type: app.ArgString, Help: "yes, no or always. always: yes, and agents turn autopilot on with no question.", Required: true}},
 			Help: "Answers the agent that asks to turn autopilot on for a project. Returns AutopilotStatus."},
-		{ID: "autopilot.agents", Title: "Let agents turn on autopilot", Kind: action.Settings, Command: "autopilot agents",
-			Run: a.atProject(a.agentsAction), Args: []action.Arg{project, dirs, on("True: agents turn autopilot on with no question.")},
+		{ID: "autopilot.agents", Title: "Let agents turn on autopilot", Kind: app.ActionSettings, Command: "autopilot agents",
+			Run: a.atProject(a.agentsAction), Args: []app.ActionArg{project, dirs, on("True: agents turn autopilot on with no question.")},
 			Help: "Sets if agents turn autopilot on for a project with no question. Returns AutopilotStatus."},
-		{ID: "autopilot.pause", Title: "Pause autopilot", Kind: action.Change, Command: "autopilot pause", Run: a.atProject(a.pauseAction),
-			Args: []action.Arg{project, dirs, length},
+		{ID: "autopilot.pause", Title: "Pause autopilot", Kind: app.ActionChange, Command: "autopilot pause", Run: a.atProject(a.pauseAction),
+			Args: []app.ActionArg{project, dirs, length},
 			Help: "Pauses the new starts of a project until a time. The running steps finish. `for` says how long. Returns AutopilotStatus."},
-		{ID: "autopilot.resume", Title: "Resume autopilot", Kind: action.Change, Command: "autopilot resume", Run: a.atProject(a.resumeAction),
-			Args: []action.Arg{project, dirs},
+		{ID: "autopilot.resume", Title: "Resume autopilot", Kind: app.ActionChange, Command: "autopilot resume", Run: a.atProject(a.resumeAction),
+			Args: []app.ActionArg{project, dirs},
 			Help: "Ends the pause of a project now. A global pause stays. Returns AutopilotStatus."},
-		{ID: "autopilot.skip", Title: "Skip an item", Kind: action.Change, Command: "autopilot skip", Run: a.skipAction,
-			Args: []action.Arg{key},
+		{ID: "autopilot.skip", Title: "Skip an item", Kind: app.ActionChange, Command: "autopilot skip", Run: a.skipAction,
+			Args: []app.ActionArg{key},
 			Help: "Autopilot no longer follows the item, until the next turn on. A running step goes on."},
-		{ID: "autopilot.list", Title: "List autopilot", Kind: action.Read, Command: "autopilot", Run: a.list,
-			Args: []action.Arg{project, dirs},
+		{ID: "autopilot.list", Title: "List autopilot", Kind: app.ActionRead, Command: "autopilot", Run: a.list,
+			Args: []app.ActionArg{project, dirs},
 			Help: "Gives the Autopilot switch of each project, and the global pause. When `project` or `dirs` (folders) names a project, " +
 				"`here` holds its full status. Returns AutopilotOverview."},
-		{ID: "autopilot.pauseAll", Title: "Pause all projects", Kind: action.Change, Command: "autopilot pause", Run: a.pauseAllAction,
-			Args: []action.Arg{length},
+		{ID: "autopilot.pauseAll", Title: "Pause all projects", Kind: app.ActionChange, Command: "autopilot pause", Run: a.pauseAllAction,
+			Args: []app.ActionArg{length},
 			Help: "Pauses the new starts of all projects until a time. The switches stay, so autopilot comes back at the time. `for` says how long. " +
 				"Returns AutopilotOverview."},
-		{ID: "autopilot.resumeAll", Title: "Resume all projects", Kind: action.Change, Command: "autopilot resume", Run: a.resumeAllAction,
+		{ID: "autopilot.resumeAll", Title: "Resume all projects", Kind: app.ActionChange, Command: "autopilot resume", Run: a.resumeAllAction,
 			Help: "Ends the global pause now. A project with its own pause stays paused. Returns AutopilotOverview."},
-		{ID: "queue.view", Title: "Queue pages", Kind: action.Read, Command: "queue show", Run: a.viewAction,
-			Args: []action.Arg{str("project", "The project identifier. Optional: without it, all projects.")},
+		{ID: "queue.view", Title: "Queue pages", Kind: app.ActionRead, Command: "queue show", Run: a.viewAction,
+			Args: []app.ActionArg{str("project", "The project identifier. Optional: without it, all projects.")},
 			Help: "Gives the queue of each project for the queue pages: the autopilot status, the lane, the map order, the items " +
 				"that need you, the items that merged today and the open plan changes. Returns QueueView."},
 	}
@@ -708,30 +710,30 @@ func (a *Autopilot) project(in autopilotArgs) (work.Snap, error) {
 }
 
 // atProject decodes the args and finds the project of the call.
-func (a *Autopilot) atProject(run func(context.Context, server.Who, work.Snap, autopilotArgs) (action.Answer, error)) func(context.Context, action.Call) (action.Answer, error) {
-	return func(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *Autopilot) atProject(run func(context.Context, event.Actor, work.Snap, autopilotArgs) (app.Answer, error)) func(context.Context, app.Call) (app.Answer, error) {
+	return func(ctx context.Context, c app.Call) (app.Answer, error) {
 		var in autopilotArgs
 		if err := c.Decode(&in); err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		p, err := a.project(in)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		return run(ctx, c.Who, p, in)
 	}
 }
 
 // answered gives the summary with the status of the project.
-func (a *Autopilot) answered(ctx context.Context, p work.Snap, summary string, err error) (action.Answer, error) {
+func (a *Autopilot) answered(ctx context.Context, p work.Snap, summary string, err error) (app.Answer, error) {
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	st, err := a.status(ctx, p)
-	return action.Answer{Summary: summary, Data: st}, err
+	return app.Answer{Summary: summary, Data: st}, err
 }
 
-func (a *Autopilot) get(ctx context.Context, _ server.Who, p work.Snap, _ autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) get(ctx context.Context, _ event.Actor, p work.Snap, _ autopilotArgs) (app.Answer, error) {
 	st, err := a.status(ctx, p)
 	slots := number(st.Slots, "slot")
 	var line string
@@ -747,25 +749,25 @@ func (a *Autopilot) get(ctx context.Context, _ server.Who, p work.Snap, _ autopi
 	default:
 		line = "Autopilot off · " + name(p)
 	}
-	return action.Answer{Summary: line, Data: st}, err
+	return app.Answer{Summary: line, Data: st}, err
 }
 
-func (a *Autopilot) previewAction(ctx context.Context, _ server.Who, p work.Snap, in autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) previewAction(ctx context.Context, _ event.Actor, p work.Snap, in autopilotArgs) (app.Answer, error) {
 	s, err := a.check(in.scope())
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	pv, err := a.preview(ctx, p, s)
 	summary := fmt.Sprintf("Dry run for %s: %s, %s now.", name(p), number(pv.Slots, "slot"), number(len(pv.Order)+pv.MoreReady, "ready item"))
 	if pv.Refusal != "" {
 		summary += " Autopilot does not turn on: " + pv.Refusal
 	}
-	return action.Answer{Summary: summary, Data: pv}, err
+	return app.Answer{Summary: summary, Data: pv}, err
 }
 
-func (a *Autopilot) set(ctx context.Context, who server.Who, p work.Snap, in autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) set(ctx context.Context, who event.Actor, p work.Snap, in autopilotArgs) (app.Answer, error) {
 	if in.On == nil {
-		return action.Answer{}, action.NotAllowed("Give on: true or false.")
+		return app.Answer{}, app.NotAllowed("Give on: true or false.")
 	}
 	id := p.Summary.Identifier
 	if *in.On {
@@ -774,11 +776,11 @@ func (a *Autopilot) set(ctx context.Context, who server.Who, p work.Snap, in aut
 		if st.Ask != nil {
 			summary = "Autopilot of " + name(p) + " waits for your yes in OverSire."
 		}
-		return action.Answer{Summary: summary, Data: st}, err
+		return app.Answer{Summary: summary, Data: st}, err
 	}
 	s, err := a.check(in.scope())
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if s.Plans != "" {
 		next := "goes on to Ship"
@@ -795,14 +797,14 @@ func (a *Autopilot) set(ctx context.Context, who server.Who, p work.Snap, in aut
 	return a.answered(ctx, p, "Autopilot of "+name(p)+" "+verb+" off.", err)
 }
 
-func (a *Autopilot) answerAction(ctx context.Context, who server.Who, p work.Snap, in autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) answerAction(ctx context.Context, who event.Actor, p work.Snap, in autopilotArgs) (app.Answer, error) {
 	summary, err := a.answer(ctx, who, p, strings.ToLower(in.Answer))
 	return a.answered(ctx, p, summary, err)
 }
 
-func (a *Autopilot) agentsAction(ctx context.Context, who server.Who, p work.Snap, in autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) agentsAction(ctx context.Context, who event.Actor, p work.Snap, in autopilotArgs) (app.Answer, error) {
 	if in.On == nil {
-		return action.Answer{}, action.NotAllowed("Give on: true or false.")
+		return app.Answer{}, app.NotAllowed("Give on: true or false.")
 	}
 	summary := "An agent asks before it turns on autopilot of " + name(p) + "."
 	if *in.On {
@@ -815,20 +817,20 @@ func (a *Autopilot) agentsAction(ctx context.Context, who server.Who, p work.Sna
 func (a *Autopilot) length(spec string) (time.Time, error) {
 	until, ok := pauseUntil(spec, a.o.Now())
 	if !ok {
-		return until, action.NotAllowed("Give 1h to 72h, 1d to 7d, until HH:MM, until tomorrow, or until mon to sun.")
+		return until, app.NotAllowed("Give 1h to 72h, 1d to 7d, until HH:MM, until tomorrow, or until mon to sun.")
 	}
 	return until.UTC().Truncate(time.Second), nil
 }
 
-func (a *Autopilot) pauseAction(ctx context.Context, who server.Who, p work.Snap, in autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) pauseAction(ctx context.Context, who event.Actor, p work.Snap, in autopilotArgs) (app.Answer, error) {
 	until, err := a.length(in.For)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	return a.answered(ctx, p, "Autopilot of "+name(p)+" is paused.", a.pauseProject(ctx, who, p, until, strings.TrimSpace(in.For)))
 }
 
-func (a *Autopilot) resumeAction(ctx context.Context, who server.Who, p work.Snap, _ autopilotArgs) (action.Answer, error) {
+func (a *Autopilot) resumeAction(ctx context.Context, who event.Actor, p work.Snap, _ autopilotArgs) (app.Answer, error) {
 	was, err := a.resume(ctx, who, p)
 	summary := "Autopilot of " + name(p) + " was not paused."
 	if was {
@@ -837,32 +839,32 @@ func (a *Autopilot) resumeAction(ctx context.Context, who server.Who, p work.Sna
 	return a.answered(ctx, p, summary, err)
 }
 
-func (a *Autopilot) skipAction(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *Autopilot) skipAction(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in autopilotArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if in.Key == "" {
-		return action.Answer{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
+		return app.Answer{}, app.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
 	summary, err := a.skip(ctx, c.Who, in.Key)
-	return action.Answer{Summary: summary}, err
+	return app.Answer{Summary: summary}, err
 }
 
-func (a *Autopilot) list(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *Autopilot) list(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in autopilotArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	o, err := a.overview(ctx)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	// A call with no project of its own lists the projects only.
 	if p, err := a.project(in); err == nil {
 		st, err := a.status(ctx, p)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		o.Here = &st
 	}
@@ -879,34 +881,34 @@ func (a *Autopilot) list(ctx context.Context, c action.Call) (action.Answer, err
 	if o.AllPausedUntil != nil {
 		line += " · all paused until " + o.AllPausedUntil.In(a.o.Now().Location()).Format("Mon 15:04")
 	}
-	return action.Answer{Summary: line, Data: o}, nil
+	return app.Answer{Summary: line, Data: o}, nil
 }
 
-func (a *Autopilot) pauseAllAction(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *Autopilot) pauseAllAction(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in autopilotArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	until, err := a.length(in.For)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if err := a.pauseAll(ctx, c.Who, until, strings.TrimSpace(in.For)); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	o, err := a.overview(ctx)
-	return action.Answer{Summary: "All projects are paused until " + until.In(a.o.Now().Location()).Format("Mon 15:04") + ".", Data: o}, err
+	return app.Answer{Summary: "All projects are paused until " + until.In(a.o.Now().Location()).Format("Mon 15:04") + ".", Data: o}, err
 }
 
-func (a *Autopilot) resumeAllAction(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *Autopilot) resumeAllAction(ctx context.Context, c app.Call) (app.Answer, error) {
 	was, err := a.resumeAll(ctx, c.Who)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	summary := "No global pause."
 	if was {
 		summary = "All projects are resumed."
 	}
 	o, err := a.overview(ctx)
-	return action.Answer{Summary: summary, Data: o}, err
+	return app.Answer{Summary: summary, Data: o}, err
 }

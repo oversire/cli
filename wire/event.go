@@ -10,6 +10,7 @@ import (
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
@@ -113,21 +114,21 @@ const (
 	KindGitReset               = gitwatch.KindGitReset
 	KindGitMerge               = gitwatch.KindGitMerge
 	KindGitPush                = gitwatch.KindGitPush
-	KindQueuePicked            = "queue.picked"
-	KindQueueHeld              = "queue.held"
-	KindQueueAdded             = "queue.added"
-	KindQueuePinned            = "queue.pinned"
-	KindAutopilotTurnedOn      = "autopilot.turned_on"
-	KindAutopilotTurnedOff     = "autopilot.turned_off"
-	KindAutopilotPaused        = "autopilot.paused"
-	KindAutopilotResumed       = "autopilot.resumed"
-	KindAutopilotDeclined      = "autopilot.declined"
-	KindAutopilotPausedAll     = "autopilot.paused_all"
-	KindAutopilotResumedAll    = "autopilot.resumed_all"
-	KindAutopilotItemStarted   = "autopilot.item_started"
-	KindAutopilotItemSkipped   = "autopilot.item_skipped"
-	KindAutopilotItemStopped   = "autopilot.item_stopped"
-	KindAutopilotItemMerged    = "autopilot.item_merged"
+	KindQueuePicked            = queue.KindQueuePicked
+	KindQueueHeld              = queue.KindQueueHeld
+	KindQueueAdded             = queue.KindQueueAdded
+	KindQueuePinned            = queue.KindQueuePinned
+	KindAutopilotTurnedOn      = queue.KindAutopilotTurnedOn
+	KindAutopilotTurnedOff     = queue.KindAutopilotTurnedOff
+	KindAutopilotPaused        = queue.KindAutopilotPaused
+	KindAutopilotResumed       = queue.KindAutopilotResumed
+	KindAutopilotDeclined      = queue.KindAutopilotDeclined
+	KindAutopilotPausedAll     = queue.KindAutopilotPausedAll
+	KindAutopilotResumedAll    = queue.KindAutopilotResumedAll
+	KindAutopilotItemStarted   = queue.KindAutopilotItemStarted
+	KindAutopilotItemSkipped   = queue.KindAutopilotItemSkipped
+	KindAutopilotItemStopped   = queue.KindAutopilotItemStopped
+	KindAutopilotItemMerged    = queue.KindAutopilotItemMerged
 	KindRunbookStepStarted     = runbook.KindRunbookStepStarted
 	KindRunbookStepEnded       = runbook.KindRunbookStepEnded
 	KindRunbookChanged         = runbook.KindRunbookChanged

@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/session"
 	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll"
@@ -29,14 +30,8 @@ const (
 	factsJobRuns  = 3 // the failed runs whose jobs a call reads
 )
 
-// QueueFact is the place of an item in the queue of its project. Position 1 is the first entry.
-type QueueFact struct {
-	Project   string `json:"project"`
-	Position  int    `json:"position"`
-	Length    int    `json:"length"`
-	Condition string `json:"condition"`
-	Waits     string `json:"waits,omitempty"` // why the entry does not start now
-}
+// QueueFact is in internal/flow/queue.
+type QueueFact = queue.QueueFact
 
 type progressFact struct {
 	Done  int `json:"done"`

@@ -16,6 +16,8 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/server"
@@ -30,13 +32,13 @@ var (
 // screens is the server of the desk: real routes, and fake clients that record their frames.
 type screens struct {
 	*server.Server
-	list    []server.Screen
+	list    []notify.Screen
 	notices []wire.Notice
 	sentTo  []uint64
 	removed []string
 }
 
-func (s *screens) Screens() []server.Screen { return s.list }
+func (s *screens) Screens() []notify.Screen { return s.list }
 
 func (s *screens) SendScreen(id uint64, msg any) bool {
 	switch f := msg.(type) {
@@ -97,7 +99,7 @@ func newRig(t *testing.T) *rig {
 	}
 	r.set = book.Now()
 	r.srv = &screens{Server: server.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil),
-		list: []server.Screen{{ID: 1, Caller: shim, Notices: true}, {ID: 2, Caller: phone, Notices: true}}}
+		list: []notify.Screen{{ID: 1, Viewer: shim.Viewer(), Notices: true}, {ID: 2, Viewer: phone.Viewer(), Notices: true}}}
 	record := func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		r.calls = append(r.calls, req.Method+" "+req.URL.Path+" "+string(body))
@@ -178,7 +180,7 @@ func TestNotices(t *testing.T) {
 	}
 	r.rows = nil
 	r.step()
-	if !slices.Equal(r.srv.removed, []string{"need:A-1"}) || len(r.desk.Page(shim).Notices) != 0 {
+	if !slices.Equal(r.srv.removed, []string{"need:A-1"}) || len(r.desk.Page(shim.Viewer()).Notices) != 0 {
 		t.Fatalf("removed %v", r.srv.removed)
 	}
 
@@ -190,6 +192,13 @@ func TestNotices(t *testing.T) {
 	if len(r.srv.notices) != 2 || n.Title != "✕ CI failed · r" || n.Subtitle != "Test · main · 1m30s" ||
 		n.Body != "Failed at go › vet. Linked to A-1." || !slices.Equal(labels(n), []string{"Open logs", "Re-run failed"}) {
 		t.Fatalf("ci: %+v", r.srv.notices)
+	}
+
+	// A changed item with no field names gives no notice.
+	r.set.Notices.Items.OtherFields = settings.NotifyScope{Any: true}
+	r.add(t, wire.EventDraft{ID: "plane:0", Kind: "item.updated", Item: "A-1", Actor: "other"})
+	if len(r.srv.notices) != 2 {
+		t.Fatalf("no fields: %+v", r.srv.notices)
 	}
 
 	// The changes of an item in 2 minutes are one notice of the net change.
@@ -234,8 +243,8 @@ func TestNotices(t *testing.T) {
 	r.srv.list, r.srv.notices = nil, nil
 	r.rows = []wire.NeedsRow{r.row(wire.NeedsInput, "A-2", "session/s-2")}
 	r.step()
-	reader := server.Screen{ID: 3, Caller: server.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}, Notices: true}
-	r.srv.list = []server.Screen{reader}
+	reader := notify.Screen{ID: 3, Viewer: server.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}.Viewer(), Notices: true}
+	r.srv.list = []notify.Screen{reader}
 	r.desk.Screen(reader)
 	r.desk.Screen(reader)
 	if len(r.srv.notices) != 1 || !slices.Equal(labels(r.srv.notices[0]), []string{"Open"}) {
@@ -253,8 +262,8 @@ func TestNotices(t *testing.T) {
 	}
 	r.rows, r.home = nil, false
 	r.step()
-	if len(r.desk.Page(shim).Notices) != 0 {
-		t.Fatalf("not home: %+v", r.desk.Page(shim))
+	if len(r.desk.Page(shim.Viewer()).Notices) != 0 {
+		t.Fatalf("not home: %+v", r.desk.Page(shim.Viewer()))
 	}
 }
 
@@ -268,7 +277,7 @@ func TestNoticePress(t *testing.T) {
 	r.step()
 
 	mux := http.NewServeMux()
-	for _, route := range r.desk.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range webserver.NoticeRoutes(r.desk, r.srv.Do, func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	press := func(by server.Caller, id, button, text string, header ...string) int {
@@ -305,7 +314,7 @@ func TestNoticePress(t *testing.T) {
 		}
 	}
 	// A client that is not on the home machine gets no button for a join request.
-	if got := r.desk.Page(remote).Notices; !slices.Equal(labels(got[slices.IndexFunc(got, func(n wire.Notice) bool { return n.ID == "join-r-1" })]), []string{"Open"}) {
+	if got := r.desk.Page(remote.Viewer()).Notices; !slices.Equal(labels(got[slices.IndexFunc(got, func(n wire.Notice) bool { return n.ID == "join-r-1" })]), []string{"Open"}) {
 		t.Fatalf("remote: %+v", got)
 	}
 

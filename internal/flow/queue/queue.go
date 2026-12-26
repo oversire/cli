@@ -9,23 +9,22 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -56,11 +55,11 @@ type Options struct {
 // Queue is the work queue. It starts an entry only on Start: the autopilot calls it.
 type Queue struct {
 	o           Options
-	lanes       fleet.Collection[wire.QueueLane]
-	states      fleet.Collection[wire.QueueLaneState]
-	triggers    fleet.Collection[wire.QueueTrigger]
-	planner     fleet.Collection[wire.PlannerSettings]
-	suggestions fleet.Collection[wire.Suggestion]
+	lanes       fleet.Collection[QueueLane]
+	states      fleet.Collection[QueueLaneState]
+	triggers    fleet.Collection[QueueTrigger]
+	planner     fleet.Collection[PlannerSettings]
+	suggestions fleet.Collection[Suggestion]
 	areas       fleet.Collection[itemAreas]
 	catalogs    fleet.Collection[areaCatalog]
 
@@ -72,8 +71,8 @@ type Queue struct {
 // itemAreas and areaCatalog are the parts of the area records that the queue reads.
 type (
 	itemAreas struct {
-		Item  wire.ItemRef `json:"item"`
-		Areas []string     `json:"areas"`
+		Item  session.ItemRef `json:"item"`
+		Areas []string        `json:"areas"`
 	}
 	areaCatalog struct {
 		Areas []struct {
@@ -85,11 +84,11 @@ type (
 
 func New(o Options) *Queue {
 	return &Queue{o: o, released: map[string]bool{},
-		lanes:       fleet.NewCollection[wire.QueueLane](o.Store, "queue-lanes", o.Device),
-		states:      fleet.NewCollection[wire.QueueLaneState](o.Store, wire.CollectionQueueLaneState, o.Device),
-		triggers:    fleet.NewCollection[wire.QueueTrigger](o.Store, "queue-triggers", o.Device),
-		planner:     fleet.NewCollection[wire.PlannerSettings](o.Store, "planner-settings", o.Device),
-		suggestions: fleet.NewCollection[wire.Suggestion](o.Store, "suggestions", o.Device),
+		lanes:       fleet.NewCollection[QueueLane](o.Store, "queue-lanes", o.Device),
+		states:      fleet.NewCollection[QueueLaneState](o.Store, CollectionQueueLaneState, o.Device),
+		triggers:    fleet.NewCollection[QueueTrigger](o.Store, "queue-triggers", o.Device),
+		planner:     fleet.NewCollection[PlannerSettings](o.Store, "planner-settings", o.Device),
+		suggestions: fleet.NewCollection[Suggestion](o.Store, "suggestions", o.Device),
 		areas:       fleet.NewCollection[itemAreas](o.Store, "item-areas", o.Device),
 		catalogs:    fleet.NewCollection[areaCatalog](o.Store, "area-catalog", o.Device),
 	}
@@ -100,33 +99,33 @@ func (q *Queue) now() time.Time { return q.o.Now().UTC().Truncate(time.Second) }
 
 // facts is what runs on the sessions machine.
 type facts struct {
-	sessions []wire.DaemonSession
-	runs     []wire.RunbookRun // the open runs
+	sessions []session.DaemonSession
+	runs     []runbook.RunbookRun // the open runs
 }
 
 func (q *Queue) facts(ctx context.Context) (facts, error) {
 	ctx, cancel := context.WithTimeout(ctx, factsWait)
 	defer cancel()
 	machine := q.o.Desk.Machine()
-	var page wire.DaemonSessionsPage
+	var page session.DaemonSessionsPage
 	var f facts
-	err := q.o.Desk.Call(ctx, machine, http.MethodGet, "/v1/sessions?schema=3", nil, &page)
+	err := q.o.Desk.Call(ctx, machine, "GET", "/v1/sessions?schema=3", nil, &page)
 	if err == nil {
-		err = q.o.Desk.Call(ctx, machine, http.MethodGet, "/v1/runbook-runs?open=1", nil, &f.runs)
+		err = q.o.Desk.Call(ctx, machine, "GET", "/v1/runbook-runs?open=1", nil, &f.runs)
 	}
 	f.sessions = page.Sessions
 	return f, err
 }
 
 // keysOf gives the items that the session works on. An Enhance or Refine session does not work on its item.
-func keysOf(s wire.DaemonSession) []string {
+func keysOf(s session.DaemonSession) []string {
 	if strings.HasPrefix(s.Key, "enhance:") || strings.HasPrefix(s.Key, "refine:") {
 		return nil
 	}
-	if keys := ticket.PlanItems(s); len(keys) > 0 {
+	if keys := session.PlanItems(s); len(keys) > 0 {
 		return keys
 	}
-	if k, ok := ticket.ItemOf(s); ok {
+	if k, ok := session.ItemOf(s); ok {
 		return []string{k}
 	}
 	return nil
@@ -134,19 +133,19 @@ func keysOf(s wire.DaemonSession) []string {
 
 // live tells that a session or a run of the item key is not at its end.
 func (f facts) live(key string) bool {
-	return slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool { return ticket.Live(s) && slices.Contains(keysOf(s), key) }) ||
-		slices.ContainsFunc(f.runs, func(r wire.RunbookRun) bool { return r.Item.Key == key })
+	return slices.ContainsFunc(f.sessions, func(s session.DaemonSession) bool { return session.Live(s) && slices.Contains(keysOf(s), key) }) ||
+		slices.ContainsFunc(f.runs, func(r runbook.RunbookRun) bool { return r.Item.Key == key })
 }
 
 // ran tells that the entry runs already, from a time after since: its Work session, or an open run of its runbook.
-func (f facts) ran(e wire.QueueEntry, since time.Time) bool {
-	return slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool {
+func (f facts) ran(e QueueEntry, since time.Time) bool {
+	return slices.ContainsFunc(f.sessions, func(s session.DaemonSession) bool {
 		at := s.UpdatedAt
 		if s.StartedAt != nil {
 			at = *s.StartedAt
 		}
-		return s.Key == "work:"+e.Key && ticket.Live(s) && !at.Before(since)
-	}) || slices.ContainsFunc(f.runs, func(r wire.RunbookRun) bool {
+		return s.Key == "work:"+e.Key && session.Live(s) && !at.Before(since)
+	}) || slices.ContainsFunc(f.runs, func(r runbook.RunbookRun) bool {
 		return r.Item.Key == e.Key && e.Runbook != "" && r.Runbook.ID == e.Runbook && !r.Started.Before(since)
 	})
 }
@@ -220,14 +219,14 @@ func (v *view) running() []string {
 	out := map[string]bool{}
 	for _, s := range v.facts.sessions {
 		switch s.State {
-		case wire.PhaseStarting, wire.PhaseWorking, wire.PhaseWaiting, wire.PhaseLimited:
+		case session.PhaseStarting, session.PhaseWorking, session.PhaseWaiting, session.PhaseLimited:
 			for _, k := range keysOf(s) {
 				out[k] = true
 			}
 		}
 	}
 	for _, r := range v.facts.runs {
-		if r.State == wire.RunRunning {
+		if r.State == runbook.RunRunning {
 			out[r.Item.Key] = true
 		}
 	}
@@ -254,29 +253,29 @@ func (v *view) startRule() string {
 	if r == (settings.QueueRules{}) {
 		return ""
 	}
-	return cmp.Or(r.StartWhen, wire.QueueSlot)
+	return cmp.Or(r.StartWhen, QueueSlot)
 }
 
 // item finds a loaded item of all projects.
-func (v *view) item(key string) (work.Snap, provider.Item, bool) {
+func (v *view) item(key string) (work.Snap, source.Item, bool) {
 	for _, s := range v.projects {
-		if i := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) }); i >= 0 {
+		if i := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, key) }); i >= 0 {
 			return s, s.Items[i], true
 		}
 	}
-	return work.Snap{}, provider.Item{}, false
+	return work.Snap{}, source.Item{}, false
 }
 
 // holds tells if a start condition holds now. above is the last item that started in the lane, or "".
 func (v *view) holds(condition, above string) bool {
 	switch condition {
-	case wire.QueueSlot:
+	case QueueSlot:
 		return true
-	case wire.QueueCIPassed:
+	case QueueCIPassed:
 		return above == "" || v.done(above) || v.q.o.CIPassed(above)
-	case wire.QueueDone:
+	case QueueDone:
 		return above == "" || v.done(above)
-	case wire.QueueTonight:
+	case QueueTonight:
 		h := v.q.o.Now().In(time.Local).Hour()
 		return h >= 22 || h < 6
 	}
@@ -323,7 +322,7 @@ type choice struct {
 
 // pick chooses in the lane. The condition keeps the lane order: a later entry does not pass the next entry because of
 // it. The start rule of the project wins over the condition of the entry.
-func (v *view) pick(lane wire.QueueLane, above string) choice {
+func (v *view) pick(lane QueueLane, above string) choice {
 	c := choice{holds: map[string]hold{}}
 	condition := ""
 	for _, e := range lane.Entries {
@@ -343,17 +342,17 @@ func (v *view) pick(lane wire.QueueLane, above string) choice {
 func (v *view) order(pins []string) mapOrder {
 	return mapOrder{nodes: v.nodes, pins: pins, priority: func(key string) string {
 		_, i, _ := v.item(key)
-		return i.Fields[provider.FieldPriority]
+		return i.Fields[source.FieldPriority]
 	}}
 }
 
 // sort puts the entries of the lane in the order of the map. With no relation read, the map order is not known: the lane
 // keeps its order.
-func (v *view) sort(lane *wire.QueueLane) {
+func (v *view) sort(lane *QueueLane) {
 	if !v.plan.Read() {
 		return
 	}
-	entries := map[string]wire.QueueEntry{}
+	entries := map[string]QueueEntry{}
 	keys := make([]string, len(lane.Entries))
 	for i, e := range lane.Entries {
 		keys[i], entries[e.Key] = e.Key, e
@@ -364,24 +363,24 @@ func (v *view) sort(lane *wire.QueueLane) {
 }
 
 // Lanes gives the lanes, sorted by identifier.
-func (q *Queue) Lanes() ([]wire.QueueLane, error) {
+func (q *Queue) Lanes() ([]QueueLane, error) {
 	all, err := q.lanes.All()
-	return slices.SortedFunc(maps.Values(all), func(a, b wire.QueueLane) int { return strings.Compare(a.Identifier, b.Identifier) }), err
+	return slices.SortedFunc(maps.Values(all), func(a, b QueueLane) int { return strings.Compare(a.Identifier, b.Identifier) }), err
 }
 
 // entry finds the lane and the place of the key. i is -1 when the key is in no lane.
-func (q *Queue) entry(key string) (lane wire.QueueLane, i int, err error) {
+func (q *Queue) entry(key string) (lane QueueLane, i int, err error) {
 	lanes, err := q.Lanes()
 	for _, l := range lanes {
-		if i := slices.IndexFunc(l.Entries, func(e wire.QueueEntry) bool { return e.Key == key }); i >= 0 {
+		if i := slices.IndexFunc(l.Entries, func(e QueueEntry) bool { return e.Key == key }); i >= 0 {
 			return l, i, err
 		}
 	}
-	return wire.QueueLane{}, -1, err
+	return QueueLane{}, -1, err
 }
 
 // write keeps the lane. A lane with no entry and no pin stays only with a state. The caller holds q.mu.
-func (q *Queue) write(l wire.QueueLane) error {
+func (q *Queue) write(l QueueLane) error {
 	old, had, err := q.lanes.Get(l.Project)
 	if err != nil {
 		return err
@@ -402,7 +401,7 @@ func (q *Queue) write(l wire.QueueLane) error {
 		}
 	}
 	if l.Entries == nil {
-		l.Entries = []wire.QueueEntry{}
+		l.Entries = []QueueEntry{}
 	}
 	if had && reflect.DeepEqual(old, l) {
 		return nil
@@ -411,7 +410,7 @@ func (q *Queue) write(l wire.QueueLane) error {
 }
 
 // change edits the lane of the project of v, sorts it and writes it.
-func (q *Queue) change(v *view, edit func(*wire.QueueLane)) (wire.QueueLane, error) {
+func (q *Queue) change(v *view, edit func(*QueueLane)) (QueueLane, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	pk := v.snap.Summary.Ref.StoreKey()
@@ -420,7 +419,7 @@ func (q *Queue) change(v *view, edit func(*wire.QueueLane)) (wire.QueueLane, err
 		return l, err
 	}
 	if !ok {
-		l = wire.QueueLane{Project: pk, Identifier: v.snap.Summary.Identifier}
+		l = QueueLane{Project: pk, Identifier: v.snap.Summary.Identifier}
 	}
 	edit(&l)
 	v.sort(&l)
@@ -428,12 +427,12 @@ func (q *Queue) change(v *view, edit func(*wire.QueueLane)) (wire.QueueLane, err
 }
 
 // Place gives the place of the item key in the queue, with the reason of queue.list.
-func (q *Queue) Place(key string) (work.QueueFact, bool) {
+func (q *Queue) Place(key string) (QueueFact, bool) {
 	l, i, err := q.entry(key)
 	if err != nil || i < 0 {
-		return work.QueueFact{}, false
+		return QueueFact{}, false
 	}
-	out := work.QueueFact{Project: l.Identifier, Position: i + 1, Length: len(l.Entries), Condition: l.Entries[i].Condition}
+	out := QueueFact{Project: l.Identifier, Position: i + 1, Length: len(l.Entries), Condition: l.Entries[i].Condition}
 	f, err := q.facts(context.Background())
 	if err != nil {
 		q.o.Log.Debug("queue: place", "err", err)
@@ -447,7 +446,7 @@ func (q *Queue) Place(key string) (work.QueueFact, bool) {
 }
 
 // laneView gives the view of the project of a lane. ok is false when the project is not loaded.
-func (q *Queue) laneView(l wire.QueueLane, f facts) (v *view, ok bool, err error) {
+func (q *Queue) laneView(l QueueLane, f facts) (v *view, ok bool, err error) {
 	projects, err := q.o.Board.Projects()
 	i := slices.IndexFunc(projects, func(s work.Snap) bool { return s.Summary.Ref.StoreKey() == l.Project })
 	if err != nil || i < 0 {
@@ -458,10 +457,10 @@ func (q *Queue) laneView(l wire.QueueLane, f facts) (v *view, ok bool, err error
 }
 
 // row writes the row of a change of the queue.
-func (q *Queue) row(ctx context.Context, who server.Who, verb, kind, key, project, summary string, payload map[string]any) {
+func (q *Queue) row(ctx context.Context, who event.Actor, verb, kind, key, project, summary string, payload map[string]any) {
 	raw, _ := json.Marshal(payload) // strings, numbers and bools
-	row := wire.EventDraft{Kind: kind, Item: key, Project: strings.ToLower(project), Summary: summary, Payload: raw}
-	q.o.Board.Wrote(ctx, who, verb, &row, wire.VendorRefresh{})
+	row := event.Draft{Kind: kind, Item: key, Project: strings.ToLower(project), Summary: summary, Payload: raw}
+	q.o.Board.Wrote(ctx, who, verb, &row, vendors.VendorRefresh{})
 }
 
 // Added is what Add did with the keys. Each list is in the given order.
@@ -473,7 +472,7 @@ type Added struct {
 
 // Add adds the items, in the given order, as one block in the lane of each project (OVERSIRE-1089): the first new key of
 // a lane goes to its priority place, each next one right after it. The lane then follows the map order.
-func (q *Queue) Add(ctx context.Context, who server.Who, keys []string, runbookID string) (Added, error) {
+func (q *Queue) Add(ctx context.Context, who event.Actor, keys []string, runbookID string) (Added, error) {
 	r := Added{Added: []string{}, Queued: []string{}, Unknown: []string{}}
 	with := ""
 	if runbookID != "" {
@@ -490,19 +489,19 @@ func (q *Queue) Add(ctx context.Context, who server.Who, keys []string, runbookI
 	// One queue.added row for each added key.
 	for _, k := range r.Added {
 		for _, l := range lanes {
-			if i := slices.IndexFunc(l.Entries, func(e wire.QueueEntry) bool { return e.Key == k }); i >= 0 {
+			if i := slices.IndexFunc(l.Entries, func(e QueueEntry) bool { return e.Key == k }); i >= 0 {
 				payload := map[string]any{"lane": l.Identifier, "position": i, "batch": len(keys)}
 				if runbookID != "" {
 					payload["runbook"] = runbookID
 				}
-				q.row(ctx, who, "add", wire.KindQueueAdded, k, l.Identifier, "Added "+k+" to the queue of "+l.Identifier+with, payload)
+				q.row(ctx, who, "add", KindQueueAdded, k, l.Identifier, "Added "+k+" to the queue of "+l.Identifier+with, payload)
 			}
 		}
 	}
 	return r, nil
 }
 
-func (q *Queue) add(r *Added, keys []string, runbookID string) ([]wire.QueueLane, error) {
+func (q *Queue) add(r *Added, keys []string, runbookID string) ([]QueueLane, error) {
 	all, err := q.Lanes()
 	if err != nil {
 		return nil, err
@@ -517,11 +516,35 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]wire.QueueLane
 	if err != nil {
 		return nil, err
 	}
-	// The keys by project, in the given order.
-	type block struct {
-		snap work.Snap
-		add  []wire.QueueEntry
+	var out []QueueLane
+	for _, b := range q.blocks(r, keys, runbookID, queued, projects) {
+		v, err := q.view(b.snap, facts{})
+		if err != nil {
+			return nil, err
+		}
+		l, err := q.change(v, func(l *QueueLane) { v.insert(l, b.add) })
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range b.add {
+			if err := q.triggers.Put(e.Key, QueueTrigger{Key: e.Key, At: e.Added}); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, l)
 	}
+	return out, nil
+}
+
+// block is the new entries of one project.
+type block struct {
+	snap work.Snap
+	add  []QueueEntry
+}
+
+// blocks sorts the keys that are not in the queue into one block for each project, in the given order. It puts each
+// key in its list of r.
+func (q *Queue) blocks(r *Added, keys []string, runbookID string, queued map[string]bool, projects []work.Snap) []*block {
 	var blocks []*block
 	for _, raw := range keys {
 		key := strings.ToUpper(strings.TrimSpace(raw))
@@ -531,7 +554,7 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]wire.QueueLane
 		}
 		var found bool
 		for _, s := range projects {
-			i := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) })
+			i := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, key) })
 			if i < 0 {
 				continue
 			}
@@ -539,7 +562,7 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]wire.QueueLane
 			if n < 0 {
 				n, blocks = len(blocks), append(blocks, &block{snap: s})
 			}
-			blocks[n].add = append(blocks[n].add, wire.QueueEntry{Key: key, Title: s.Items[i].Title, Condition: wire.QueueSlot,
+			blocks[n].add = append(blocks[n].add, QueueEntry{Key: key, Title: s.Items[i].Title, Condition: QueueSlot,
 				Added: q.now(), Source: "you", Runbook: runbookID})
 			found = true
 			break
@@ -551,28 +574,11 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]wire.QueueLane
 		queued[key] = true
 		r.Added = append(r.Added, key)
 	}
-	var out []wire.QueueLane
-	for _, b := range blocks {
-		v, err := q.view(b.snap, facts{})
-		if err != nil {
-			return nil, err
-		}
-		l, err := q.change(v, func(l *wire.QueueLane) { v.insert(l, b.add) })
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range b.add {
-			if err := q.triggers.Put(e.Key, wire.QueueTrigger{Key: e.Key, At: e.Added}); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, l)
-	}
-	return out, nil
+	return blocks
 }
 
 // insert puts the entries at the priority place of the first one.
-func (v *view) insert(l *wire.QueueLane, add []wire.QueueEntry) {
+func (v *view) insert(l *QueueLane, add []QueueEntry) {
 	keys := make([]string, len(l.Entries))
 	for i, e := range l.Entries {
 		keys[i] = e.Key
@@ -588,8 +594,8 @@ func (q *Queue) Remove(key string) (bool, error) {
 	if err != nil || i < 0 {
 		return false, err
 	}
-	drop := func(l *wire.QueueLane) {
-		l.Entries = slices.DeleteFunc(l.Entries, func(e wire.QueueEntry) bool { return e.Key == key })
+	drop := func(l *QueueLane) {
+		l.Entries = slices.DeleteFunc(l.Entries, func(e QueueEntry) bool { return e.Key == key })
 	}
 	v, ok, err := q.laneView(l, facts{})
 	if err != nil {
@@ -613,9 +619,9 @@ func (q *Queue) Move(key string, by int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	n := slices.IndexFunc(lanes, func(l wire.QueueLane) bool { return slices.Contains(l.Pins, key) })
+	n := slices.IndexFunc(lanes, func(l QueueLane) bool { return slices.Contains(l.Pins, key) })
 	if n < 0 {
-		return "", action.NotAllowed("%s follows the map order. Pin it first: oversire queue pin %s.", key, key)
+		return "", app.NotAllowed("%s follows the map order. Pin it first: oversire queue pin %s.", key, key)
 	}
 	l := lanes[n]
 	at := slices.Index(l.Pins, key)
@@ -628,9 +634,9 @@ func (q *Queue) Move(key string, by int) (string, error) {
 		return "", err
 	}
 	if !ok {
-		return "", action.NotAllowed("OverSire has no loaded project %s.", l.Identifier)
+		return "", app.NotAllowed("OverSire has no loaded project %s.", l.Identifier)
 	}
-	_, err = q.change(v, func(l *wire.QueueLane) {
+	_, err = q.change(v, func(l *QueueLane) {
 		l.Pins = slices.Insert(slices.DeleteFunc(l.Pins, func(k string) bool { return k == key }), to, key)
 	})
 	return fmt.Sprintf("%s is pin %d of %d in %s.", key, to+1, len(l.Pins), l.Identifier), err
@@ -638,7 +644,7 @@ func (q *Queue) Move(key string, by int) (string, error) {
 
 // Pin puts the item on top of the pins of its project, or takes its pin away. The lane stays, also with no entry.
 // It is false when nothing changed.
-func (q *Queue) Pin(ctx context.Context, who server.Who, key string, on bool) (bool, error) {
+func (q *Queue) Pin(ctx context.Context, who event.Actor, key string, on bool) (bool, error) {
 	it, err := q.o.Board.Item(key)
 	if err != nil {
 		return false, err
@@ -653,7 +659,7 @@ func (q *Queue) Pin(ctx context.Context, who server.Who, key string, on bool) (b
 		return false, err
 	}
 	changed := false
-	_, err = q.change(v, func(l *wire.QueueLane) {
+	_, err = q.change(v, func(l *QueueLane) {
 		pins := slices.DeleteFunc(slices.Clone(l.Pins), func(k string) bool { return k == key })
 		if on {
 			pins = slices.Insert(pins, 0, key)
@@ -672,7 +678,7 @@ func (q *Queue) Pin(ctx context.Context, who server.Who, key string, on bool) (b
 	if !on {
 		verb, summary = "unpin", "Unpinned "+key+" in the queue of "+id
 	}
-	q.row(ctx, who, verb, wire.KindQueuePinned, key, id, summary, map[string]any{"on": on})
+	q.row(ctx, who, verb, KindQueuePinned, key, id, summary, map[string]any{"on": on})
 	return true, nil
 }
 
@@ -681,14 +687,14 @@ type StartOptions struct{ Root, Runbook, Origin string }
 
 // StartResult is the session or the run that Start gave.
 type StartResult struct {
-	Session *wire.SessionRef `json:"session,omitempty"`
-	Run     *wire.RunbookRun `json:"run,omitempty"`
-	Note    string           `json:"note,omitempty"`
+	Session *session.SessionRef `json:"session,omitempty"`
+	Run     *runbook.RunbookRun `json:"run,omitempty"`
+	Note    string              `json:"note,omitempty"`
 }
 
 // Start starts the entry of the key now, with no slot check and no blocker check. After a failed start the entry keeps
 // its place and the lane shows the error. An entry that runs already leaves the lane.
-func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOptions) (StartResult, error) {
+func (q *Queue) Start(ctx context.Context, who event.Actor, key string, o StartOptions) (StartResult, error) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	one, _ := q.starts.LoadOrStore(key, new(sync.Mutex))
 	mu := one.(*sync.Mutex)
@@ -699,13 +705,13 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 		return StartResult{}, err
 	}
 	if i < 0 {
-		return StartResult{}, action.NotAllowed("%s is not in the queue.", key)
+		return StartResult{}, app.NotAllowed("%s is not in the queue.", key)
 	}
 	e := lane.Entries[i]
 	e.Runbook = cmp.Or(o.Runbook, e.Runbook)
 	it, err := q.o.Board.Item(key)
 	if err != nil {
-		return StartResult{}, action.NotAllowed("%s is not in the queue of %s.", key, lane.Project)
+		return StartResult{}, app.NotAllowed("%s is not in the queue of %s.", key, lane.Project)
 	}
 	f, err := q.facts(ctx)
 	if err != nil {
@@ -715,7 +721,7 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 		if _, err := q.Remove(key); err != nil {
 			return StartResult{}, err
 		}
-		if err := q.setState(lane, func(s *wire.QueueLaneState) { s.Error = "" }); err != nil {
+		if err := q.setState(lane, func(s *QueueLaneState) { s.Error = "" }); err != nil {
 			return StartResult{}, err
 		}
 		return StartResult{}, running
@@ -724,30 +730,13 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 	id := it.Project.Summary.Identifier
 	if cmp.Or(o.Root, set.Projects.Orca.Roots[it.Project.Summary.Ref.StoreKey()], set.Project(id).OrcaRoot) == "" {
 		text := "Choose an Orca workspace for " + id + ": use Start now once."
-		return StartResult{}, q.failed(lane, text, action.NotAllowed("%s", text))
+		return StartResult{}, q.failed(lane, text, app.NotAllowed("%s", text))
 	}
-	var res StartResult
-	if e.Runbook != "" {
-		if _, err := q.o.Books.Find(e.Runbook); err != nil {
-			text := key + " waits for the runbook " + e.Runbook + ", and it is gone. Remove the entry and add it again."
-			return res, q.failed(lane, text, action.NotAllowed("%s", text))
-		}
-		if err := q.o.Desk.KeepRoot(ctx, who, it.Project, o.Root); err != nil {
-			return res, err
-		}
-		run, err := q.o.Runs.Start(ctx, who, key, runbook.RunAsk{Runbook: e.Runbook, Origin: o.Origin})
-		if err != nil {
-			return res, q.failed(lane, key+": "+err.Error(), err)
-		}
-		res.Run = &run
-	} else {
-		s, err := q.o.Desk.Start(ctx, who, key, launch.Ask{Root: o.Root})
-		if err != nil {
-			return res, q.failed(lane, key+": "+err.Error(), err)
-		}
-		res.Session, res.Note = &s.Session, s.Note
+	res, err := q.begin(ctx, who, lane, e, it, o)
+	if err != nil {
+		return res, err
 	}
-	if err := q.setState(lane, func(s *wire.QueueLaneState) { s.LastStarted, s.Error = key, "" }); err != nil {
+	if err := q.setState(lane, func(s *QueueLaneState) { s.LastStarted, s.Error = key, "" }); err != nil {
 		return res, err
 	}
 	if _, err := q.Remove(key); err != nil {
@@ -760,30 +749,56 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 	if e.Runbook != "" {
 		payload["runbook"] = e.Runbook
 	}
-	q.row(ctx, server.Who{Type: wire.ActorSystem, Name: "queue", Via: cmp.Or(who.Via, "daemon")}, "picked", wire.KindQueuePicked, key, id,
+	q.row(ctx, event.Actor{Type: event.ActorSystem, Name: "queue", Via: cmp.Or(who.Via, "daemon")}, "picked", KindQueuePicked, key, id,
 		"Started from the "+lane.Project+" lane", payload)
 	return res, nil
 }
 
+// begin starts the run of the runbook of the entry, or its one session.
+func (q *Queue) begin(ctx context.Context, who event.Actor, lane QueueLane, e QueueEntry, it work.Item, o StartOptions) (StartResult, error) {
+	var res StartResult
+	if e.Runbook == "" {
+		s, err := q.o.Desk.Start(ctx, who, e.Key, launch.Ask{Root: o.Root})
+		if err != nil {
+			return res, q.failed(lane, e.Key+": "+err.Error(), err)
+		}
+		res.Session, res.Note = &s.Session, s.Note
+		return res, nil
+	}
+	if _, err := q.o.Books.Find(e.Runbook); err != nil {
+		text := e.Key + " waits for the runbook " + e.Runbook + ", and it is gone. Remove the entry and add it again."
+		return res, q.failed(lane, text, app.NotAllowed("%s", text))
+	}
+	if err := q.o.Desk.KeepRoot(ctx, who, it.Project, o.Root); err != nil {
+		return res, err
+	}
+	run, err := q.o.Runs.Start(ctx, who, e.Key, runbook.RunAsk{Runbook: e.Runbook, Origin: o.Origin})
+	if err != nil {
+		return res, q.failed(lane, e.Key+": "+err.Error(), err)
+	}
+	res.Run = &run
+	return res, nil
+}
+
 // running gives the refusal of an entry that runs already, else nil.
-func (q *Queue) running(f facts, e wire.QueueEntry) error {
-	if slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool { return s.Key == "work:"+e.Key && ticket.Live(s) }) {
+func (q *Queue) running(f facts, e QueueEntry) error {
+	if slices.ContainsFunc(f.sessions, func(s session.DaemonSession) bool { return s.Key == "work:"+e.Key && session.Live(s) }) {
 		return q.o.Desk.Live(e.Key)
 	}
 	for _, r := range f.runs {
 		if e.Runbook != "" && r.Item.Key == e.Key && r.Runbook.ID == e.Runbook {
-			return action.NotAllowed("%s has the open run %s.", e.Key, r.ID)
+			return app.NotAllowed("%s has the open run %s.", e.Key, r.ID)
 		}
 	}
 	return nil
 }
 
 // failed keeps text as the error of the lane, and gives err.
-func (q *Queue) failed(lane wire.QueueLane, text string, err error) error {
-	return cmp.Or(q.setState(lane, func(s *wire.QueueLaneState) { s.Error = text }), err)
+func (q *Queue) failed(lane QueueLane, text string, err error) error {
+	return cmp.Or(q.setState(lane, func(s *QueueLaneState) { s.Error = text }), err)
 }
 
-func (q *Queue) setState(lane wire.QueueLane, edit func(*wire.QueueLaneState)) error {
+func (q *Queue) setState(lane QueueLane, edit func(*QueueLaneState)) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	s, ok, err := q.states.Get(lane.Project)
@@ -791,7 +806,7 @@ func (q *Queue) setState(lane wire.QueueLane, edit func(*wire.QueueLaneState)) e
 		return err
 	}
 	if !ok {
-		s = wire.QueueLaneState{Project: lane.Project}
+		s = QueueLaneState{Project: lane.Project}
 	}
 	old := s
 	edit(&s)
@@ -838,7 +853,7 @@ func (q *Queue) Next(ctx context.Context, project string) (Pick, error) {
 		return Pick{}, err
 	}
 	c := v.pick(lane, state.LastStarted)
-	p := Pick{Key: c.start, Next: c.next, Holds: map[string]string{}, MayStart: v.holds(cmp.Or(v.startRule(), wire.QueueSlot), state.LastStarted)}
+	p := Pick{Key: c.start, Next: c.next, Holds: map[string]string{}, MayStart: v.holds(cmp.Or(v.startRule(), QueueSlot), state.LastStarted)}
 	for k, h := range c.holds {
 		p.Holds[k] = h.mark()
 	}
@@ -846,8 +861,8 @@ func (q *Queue) Next(ctx context.Context, project string) (Pick, error) {
 }
 
 // project gives the view of a project with what runs now, and its lane.
-func (q *Queue) project(ctx context.Context, name string) (*view, wire.QueueLane, error) {
-	var none wire.QueueLane
+func (q *Queue) project(ctx context.Context, name string) (*view, QueueLane, error) {
+	var none QueueLane
 	snap, err := q.o.Board.Project(name)
 	if err != nil {
 		return nil, none, err
@@ -863,7 +878,7 @@ func (q *Queue) project(ctx context.Context, name string) (*view, wire.QueueLane
 	pk := snap.Summary.Ref.StoreKey()
 	lane, ok, err := q.lanes.Get(pk)
 	if !ok {
-		lane = wire.QueueLane{Project: pk, Identifier: snap.Summary.Identifier}
+		lane = QueueLane{Project: pk, Identifier: snap.Summary.Identifier}
 	}
 	return v, lane, err
 }
@@ -886,7 +901,7 @@ func (q *Queue) Order(ctx context.Context, project string) ([]Row, error) {
 		return nil, err
 	}
 	if !v.plan.Read() {
-		return nil, action.NotAllowed("OverSire has not read the relations of %s yet.", v.snap.Summary.Identifier)
+		return nil, app.NotAllowed("OverSire has not read the relations of %s yet.", v.snap.Summary.Identifier)
 	}
 	return v.rows(lane.Pins), nil
 }
@@ -944,8 +959,8 @@ func (q *Queue) Absorb(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if _, err := q.change(v, func(l *wire.QueueLane) {
-			l.Entries = slices.DeleteFunc(l.Entries, func(e wire.QueueEntry) bool { return ran[e.Key] })
+		if _, err := q.change(v, func(l *QueueLane) {
+			l.Entries = slices.DeleteFunc(l.Entries, func(e QueueEntry) bool { return ran[e.Key] })
 		}); err != nil {
 			return err
 		}
@@ -959,43 +974,42 @@ func (q *Queue) triggered(f facts, projects []work.Snap) error {
 	if label == "" && bot == "" {
 		return nil
 	}
-	is := func(want string) func(string) bool {
-		return func(got string) bool { return want != "" && strings.EqualFold(got, want) }
-	}
 	for _, s := range projects {
 		for _, i := range s.Items {
-			key := strings.ToUpper(i.Key)
-			byLabel, byBot := slices.ContainsFunc(i.Labels, is(label)), slices.ContainsFunc(i.Assignees, is(bot))
-			if !byLabel && !byBot || s.Closed(i.StatusOptionID) || f.live(key) {
-				continue
-			}
-			if _, seen, err := q.triggers.Get(key); seen || err != nil {
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			if _, n, err := q.entry(key); n >= 0 || err != nil {
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			v, err := q.view(s, f)
-			if err != nil {
-				return err
-			}
-			e := wire.QueueEntry{Key: key, Title: i.Title, Condition: wire.QueueSlot, Added: q.now(), Source: "label"}
-			if !byLabel {
-				e.Source = "assignee"
-			}
-			if _, err := q.change(v, func(l *wire.QueueLane) { v.insert(l, []wire.QueueEntry{e}) }); err != nil {
-				return err
-			}
-			if err := q.triggers.Put(key, wire.QueueTrigger{Key: key, At: e.Added}); err != nil {
+			if err := q.trigger(f, s, i, label, bot); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// trigger adds the item to its lane when its label or its assignee asks for it, one time for each key.
+func (q *Queue) trigger(f facts, s work.Snap, i source.Item, label, bot string) error {
+	is := func(want string) func(string) bool {
+		return func(got string) bool { return want != "" && strings.EqualFold(got, want) }
+	}
+	key := strings.ToUpper(i.Key)
+	byLabel, byBot := slices.ContainsFunc(i.Labels, is(label)), slices.ContainsFunc(i.Assignees, is(bot))
+	if !byLabel && !byBot || s.Closed(i.StatusOptionID) || f.live(key) {
+		return nil
+	}
+	if _, seen, err := q.triggers.Get(key); seen || err != nil {
+		return err
+	}
+	if _, n, err := q.entry(key); n >= 0 || err != nil {
+		return err
+	}
+	v, err := q.view(s, f)
+	if err != nil {
+		return err
+	}
+	e := QueueEntry{Key: key, Title: i.Title, Condition: QueueSlot, Added: q.now(), Source: "label"}
+	if !byLabel {
+		e.Source = "assignee"
+	}
+	if _, err := q.change(v, func(l *QueueLane) { v.insert(l, []QueueEntry{e}) }); err != nil {
+		return err
+	}
+	return q.triggers.Put(key, QueueTrigger{Key: key, At: e.Added})
 }
