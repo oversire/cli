@@ -18,7 +18,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/keepgoing"
+	"github.com/oversire/cli/internal/session/keepgoing"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/wire"
 )

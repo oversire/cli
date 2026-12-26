@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 var (
@@ -41,17 +41,17 @@ func wordSet(list string) map[string]bool {
 
 // GoOn tells if the question is a plain go on question. question is the last paragraph of the message.
 // When it is not, reason tells why.
-func GoOn(question, message string) (bool, wire.KeepGoingReason) {
+func GoOn(question, message string) (bool, session.KeepGoingReason) {
 	sentence := lastSentence(question)
 	switch {
 	case !strings.HasSuffix(sentence, "?"):
-		return false, wire.KeepReasonNotGoOn
+		return false, session.KeepReasonNotGoOn
 	case strings.Contains(" "+sentence+" ", " or "):
-		return false, wire.KeepReasonChoice
+		return false, session.KeepReasonChoice
 	case hasList(message):
-		return false, wire.KeepReasonOptions
+		return false, session.KeepReasonOptions
 	case whStart.MatchString(sentence), !goOnPhrase.MatchString(sentence):
-		return false, wire.KeepReasonNotGoOn
+		return false, session.KeepReasonNotGoOn
 	}
 	return true, ""
 }

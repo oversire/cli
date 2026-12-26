@@ -3,7 +3,7 @@ package keepgoing
 import (
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestGoOn(t *testing.T) {
@@ -11,7 +11,7 @@ func TestGoOn(t *testing.T) {
 	cases := []struct {
 		name, question, message string
 		ok                      bool
-		reason                  wire.KeepGoingReason
+		reason                  session.KeepGoingReason
 	}{
 		{"shall", "Shall I run the full tests now?", "", true, ""},
 		{"want you", "Do you want me to go on with part 4?", "", true, ""},
@@ -20,15 +20,15 @@ func TestGoOn(t *testing.T) {
 		{"ready", "Ready to merge?", "", true, ""},
 		{"markup", "**Should I go on?**", "", true, ""},
 		{"after a sentence", "Done. Should I go on?", "", true, ""},
-		{"choice", "Do you want SQLite or JSON files for the store?", "", false, wire.KeepReasonChoice},
-		{"what", "What port should I use?", "", false, wire.KeepReasonNotGoOn},
-		{"options", "Which one shall I do?", list, false, wire.KeepReasonOptions},
-		{"no mark", "Is this right.", "", false, wire.KeepReasonNotGoOn},
-		{"no phrase", "Is this right?", "", false, wire.KeepReasonNotGoOn},
+		{"choice", "Do you want SQLite or JSON files for the store?", "", false, session.KeepReasonChoice},
+		{"what", "What port should I use?", "", false, session.KeepReasonNotGoOn},
+		{"options", "Which one shall I do?", list, false, session.KeepReasonOptions},
+		{"no mark", "Is this right.", "", false, session.KeepReasonNotGoOn},
+		{"no phrase", "Is this right?", "", false, session.KeepReasonNotGoOn},
 		{"code before", "Should I go on?", "Here is the diff:\n\n```\n- a\n- b\n- c\n```\n\nShould I go on?", true, ""},
 		{"one list line", "Should I go on?", "Changed:\n\n- one file\n\nShould I go on?", true, ""},
 		{"tilde code before", "Should I go on?", "Here is the diff:\n\n~~~\n- a\n- b\n- c\n~~~\n\nShould I go on?", true, ""},
-		{"word inside", "Is the shallow copy fine?", "", false, wire.KeepReasonNotGoOn},
+		{"word inside", "Is the shallow copy fine?", "", false, session.KeepReasonNotGoOn},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

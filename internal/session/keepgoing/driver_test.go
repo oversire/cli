@@ -10,35 +10,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
 )
 
 var asked = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 
-type fakeSettings struct{ s wire.ApprovalSettings }
+type fakeSettings struct{ s session.ApprovalSettings }
 
-func (f *fakeSettings) Get() wire.ApprovalSettings { return f.s }
+func (f *fakeSettings) Get() session.ApprovalSettings { return f.s }
 
 type fakeQuestions struct {
 	mu      sync.Mutex
-	open    map[string]wire.DaemonQuestion
-	answers []wire.QuestionAnswer
-	result  wire.DaemonAnswerResult
+	open    map[string]session.DaemonQuestion
+	answers []session.QuestionAnswer
+	result  session.DaemonAnswerResult
 	err     error
 	touched []string
 }
 
-func (f *fakeQuestions) Lookup(id string) (wire.DaemonQuestion, wire.DaemonSession, bool) {
+func (f *fakeQuestions) Lookup(id string) (session.DaemonQuestion, session.DaemonSession, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	q, ok := f.open[id]
-	return q, wire.DaemonSession{ID: q.Session}, ok
+	return q, session.DaemonSession{ID: q.Session}, ok
 }
 
-func (f *fakeQuestions) AnswerSystem(_ context.Context, id string, a wire.QuestionAnswer) (wire.DaemonAnswerResult, error) {
+func (f *fakeQuestions) AnswerSystem(_ context.Context, id string, a session.QuestionAnswer) (session.DaemonAnswerResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a.ID = id
@@ -46,22 +46,22 @@ func (f *fakeQuestions) AnswerSystem(_ context.Context, id string, a wire.Questi
 	return f.result, f.err
 }
 
-func (f *fakeQuestions) Touch(session string) {
+func (f *fakeQuestions) Touch(sid string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.touched = append(f.touched, session)
+	f.touched = append(f.touched, sid)
 }
 
 type fakeSessions struct {
 	mu sync.Mutex
-	by map[string]*wire.SessionAuto
+	by map[string]*session.SessionAuto
 }
 
-func (f *fakeSessions) Get(id string) (wire.DaemonSession, bool) {
+func (f *fakeSessions) Get(id string) (session.DaemonSession, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a, ok := f.by[id]
-	s := wire.DaemonSession{ID: id}
+	s := session.DaemonSession{ID: id}
 	if a != nil {
 		cp := *a
 		s.Auto = &cp
@@ -69,7 +69,7 @@ func (f *fakeSessions) Get(id string) (wire.DaemonSession, bool) {
 	return s, ok
 }
 
-func (f *fakeSessions) UpdateAuto(id string, fn func(*wire.SessionAuto)) bool {
+func (f *fakeSessions) UpdateAuto(id string, fn func(*session.SessionAuto)) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a, ok := f.by[id]
@@ -77,16 +77,16 @@ func (f *fakeSessions) UpdateAuto(id string, fn func(*wire.SessionAuto)) bool {
 		return false
 	}
 	if a == nil {
-		a = &wire.SessionAuto{KeepGoing: true}
+		a = &session.SessionAuto{KeepGoing: true}
 		f.by[id] = a
 	}
 	fn(a)
 	return true
 }
 
-type fakeRows struct{ got []wire.EventDraft }
+type fakeRows struct{ got []event.Draft }
 
-func (f *fakeRows) AddSession(_ context.Context, _ string, d wire.EventDraft) {
+func (f *fakeRows) AddSession(_ context.Context, _ string, d event.Draft) {
 	f.got = append(f.got, d)
 }
 
@@ -110,28 +110,28 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	set := wire.DefaultApprovalSettings()
+	set := session.DefaultApprovalSettings()
 	set.KeepGoing.On = true
-	r := &rig{set: &fakeSettings{set}, q: &fakeQuestions{open: map[string]wire.DaemonQuestion{}, result: wire.DaemonAnswerResult{Result: wire.AnswerSent}},
-		ses: &fakeSessions{by: map[string]*wire.SessionAuto{"s1": nil}}, rows: &fakeRows{}, now: asked,
+	r := &rig{set: &fakeSettings{set}, q: &fakeQuestions{open: map[string]session.DaemonQuestion{}, result: session.DaemonAnswerResult{Result: session.AnswerSent}},
+		ses: &fakeSessions{by: map[string]*session.SessionAuto{"s1": nil}}, rows: &fakeRows{}, now: asked,
 		sw: approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))}
 	r.d = NewDriver(r.set, r.q, r.ses, r.rows, r.sw, func() time.Time { return r.now })
 	return r
 }
 
-func goOnQuestion(id string) wire.DaemonQuestion {
-	return wire.DaemonQuestion{ID: id, Session: "s1", Via: wire.ViaTurn, Answerable: true, AskedAt: asked,
-		Items: []wire.DaemonQuestionItem{{ID: session.ItemReply, Text: "Shall I run the full tests now?", Kind: wire.QuestionFree}}}
+func goOnQuestion(id string) session.DaemonQuestion {
+	return session.DaemonQuestion{ID: id, Session: "s1", Via: session.ViaTurn, Answerable: true, AskedAt: asked,
+		Items: []session.DaemonQuestionItem{{ID: session.ItemReply, Text: "Shall I run the full tests now?", Kind: session.QuestionFree}}}
 }
 
 // ask opens a question as the channel does.
-func (r *rig) ask(q wire.DaemonQuestion) {
+func (r *rig) ask(q session.DaemonQuestion) {
 	r.q.open[q.ID] = q
-	r.d.Opened(wire.DaemonSession{ID: q.Session}, q)
+	r.d.Opened(session.DaemonSession{ID: q.Session}, q)
 }
 
 // askIn opens a question with the given session record, as the channel does.
-func (r *rig) askIn(s wire.DaemonSession, q wire.DaemonQuestion) {
+func (r *rig) askIn(s session.DaemonSession, q session.DaemonQuestion) {
 	r.q.open[q.ID] = q
 	r.d.Opened(s, q)
 }
@@ -151,7 +151,7 @@ func TestPlansAndAnswersAfterTheDelay(t *testing.T) {
 	r := newRig(t)
 	r.ask(goOnQuestion("turn:s1:1"))
 	p := r.d.Plan("turn:s1:1")
-	if p == nil || p.State != wire.KeepGoingPlanned || !p.AnswerAt.Equal(asked.Add(120*time.Second)) || p.Reply != "Yes, continue." || p.Limit != 3 {
+	if p == nil || p.State != session.KeepGoingPlanned || !p.AnswerAt.Equal(asked.Add(120*time.Second)) || p.Reply != "Yes, continue." || p.Limit != 3 {
 		t.Fatalf("plan %+v", p)
 	}
 	r.at(119)
@@ -164,11 +164,11 @@ func TestPlansAndAnswersAfterTheDelay(t *testing.T) {
 	if len(r.q.answers) != 1 || r.q.answers[0].Items[0].ID != session.ItemReply || r.q.answers[0].Items[0].Other != "Yes, continue." {
 		t.Fatalf("answers %+v", r.q.answers)
 	}
-	if r.rows.kinds() != wire.KindKeepGoingAnswered {
+	if r.rows.kinds() != session.KindKeepGoingAnswered {
 		t.Fatalf("rows %s", r.rows.kinds())
 	}
 	row := r.rows.got[0]
-	if row.ID != "keepgoing:turn:s1:1:answered" || row.ActorType != wire.ActorSystem || row.Summary != "Keep going answered, 1 of 3 in a row" {
+	if row.ID != "keepgoing:turn:s1:1:answered" || row.ActorType != event.ActorSystem || row.Summary != "Keep going answered, 1 of 3 in a row" {
 		t.Fatalf("row %+v", row)
 	}
 	if m := r.payload(t, 0); m["inRow"] != 1.0 || m["limit"] != 3.0 || m["waitedSec"] != 120.0 || m["reply"] != "Yes, continue." {
@@ -200,7 +200,7 @@ func TestHumanAnswerCancels(t *testing.T) {
 	r := newRig(t)
 	q := goOnQuestion("turn:s1:1")
 	r.ask(q)
-	r.d.Closed(wire.DaemonSession{ID: "s1"}, q)
+	r.d.Closed(session.DaemonSession{ID: "s1"}, q)
 	r.at(300)
 	r.d.Due(context.Background())
 	if len(r.q.answers) != 0 || len(r.rows.got) != 0 || r.d.Plan(q.ID) != nil {
@@ -211,7 +211,7 @@ func TestHumanAnswerCancels(t *testing.T) {
 func TestSameWaitCheck(t *testing.T) {
 	r := newRig(t)
 	r.ask(goOnQuestion("turn:s1:1"))
-	r.q.open = map[string]wire.DaemonQuestion{"turn:s1:2": goOnQuestion("turn:s1:2")}
+	r.q.open = map[string]session.DaemonQuestion{"turn:s1:2": goOnQuestion("turn:s1:2")}
 	r.at(300)
 	r.d.Due(context.Background())
 	if len(r.q.answers) != 0 || len(r.rows.got) != 0 {
@@ -233,7 +233,7 @@ func TestLimitStops(t *testing.T) {
 	}
 	r.ask(goOnQuestion("turn:s1:4"))
 	p := r.d.Plan("turn:s1:4")
-	if p == nil || p.State != wire.KeepGoingStopped || p.Reason != wire.KeepReasonLimit || p.InRow != 3 {
+	if p == nil || p.State != session.KeepGoingStopped || p.Reason != session.KeepReasonLimit || p.InRow != 3 {
 		t.Fatalf("plan %+v", p)
 	}
 	r.at(600)
@@ -242,14 +242,14 @@ func TestLimitStops(t *testing.T) {
 		t.Fatal("answered over the limit")
 	}
 	last := len(r.rows.got) - 1
-	if r.rows.got[last].Kind != wire.KindKeepGoingSkipped || r.payload(t, last)["reason"] != "limit" || r.rows.got[last].Summary != "Keep going did not answer: limit reached" {
+	if r.rows.got[last].Kind != session.KindKeepGoingSkipped || r.payload(t, last)["reason"] != "limit" || r.rows.got[last].Summary != "Keep going did not answer: limit reached" {
 		t.Fatalf("row %+v", r.rows.got[last])
 	}
 }
 
-func prompt(session, text string) hooks.Event {
+func prompt(sid, text string) hooks.Event {
 	b, _ := json.Marshal(map[string]string{"prompt": text})
-	return hooks.Event{Name: "UserPromptSubmit", Session: session, Payload: b}
+	return hooks.Event{Name: "UserPromptSubmit", Session: sid, Payload: b}
 }
 
 func TestHumanPromptResetsTheCount(t *testing.T) {
@@ -286,10 +286,10 @@ func TestNotAnswerableSkips(t *testing.T) {
 	q.Answerable = false
 	r.ask(q)
 	p := r.d.Plan(q.ID)
-	if p == nil || p.State != wire.KeepGoingSkipped || p.Reason != wire.KeepReasonNotAnswerable {
+	if p == nil || p.State != session.KeepGoingSkipped || p.Reason != session.KeepReasonNotAnswerable {
 		t.Fatalf("plan %+v", p)
 	}
-	if r.rows.kinds() != wire.KindKeepGoingSkipped || r.rows.got[0].Summary != "Keep going did not answer: cannot send" {
+	if r.rows.kinds() != session.KindKeepGoingSkipped || r.rows.got[0].Summary != "Keep going did not answer: cannot send" {
 		t.Fatalf("rows %+v", r.rows.got)
 	}
 }
@@ -298,17 +298,17 @@ func TestOpenCodeIsNotAnswered(t *testing.T) {
 	for _, harness := range []string{"opencode", "opencode2"} {
 		r := newRig(t)
 		q := goOnQuestion("turn:s1:1")
-		r.askIn(wire.DaemonSession{ID: "s1", Harness: harness}, q)
+		r.askIn(session.DaemonSession{ID: "s1", Harness: harness}, q)
 		p := r.d.Plan(q.ID)
-		if p == nil || p.State != wire.KeepGoingSkipped || p.Reason != wire.KeepReasonNotAnswerable {
+		if p == nil || p.State != session.KeepGoingSkipped || p.Reason != session.KeepReasonNotAnswerable {
 			t.Fatalf("%s: plan %+v", harness, p)
 		}
 	}
 	for _, harness := range []string{"claude", "codex"} {
 		r := newRig(t)
 		q := goOnQuestion("turn:s1:1")
-		r.askIn(wire.DaemonSession{ID: "s1", Harness: harness}, q)
-		if p := r.d.Plan(q.ID); p == nil || p.State != wire.KeepGoingPlanned {
+		r.askIn(session.DaemonSession{ID: "s1", Harness: harness}, q)
+		if p := r.d.Plan(q.ID); p == nil || p.State != session.KeepGoingPlanned {
 			t.Fatalf("%s: plan %+v", harness, p)
 		}
 	}
@@ -319,11 +319,11 @@ func TestNotGoOnSkips(t *testing.T) {
 	q := goOnQuestion("turn:s1:1")
 	q.Items[0].Text = "Do you want SQLite or JSON?"
 	r.ask(q)
-	if p := r.d.Plan(q.ID); p == nil || p.Reason != wire.KeepReasonChoice {
+	if p := r.d.Plan(q.ID); p == nil || p.Reason != session.KeepReasonChoice {
 		t.Fatalf("plan %+v", p)
 	}
 	other := goOnQuestion("form:x")
-	other.Via = wire.ViaForm
+	other.Via = session.ViaForm
 	r.ask(other)
 	if r.d.Plan(other.ID) != nil || len(r.rows.got) != 1 {
 		t.Fatal("only a turn question gets a plan")
@@ -334,10 +334,10 @@ func TestHold(t *testing.T) {
 	r := newRig(t)
 	r.ask(goOnQuestion("turn:s1:1"))
 	p, err := r.d.Hold(context.Background(), "turn:s1:1")
-	if err != nil || p.State != wire.KeepGoingHeld || p.Reason != wire.KeepReasonHeld || p.AnswerAt != nil {
+	if err != nil || p.State != session.KeepGoingHeld || p.Reason != session.KeepReasonHeld || p.AnswerAt != nil {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if r.rows.kinds() != wire.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "held" {
+	if r.rows.kinds() != session.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "held" {
 		t.Fatalf("rows %+v", r.rows.got)
 	}
 	r.at(600)
@@ -414,10 +414,10 @@ func TestSendErrorSkipsFailed(t *testing.T) {
 	r.at(120)
 	r.d.Due(context.Background())
 	p := r.d.Plan("turn:s1:1")
-	if p == nil || p.State != wire.KeepGoingSkipped || p.Reason != wire.KeepReasonFailed {
+	if p == nil || p.State != session.KeepGoingSkipped || p.Reason != session.KeepReasonFailed {
 		t.Fatalf("plan %+v", p)
 	}
-	if r.rows.kinds() != wire.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "failed" || r.d.FromKeepGoing("s1", "Yes, continue.") {
+	if r.rows.kinds() != session.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "failed" || r.d.FromKeepGoing("s1", "Yes, continue.") {
 		t.Fatalf("rows %+v", r.rows.got)
 	}
 	r.d.Due(context.Background())
@@ -428,7 +428,7 @@ func TestSendErrorSkipsFailed(t *testing.T) {
 
 func TestAlreadyAnsweredMakesNoRow(t *testing.T) {
 	r := newRig(t)
-	r.q.result = wire.DaemonAnswerResult{Result: wire.AnswerAlreadyAnswered}
+	r.q.result = session.DaemonAnswerResult{Result: session.AnswerAlreadyAnswered}
 	r.ask(goOnQuestion("turn:s1:1"))
 	r.at(120)
 	r.d.Due(context.Background())
@@ -455,8 +455,8 @@ func TestSessionEndForgets(t *testing.T) {
 	if r.sw.Off("s1") || r.d.count("s1") != 0 || r.d.FromKeepGoing("s1", "x") {
 		t.Fatal("the session is forgotten")
 	}
-	r.askIn(wire.DaemonSession{ID: "s1"}, goOnQuestion("turn:s1:1"))
-	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != wire.KeepGoingPlanned {
+	r.askIn(session.DaemonSession{ID: "s1"}, goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != session.KeepGoingPlanned {
 		t.Fatalf("plan %+v", p)
 	}
 }
@@ -466,10 +466,10 @@ func TestInquiryPromptSkips(t *testing.T) {
 	r.d.OnHook(prompt("s1", "could it just use my authed account?"))
 	r.ask(goOnQuestion("turn:s1:1"))
 	p := r.d.Plan("turn:s1:1")
-	if p == nil || p.State != wire.KeepGoingSkipped || p.Reason != wire.KeepReasonInquiry {
+	if p == nil || p.State != session.KeepGoingSkipped || p.Reason != session.KeepReasonInquiry {
 		t.Fatalf("plan %+v", p)
 	}
-	if r.rows.kinds() != wire.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "inquiry" ||
+	if r.rows.kinds() != session.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "inquiry" ||
 		r.rows.got[0].Summary != "Keep going did not answer: a reply to your question" {
 		t.Fatalf("rows %+v", r.rows.got)
 	}
@@ -484,7 +484,7 @@ func TestTaskPromptPlans(t *testing.T) {
 	r := newRig(t)
 	r.d.OnHook(prompt("s1", "Can you fix the failing test?"))
 	r.ask(goOnQuestion("turn:s1:1"))
-	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != wire.KeepGoingPlanned {
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != session.KeepGoingPlanned {
 		t.Fatalf("plan %+v", p)
 	}
 }
@@ -493,12 +493,12 @@ func TestNextPromptClearsInquiry(t *testing.T) {
 	r := newRig(t)
 	r.d.OnHook(prompt("s1", "Why does the build fail?"))
 	r.ask(goOnQuestion("turn:s1:1"))
-	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != wire.KeepReasonInquiry {
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != session.KeepReasonInquiry {
 		t.Fatalf("plan %+v", p)
 	}
 	r.d.OnHook(prompt("s1", "Yes, do it."))
 	r.ask(goOnQuestion("turn:s1:2"))
-	if p := r.d.Plan("turn:s1:2"); p == nil || p.State != wire.KeepGoingPlanned {
+	if p := r.d.Plan("turn:s1:2"); p == nil || p.State != session.KeepGoingPlanned {
 		t.Fatalf("plan %+v", p)
 	}
 }
@@ -515,15 +515,15 @@ func TestOwnReplyIsNotInquiry(t *testing.T) {
 	r.d.OnHook(prompt("s1", "Yes, continue."))
 	r.ask(goOnQuestion("turn:s1:2"))
 	p := r.d.Plan("turn:s1:2")
-	if p == nil || p.State != wire.KeepGoingPlanned || p.InRow != 1 {
+	if p == nil || p.State != session.KeepGoingPlanned || p.InRow != 1 {
 		t.Fatalf("plan %+v", p)
 	}
 }
 
 func TestInquiryFromTheBook(t *testing.T) {
 	r := newRig(t)
-	r.askIn(wire.DaemonSession{ID: "s1", Prompt: "Does it work offline?"}, goOnQuestion("turn:s1:1"))
-	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != wire.KeepReasonInquiry {
+	r.askIn(session.DaemonSession{ID: "s1", Prompt: "Does it work offline?"}, goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != session.KeepReasonInquiry {
 		t.Fatalf("plan %+v", p)
 	}
 }
@@ -531,8 +531,8 @@ func TestInquiryFromTheBook(t *testing.T) {
 func TestHookPromptWinsOverTheBook(t *testing.T) {
 	r := newRig(t)
 	r.d.OnHook(prompt("s1", "Fix it."))
-	r.askIn(wire.DaemonSession{ID: "s1", Prompt: "Why?"}, goOnQuestion("turn:s1:1"))
-	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != wire.KeepGoingPlanned {
+	r.askIn(session.DaemonSession{ID: "s1", Prompt: "Why?"}, goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != session.KeepGoingPlanned {
 		t.Fatalf("plan %+v", p)
 	}
 }
@@ -543,7 +543,7 @@ func TestNotGoOnBeforeInquiry(t *testing.T) {
 	q := goOnQuestion("turn:s1:1")
 	q.Items[0].Text = "Do you want SQLite or JSON?"
 	r.ask(q)
-	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != wire.KeepReasonChoice {
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != session.KeepReasonChoice {
 		t.Fatalf("plan %+v", p)
 	}
 }
