@@ -4,8 +4,6 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
-
-	"github.com/oversire/cli/wire"
 )
 
 func TestSpecReposReadsTheChangeHeadings(t *testing.T) {
@@ -35,14 +33,14 @@ func TestSpecReposWithNoHeadingIsEmpty(t *testing.T) {
 func TestRunBranchAndID(t *testing.T) {
 	id := regexp.MustCompile(`^r-[a-z0-9-]{1,60}$`)
 	for _, c := range []struct {
-		scope         wire.ConductScope
+		scope         ConductScope
 		branch, runID string
 	}{
 		{epicScope, "epic-4a44bd", "r-4a44bd"},
-		{wire.ConductScope{Kind: wire.ConductEpic, Key: "OVERSIRE-5"}, "epic-oversire-5", "r-oversire-5"},
-		{wire.ConductScope{Kind: wire.ConductEpic, ShortID: "ACME-142"}, "epic-acme-142", "r-acme-142"},
-		{wire.ConductScope{Kind: wire.ConductEpic, Epic: "0B5DB3-XYZ"}, "epic-0b5db3-xyz", "r-0b5db3-xyz"},
-		{wire.ConductScope{Kind: wire.ConductParent, Key: "OVERSIRE-1097"}, "oversire-1097", "r-oversire-1097"},
+		{ConductScope{Kind: ConductEpic, Key: "OVERSIRE-5"}, "epic-oversire-5", "r-oversire-5"},
+		{ConductScope{Kind: ConductEpic, ShortID: "ACME-142"}, "epic-acme-142", "r-acme-142"},
+		{ConductScope{Kind: ConductEpic, Epic: "0B5DB3-XYZ"}, "epic-0b5db3-xyz", "r-0b5db3-xyz"},
+		{ConductScope{Kind: ConductParent, Key: "OVERSIRE-1097"}, "oversire-1097", "r-oversire-1097"},
 	} {
 		if b, r := RunBranch(c.scope), RunID(c.scope); b != c.branch || r != c.runID || !id.MatchString(r) {
 			t.Errorf("%+v: %s %s", c.scope, b, r)

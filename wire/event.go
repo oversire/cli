@@ -7,6 +7,7 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -141,13 +142,13 @@ const (
 	KindWorkerNudged           = worker.KindWorkerNudged
 	KindWorkerEscalated        = worker.KindWorkerEscalated
 	KindWorkerDone             = worker.KindWorkerDone
-	KindConductStarted         = "conduct.started"
-	KindConductWorkerStarted   = "conduct.worker_started"
-	KindConductWorkerReported  = "conduct.worker_reported"
-	KindConductMerged          = "conduct.merged"
-	KindConductPaused          = "conduct.paused"
-	KindConductResumed         = "conduct.resumed"
-	KindConductFinished        = "conduct.finished"
+	KindConductStarted         = conduct.KindConductStarted
+	KindConductWorkerStarted   = conduct.KindConductWorkerStarted
+	KindConductWorkerReported  = conduct.KindConductWorkerReported
+	KindConductMerged          = conduct.KindConductMerged
+	KindConductPaused          = conduct.KindConductPaused
+	KindConductResumed         = conduct.KindConductResumed
+	KindConductFinished        = conduct.KindConductFinished
 	KindLinkOpened             = fleet.KindLinkOpened
 	KindAppOpened              = "app.opened"
 	KindDevicePaired           = fleet.KindDevicePaired

@@ -3,8 +3,6 @@ package conduct
 import (
 	"strings"
 	"testing"
-
-	"github.com/oversire/cli/wire"
 )
 
 // samplePrompt is the input of the prompt of a subagent of a run: its spec and the parent spec are files.
@@ -129,7 +127,7 @@ func TestParentContextKeepsOverviewAndContext(t *testing.T) {
 
 func TestConductorPromptNamesTheStartFlags(t *testing.T) {
 	s := startOf()
-	s.Agent, s.AgentAccount, s.Workers, s.Gates.Extra = "codex general", "codex:glm", wire.ConductSession, []string{"cli:go test ./..."}
+	s.Agent, s.AgentAccount, s.Workers, s.Gates.Extra = "codex general", "codex:glm", ConductSession, []string{"cli:go test ./..."}
 	s.WorkerMachines, s.Launch = []string{"mini"}, true
 	text := ConductorPrompt(s)
 	for _, want := range []string{

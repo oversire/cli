@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/pace"
 )
 
 func TestAllowed(t *testing.T) {
@@ -21,18 +21,18 @@ func TestAllowed(t *testing.T) {
 }
 
 // mergedRun makes a run whose tickets merged after the given minutes; the rest of the n tickets is open.
-func mergedRun(n int, minutes ...int) wire.ConductRun {
-	r := run("r-4a44bd", wire.ConductRunning, t0)
+func mergedRun(n int, minutes ...int) ConductRun {
+	r := run("r-4a44bd", ConductRunning, t0)
 	r.Tickets = openTickets(n)
 	for i, m := range minutes {
 		at := t0.Add(time.Duration(m) * time.Minute)
-		r.Tickets[i].State, r.Tickets[i].Started, r.Tickets[i].Merged = wire.WorkerMerged, &t0, &at
+		r.Tickets[i].State, r.Tickets[i].Started, r.Tickets[i].Merged = WorkerMerged, &t0, &at
 	}
 	return r
 }
 
 func TestForecastNeedsThreeMerged(t *testing.T) {
-	for _, r := range []wire.ConductRun{mergedRun(5, 30, 50), mergedRun(3, 30, 50, 40), mergedRun(2, 30, 50)} {
+	for _, r := range []ConductRun{mergedRun(5, 30, 50), mergedRun(3, 30, 50, 40), mergedRun(2, 30, 50)} {
 		if f := Forecast(r, 4, t1); f != nil {
 			t.Errorf("%d merged: %+v", len(r.Tickets), f)
 		}
@@ -46,7 +46,7 @@ func TestForecastNeedsThreeMerged(t *testing.T) {
 	}
 	// A skipped ticket is not left.
 	skipped := mergedRun(4, 30, 50, 40)
-	skipped.Tickets[3].State = wire.WorkerSkipped
+	skipped.Tickets[3].State = WorkerSkipped
 	if f := Forecast(skipped, 4, t1); f != nil {
 		t.Fatalf("%+v", f)
 	}
@@ -78,7 +78,7 @@ func TestForecastUsesTheMedianAndTheSlots(t *testing.T) {
 func TestPreviewLines(t *testing.T) {
 	// A dry run with a forecast: the lines are those of conduct start, then the forecast.
 	until := t0.Add(2 * time.Hour)
-	p := wire.ConductPreview{Run: mergedRun(5, 30, 50, 40), Allowed: 4, Account: "opencode:glm", Agents: []string{}, Problems: []string{}}
+	p := ConductPreview{Run: mergedRun(5, 30, 50, 40), Allowed: 4, Account: "opencode:glm", Agents: []string{}, Problems: []string{}}
 	p.Run.Forecast = Forecast(p.Run, 4, t1)
 	lines := PreviewLines(p)
 	want := []string{
@@ -94,11 +94,11 @@ func TestPreviewLines(t *testing.T) {
 		t.Fatalf("%q", lines)
 	}
 	// A held account, problems, and the other labels: one line each, after the pace.
-	p.Hold = &wire.PaceHold{Account: "opencode-9c4e", State: wire.PaceAhead, Until: &until, Text: "ahead of its pace"}
+	p.Hold = &pace.PaceHold{Account: "opencode-9c4e", State: pace.PaceAhead, Until: &until, Text: "ahead of its pace"}
 	p.Allowed, p.Problems = 0, []string{"The run r-4a44bd is open for this scope.", "OVERSIRE-1081 is a ticket of the open run r-oversire-1080."}
-	p.Run = run("r-4a44bd", wire.ConductRunning, t0)
-	p.Run.Workers, p.Run.Agent, p.Run.AgentAccount = wire.ConductSession, "codex-general", "codex:glm"
-	p.Run.Gates = wire.ConductGates{Merge: wire.MergeGateEach, Finish: wire.FinishStop, Extra: []string{"cli:go test ./..."}}
+	p.Run = run("r-4a44bd", ConductRunning, t0)
+	p.Run.Workers, p.Run.Agent, p.Run.AgentAccount = ConductSession, "codex-general", "codex:glm"
+	p.Run.Gates = ConductGates{Merge: MergeGateEach, Finish: FinishStop, Extra: []string{"cli:go test ./..."}}
 	lines = PreviewLines(p)
 	want = []string{
 		`Run r-4a44bd · epic 4a44bd "Critical path"`,

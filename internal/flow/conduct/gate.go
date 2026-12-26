@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // Suite is one command of a gate: where the CLI posts it to Verify.
@@ -19,7 +19,7 @@ type Suite struct {
 // MergeSuites gives the suites of gate 2: each active suite of the test map of a repo whose root holds a file
 // that the merge changed in that repo (a root "." holds all). changed and maps are keyed by the folder name of
 // the repo. The order is that of the repos.
-func MergeSuites(maps map[string]wire.TestMap, worktree string, changed map[string][]string) []Suite {
+func MergeSuites(maps map[string]checks.TestMap, worktree string, changed map[string][]string) []Suite {
 	var out []Suite
 	for _, repo := range sortedKeys(changed) {
 		if m, ok := maps[repo]; ok && len(changed[repo]) > 0 {
@@ -34,7 +34,7 @@ func MergeSuites(maps map[string]wire.TestMap, worktree string, changed map[stri
 // FullSuites gives the suites of gate 3: each active suite of each repo, then each extra command of the run as
 // sh -c <line> in the worktree of its repo. An extra line that is not <repo>:<command>, or that names a repo
 // outside repos, is an error.
-func FullSuites(maps map[string]wire.TestMap, worktree string, repos, extra []string) ([]Suite, error) {
+func FullSuites(maps map[string]checks.TestMap, worktree string, repos, extra []string) ([]Suite, error) {
 	var out []Suite
 	for _, repo := range repos {
 		if m, ok := maps[repo]; ok {
@@ -44,7 +44,7 @@ func FullSuites(maps map[string]wire.TestMap, worktree string, repos, extra []st
 	for _, line := range extra {
 		repo, cmd, found := strings.Cut(line, ":")
 		if !found || cmd == "" || !slices.Contains(repos, repo) {
-			return nil, fmt.Errorf("The extra check %q is not <repo>:<command line> with a repo of the run.", line)
+			return nil, fmt.Errorf("The extra check %q is not <repo>:<command line> with a repo of the run.", line) //nolint:staticcheck // a person reads the text
 		}
 		out = append(out, Suite{Repo: repo, Dir: filepath.Join(worktree, repo), Cmd: []string{"sh", "-c", cmd}})
 	}
@@ -53,8 +53,8 @@ func FullSuites(maps map[string]wire.TestMap, worktree string, repos, extra []st
 
 // addSuites appends each suite of the map of repo that hold passes, in the order of the map. A suite with no
 // command that the gate can run is left out.
-func addSuites(out []Suite, repo string, m wire.TestMap, worktree string, hold func(root string) bool) []Suite {
-	if m.State != wire.TestMapActive {
+func addSuites(out []Suite, repo string, m checks.TestMap, worktree string, hold func(root string) bool) []Suite {
+	if m.State != checks.TestMapActive {
 		return out
 	}
 	for _, s := range m.Suites {
@@ -66,20 +66,20 @@ func addSuites(out []Suite, repo string, m wire.TestMap, worktree string, hold f
 }
 
 // suiteCmd gives the command of a suite: the command of the map, else the command of its build system.
-func suiteCmd(s wire.TestMapSuite) []string {
+func suiteCmd(s checks.TestMapSuite) []string {
 	if len(s.Command) > 0 {
 		return s.Command
 	}
 	switch s.Kind {
-	case wire.TestMapSwiftPM:
+	case checks.TestMapSwiftPM:
 		return []string{"swift", "test"}
-	case wire.TestMapGo:
+	case checks.TestMapGo:
 		return []string{"go", "test", "./..."}
-	case wire.TestMapXcode:
+	case checks.TestMapXcode:
 		return []string{"xcodebuild", "test"}
-	case wire.TestMapNode:
+	case checks.TestMapNode:
 		return []string{"npm", "test"}
-	case wire.TestMapCargo:
+	case checks.TestMapCargo:
 		return []string{"cargo", "test"}
 	}
 	return nil
@@ -87,7 +87,7 @@ func suiteCmd(s wire.TestMapSuite) []string {
 
 // sessionIDs are the env names that bind a run to the session of an agent. A test of the daemon refuses an agent
 // call when it sees one (TestSessionStartAgentRefused).
-var sessionIDs = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"}
+var sessionIDs = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"} //nolint:gochecknoglobals // a fixed list that no code changes
 
 // GateEnv gives the env of a gate run: the env of the conductor with no session id of an agent. The env of a
 // Verify request replaces the whole env of the run, so the gate sends all of it.
@@ -103,7 +103,7 @@ func GateEnv(env []string) map[string]string {
 
 // MergeComment gives the Markdown comment of the tracker for the merge of a ticket: the merge commits, gate 1
 // (the tests of the report), gate 2, the differences from the spec, and what is open.
-func MergeComment(run wire.ConductRun, w wire.ConductWorker, m wire.ConductMerge) string {
+func MergeComment(run ConductRun, w ConductWorker, m ConductMerge) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Merged into `%s`", run.Branch)
 	if len(m.Commits) > 0 {

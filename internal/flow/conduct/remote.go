@@ -5,22 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"net/http/cgi"
 	"net/url"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
+	"github.com/oversire/cli/internal/flow/worker"
 )
 
 // Members finds and calls the other daemons of the group and home (group.Store).
@@ -28,7 +21,7 @@ type Members interface {
 	MemberEndpoint(machine string) (base, token string, ok bool)
 	MirrorHome() (base, token string, self bool)
 	Info() (id, home string)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 	Call(ctx context.Context, machine, method, path string, body, out any) error
 }
 
@@ -91,68 +84,53 @@ const baseRef = "refs/oversire/conduct/"
 // another machine, the git route that serves the branches of a run, and the copy of a worker branch back.
 // It runs in each daemon. The engine is on home: runs reads a run there.
 type Remote struct {
-	Log *slog.Logger
-
 	g       Members
 	kit     *Kit
 	workers WorkerStarter
-	runs    func(ctx context.Context, id string) (wire.ConductRun, error)
+	runs    func(ctx context.Context, id string) (ConductRun, error)
 }
 
-func NewRemote(g Members, kit *Kit, workers WorkerStarter, runs func(ctx context.Context, id string) (wire.ConductRun, error)) *Remote {
-	return &Remote{Log: slog.Default(), g: g, kit: kit, workers: workers, runs: runs}
+func NewRemote(g Members, kit *Kit, workers WorkerStarter, runs func(ctx context.Context, id string) (ConductRun, error)) *Remote {
+	return &Remote{g: g, kit: kit, workers: workers, runs: runs}
 }
 
 // run reads a run on home: the engine when this machine is home, else the daemon of home with the group token.
-func (rm *Remote) run(ctx context.Context, id string) (wire.ConductRun, error) {
-	var r wire.ConductRun
+func (rm *Remote) run(ctx context.Context, id string) (ConductRun, error) {
+	var r ConductRun
 	if _, _, self := rm.g.MirrorHome(); self {
 		return rm.runs(ctx, id)
 	}
 	_, home := rm.g.Info()
-	err := rm.call(ctx, readLimit, home, http.MethodGet, "/v1/runs/"+url.PathEscape(id), nil, &r)
+	err := rm.call(ctx, readLimit, home, "GET", "/v1/runs/"+url.PathEscape(id), nil, &r)
 	return r, err
 }
 
-// StartHere starts a session worker of a run on this machine, for the daemon of the machine of the run. The run
+// StartHere starts a session worker of a run on this machine, for the daemon of the machine of the run. from is
+// the machine of the caller, and daemon tells that the caller is a daemon of the group. The run
 // grants the start: it is open, its workerMachines has this machine, and the ticket is a session worker that is
 // starting. It fetches the run branch from the daemon of the conductor machine into baseRef<run>, makes the mirror
 // run worktree and the group of the ticket, then starts the session. root is the root on this machine: the body
 // names it, else it is the root of the run.
 // Errors: a Refusal for each failed check, the git failure text.
-func (rm *Remote) StartHere(ctx context.Context, caller server.Caller, s RemoteStart) (RemoteStarted, error) {
+func (rm *Remote) StartHere(ctx context.Context, from string, daemon bool, s RemoteStart) (RemoteStarted, error) {
 	out := RemoteStarted{}
 	run, err := rm.run(ctx, s.Run)
 	if err != nil {
 		return out, err
 	}
-	self := rm.g.Self().Machine
-	w := ticket(&run, s.Key)
-	switch {
-	case !caller.IsDaemon():
-		return out, errors.New("Only a daemon of the group can start a worker here.")
-	case caller.Machine != run.Machine:
-		return out, server.Refuse(server.Conflict, "Only the daemon of %s starts the workers of the run %s. This daemon is %s.", run.Machine, run.ID, caller.Machine)
-	case !run.State.Open():
-		return out, server.Refuse(server.Conflict, "The run %s is %s.", run.ID, run.State)
-	case !slices.Contains(run.WorkerMachines, self):
-		return out, server.Refuse(server.Conflict, "The run %s does not let workers run on %s.", run.ID, self)
-	case w == nil:
-		return out, server.Refuse(server.NotFound, "The run %s has no ticket %s.", run.ID, s.Key)
-	case w.Kind != wire.ConductSession:
-		return out, server.Refuse(server.Conflict, "The ticket %s is a subagent of the conductor. It runs on %s.", s.Key, run.Machine)
-	case w.State != wire.WorkerStarting:
-		return out, server.Refuse(server.Conflict, "The ticket %s is %s. It cannot start a worker.", s.Key, w.State)
+	w, err := run.grant(from, daemon, rm.g.Self().Machine, s.Key)
+	if err != nil {
+		return out, err
 	}
 	root, into, repos := cmp.Or(s.Root, run.Root), baseRef+run.ID+"/base", reposOf(&run, w)
 	for _, repo := range run.Repos {
 		if !isDir(filepath.Join(root, repo, ".git")) {
-			return out, server.Refuse(server.Invalid, "The root %s has no git repo %s.", root, repo)
+			return out, app.Refuse(app.Invalid, "The root %s has no git repo %s.", root, repo)
 		}
 	}
 	base, token, ok := rm.g.MemberEndpoint(run.Machine)
 	if !ok {
-		return out, server.Refuse(server.Unavailable, "%s has no address.", run.Machine)
+		return out, app.Refuse(app.Unavailable, "%s has no address.", run.Machine)
 	}
 	refs := map[string]string{}
 	for _, repo := range run.Repos {
@@ -182,14 +160,37 @@ func (rm *Remote) StartHere(ctx context.Context, caller server.Caller, s RemoteS
 	return out, nil
 }
 
+// grant gives the ticket key of the run when the run lets the caller start its worker on the machine self, else
+// the reason why not.
+func (r *ConductRun) grant(from string, daemon bool, self, key string) (*ConductWorker, error) {
+	w := ticket(r, key)
+	switch {
+	case !daemon:
+		return nil, errors.New("Only a daemon of the group can start a worker here.") //nolint:staticcheck // a person reads the text
+	case from != r.Machine:
+		return nil, app.Refuse(app.Conflict, "Only the daemon of %s starts the workers of the run %s. This daemon is %s.", r.Machine, r.ID, from)
+	case !r.State.Open():
+		return nil, app.Refuse(app.Conflict, "The run %s is %s.", r.ID, r.State)
+	case !slices.Contains(r.WorkerMachines, self):
+		return nil, app.Refuse(app.Conflict, "The run %s does not let workers run on %s.", r.ID, self)
+	case w == nil:
+		return nil, app.Refuse(app.NotFound, "The run %s has no ticket %s.", r.ID, key)
+	case w.Kind != ConductSession:
+		return nil, app.Refuse(app.Conflict, "The ticket %s is a subagent of the conductor. It runs on %s.", key, r.Machine)
+	case w.State != WorkerStarting:
+		return nil, app.Refuse(app.Conflict, "The ticket %s is %s. It cannot start a worker.", key, w.State)
+	}
+	return w, nil
+}
+
 // StartThere asks the daemon of machine to start the worker there (StartHere), with the group token.
 // Errors: "<machine> has no address." when the group has no route to it; the text of the answer of that daemon.
 func (rm *Remote) StartThere(ctx context.Context, machine string, s RemoteStart) (RemoteStarted, error) {
 	if _, _, ok := rm.g.MemberEndpoint(machine); !ok {
-		return RemoteStarted{}, server.Refuse(server.NotFound, "%s has no address.", machine)
+		return RemoteStarted{}, app.Refuse(app.NotFound, "%s has no address.", machine)
 	}
 	var out RemoteStarted
-	err := rm.call(ctx, startLimit, machine, http.MethodPost, "/v1/conduct/workers", s, &out)
+	err := rm.call(ctx, startLimit, machine, "POST", "/v1/conduct/workers", s, &out)
 	return out, err
 }
 
@@ -205,14 +206,14 @@ func (rm *Remote) FetchBack(ctx context.Context, f FetchRequest) (Fetched, error
 	}
 	w := ticket(&run, f.Key)
 	if w == nil {
-		return out, server.Refuse(server.NotFound, "The run %s has no ticket %s.", run.ID, f.Key)
+		return out, app.Refuse(app.NotFound, "The run %s has no ticket %s.", run.ID, f.Key)
 	}
 	if w.Machine == "" || w.Report == nil {
-		return out, server.Refuse(server.Conflict, "The ticket %s has no report from another machine yet.", f.Key)
+		return out, app.Refuse(app.Conflict, "The ticket %s has no report from another machine yet.", f.Key)
 	}
 	base, token, ok := rm.g.MemberEndpoint(w.Machine)
 	if !ok {
-		return out, server.Refuse(server.Unavailable, "%s has no address.", w.Machine)
+		return out, app.Refuse(app.Unavailable, "%s has no address.", w.Machine)
 	}
 	branch := GroupName(f.Key)
 	for _, repo := range reposOf(&run, w) {
@@ -221,7 +222,7 @@ func (rm *Remote) FetchBack(ctx context.Context, f FetchRequest) (Fetched, error
 			return out, fmt.Errorf("%s: %w", repo, err)
 		}
 		if want := w.Report.Commits[repo]; want != "" && !strings.HasPrefix(head, want) {
-			return out, server.Refuse(server.Conflict, "%s has %s for %s, the report says %s. The worker did not commit all its work.",
+			return out, app.Refuse(app.Conflict, "%s has %s for %s, the report says %s. The worker did not commit all its work.",
 				w.Machine, head[:min(7, len(head))], repo, want)
 		}
 		out.Heads[repo] = head
@@ -229,94 +230,20 @@ func (rm *Remote) FetchBack(ctx context.Context, f FetchRequest) (Fetched, error
 	return out, nil
 }
 
-// Routes gives the routes that run in each daemon. The worker routes are the protocol of the daemons: the loopback
-// routes start a worker on another machine and copy a worker branch back.
-func (rm *Remote) Routes() []server.Route {
-	daemon := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if c, _ := server.CallerFrom(r.Context()); !c.IsDaemon() {
-				server.WriteError(w, http.StatusForbidden, "Only a daemon of the group can call this route.")
-				return
-			}
-			next(w, r)
-		}
-	}
-	return []server.Route{
-		{Pattern: "POST /v1/conduct/workers", Access: server.Member, Handle: daemon(rm.startHere)},
-		{Pattern: "GET /v1/conduct/git/{run}/{path...}", Access: server.Member, Handle: daemon(rm.gitHTTP)},
-		{Pattern: "POST /v1/conduct/git/{run}/{path...}", Access: server.Member, Handle: daemon(rm.gitHTTP)},
-		{Pattern: "POST /v1/conduct/remote-workers", Access: server.LoopbackOnly, Handle: rm.startThere},
-		{Pattern: "POST /v1/conduct/fetch", Access: server.LoopbackOnly, Handle: rm.fetchBack},
-	}
-}
-
-func (rm *Remote) startHere(w http.ResponseWriter, r *http.Request) {
-	var s RemoteStart
-	if !server.Decode(w, r, maxBody, "bad json: ", &s) {
-		return
-	}
-	caller, _ := server.CallerFrom(r.Context())
-	out, err := rm.StartHere(r.Context(), caller, s)
+// Served gives the project root and the visible branches of the repo of a run on this machine, for the git route.
+// The root is the root of the run on the machine of the run, else the root of a ticket whose worker is on this
+// machine. Only the run branch (on the machine of the run) and the branches of the tickets of this machine are
+// visible.
+// Errors: a Refusal for no run, a closed run or a repo that is not here.
+func (rm *Remote) Served(ctx context.Context, id, repo string) (root string, branches []string, err error) {
+	run, err := rm.run(ctx, id)
 	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusCreated, out)
-}
-
-func (rm *Remote) startThere(w http.ResponseWriter, r *http.Request) {
-	var b RemoteWorker
-	if !server.Decode(w, r, maxBody, "bad json: ", &b) {
-		return
-	}
-	out, err := rm.StartThere(r.Context(), b.Machine, b.RemoteStart)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusCreated, out)
-}
-
-func (rm *Remote) fetchBack(w http.ResponseWriter, r *http.Request) {
-	var f FetchRequest
-	if !server.Decode(w, r, maxBody, "bad json: ", &f) {
-		return
-	}
-	out, err := rm.FetchBack(r.Context(), f)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, out)
-}
-
-// maxGitBody is the largest request of a fetch: the wants and the haves of the client.
-const maxGitBody = 4 << 20
-
-// gitHTTP serves the branches of a run that are on this machine to the daemons of the group, read only: git smart
-// HTTP (git http-backend) for the upload pack. The project root is the root of the run on the machine of the run,
-// else the root of a ticket whose worker is on this machine. Only the run branch (on the machine of the run) and
-// the branches of the tickets of this machine are visible.
-func (rm *Remote) gitHTTP(w http.ResponseWriter, r *http.Request) {
-	repo, rest, ok := strings.Cut(r.PathValue("path"), "/")
-	if repo, ok = strings.CutSuffix(repo, ".git"); !ok || repo == "" || strings.Contains(rest, "..") {
-		server.WriteError(w, http.StatusNotFound, "The repo path is not valid.")
-		return
-	}
-	if r.URL.Query().Get("service") == "git-receive-pack" || r.Header.Get("Content-Type") == "application/x-git-receive-pack-request" {
-		server.WriteError(w, http.StatusForbidden, "This route is read only. Nothing is pushed between the daemons.")
-		return
-	}
-	run, err := rm.run(r.Context(), r.PathValue("run"))
-	if err != nil {
-		server.Fail(w, err)
-		return
+		return "", nil, err
 	}
 	if !run.State.Open() {
-		server.WriteError(w, http.StatusConflict, fmt.Sprintf("The run %s is %s.", run.ID, run.State))
-		return
+		return "", nil, app.Refuse(app.Conflict, "The run %s is %s.", run.ID, run.State)
 	}
-	self, root, branches := rm.g.Self().Machine, "", []string{}
+	self := rm.g.Self().Machine
 	if run.Machine == self {
 		root, branches = run.Root, []string{run.Branch}
 	}
@@ -326,27 +253,9 @@ func (rm *Remote) gitHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if root == "" || !slices.Contains(run.Repos, repo) || !isDir(filepath.Join(root, repo, ".git")) {
-		server.WriteError(w, http.StatusNotFound, fmt.Sprintf("The run %s has no repo %s here.", run.ID, repo))
-		return
+		return "", nil, app.Refuse(app.NotFound, "The run %s has no repo %s here.", run.ID, repo)
 	}
-	bin, err := exec.LookPath("git")
-	if err != nil {
-		server.WriteError(w, http.StatusServiceUnavailable, "git is not installed.")
-		return
-	}
-	caller, _ := server.CallerFrom(r.Context())
-	// git hides each ref, then shows the branches of the run again (a ! entry undoes an earlier pattern).
-	env := []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"REMOTE_USER=" + caller.Machine, "GIT_CONFIG_COUNT=" + strconv.Itoa(1+len(branches)), "GIT_CONFIG_KEY_0=transfer.hideRefs", "GIT_CONFIG_VALUE_0=refs/"}
-	for i, b := range branches {
-		env = append(env, "GIT_CONFIG_KEY_"+strconv.Itoa(i+1)+"=transfer.hideRefs", "GIT_CONFIG_VALUE_"+strconv.Itoa(i+1)+"=!refs/heads/"+b)
-	}
-	// http-backend serves the repo at <root>/<repo>/.git, a repo with a work tree.
-	r.URL.Path = "/v1/conduct/git/" + repo + "/.git/" + rest
-	r.Body = http.MaxBytesReader(w, r.Body, maxGitBody)
-	h := &cgi.Handler{Path: bin, Args: []string{"http-backend"}, Root: "/v1/conduct/git", Env: env,
-		Logger: slog.NewLogLogger(rm.Log.Handler(), slog.LevelDebug)}
-	h.ServeHTTP(w, r)
+	return root, branches, nil
 }
 
 // call calls a daemon of the group within limit. An answer that is not 2xx gives a Refusal with the kind of its
@@ -364,18 +273,18 @@ func (rm *Remote) call(ctx context.Context, limit time.Duration, machine, method
 // refused gives the answer of a daemon that is not 2xx as a Refusal of the kind of its status. A status with no kind
 // is a plain error.
 func refused(re *fleet.RemoteError) error {
-	var kind server.RefusalKind
-	switch re.Code {
-	case http.StatusNotFound:
-		kind = server.NotFound
-	case http.StatusConflict:
-		kind = server.Conflict
-	case http.StatusBadRequest:
-		kind = server.Invalid
-	case http.StatusServiceUnavailable:
-		kind = server.Unavailable
+	var kind app.Kind
+	switch re.Code { // the statuses of server.Status
+	case 404:
+		kind = app.NotFound
+	case 409:
+		kind = app.Conflict
+	case 400:
+		kind = app.Invalid
+	case 503:
+		kind = app.Unavailable
 	default:
 		return errors.New(re.Error())
 	}
-	return server.Refuse(kind, "%s", re.Error())
+	return app.Refuse(kind, "%s", re.Error())
 }

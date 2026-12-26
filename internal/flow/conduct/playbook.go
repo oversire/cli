@@ -10,15 +10,15 @@ import (
 	"strings"
 	"text/template"
 
-	tickets "github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 )
 
 //go:embed text/*.md
 var texts embed.FS
 
 // templates holds the playbook of the conductor and the prompt of a worker.
-var templates = template.Must(template.New("").Funcs(template.FuncMap{"lower": strings.ToLower, "trim": strings.TrimSpace,
-	"impactedTests": func() string { return tickets.ImpactedTests }}).ParseFS(texts, "text/*.md"))
+var templates = template.Must(template.New("").Funcs(template.FuncMap{"lower": strings.ToLower, "trim": strings.TrimSpace, //nolint:gochecknoglobals // the templates of the embedded texts
+	"impactedTests": func() string { return session.ImpactedTests }}).ParseFS(texts, "text/*.md"))
 
 // Texts gives the embedded text files.
 func Texts() fs.FS { return texts }
@@ -35,7 +35,7 @@ type HarnessSteps struct {
 
 // sessionSteps are the steps of a harness with no steps of its own: the workers are oversire worker sessions, which
 // the daemon starts and wakes.
-var sessionSteps = HarnessSteps{
+var sessionSteps = HarnessSteps{ //nolint:gochecknoglobals // a fixed table that no code changes
 	Kind:     "session",
 	Spawn:    "Run `oversire worker start KEY --run RUN --harness H`. H is the worker harness of the run. Add `--machine M` to start it on another machine of the run.",
 	Continue: "The daemon wakes a parked session worker. Run `oversire worker wait --run RUN --timeout 8m` to get its report.",
@@ -44,7 +44,7 @@ var sessionSteps = HarnessSteps{
 
 // harnessSteps are the steps of each harness that has its own. The workers of Codex are sessions until a live test
 // of its subagents.
-var harnessSteps = map[string]HarnessSteps{
+var harnessSteps = map[string]HarnessSteps{ //nolint:gochecknoglobals // a fixed table that no code changes
 	"opencode":  opencodeSteps("opencode"),
 	"opencode2": opencodeSteps("opencode2"),
 	"claude": {

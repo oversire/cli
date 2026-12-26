@@ -7,19 +7,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // gateMaps are the test maps of three repos: cli is active, with a go suite at the root and a manual suite in
 // cmd; oversire is off; cloud is active, with a node suite at the root.
-func gateMaps() map[string]wire.TestMap {
-	return map[string]wire.TestMap{
-		"cli": {Repo: "oversire/cli", State: wire.TestMapActive, Suites: []wire.TestMapSuite{
-			{ID: "go:.", Kind: wire.TestMapGo, Root: "."},
-			{ID: "manual:cmd", Kind: wire.TestMapManual, Root: "cmd", Command: []string{"go", "test", "./cmd/..."}},
+func gateMaps() map[string]checks.TestMap {
+	return map[string]checks.TestMap{
+		"cli": {Repo: "oversire/cli", State: checks.TestMapActive, Suites: []checks.TestMapSuite{
+			{ID: "go:.", Kind: checks.TestMapGo, Root: "."},
+			{ID: "manual:cmd", Kind: checks.TestMapManual, Root: "cmd", Command: []string{"go", "test", "./cmd/..."}},
 		}},
-		"oversire": {Repo: "oversire/oversire", State: wire.TestMapOff, Suites: []wire.TestMapSuite{{ID: "swiftpm:.", Kind: wire.TestMapSwiftPM, Root: "."}}},
-		"cloud":    {Repo: "oversire/cloud", State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "node:.", Kind: wire.TestMapNode, Root: "."}}},
+		"oversire": {Repo: "oversire/oversire", State: checks.TestMapOff, Suites: []checks.TestMapSuite{{ID: "swiftpm:.", Kind: checks.TestMapSwiftPM, Root: "."}}},
+		"cloud":    {Repo: "oversire/cloud", State: checks.TestMapActive, Suites: []checks.TestMapSuite{{ID: "node:.", Kind: checks.TestMapNode, Root: "."}}},
 	}
 }
 
@@ -88,13 +88,13 @@ func TestGateEnvDropsTheSessionIDs(t *testing.T) {
 
 func TestMergeCommentHasCommitsTestsAndDifferences(t *testing.T) {
 	at := time.Date(2026, 12, 21, 23, 40, 0, 0, time.UTC)
-	run := wire.ConductRun{Branch: "epic-4a44bd"}
-	w := wire.ConductWorker{Key: "OVERSIRE-1091", Report: &wire.ConductReport{Verdict: "done",
-		Tests:   []wire.ConductTest{{Cmd: "swift test --filter PlanGraphTests", Passed: 31}, {Cmd: "go test ./wire", Passed: 12, Failed: 2}},
-		Differs: []wire.ConductDiffer{{File: "plan_view.swift", Why: "The spec names queue_page.swift; it moved."}},
+	run := ConductRun{Branch: "epic-4a44bd"}
+	w := ConductWorker{Key: "OVERSIRE-1091", Report: &ConductReport{Verdict: "done",
+		Tests:   []ConductTest{{Cmd: "swift test --filter PlanGraphTests", Passed: 31}, {Cmd: "go test ./wire", Passed: 12, Failed: 2}},
+		Differs: []ConductDiffer{{File: "plan_view.swift", Why: "The spec names queue_page.swift; it moved."}},
 		Open:    []string{"A manual check of the start dialog."}}}
-	m := wire.ConductMerge{State: "merged", Commits: map[string]string{"oversire": "5c8f0d1", "cli": "b03d91a"}, At: at,
-		Gate: &wire.ConductGate{Gate: 2, State: "passed", Runs: []wire.ConductGateRun{{Repo: "cli", Cmd: []string{"go", "test", "./wire"}, Passed: 40}}, At: at}}
+	m := ConductMerge{State: "merged", Commits: map[string]string{"oversire": "5c8f0d1", "cli": "b03d91a"}, At: at,
+		Gate: &ConductGate{Gate: 2, State: "passed", Runs: []ConductGateRun{{Repo: "cli", Cmd: []string{"go", "test", "./wire"}, Passed: 40}}, At: at}}
 	want := "Merged into `epic-4a44bd`: cli b03d91a, oversire 5c8f0d1.\n" +
 		"\n**Gate 1** (the worker)\n\n- `swift test --filter PlanGraphTests`: 31 passed\n- `go test ./wire`: 12 passed, 2 failed\n" +
 		"\n**Gate 2** (the merge): passed\n\n- `go test ./wire` in cli: 40 passed\n" +
@@ -104,11 +104,11 @@ func TestMergeCommentHasCommitsTestsAndDifferences(t *testing.T) {
 		t.Fatalf("got\n%s", got)
 	}
 	// With no report and no gate, the comment is the line of the merge.
-	if got := MergeComment(run, wire.ConductWorker{}, wire.ConductMerge{State: "conflict"}); got != "Merged into `epic-4a44bd`.\n" {
+	if got := MergeComment(run, ConductWorker{}, ConductMerge{State: "conflict"}); got != "Merged into `epic-4a44bd`.\n" {
 		t.Fatalf("got\n%s", got)
 	}
 	// A merge with no commit names nothing.
-	if got := MergeComment(run, wire.ConductWorker{Report: &wire.ConductReport{}}, wire.ConductMerge{}); !strings.Contains(got, "- No test command.\n") {
+	if got := MergeComment(run, ConductWorker{Report: &ConductReport{}}, ConductMerge{}); !strings.Contains(got, "- No test command.\n") {
 		t.Fatalf("got\n%s", got)
 	}
 }
