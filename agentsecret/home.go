@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,15 +17,12 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
 )
 
-const (
-	maxBody = 64 << 10
-	maxName = 200
-)
+const maxName = 200
 
 // The status codes of an Error. Only the edges import net/http.
 const (
@@ -62,12 +58,7 @@ type Rows interface {
 	Add(ctx context.Context, d event.Draft)
 }
 
-// Wrapper runs a handler on home (ci.Forward).
-type Wrapper interface {
-	Wrap(http.HandlerFunc) http.HandlerFunc
-}
-
-// Home serves the secrets on the home daemon: the /v1/agent-secrets routes and the resolve of a launch on this machine.
+// Home holds the secrets on the home daemon: their keys, their values and the resolve of a launch.
 type Home struct {
 	Log *slog.Logger
 	// OnChange runs after a set, a remove or a Forget that changed the keys.
@@ -78,7 +69,7 @@ type Home struct {
 	agents Agents
 	rows   Rows
 	clock  func() time.Time
-	fwd    Wrapper
+	fwd    Wrapper // the routes use it
 }
 
 func NewHome(store *Store, group Group, agents Agents, rows Rows, clock func() time.Time) *Home {
@@ -88,71 +79,23 @@ func NewHome(store *Store, group Group, agents Agents, rows Rows, clock func() t
 	return &Home{Log: slog.Default(), store: store, group: group, agents: agents, rows: rows, clock: clock}
 }
 
-// WithForward makes a member forward the routes of the keys to home. Without it, a member answers 409 with the home name.
-func (h *Home) WithForward(f Wrapper) *Home {
-	h.fwd = f
-	return h
+// List gives the keys, with no value.
+func (h *Home) List() agent.AgentSecretList {
+	return agent.AgentSecretList{Secrets: h.store.List()}
 }
 
-// Routes gives the secret routes. A daemon that is not home forwards the routes of the keys, else it answers 409 with the home name.
-// Only a person sets or removes a secret. A member forwards the call of its own CLI, and home accepts it.
-func (h *Home) Routes() []server.Route {
-	onHome := func(next http.HandlerFunc) http.HandlerFunc {
-		if h.fwd != nil {
-			return h.fwd.Wrap(h.home(next))
-		}
-		return h.home(next)
+// checkName checks the scope, the agent and the env key of a secret.
+func checkName(k agent.AgentSecretKey) error {
+	if !validName(k.Scope) {
+		return app.Refuse(app.Invalid, "The scope %q is not valid.", k.Scope)
 	}
-	const noDaemon = "only an app or the CLI sets the secrets"
-	const noAgent = "only a person sets or removes a secret"
-	write := func(next http.HandlerFunc) http.HandlerFunc {
-		return server.RefuseDaemonUnlessForwarded(noDaemon, server.HumanOnly(noAgent, onHome(next)))
+	if !validName(k.Agent) {
+		return app.Refuse(app.Invalid, "The agent name %q is not valid.", k.Agent)
 	}
-	return []server.Route{
-		{Pattern: "GET /v1/agent-secrets", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, onHome(h.list))},
-		{Pattern: "PUT /v1/agent-secrets/{scope}/{agent}/{key}", Access: server.Member, Handle: write(h.set)},
-		{Pattern: "DELETE /v1/agent-secrets/{scope}/{agent}/{key}", Access: server.Member, Handle: write(h.remove)},
-		{Pattern: "POST /v1/agent-secrets/resolve", Access: server.Member, Handle: h.home(h.resolve)},
+	if err := agent.CheckEnvKey(k.Key); err != nil {
+		return app.Refuse(app.Invalid, "%s", err.Error())
 	}
-}
-
-// notHome is the 409 body, as in the store routes.
-type notHome struct {
-	Error string            `json:"error"`
-	Home  string            `json:"home,omitempty"`
-	Cloud *fleet.GroupCloud `json:"cloud,omitempty"`
-}
-
-func (h *Home) home(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		g, ok := h.group.Snapshot()
-		switch {
-		case !ok:
-			server.WriteJSON(w, http.StatusConflict, notHome{Error: "this machine has no group"})
-		case g.Cloud != nil:
-			server.WriteJSON(w, http.StatusConflict, notHome{Error: "the cloud is home", Cloud: g.Cloud})
-		case g.Home != h.group.Self().Machine:
-			server.WriteJSON(w, http.StatusConflict, notHome{Error: g.Home + " is home", Home: g.Home})
-		default:
-			next(w, r)
-		}
-	}
-}
-
-func (h *Home) list(w http.ResponseWriter, _ *http.Request) {
-	server.WriteJSON(w, http.StatusOK, agent.AgentSecretList{Secrets: h.store.List()})
-}
-
-// path reads and checks {scope}, {agent} and {key}.
-func path(r *http.Request) (scope, name, key string, err error) {
-	scope, name, key = r.PathValue("scope"), r.PathValue("agent"), r.PathValue("key")
-	if !validName(scope) {
-		return "", "", "", fmt.Errorf("The scope %q is not valid.", scope)
-	}
-	if !validName(name) {
-		return "", "", "", fmt.Errorf("The agent name %q is not valid.", name)
-	}
-	return scope, name, key, agent.CheckEnvKey(key)
+	return nil
 }
 
 // validName is a scope or an agent name: 1 to 200 characters, no slash and no control character.
@@ -160,64 +103,51 @@ func validName(s string) bool {
 	return s != "" && utf8.RuneCountInString(s) <= maxName && !strings.ContainsFunc(s, func(r rune) bool { return r == '/' || unicode.IsControl(r) })
 }
 
-func (h *Home) set(w http.ResponseWriter, r *http.Request) {
-	scope, name, key, err := path(r)
-	if err != nil {
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-		return
+// Set keeps the value of the secret k and gives its row. A bad name, value or account key is an app.Invalid refusal.
+func (h *Home) Set(ctx context.Context, k agent.AgentSecretKey, in agent.AgentSecretSet, by event.Actor) (agent.AgentSecretKey, error) {
+	none := agent.AgentSecretKey{}
+	if err := checkName(k); err != nil {
+		return none, err
 	}
-	var in agent.AgentSecretSet
-	err = server.ReadJSON(r, maxBody, &in)
-	if err != nil || in.Value == "" || utf8.RuneCountInString(in.Value) > agent.MaxEnvValue {
-		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("The body must be {value} with 1 to %d characters.", agent.MaxEnvValue))
-		return
+	if in.Value == "" || utf8.RuneCountInString(in.Value) > agent.MaxEnvValue {
+		return none, app.Refuse(app.Invalid, "The body must be {value} with 1 to %d characters.", agent.MaxEnvValue)
 	}
-	if scope == agent.AgentSecretAccount {
-		if err := h.checkAccountKey(name, key); err != nil {
-			server.WriteError(w, http.StatusBadRequest, err.Error())
-			return
+	if k.Scope == agent.AgentSecretAccount {
+		if err := h.checkAccountKey(k.Agent, k.Key); err != nil {
+			return none, app.Refuse(app.Invalid, "%s", err.Error())
 		}
 	}
-	row, err := h.store.Set(r.Context(), scope, name, key, in.Value, h.harnesses(scope, name, key))
+	row, err := h.store.Set(ctx, k.Scope, k.Agent, k.Key, in.Value, h.harnesses(k.Scope, k.Agent, k.Key))
 	if err != nil {
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
+		return none, err
 	}
-	h.changed(r, scope, name, key, "set")
+	h.changed(ctx, k, "set", by)
 	h.notify()
-	server.WriteJSON(w, http.StatusOK, row)
+	return row, nil
 }
 
-func (h *Home) remove(w http.ResponseWriter, r *http.Request) {
-	scope, name, key, err := path(r)
-	if err != nil {
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-		return
+// Remove removes the secret k. A key that is not there is not an error.
+func (h *Home) Remove(ctx context.Context, k agent.AgentSecretKey, by event.Actor) error {
+	if err := checkName(k); err != nil {
+		return err
 	}
-	ok, err := h.store.Delete(r.Context(), scope, name, key)
+	ok, err := h.store.Delete(ctx, k.Scope, k.Agent, k.Key)
 	if err != nil {
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
+		return err
 	}
 	if ok {
-		h.changed(r, scope, name, key, "removed")
+		h.changed(ctx, k, "removed", by)
 		h.notify()
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // changed writes secret.set, or account.secret_set for a secret of an account.
-// via is the app and its machine, a paired CLI, or the CLI of a member that home got a forward from.
-func (h *Home) changed(r *http.Request, scope, name, key, action string) {
-	machine := h.group.Self().Machine
-	if c, ok := server.CallerFrom(r.Context()); ok && c.Machine != "" {
-		machine = c.Machine
-	}
-	via := server.ForwardedVia(r)
-	if via == "" {
-		c, _ := server.CallerFrom(r.Context())
-		via = cmp.Or(c.Via(), "app@"+machine)
-	}
+// by.Via is a paired CLI, a browser or the CLI of a member that home got a forward from. Else the via is the app and
+// by.Machine, or this machine.
+func (h *Home) changed(ctx context.Context, k agent.AgentSecretKey, action string, by event.Actor) {
+	scope, name, key := k.Scope, k.Agent, k.Key
+	via := cmp.Or(by.Via, "app@"+cmp.Or(by.Machine, h.group.Self().Machine))
 	now := h.clock()
 	verb := "set"
 	if action == "removed" {
@@ -232,43 +162,7 @@ func (h *Home) changed(r *http.Request, scope, name, key, action string) {
 		d.Summary = "Secret " + key + " of account " + name + " " + verb
 		d.Payload = mustJSON(map[string]string{"account": name, "key": key, "action": action})
 	}
-	h.add(r.Context(), d)
-}
-
-// resolve answers the values to a daemon of the group over Tailscale, for its own machine. It refuses loopback
-// (an app on home) and app credentials: no app reads a value back.
-func (h *Home) resolve(w http.ResponseWriter, r *http.Request) {
-	c, ok := server.CallerFrom(r.Context())
-	if !ok || c.Loopback || !c.IsDaemon() {
-		server.WriteError(w, http.StatusForbidden, "only a daemon of the group reads the secrets")
-		return
-	}
-	var in agent.AgentSecretResolve
-	err := server.ReadJSON(r, maxBody, &in)
-	if err == nil {
-		err = agent.CheckLaunchEnv(nil, in.Refs)
-	}
-	if err == nil && in.Account != "" && !agent.ValidAccountID(in.Account) {
-		err = fmt.Errorf("The account id %q is not <harness>:<name>.", in.Account)
-	}
-	if err != nil || len(in.Refs) == 0 && in.Account == "" || in.Machine == "" {
-		server.WriteError(w, http.StatusBadRequest, "The body must be {machine, refs} with valid env keys and a valid account.")
-		return
-	}
-	if in.Machine != c.Machine {
-		server.WriteError(w, http.StatusForbidden, "a daemon reads the secrets only for its own machine")
-		return
-	}
-	v, err := h.Resolve(r.Context(), in)
-	if err != nil {
-		code := http.StatusInternalServerError
-		if e, ok := err.(*Error); ok {
-			code = e.Status
-		}
-		server.WriteError(w, code, err.Error())
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, v)
+	h.add(ctx, d)
 }
 
 // Resolve gives the values for in.Machine. With in.Account it first gives the env of the account: the plain rows and the

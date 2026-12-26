@@ -123,17 +123,17 @@ func (f *homeFixture) do(c server.Caller, method, path, body string) *httptest.R
 }
 
 var (
-	app      = server.Caller{DeviceID: "d-app", Kind: string(wire.DeviceApp), Machine: "mbp"}
-	loopback = server.Caller{Loopback: true}
-	mbaD     = server.Caller{DeviceID: "d-mba", Kind: string(wire.DeviceDaemon), Machine: "mba"}
-	boxD     = server.Caller{DeviceID: "d-box", Kind: string(wire.DeviceDaemon), Machine: "build-box"}
+	appCaller = server.Caller{DeviceID: "d-app", Kind: string(wire.DeviceApp), Machine: "mbp"}
+	loopback  = server.Caller{Loopback: true}
+	mbaD      = server.Caller{DeviceID: "d-mba", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+	boxD      = server.Caller{DeviceID: "d-box", Kind: string(wire.DeviceDaemon), Machine: "build-box"}
 )
 
 const token = "sk-ant-SECRET-VALUE"
 
 func TestSetListDelete(t *testing.T) {
 	f := newHome(t, groupOf("mini", "mini"))
-	w := f.do(app, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"`+token+`"}`)
+	w := f.do(appCaller, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"`+token+`"}`)
 	if w.Code != 200 {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
@@ -141,7 +141,7 @@ func TestSetListDelete(t *testing.T) {
 	if w := f.do(loopback, "PUT", "/v1/agent-secrets/shared/%2A/HTTPS_PROXY", `{"value":"http://p"}`); w.Code != 200 {
 		t.Fatalf("put * = %d %s", w.Code, w.Body)
 	}
-	w = f.do(app, "GET", "/v1/agent-secrets", "")
+	w = f.do(appCaller, "GET", "/v1/agent-secrets", "")
 	if w.Code != 200 || strings.Contains(w.Body.String(), token) || strings.Contains(w.Body.String(), "http://p") {
 		t.Fatalf("list = %d %s", w.Code, w.Body)
 	}
@@ -149,10 +149,10 @@ func TestSetListDelete(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &l); err != nil || len(l.Secrets) != 2 || l.Secrets[0].Agent != "*" || l.Secrets[1].Key != "ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("list = %+v, %v", l, err)
 	}
-	if w := f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", ""); w.Code != 204 {
+	if w := f.do(appCaller, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", ""); w.Code != 204 {
 		t.Fatalf("delete = %d", w.Code)
 	}
-	if w := f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", ""); w.Code != 204 {
+	if w := f.do(appCaller, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", ""); w.Code != 204 {
 		t.Fatalf("second delete = %d", w.Code)
 	}
 	if got := f.events.kinds(); strings.Join(got, ",") != "secret.set,secret.set,secret.set" {
@@ -180,11 +180,11 @@ func TestSetChecksThePath(t *testing.T) {
 		"/v1/agent-secrets/shared/a%2Fb/KEY":               400,
 		"/v1/agent-secrets/shared/my%20agent/KEY":          200,
 	} {
-		if w := f.do(app, "PUT", path, `{"value":"x"}`); w.Code != want {
+		if w := f.do(appCaller, "PUT", path, `{"value":"x"}`); w.Code != want {
 			t.Errorf("%s = %d %s, want %d", path, w.Code, w.Body, want)
 		}
 	}
-	if w := f.do(app, "PUT", "/v1/agent-secrets/shared/claude/KEY", `{"value":""}`); w.Code != 400 {
+	if w := f.do(appCaller, "PUT", "/v1/agent-secrets/shared/claude/KEY", `{"value":""}`); w.Code != 400 {
 		t.Errorf("empty value = %d", w.Code)
 	}
 	if w := f.do(mbaD, "PUT", "/v1/agent-secrets/shared/claude/KEY", `{"value":"x"}`); w.Code != 403 {
@@ -196,7 +196,7 @@ func TestNotHomeIs409(t *testing.T) {
 	f := newHome(t, groupOf("mba", "mini"))
 	for _, m := range []string{"GET /v1/agent-secrets", "PUT /v1/agent-secrets/shared/claude/KEY", "DELETE /v1/agent-secrets/shared/claude/KEY", "POST /v1/agent-secrets/resolve"} {
 		method, path, _ := strings.Cut(m, " ")
-		w := f.do(app, method, path, `{"value":"x"}`)
+		w := f.do(appCaller, method, path, `{"value":"x"}`)
 		var b notHome
 		_ = json.Unmarshal(w.Body.Bytes(), &b)
 		if w.Code != 409 || b.Home != "mini" {
@@ -261,7 +261,7 @@ func TestResolveRefusals(t *testing.T) {
 		code   int
 		text   string
 	}{
-		{"app credential", app, resolveBody("mbp", claudeRef), 403, "only a daemon"},
+		{"app credential", appCaller, resolveBody("mbp", claudeRef), 403, "only a daemon"},
 		{"loopback", loopback, resolveBody("mini", claudeRef), 403, "only a daemon"},
 		{"loopback daemon kind", server.Caller{Loopback: true, Kind: string(wire.DeviceDaemon), Machine: "mini"}, resolveBody("mini", claudeRef), 403, "only a daemon"},
 		{"other machine", mbaD, resolveBody("mbp", claudeRef), 403, "its own machine"},
@@ -314,7 +314,7 @@ const oauthToken = "sk-ant-oat01-SECRET-OAUTH-VALUE"
 
 func TestSetKeepsTheTokenAccount(t *testing.T) {
 	f := newHome(t, groupOf("mini", "mini"))
-	if w := f.do(app, "PUT", "/v1/agent-secrets/shared/reviewer/CLAUDE_CODE_OAUTH_TOKEN", `{"value":"`+oauthToken+`"}`); w.Code != 200 {
+	if w := f.do(appCaller, "PUT", "/v1/agent-secrets/shared/reviewer/CLAUDE_CODE_OAUTH_TOKEN", `{"value":"`+oauthToken+`"}`); w.Code != 200 {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
 	data, err := os.ReadFile(f.index)
@@ -335,7 +335,7 @@ func TestSetKeepsTheTokenAccount(t *testing.T) {
 	if want, _ := agentwire.TokenAccount(agentwire.Claude, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauthToken}); a.ID != want.ID {
 		t.Fatalf("id = %s, want the agent-wire id %s", a.ID, want.ID)
 	}
-	w := f.do(app, "GET", "/v1/agent-secrets", "")
+	w := f.do(appCaller, "GET", "/v1/agent-secrets", "")
 	if strings.Contains(w.Body.String(), "account") || strings.Contains(w.Body.String(), a.ID) {
 		t.Fatalf("GET shows the account: %s", w.Body)
 	}
@@ -385,13 +385,13 @@ func TestHomeOnChange(t *testing.T) {
 	f := newHome(t, groupOf("mini", "mini"))
 	n := 0
 	f.home.OnChange = func() { n++ }
-	f.do(app, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"`+token+`"}`)
-	f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
+	f.do(appCaller, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"`+token+`"}`)
+	f.do(appCaller, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
 	if n != 2 {
 		t.Fatalf("OnChange after set and remove = %d", n)
 	}
 	// A remove of a key that is not there changes nothing.
-	f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
+	f.do(appCaller, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
 	f.home.Forget([]fleet.StoreOp{{Collection: "agents", ID: "claude", Op: fleet.StoreDelete}})
 	if n != 2 {
 		t.Fatalf("OnChange with no change = %d", n)
@@ -407,7 +407,7 @@ const accountKey = "/v1/agent-secrets/account/claude:btd/CLAUDE_CODE_OAUTH_TOKEN
 
 func TestSetAccountSecretWritesAccountSecretSet(t *testing.T) {
 	f := newHome(t, groupOf("mini", "mini"))
-	w := f.do(app, "PUT", accountKey, `{"value":"`+token+`"}`)
+	w := f.do(appCaller, "PUT", accountKey, `{"value":"`+token+`"}`)
 	if w.Code != 200 || strings.Contains(w.Body.String(), token) {
 		t.Fatalf("put = %d %s", w.Code, w.Body)
 	}
@@ -427,14 +427,14 @@ func TestSetAccountSecretWritesAccountSecretSet(t *testing.T) {
 	if got := f.store.Accounts(); len(got) != 1 || got[0].Harness != "claude" {
 		t.Fatalf("accounts = %+v", got)
 	}
-	if w := f.do(app, "DELETE", accountKey, ""); w.Code != 204 {
+	if w := f.do(appCaller, "DELETE", accountKey, ""); w.Code != 204 {
 		t.Fatalf("delete = %d %s", w.Code, w.Body)
 	}
 	if k := f.events.kinds(); !slices.Equal(k, []string{"account.secret_set", "account.secret_set"}) {
 		t.Fatalf("kinds = %v", k)
 	}
 	// The other scopes keep secret.set.
-	f.do(app, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"v"}`)
+	f.do(appCaller, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"v"}`)
 	if k := f.events.kinds(); k[2] != "secret.set" {
 		t.Fatalf("kinds = %v", k)
 	}
@@ -448,12 +448,12 @@ func TestSetAccountSecretChecksTheAccount(t *testing.T) {
 		"not its key":   "/v1/agent-secrets/account/claude:btd/OTHER",
 		"another login": "/v1/agent-secrets/account/codex:key/CLAUDE_CODE_OAUTH_TOKEN",
 	} {
-		if w := f.do(app, "PUT", path, `{"value":"x"}`); w.Code != 400 {
+		if w := f.do(appCaller, "PUT", path, `{"value":"x"}`); w.Code != 400 {
 			t.Errorf("%s = %d %s", name, w.Code, w.Body)
 		}
 	}
 	// A secret env row of the account is a secret key too.
-	if w := f.do(app, "PUT", "/v1/agent-secrets/account/claude:btd/EXTRA_TOKEN", `{"value":"x"}`); w.Code != 200 {
+	if w := f.do(appCaller, "PUT", "/v1/agent-secrets/account/claude:btd/EXTRA_TOKEN", `{"value":"x"}`); w.Code != 200 {
 		t.Errorf("env row = %d %s", w.Code, w.Body)
 	}
 	if len(f.events.rows) != 1 {

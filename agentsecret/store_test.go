@@ -254,7 +254,7 @@ func TestGetAnswerUnchanged(t *testing.T) {
 	}
 	h := NewHome(s, groupOf("mini", "mini"), nil, nil, nil)
 	f := &homeFixture{home: h, store: s}
-	w := f.do(app, "GET", "/v1/agent-secrets", "")
+	w := f.do(appCaller, "GET", "/v1/agent-secrets", "")
 	if w.Code != 200 {
 		t.Fatalf("GET = %d %s", w.Code, w.Body)
 	}
