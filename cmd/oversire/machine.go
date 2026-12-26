@@ -50,17 +50,7 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 			return c.runAction(ctx, f, "machine.sessions", map[string]any{"machine": pos[0]}, c.printMachineSessions)
 		}
 	case "read":
-		lines := f.fs.Int("lines", 0, "screen lines to show, 1 to 200")
-		run = func(pos []string) error {
-			if len(pos) != 2 || *lines < 0 || *lines > 200 {
-				return machineUsageErr(nil)
-			}
-			a := map[string]any{"machine": pos[0], "session": pos[1]}
-			if *lines > 0 {
-				a["lines"] = *lines
-			}
-			return c.runAction(ctx, f, "session.read", a, c.printMachineScreen)
-		}
+		run = c.machineRead(ctx, f)
 	case "order":
 		run = func(pos []string) error {
 			if len(pos) != 2 {
@@ -69,28 +59,9 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 			return c.runAction(ctx, f, "order.get", map[string]any{"machine": pos[0], "id": pos[1]}, c.printMachineOrder)
 		}
 	case "ask":
-		timeout := f.fs.Int("timeout", 50, "the longest wait for the reply, 10 to 55 s")
-		write := f.fs.Bool("write", false, "let the agent change files")
-		run = func(pos []string) error {
-			if len(pos) != 3 || strings.TrimSpace(pos[2]) == "" || *timeout < 10 || *timeout > 55 {
-				return machineUsageErr(nil)
-			}
-			a := map[string]any{"machine": pos[0], "session": pos[1], "text": pos[2], "timeoutSec": *timeout, "readOnly": !*write}
-			return c.runAction(ctx, f, "session.ask", a, nil)
-		}
+		run = c.machineAsk(ctx, f)
 	case "start":
-		repo := f.fs.String("repo", "", "the repo path on the machine")
-		agent := f.fs.String("agent", "", "the agent name; the default is the project default")
-		run = func(pos []string) error {
-			if len(pos) != 2 || *repo == "" {
-				return machineUsageErr(errors.New("give the machine, the key and --repo"))
-			}
-			a := map[string]any{"machine": pos[0], "key": pos[1], "repo": *repo}
-			if *agent != "" {
-				a["agent"] = *agent
-			}
-			return c.runAction(ctx, f, "order.start", a, nil)
-		}
+		run = c.machineStart(ctx, f)
 	case "answer":
 		if len(args) < 2 {
 			return machineUsageErr(nil)
@@ -104,6 +75,50 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 		return machineUsageErr(err)
 	}
 	return run(pos)
+}
+
+// machineRead registers the flags of `machine read` and returns the run step.
+func (c *cli) machineRead(ctx context.Context, f *appFlags) func(pos []string) error {
+	lines := f.fs.Int("lines", 0, "screen lines to show, 1 to 200")
+	return func(pos []string) error {
+		if len(pos) != 2 || *lines < 0 || *lines > 200 {
+			return machineUsageErr(nil)
+		}
+		a := map[string]any{"machine": pos[0], "session": pos[1]}
+		if *lines > 0 {
+			a["lines"] = *lines
+		}
+		return c.runAction(ctx, f, "session.read", a, c.printMachineScreen)
+	}
+}
+
+// machineAsk registers the flags of `machine ask` and returns the run step.
+func (c *cli) machineAsk(ctx context.Context, f *appFlags) func(pos []string) error {
+	timeout := f.fs.Int("timeout", 50, "the longest wait for the reply, 10 to 55 s")
+	write := f.fs.Bool("write", false, "let the agent change files")
+	return func(pos []string) error {
+		if len(pos) != 3 || strings.TrimSpace(pos[2]) == "" || *timeout < 10 || *timeout > 55 {
+			return machineUsageErr(nil)
+		}
+		a := map[string]any{"machine": pos[0], "session": pos[1], "text": pos[2], "timeoutSec": *timeout, "readOnly": !*write}
+		return c.runAction(ctx, f, "session.ask", a, nil)
+	}
+}
+
+// machineStart registers the flags of `machine start` and returns the run step.
+func (c *cli) machineStart(ctx context.Context, f *appFlags) func(pos []string) error {
+	repo := f.fs.String("repo", "", "the repo path on the machine")
+	agent := f.fs.String("agent", "", "the agent name; the default is the project default")
+	return func(pos []string) error {
+		if len(pos) != 2 || *repo == "" {
+			return machineUsageErr(errors.New("give the machine, the key and --repo"))
+		}
+		a := map[string]any{"machine": pos[0], "key": pos[1], "repo": *repo}
+		if *agent != "" {
+			a["agent"] = *agent
+		}
+		return c.runAction(ctx, f, "order.start", a, nil)
+	}
 }
 
 // printMachineSessions prints the sessions of machine.sessions. An offline machine has no rows.

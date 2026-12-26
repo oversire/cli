@@ -37,15 +37,20 @@ func (c *cli) openPage(ctx context.Context, command, start string, args []string
 	if err != nil {
 		return &exitError{2, err}
 	}
+	return c.openSend(ctx, f, p, *on)
+}
+
+// openSend asks the daemon to open p and prints where it opened.
+func (c *cli) openSend(ctx context.Context, f *appFlags, p fleet.LinkPath, on string) error {
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	res, err := d.Open(ctx, fleet.OpenRequest{Path: p.Route, Focus: p.Focus, On: *on, Agent: f.agent()})
+	res, err := d.Open(ctx, fleet.OpenRequest{Path: p.Route, Focus: p.Focus, On: on, Agent: f.agent()})
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {
 		return &exitError{1, errors.New("Update the daemon: oversire update")}
 	}
-	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusServiceUnavailable && *on == "" {
+	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusServiceUnavailable && on == "" {
 		return c.openHere(ctx, p.Web(d.base), *f.json)
 	}
 	if err != nil {
