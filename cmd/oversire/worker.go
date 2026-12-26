@@ -205,49 +205,52 @@ func (c *cli) workerWait(ctx context.Context, args []string) error {
 		return err
 	}
 	deadline := time.Now().Add(*timeout)
-	key, text, last := "", "", worker.Wake{}
+	got := waited{ref: ref}
 	if *run != "" {
-		first, err := c.waitRun(ctx, d, *run, *reader, deadline)
-		if err != nil {
+		if got, err = c.waitRun(ctx, d, *run, *reader, deadline); err != nil {
 			return err
 		}
-		if first.ref == "" && first.text == "" {
+		if got.ref == "" && got.text == "" {
 			fmt.Fprintf(c.out, "No session worker of the run %s works or is parked.\n", *run)
 			return nil
 		}
-		key, ref, text, last = first.key, first.ref, first.text, first.wake
-	} else if last, err = c.waitOne(ctx, d, ref, *reader, deadline); err != nil {
+	} else if got.wake, err = c.waitOne(ctx, d, ref, *reader, deadline); err != nil {
 		return err
 	}
-	if text != "" {
+	return c.workerWoke(ctx, d, got, *reader)
+}
+
+// workerWoke prints the end of a wait: the new state, the header of the unread turns at the timeout, or the read.
+func (c *cli) workerWoke(ctx context.Context, d daemonClient, got waited, reader string) error {
+	if got.text != "" {
 		// A worker on another machine has no turns here: the run says its new state, or that it works on.
-		fmt.Fprintf(c.out, "%s\n%s\n", key, text)
-		if last.Reason == worker.WakeNone {
+		fmt.Fprintf(c.out, "%s\n%s\n", got.key, got.text)
+		if got.wake.Reason == worker.WakeNone {
 			return &exitError{exitWaitTimeout, errSilent}
 		}
 		return nil
 	}
-	if last.Reason == worker.WakeNone {
+	if got.wake.Reason == worker.WakeNone {
 		// The header of a read shows the unread turns. The wake header has no reader.
-		r, err := fetchRead(ctx, d, ref, *reader, worker.MaxLimit)
+		r, err := fetchRead(ctx, d, got.ref, reader, worker.MaxLimit)
 		if err != nil {
 			return err
 		}
-		if key != "" {
-			fmt.Fprintln(c.out, key)
+		if got.key != "" {
+			fmt.Fprintln(c.out, got.key)
 		}
 		if err := (worker.Fold{}).WriteHeader(c.out, r.Header); err != nil {
 			return err
 		}
 		return &exitError{exitWaitTimeout, errSilent}
 	}
-	if last.Reason == worker.WakeStall {
+	if got.wake.Reason == worker.WakeStall {
 		fmt.Fprintln(c.out, "Stalled: the worker made no turn for too long.")
 	}
-	if key != "" {
-		fmt.Fprintln(c.out, key)
+	if got.key != "" {
+		fmt.Fprintln(c.out, got.key)
 	}
-	return c.showRead(ctx, d, ref, *reader, 0, false)
+	return c.showRead(ctx, d, got.ref, reader, 0, false)
 }
 
 // waited is the end of the wait on one worker of a run. text is the new state of a worker on another machine,
@@ -409,6 +412,146 @@ func workerParse(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// workerStartCall is one call of worker start.
+type workerStartCall struct {
+	key, harness, agent, model, dir, plan, session, run, machine, root string
+	budget                                                             time.Duration
+	remote                                                             bool
+	account, effort                                                    string // of the OverSire agent
+}
+
+func (c *cli) workerStartParse(args []string) (*workerStartCall, error) {
+	a := &workerStartCall{}
+	fs := flag.NewFlagSet("worker start", flag.ContinueOnError)
+	fs.SetOutput(c.out)
+	fs.StringVar(&a.harness, "harness", "", "the agent CLI of the worker, for example codex")
+	fs.StringVar(&a.agent, "agent", "", "the OverSire agent of the worker: it gives the CLI, the model, the effort and the account")
+	fs.StringVar(&a.model, "model", "", "the model of the worker")
+	fs.StringVar(&a.dir, "dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace, or the group of the run; not for a worker on another machine")
+	fs.StringVar(&a.plan, "plan", "", "the file with the plan of the worker; the default in a run is <Files>/prompts/<KEY>.md")
+	fs.StringVar(&a.session, "session", c.agentSession().id, "the session id of the overseer")
+	fs.DurationVar(&a.budget, "budget-time", worker.DefaultBudget, "the time budget of the worker")
+	fs.StringVar(&a.run, "run", "", "the conductor run of the ticket; the ticket is in the state starting")
+	fs.StringVar(&a.machine, "machine", c.machine(), "the machine of the worker; another machine of the group needs --run and a run that lists it")
+	fs.StringVar(&a.root, "root", "", "the workspace root on the other machine; the default is the root of the run")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	a.remote = a.machine != c.machine()
+	if len(pos) != 1 || (a.harness != "" && a.agent != "") || a.budget <= 0 || a.root != "" && !a.remote {
+		return nil, &exitError{2, errors.New(workerUsage)}
+	}
+	if a.session == "" {
+		return nil, &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID.")}
+	}
+	if a.remote && (a.run == "" || a.dir != "") {
+		return nil, &exitError{2, errors.New("A worker on another machine is a worker of a run: give --run. Give no --dir: the folder is <root>/.wt/<key> on that machine.")}
+	}
+	a.key = strings.ToUpper(pos[0])
+	return a, nil
+}
+
+// workerStartTicket reads the run of the call and its ticket, which must be starting. With no --run, both are empty.
+func (c *cli) workerStartTicket(ctx context.Context, d daemonClient, a *workerStartCall) (conduct.ConductRun, conduct.ConductWorker, error) {
+	var run conduct.ConductRun
+	var none conduct.ConductWorker
+	if a.run == "" {
+		return run, none, nil
+	}
+	if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(a.run), nil, &run); err != nil {
+		return run, none, conductErr(err)
+	}
+	i := slices.IndexFunc(run.Tickets, func(t conduct.ConductWorker) bool { return t.Key == a.key })
+	if i < 0 {
+		return run, none, &exitError{1, fmt.Errorf("The run %s has no ticket %s.", run.ID, a.key)}
+	}
+	w := run.Tickets[i]
+	if w.State != conduct.WorkerStarting {
+		return run, none, &exitError{1, fmt.Errorf("%s is %s in the run %s. Run conduct next first.", a.key, w.State, run.ID)}
+	}
+	if a.agent == "" && a.harness == "" {
+		a.agent = run.Agent
+	}
+	return run, w, nil
+}
+
+// workerStartAgent takes the CLI, the model, the effort and the account of the agent. The call must end with a CLI.
+func (c *cli) workerStartAgent(ctx context.Context, d daemonClient, a *workerStartCall) error {
+	if a.agent != "" {
+		var v agentdef.AgentView
+		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(a.agent), nil, &v); err != nil {
+			return agentErr(err)
+		}
+		a.harness, a.account, a.effort = v.Def.CLI, v.Def.Account, v.Def.Effort
+		if a.model == "" {
+			a.model = v.Def.Model
+		}
+		if a.harness == "" {
+			return &exitError{1, fmt.Errorf("The agent %s has no CLI. Give --harness.", a.agent)}
+		}
+	}
+	if a.harness == "" {
+		return &exitError{2, errors.New(workerUsage)}
+	}
+	return nil
+}
+
+// workerFolder gives the folder of a worker on this machine: --dir, else the group of the run, else .wt/<key>.
+func (c *cli) workerFolder(a *workerStartCall, wd, group string) string {
+	folder := cmp.Or(a.dir, group)
+	switch {
+	case folder == "":
+		return filepath.Join(c.sweepRoot(), ".wt", strings.ToLower(a.key))
+	case !filepath.IsAbs(folder):
+		return filepath.Join(wd, folder)
+	}
+	return folder
+}
+
+// workerPlan reads the plan file: --plan, else the prompt of the ticket in the files of the run. No file is no plan.
+func workerPlan(a *workerStartCall, wd, files string) (string, error) {
+	file := a.plan
+	if file == "" && files != "" {
+		file = filepath.Join(files, "prompts", a.key+".md")
+	}
+	if file == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(wd, file)
+	}
+	b, err := os.ReadFile(file)
+	return string(b), err
+}
+
+// workerPost asks the daemon to start the worker. It reads the body of a 409 itself: a hold of the pace comes in it.
+func (c *cli) workerPost(ctx context.Context, d daemonClient, req worker.StartRequest) (worker.Started, error) {
+	var got worker.Started
+	body, err := json.Marshal(req)
+	if err != nil {
+		return got, err
+	}
+	resp, err := d.do(ctx, "POST", "/v1/workers", body)
+	if err != nil {
+		return got, startErr(d.noAnswer())
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var held worker.HeldReply
+	if resp.StatusCode == http.StatusConflict && json.Unmarshal(data, &held) == nil && held.Held.Account != "" {
+		fmt.Fprintln(c.out, heldMessage(held.Held, time.Now()))
+		return got, &exitError{exitPaceHeld, errSilent}
+	}
+	if resp.StatusCode/100 != 2 {
+		return got, startErr(d.statusError(resp, data))
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		return got, fmt.Errorf("The daemon answer is not valid: %w", err)
+	}
+	return got, nil
+}
+
 // workerStart starts the worker session of an item. The overseer runs it.
 // With --run, the item is a ticket of a conductor run that starts: the folder, the plan and the agent come
 // from the run, and the run learns the session (OVERSIRE-1156).
@@ -416,36 +559,13 @@ func workerParse(fs *flag.FlagSet, args []string) ([]string, error) {
 // fetches the run branch, makes the group there and starts the session. The group of the ticket on this machine
 // goes first, so that the branch of the ticket can come back here (OVERSIRE-1158).
 func (c *cli) workerStart(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("worker start", flag.ContinueOnError)
-	fs.SetOutput(c.out)
-	harness := fs.String("harness", "", "the agent CLI of the worker, for example codex")
-	agent := fs.String("agent", "", "the OverSire agent of the worker: it gives the CLI, the model, the effort and the account")
-	model := fs.String("model", "", "the model of the worker")
-	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace, or the group of the run; not for a worker on another machine")
-	plan := fs.String("plan", "", "the file with the plan of the worker; the default in a run is <Files>/prompts/<KEY>.md")
-	session := fs.String("session", c.agentSession().id, "the session id of the overseer")
-	budget := fs.Duration("budget-time", worker.DefaultBudget, "the time budget of the worker")
-	run := fs.String("run", "", "the conductor run of the ticket; the ticket is in the state starting")
-	machine := fs.String("machine", c.machine(), "the machine of the worker; another machine of the group needs --run and a run that lists it")
-	root := fs.String("root", "", "the workspace root on the other machine; the default is the root of the run")
-	pos, err := workerParse(fs, args)
+	a, err := c.workerStartParse(args)
 	if err != nil {
 		return err
-	}
-	remote := *machine != c.machine()
-	if len(pos) != 1 || (*harness != "" && *agent != "") || *budget <= 0 || *root != "" && !remote {
-		return &exitError{2, errors.New(workerUsage)}
-	}
-	if *session == "" {
-		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID.")}
-	}
-	if remote && (*run == "" || *dir != "") {
-		return &exitError{2, errors.New("A worker on another machine is a worker of a run: give --run. Give no --dir: the folder is <root>/.wt/<key> on that machine.")}
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
 	}
-	key := strings.ToUpper(pos[0])
 	wd, err := c.workdir()
 	if err != nil {
 		return err
@@ -454,103 +574,37 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	group, files := "", ""
-	var runRec conduct.ConductRun
-	var w *conduct.ConductWorker
-	if *run != "" {
-		if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(*run), nil, &runRec); err != nil {
-			return conductErr(err)
-		}
-		i := slices.IndexFunc(runRec.Tickets, func(t conduct.ConductWorker) bool { return t.Key == key })
-		if i < 0 {
-			return &exitError{1, fmt.Errorf("The run %s has no ticket %s.", runRec.ID, key)}
-		}
-		w = &runRec.Tickets[i]
-		if w.State != conduct.WorkerStarting {
-			return &exitError{1, fmt.Errorf("%s is %s in the run %s. Run conduct next first.", key, w.State, runRec.ID)}
-		}
-		group, files = w.Group, runRec.Files
-		if *agent == "" && *harness == "" {
-			*agent = runRec.Agent
-		}
-	}
-	account, effort := "", ""
-	if *agent != "" {
-		var v agentdef.AgentView
-		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(*agent), nil, &v); err != nil {
-			return agentErr(err)
-		}
-		*harness, account, effort = v.Def.CLI, v.Def.Account, v.Def.Effort
-		if *model == "" {
-			*model = v.Def.Model
-		}
-		if *harness == "" {
-			return &exitError{1, fmt.Errorf("The agent %s has no CLI. Give --harness.", *agent)}
-		}
-	}
-	if *harness == "" {
-		return &exitError{2, errors.New(workerUsage)}
-	}
-	if remote {
-		return c.workerStartThere(ctx, d, runRec, *w, *machine, cmp.Or(*root, runRec.Root), *harness, *model, effort, account, *session)
-	}
-	folder := cmp.Or(*dir, group)
-	switch {
-	case folder == "":
-		folder = filepath.Join(c.sweepRoot(), ".wt", strings.ToLower(key))
-	case !filepath.IsAbs(folder):
-		folder = filepath.Join(wd, folder)
-	}
-	file := *plan
-	if file == "" && files != "" {
-		file = filepath.Join(files, "prompts", key+".md")
-	}
-	var text string
-	if file != "" {
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(wd, file)
-		}
-		b, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		text = string(b)
-	}
-	// The call reads the body of a 409 itself: a hold of the pace comes in it.
-	body, err := json.Marshal(worker.StartRequest{Key: key, Harness: *harness, Model: *model, Effort: effort, Dir: folder, Plan: text, Overseer: *session,
-		Budget: *budget, Account: account, Run: *run})
+	run, ticket, err := c.workerStartTicket(ctx, d, a)
 	if err != nil {
 		return err
 	}
-	resp, err := d.do(ctx, "POST", "/v1/workers", body)
+	if err := c.workerStartAgent(ctx, d, a); err != nil {
+		return err
+	}
+	if a.remote {
+		return c.workerStartThere(ctx, d, run, ticket, a.machine, cmp.Or(a.root, run.Root), a.harness, a.model, a.effort, a.account, a.session)
+	}
+	folder := c.workerFolder(a, wd, ticket.Group)
+	text, err := workerPlan(a, wd, run.Files)
 	if err != nil {
-		return startErr(d.noAnswer())
+		return err
 	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var held worker.HeldReply
-	if resp.StatusCode == http.StatusConflict && json.Unmarshal(data, &held) == nil && held.Held.Account != "" {
-		fmt.Fprintln(c.out, heldMessage(held.Held, time.Now()))
-		return &exitError{exitPaceHeld, errSilent}
+	got, err := c.workerPost(ctx, d, worker.StartRequest{Key: a.key, Harness: a.harness, Model: a.model, Effort: a.effort, Dir: folder, Plan: text,
+		Overseer: a.session, Budget: a.budget, Account: a.account, Run: a.run})
+	if err != nil {
+		return err
 	}
-	if resp.StatusCode/100 != 2 {
-		return startErr(d.statusError(resp, data))
-	}
-	var got worker.Started
-	if err := json.Unmarshal(data, &got); err != nil {
-		return fmt.Errorf("The daemon answer is not valid: %w", err)
-	}
-	if *run != "" {
-		p := conduct.ConductWorkerPatch{State: conduct.WorkerWorking, Kind: conduct.ConductSession, Session: got.Record.Session, Harness: *harness, Model: *model, Account: account}
-		if err := d.call(ctx, http.MethodPatch, "/v1/runs/"+url.PathEscape(*run)+"/workers/"+url.PathEscape(key), p, nil); err != nil {
+	if a.run != "" {
+		p := conduct.ConductWorkerPatch{State: conduct.WorkerWorking, Kind: conduct.ConductSession, Session: got.Record.Session, Harness: a.harness, Model: a.model, Account: a.account}
+		if err := d.call(ctx, http.MethodPatch, "/v1/runs/"+url.PathEscape(a.run)+"/workers/"+url.PathEscape(a.key), p, nil); err != nil {
 			return conductErr(err)
 		}
 	}
 	if got.Reused {
-		fmt.Fprintf(c.out, "The worker %s for %s is live. You oversee it now.\n", got.Record.Session, key)
+		fmt.Fprintf(c.out, "The worker %s for %s is live. You oversee it now.\n", got.Record.Session, a.key)
 		return nil
 	}
-	fmt.Fprintf(c.out, "Started the worker %s for %s in %s.\n", got.Record.Session, key, folder)
+	fmt.Fprintf(c.out, "Started the worker %s for %s in %s.\n", got.Record.Session, a.key, folder)
 	return nil
 }
 
@@ -587,33 +641,72 @@ func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run conduct.
 	return nil
 }
 
+// workerVerdict is one call of worker done.
+type workerVerdict struct{ key, verdict, note, report string }
+
+func (c *cli) workerDoneParse(args []string) (workerVerdict, error) {
+	var v workerVerdict
+	fs := flag.NewFlagSet("worker done", flag.ContinueOnError)
+	fs.SetOutput(c.out)
+	fs.StringVar(&v.verdict, "verdict", "", "done or blocked")
+	fs.StringVar(&v.note, "note", "", "one line for the overseer (300 characters at most)")
+	fs.StringVar(&v.report, "report-file", "", "the JSON report of a worker of a run; a ticket of an open run needs it")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return v, err
+	}
+	if len(pos) > 0 || (v.verdict != "done" && v.verdict != "blocked") {
+		return v, &exitError{2, errors.New(workerUsage)}
+	}
+	wd, err := c.workdir()
+	if err != nil {
+		return v, err
+	}
+	_, name, ok := sessionbook.GroupOf(wd)
+	if !ok {
+		return v, &exitError{2, errors.New("Run the command in a worktree group .wt/<key>.")}
+	}
+	v.key = strings.ToUpper(name)
+	if r := []rune(v.note); len(r) > 300 {
+		v.note = string(r[:300])
+	}
+	return v, nil
+}
+
+// workerReport checks the report file and sends it to the open run of the ticket, the first of runs.
+func (c *cli) workerReport(ctx context.Context, d daemonClient, v workerVerdict, runs []conduct.ConductRun) error {
+	if len(runs) > 0 && v.report == "" {
+		return &exitError{2, fmt.Errorf("Give --report-file: %s is a ticket of the open run %s.", v.key, runs[0].ID)}
+	}
+	if v.report == "" {
+		return nil
+	}
+	b, err := os.ReadFile(v.report)
+	if err != nil {
+		return err
+	}
+	var rep conduct.ConductReport
+	if err := app.Decode(b, &rep); err != nil {
+		return &exitError{2, fmt.Errorf("The file %s is not a report: %v", v.report, err)}
+	}
+	rep.Verdict, rep.Note = v.verdict, v.note
+	if len(runs) == 0 {
+		return nil
+	}
+	path := "/v1/runs/" + url.PathEscape(runs[0].ID) + "/workers/" + url.PathEscape(v.key)
+	if err := d.call(ctx, http.MethodPost, path+"/report", rep, nil); err != nil {
+		return conductErr(err)
+	}
+	return nil
+}
+
 // workerDone reports the end of the work. The worker agent runs it in its worktree group.
 // A worker of a run reports with a JSON file: the report goes to the run, then the worker session of the key
 // gets the verdict (OVERSIRE-1156).
 func (c *cli) workerDone(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("worker done", flag.ContinueOnError)
-	fs.SetOutput(c.out)
-	verdict := fs.String("verdict", "", "done or blocked")
-	note := fs.String("note", "", "one line for the overseer (300 characters at most)")
-	report := fs.String("report-file", "", "the JSON report of a worker of a run; a ticket of an open run needs it")
-	pos, err := workerParse(fs, args)
+	v, err := c.workerDoneParse(args)
 	if err != nil {
 		return err
-	}
-	if len(pos) > 0 || (*verdict != "done" && *verdict != "blocked") {
-		return &exitError{2, errors.New(workerUsage)}
-	}
-	wd, err := c.workdir()
-	if err != nil {
-		return err
-	}
-	_, name, ok := sessionbook.GroupOf(wd)
-	if !ok {
-		return &exitError{2, errors.New("Run the command in a worktree group .wt/<key>.")}
-	}
-	key := strings.ToUpper(name)
-	if r := []rune(*note); len(r) > 300 {
-		*note = string(r[:300])
 	}
 	// The daemon learns the actor from the agent header: the rows of the report name the worker.
 	d, err := c.agentClient()
@@ -621,46 +714,28 @@ func (c *cli) workerDone(ctx context.Context, args []string) error {
 		return err
 	}
 	var runs []conduct.ConductRun
-	if err := d.call(ctx, http.MethodGet, "/v1/runs?open=1&worker="+url.QueryEscape(key), nil, &runs); err != nil {
+	if err := d.call(ctx, http.MethodGet, "/v1/runs?open=1&worker="+url.QueryEscape(v.key), nil, &runs); err != nil {
 		return conductErr(err)
 	}
-	inRun := len(runs) > 0
-	if inRun && *report == "" {
-		return &exitError{2, fmt.Errorf("Give --report-file: %s is a ticket of the open run %s.", key, runs[0].ID)}
-	}
-	if *report != "" {
-		b, err := os.ReadFile(*report)
-		if err != nil {
-			return err
-		}
-		var rep conduct.ConductReport
-		if err := app.Decode(b, &rep); err != nil {
-			return &exitError{2, fmt.Errorf("The file %s is not a report: %v", *report, err)}
-		}
-		rep.Verdict, rep.Note = *verdict, *note
-		if inRun {
-			path := "/v1/runs/" + url.PathEscape(runs[0].ID) + "/workers/" + url.PathEscape(key)
-			if err := d.call(ctx, http.MethodPost, path+"/report", rep, nil); err != nil {
-				return conductErr(err)
-			}
-		}
+	if err := c.workerReport(ctx, d, v, runs); err != nil {
+		return err
 	}
 	// A subagent of a conductor has no worker session: the 404 of its done route is fine.
-	body := map[string]string{"verdict": *verdict, "note": *note}
-	if err := d.call(ctx, http.MethodPost, workerPath(key)+"/done", body, nil); err != nil {
+	body := map[string]string{"verdict": v.verdict, "note": v.note}
+	if err := d.call(ctx, http.MethodPost, workerPath(v.key)+"/done", body, nil); err != nil {
 		var de *daemonError
 		if !errors.As(err, &de) || de.Status != http.StatusNotFound {
 			return err
 		}
 	}
 	next := ""
-	if inRun {
+	if len(runs) > 0 {
 		next = " The conductor reads the report."
-		if *verdict == "done" {
+		if v.verdict == "done" {
 			next = " The conductor merges."
 		}
 	}
-	fmt.Fprintf(c.out, "Reported %s for %s.%s\n", *verdict, key, next)
+	fmt.Fprintf(c.out, "Reported %s for %s.%s\n", v.verdict, v.key, next)
 	return nil
 }
 

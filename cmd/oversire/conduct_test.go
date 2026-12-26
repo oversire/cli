@@ -104,7 +104,7 @@ func scopeApp(app *fakeApp, loaded, total int) *[]string {
 	var starts []string
 	app.answer = func(call appCall) coreapp.AppCallResult {
 		var args struct{ Key string }
-		json.Unmarshal(call.Args, &args)
+		_ = json.Unmarshal(call.Args, &args)
 		switch call.Action {
 		case "epic.scope":
 			return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "Critical path: 2 leaf tickets.", Data: json.RawMessage(strings.Replace(scopeJSON, `"loaded":3,"total":3`, fmt.Sprintf(`"loaded":%d,"total":%d`, loaded, total), 1))}
@@ -353,7 +353,7 @@ func TestConductPauseResumeStopCallTheirRoutes(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.dispatch(ctx, []string{"conduct", "status"}); exitCode(err) != 3 || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatalf("exit %d: %v", exitCode(err), err)
 	}
@@ -409,7 +409,7 @@ func fakeRoot(t *testing.T, git bool, repos ...string) string {
 }
 
 // storedRun reads the run that the daemon keeps.
-func storedRun(t *testing.T, ctx context.Context, c *cli, id string) conduct.ConductRun {
+func storedRun(ctx context.Context, t *testing.T, c *cli, id string) conduct.ConductRun {
 	t.Helper()
 	d, err := c.agentClient()
 	if err != nil {
@@ -519,7 +519,7 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var p conduct.ConductPreview
-	json.Unmarshal(out.Bytes(), &p)
+	_ = json.Unmarshal(out.Bytes(), &p)
 	if p.Run.Conductor.Session != "cli:ses_child" || p.Run.Conductor.Harness != "opencode" || p.Run.Conductor.Model != "glm-5.4" || p.Run.Conductor.Account != "opencode:glm" {
 		t.Fatalf("%+v", p.Run.Conductor)
 	}
@@ -535,7 +535,7 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json"}); err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(out.Bytes(), &p)
+	_ = json.Unmarshal(out.Bytes(), &p)
 	if p.Run.Conductor.Session != "pane-7" || p.Run.Conductor.Model != "" || p.Run.Conductor.Harness != "" {
 		t.Fatalf("%+v", p.Run.Conductor)
 	}
@@ -551,7 +551,7 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json", "--conductor", "claude:opus"}); err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(out.Bytes(), &p)
+	_ = json.Unmarshal(out.Bytes(), &p)
 	if p.Run.Conductor.Session != "ses_1" || p.Run.Conductor.Harness != "claude" || p.Run.Conductor.Model != "opus" || p.Run.Conductor.Account != "" {
 		t.Fatalf("%+v", p.Run.Conductor)
 	}
@@ -618,7 +618,7 @@ func TestConductStartMakesTheBranchAndPostsTheRun(t *testing.T) {
 			t.Fatalf("%s: %q %v", repo, b, err)
 		}
 	}
-	r := storedRun(t, ctx, c, "r-4a44bd")
+	r := storedRun(ctx, t, c, "r-4a44bd")
 	if r.Machine != c.machine() || r.Root != c.wd || r.Worktree != run || len(r.Base) != 2 || r.Branch != "epic-4a44bd" || r.Slots != 2 ||
 		!reflect.DeepEqual(r.Repos, []string{"cli", "oversire"}) || r.Files == "" || r.Conductor.Session != "" || r.Conductor.Harness != "" {
 		t.Fatalf("%+v", r)
@@ -648,7 +648,7 @@ func TestConductStartMakesTheBranchAndPostsTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var p conduct.ConductPreview
-	json.Unmarshal(out2.Bytes(), &p)
+	_ = json.Unmarshal(out2.Bytes(), &p)
 	if p.Run.Workers != conduct.ConductSession || p.Run.Agent != "codex-general" || p.Run.AgentAccount != "codex:glm" || p.Run.Tickets[0].Kind != conduct.ConductSession {
 		t.Fatalf("%+v", p.Run)
 	}
@@ -737,7 +737,7 @@ start    OVERSIRE-1071 · ` + filepath.Join(files, "prompts", "OVERSIRE-1071.md"
 	if !reflect.DeepEqual(*starts, []string{"OVERSIRE-1070", "OVERSIRE-1071"}) {
 		t.Fatalf("%q", *starts)
 	}
-	if got := storedRun(t, ctx, c, "r-4a44bd"); got.Tickets[0].State != conduct.WorkerStarting || got.Tickets[2].State != conduct.WorkerOpen {
+	if got := storedRun(ctx, t, c, "r-4a44bd"); got.Tickets[0].State != conduct.WorkerStarting || got.Tickets[2].State != conduct.WorkerOpen {
 		t.Fatalf("%+v", got.Tickets)
 	}
 }
@@ -772,7 +772,7 @@ func TestConductNextJSON(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	// The outside blocker is in the record, and the conductor session of the next call did not replace the bound one.
-	stored := storedRun(t, context.Background(), c, "r-4a44bd")
+	stored := storedRun(context.Background(), t, c, "r-4a44bd")
 	if !reflect.DeepEqual(stored.Tickets[1].External, []string{"OVERSIRE-1040"}) || stored.Conductor.Session != "ses_1" {
 		t.Fatalf("%+v %s", stored.Tickets[1], stored.Conductor.Session)
 	}
@@ -822,7 +822,7 @@ func TestConductNextReleasesAFailedGroup(t *testing.T) {
 			t.Fatalf("%+v", item)
 		}
 	}
-	if stored := storedRun(t, context.Background(), c, "r-4a44bd"); stored.Tickets[0].State != conduct.WorkerOpen || stored.Tickets[1].State != conduct.WorkerOpen ||
+	if stored := storedRun(context.Background(), t, c, "r-4a44bd"); stored.Tickets[0].State != conduct.WorkerOpen || stored.Tickets[1].State != conduct.WorkerOpen ||
 		!strings.Contains(stored.Tickets[0].Note, "is open again") {
 		t.Fatalf("%+v %+v", stored.Tickets[0], stored.Tickets[1])
 	}
@@ -869,7 +869,7 @@ func TestConductBindCallsItsRoute(t *testing.T) {
 			t.Fatalf("%v: %v %q", step.args, err, out)
 		}
 	}
-	w := storedRun(t, ctx, c, "r-4a44bd").Tickets[0]
+	w := storedRun(ctx, t, c, "r-4a44bd").Tickets[0]
 	if w.Subagent != "child-1" || w.Until != nil || w.Note != "at the reserve" || w.Group != "/w/.wt/oversire-1070" {
 		t.Fatalf("%+v", w)
 	}
@@ -879,7 +879,7 @@ func TestConductBindCallsItsRoute(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "bind", "OVERSIRE-1071", "--run", "r-4a44bd"}); err != nil || out.String() != "OVERSIRE-1071 is open.\n" {
 		t.Fatalf("%v %q", err, out)
 	}
-	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[1]; w.Session != "cli:ses_child" || w.State != conduct.WorkerOpen || w.Subagent != "" {
+	if w := storedRun(ctx, t, c, "r-4a44bd").Tickets[1]; w.Session != "cli:ses_child" || w.State != conduct.WorkerOpen || w.Subagent != "" {
 		t.Fatalf("%+v", w)
 	}
 	// A move that the run refuses exits with 1, and a bad flag with 2.
@@ -1015,7 +1015,7 @@ func (g *gateFake) routes() []webserver.Route {
 		}},
 		{Pattern: "POST /v1/verify/runs", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var req checks.VerifyRequest
-			json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewDecoder(r.Body).Decode(&req)
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			g.posted = append(g.posted, req)
@@ -1149,9 +1149,10 @@ func TestConductMergeSkipsGate2WhenTreesDoNotCombine(t *testing.T) {
 			t.Fatal(err)
 		}
 		sha, gate := short(gitOut(t, dir, "rev-parse", "HEAD")), "skipped · the run branch did not move since the fork of oversire-1070"
-		if mode.gate == conduct.MergeGateOff {
+		switch mode.gate {
+		case conduct.MergeGateOff:
 			gate = "skipped · off"
-		} else if mode.gate == conduct.MergeGateEach {
+		case conduct.MergeGateEach:
 			gate = "cli · go test ./... · passed (2 tests)"
 		}
 		want := fold(fmt.Sprintf(`merged   cli %s
@@ -1209,7 +1210,7 @@ func TestConductMergeMergesCommentsAndRemovesTheGroup(t *testing.T) {
 		}
 	}
 	// The record: both tickets merged, the second with gate 2 and its tree.
-	stored := storedRun(t, ctx, c, r.ID)
+	stored := storedRun(ctx, t, c, r.ID)
 	a, b := stored.Tickets[0], stored.Tickets[1]
 	if stored.State != conduct.ConductRunning || a.State != conduct.WorkerMerged || a.Merged == nil || a.Merge.Gate != nil || a.Merge.Commits["cli"] != shas[0] ||
 		b.State != conduct.WorkerMerged || b.Merge == nil || b.Merge.Gate == nil || b.Merge.Gate.State != "passed" || len(b.Merge.Gate.Runs) != 1 ||
@@ -1289,7 +1290,7 @@ func TestConductMergeExits4OnConflict(t *testing.T) {
 		t.Fatalf("got\n%s", out)
 	}
 	// The ticket stays reported with its merge in conflict, and the merge stays open. The tracker heard nothing.
-	stored := storedRun(t, ctx, c, r.ID)
+	stored := storedRun(ctx, t, c, r.ID)
 	if w := stored.Tickets[0]; stored.State != conduct.ConductRunning || w.State != conduct.WorkerReported || w.Merge == nil || w.Merge.State != "conflict" ||
 		!reflect.DeepEqual(w.Merge.Conflicts, []string{"conduct/t0.go"}) {
 		t.Fatalf("%+v", w)
@@ -1314,7 +1315,7 @@ tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group 
 	if got := fold(out.String()); got != want {
 		t.Fatalf("got\n%s", out)
 	}
-	if stored := storedRun(t, ctx, c, r.ID); stored.Tickets[0].State != conduct.WorkerMerged || len(g.requests()) != 1 {
+	if stored := storedRun(ctx, t, c, r.ID); stored.Tickets[0].State != conduct.WorkerMerged || len(g.requests()) != 1 {
 		t.Fatalf("%+v %d requests", stored.Tickets[0], len(g.requests()))
 	}
 }
@@ -1339,7 +1340,7 @@ The run is paused: gate 2 failed after OVERSIRE-1070. Fix the run branch, then r
 	}
 	// The merge commit stays on the run branch and on the ticket. The ticket stays reported, the run is paused,
 	// and the tracker heard nothing.
-	stored := storedRun(t, ctx, c, r.ID)
+	stored := storedRun(ctx, t, c, r.ID)
 	if w := stored.Tickets[0]; stored.State != conduct.ConductPaused || stored.Reason != "Gate 2 failed after OVERSIRE-1070. Fix the run branch, then merge OVERSIRE-1070 again." ||
 		w.State != conduct.WorkerReported || w.Merged != nil || w.Merge == nil || w.Merge.State != "gateFailed" || w.Merge.Commits["cli"] != gitOut(t, dir, "rev-parse", "HEAD") ||
 		w.Merge.Gate.State != "failed" || w.Merge.Gate.Runs[0].Failed != 1 {
@@ -1366,7 +1367,7 @@ tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group 
 	if got := fold(out.String()); got != want {
 		t.Fatalf("got\n%s", out)
 	}
-	if stored := storedRun(t, ctx, c, r.ID); stored.State != conduct.ConductRunning || stored.Reason != "" || stored.Tickets[0].State != conduct.WorkerMerged || stored.Tickets[0].Merge.Commits["cli"] != merge ||
+	if stored := storedRun(ctx, t, c, r.ID); stored.State != conduct.ConductRunning || stored.Reason != "" || stored.Tickets[0].State != conduct.WorkerMerged || stored.Tickets[0].Merge.Commits["cli"] != merge ||
 		logKinds(stored) != "conduct.paused,conduct.merged,conduct.resumed" {
 		t.Fatalf("%s %s %s", stored.State, stored.Reason, logKinds(stored))
 	}
@@ -1421,7 +1422,7 @@ merged   epic-4a44bd → main in cli, oversire (local, not pushed)`, short(gitOu
 		t.Fatal("main of oversire moved")
 	}
 	// The record: done, with gate 3 and the merges to main.
-	stored := storedRun(t, context.Background(), c, r.ID)
+	stored := storedRun(context.Background(), t, c, r.ID)
 	if f := stored.Finish; stored.State != conduct.ConductDone || stored.Ended == nil || f == nil || f.Gate.Gate != 3 || len(f.Gate.Runs) != 3 || len(f.Gate.Trees) != 2 ||
 		f.Main["cli"] != gitOut(t, cli, "rev-parse", "main") || f.Main["oversire"] != gitOut(t, over, "rev-parse", "main") || f.Stopped {
 		t.Fatalf("%s %+v", stored.State, f)
@@ -1485,7 +1486,7 @@ func TestConductFinishStopsForTheUser(t *testing.T) {
 	if got := out.String(); !strings.HasSuffix(got, "gate 3   passed · the run waits for you: oversire conduct finish r-4a44bd --merge\n") || app.count() != 0 {
 		t.Fatalf("got\n%s", out)
 	}
-	if stored := storedRun(t, ctx, c, r.ID); stored.State != conduct.ConductWaiting || stored.Reason != "Gate 3 passed. Merge to main with conduct finish --merge." || stored.Ended != nil ||
+	if stored := storedRun(ctx, t, c, r.ID); stored.State != conduct.ConductWaiting || stored.Reason != "Gate 3 passed. Merge to main with conduct finish --merge." || stored.Ended != nil ||
 		!stored.Finish.Stopped || stored.Finish.Gate.State != "passed" || stored.Finish.Main == nil || gitOut(t, cli, "rev-parse", "main") != before {
 		t.Fatalf("%s %s %+v", stored.State, stored.Reason, stored.Finish)
 	}
@@ -1498,7 +1499,7 @@ func TestConductFinishStopsForTheUser(t *testing.T) {
 		t.Fatalf("got\n%s\n%+v", out, g.requests())
 	}
 	// main holds the run branch of cli. The run branch did not move, so main is at the same commit.
-	if stored := storedRun(t, ctx, c, r.ID); stored.State != conduct.ConductDone || stored.Finish.Stopped || len(stored.Finish.Main) != 2 ||
+	if stored := storedRun(ctx, t, c, r.ID); stored.State != conduct.ConductDone || stored.Finish.Stopped || len(stored.Finish.Main) != 2 ||
 		gitOut(t, cli, "rev-parse", "main") != gitOut(t, filepath.Join(r.Worktree, "cli"), "rev-parse", "HEAD") || app.count() != 1 {
 		t.Fatalf("%s %+v %d app calls", stored.State, stored.Finish, app.count())
 	}
@@ -1518,7 +1519,7 @@ func TestConductFinishMergeReusesAPassedGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	posted := g.requests()
-	if len(posted) != 4 || storedRun(t, ctx, c, r.ID).State != conduct.ConductDone {
+	if len(posted) != 4 || storedRun(ctx, t, c, r.ID).State != conduct.ConductDone {
 		t.Fatalf("%d requests", len(posted))
 	}
 }
@@ -1606,7 +1607,7 @@ func TestConductFinishStopsOnAProblem(t *testing.T) {
 				t.Fatalf("got\n%s", out)
 			}
 			// The run waits or stays finishing. The log has the line of the outcome, or only the start of gate 3.
-			stored := storedRun(t, ctx, c, r.ID)
+			stored := storedRun(ctx, t, c, r.ID)
 			want := ",conduct.finished"
 			if tc.state == conduct.ConductFinishing {
 				want = "" // only the line of the start of gate 3, with no kind
@@ -1620,7 +1621,7 @@ func TestConductFinishStopsOnAProblem(t *testing.T) {
 			}
 			// The finish again ends the run: main holds the run branch of each repo.
 			tc.fix(t, r)
-			if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil || storedRun(t, ctx, c, r.ID).State != conduct.ConductDone {
+			if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil || storedRun(ctx, t, c, r.ID).State != conduct.ConductDone {
 				t.Fatalf("%v", err)
 			}
 			for _, repo := range r.Repos {
@@ -1689,7 +1690,7 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 	run("conduct", "next")
 	var gates []*gateFake
 	for i, key := range []string{"OVERSIRE-1068", "OVERSIRE-1072"} {
-		r := storedRun(t, ctx, c, "r-4a44bd")
+		r := storedRun(ctx, t, c, "r-4a44bd")
 		if r.Tickets[i].State != conduct.WorkerStarting || r.Tickets[i].Group == "" {
 			t.Fatalf("%s is %s", key, r.Tickets[i].State)
 		}
@@ -1707,7 +1708,7 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 	// The tickets change cli only: its run branch has the two merges and its main three, the last being the merge
 	// of the run branch. The run branch of oversire did not move, so main stays at the first commit. The branches
 	// of the workers are gone in each repo. (Each repo starts with one commit that is not a merge.)
-	stored := storedRun(t, ctx, c, "r-4a44bd")
+	stored := storedRun(ctx, t, c, "r-4a44bd")
 	for repo, want := range map[string][2]string{"cli": {"2", "3"}, "oversire": {"0", "0"}} {
 		main, wt := filepath.Join(stored.Root, repo), filepath.Join(stored.Worktree, repo)
 		if got := gitOut(t, wt, "rev-list", "--merges", "--count", stored.Branch); got != want[0] || gitOut(t, main, "rev-list", "--merges", "--count", "main") != want[1] {
@@ -1782,7 +1783,7 @@ func TestConductStartChecksTheWorkerMachines(t *testing.T) {
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--worker-machines", "mac-mini"}); err != nil {
 		t.Fatal(err)
 	}
-	if r := storedRun(t, ctx, c, "r-4a44bd"); !reflect.DeepEqual(r.WorkerMachines, []string{"mac-mini"}) ||
+	if r := storedRun(ctx, t, c, "r-4a44bd"); !reflect.DeepEqual(r.WorkerMachines, []string{"mac-mini"}) ||
 		!strings.Contains(out.String(), "  workers on: "+c.machine()+", mac-mini\n") {
 		t.Fatalf("%q\n%s", r.WorkerMachines, out)
 	}
@@ -1802,10 +1803,10 @@ func TestConductMergeFetchesARemoteWorkerFirst(t *testing.T) {
 		}
 		if x.Body["key"] == "OVERSIRE-1091" {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "mac-mini has 1a2b3c4 for oversire, the report says 0000000. The worker did not commit all its work."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "mac-mini has 1a2b3c4 for oversire, the report says 0000000. The worker did not commit all its work."})
 			return true
 		}
-		json.NewEncoder(w).Encode(conduct.Fetched{Heads: map[string]string{"oversire": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4"}})
+		_ = json.NewEncoder(w).Encode(conduct.Fetched{Heads: map[string]string{"oversire": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4"}})
 		return true
 	}
 	fakeDaemon(t, c, rec)

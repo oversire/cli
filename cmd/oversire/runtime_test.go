@@ -31,7 +31,7 @@ func (d *rtDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Unlock()
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "no route"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "no route"})
 		return
 	}
 	writeJSON(w, v)
@@ -235,7 +235,7 @@ func TestWorkspaceRm(t *testing.T) {
 	}
 	r, body := d.last()
 	var rm session.WorkspaceRemove
-	json.Unmarshal([]byte(body), &rm)
+	_ = json.Unmarshal([]byte(body), &rm)
 	if r != "DELETE /v1/workspaces/w1" || rm != (session.WorkspaceRemove{Runtime: "orca", Force: true, RunHooks: true}) {
 		t.Fatal(r, body)
 	}

@@ -43,24 +43,10 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page server.LogsPage
 	switch {
 	case len(pos) == 0:
 		q := url.Values{"level": {*level}, "source": {*source}, "trace": {*trace}, "q": {*grep}, "limit": {strconv.Itoa(*n)}}
-		if err := d.call(ctx, http.MethodGet, "/v1/logs?"+q.Encode(), nil, &page); err != nil {
-			return err
-		}
-		if *asJSON {
-			return c.ciJSON(page)
-		}
-		for _, l := range page.Lines {
-			var attrs strings.Builder
-			for _, k := range slices.Sorted(maps.Keys(l.Attrs)) {
-				fmt.Fprintf(&attrs, " %s=%q", k, l.Attrs[k])
-			}
-			fmt.Fprintf(c.out, "%s %-5s %s%s\n", l.At.Local().Format(time.DateTime), strings.ToUpper(l.Level), l.Message, attrs.String())
-		}
-		return nil
+		return c.logsShow(ctx, d, q, *asJSON)
 	case len(pos) == 1 && pos[0] == "clear":
 		if err := d.call(ctx, http.MethodDelete, "/v1/logs", nil, nil); err != nil {
 			return err
@@ -68,21 +54,47 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, "The log is empty.")
 		return nil
 	case len(pos) <= 2 && pos[0] == "level":
-		if len(pos) == 1 {
-			err = d.call(ctx, http.MethodGet, "/v1/logs?limit=1", nil, &page)
-		} else {
-			err = d.call(ctx, http.MethodPut, "/v1/logs/settings", server.LogsSettings{Level: pos[1]}, &page)
-		}
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "The log level is %s.\n", page.Level)
-		if page.Fixed {
-			fmt.Fprintln(c.out, "OVERSIRE_LOG_LEVEL sets the level. The setting applies when the variable is not set.")
-		}
-		return nil
+		return c.logsLevel(ctx, d, pos[1:])
 	}
 	return usage
+}
+
+// logsShow prints the lines of the log that q asks for.
+func (c *cli) logsShow(ctx context.Context, d daemonClient, q url.Values, asJSON bool) error {
+	var page server.LogsPage
+	if err := d.call(ctx, http.MethodGet, "/v1/logs?"+q.Encode(), nil, &page); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.ciJSON(page)
+	}
+	for _, l := range page.Lines {
+		var attrs strings.Builder
+		for _, k := range slices.Sorted(maps.Keys(l.Attrs)) {
+			fmt.Fprintf(&attrs, " %s=%q", k, l.Attrs[k])
+		}
+		fmt.Fprintf(c.out, "%s %-5s %s%s\n", l.At.Local().Format(time.DateTime), strings.ToUpper(l.Level), l.Message, attrs.String())
+	}
+	return nil
+}
+
+// logsLevel shows the log level. With one value in set, it sets the level first.
+func (c *cli) logsLevel(ctx context.Context, d daemonClient, set []string) error {
+	var page server.LogsPage
+	var err error
+	if len(set) == 0 {
+		err = d.call(ctx, http.MethodGet, "/v1/logs?limit=1", nil, &page)
+	} else {
+		err = d.call(ctx, http.MethodPut, "/v1/logs/settings", server.LogsSettings{Level: set[0]}, &page)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "The log level is %s.\n", page.Level)
+	if page.Fixed {
+		fmt.Fprintln(c.out, "OVERSIRE_LOG_LEVEL sets the level. The setting applies when the variable is not set.")
+	}
+	return nil
 }
 
 const logsHelp = `  oversire logs [--level L] [--source S] [--trace ID] [--grep T] [-n N] [--json]

@@ -45,11 +45,17 @@ func (c *cli) step(ctx context.Context, args []string) error {
 	if s := r.Runbook.Step(*step); s != nil {
 		name = s.Name
 	}
+	fmt.Fprintf(c.out, "Step %d of %d %s: %s. Next: %s.\n", r.Runbook.Index(*step)+1, len(r.Runbook.Steps), name, *verdict, stepNext(r, *step))
+	return nil
+}
+
+// stepNext says what comes after step in the run r: the name of the next step, or the state of the run.
+func stepNext(r runbook.RunbookRun, step string) string {
 	next := string(r.State)
 	switch {
 	case r.State == runbook.RunDone:
 		next = "done"
-	case r.Current != *step && (r.State == runbook.RunRunning || r.State == runbook.RunGate):
+	case r.Current != step && (r.State == runbook.RunRunning || r.State == runbook.RunGate):
 		if s := r.Runbook.Step(r.Current); s != nil {
 			next = s.Name
 		}
@@ -57,8 +63,7 @@ func (c *cli) step(ctx context.Context, args []string) error {
 			next += " (waits for approval)"
 		}
 	}
-	fmt.Fprintf(c.out, "Step %d of %d %s: %s. Next: %s.\n", r.Runbook.Index(*step)+1, len(r.Runbook.Steps), name, *verdict, next)
-	return nil
+	return next
 }
 
 // stepHelp is the part of the main usage text for step.

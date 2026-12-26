@@ -107,7 +107,7 @@ func (c *cli) questionLs(ctx context.Context, args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSESSION\tHARNESS\tVIA\tANSWER HERE\tASKED\tQUESTION")
 	for _, q := range page.Questions {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", q.ID, q.Session, q.Harness, q.Via, q.Answerable, q.AskedAt.Local().Format(time.DateTime), questionText(session.DaemonQuestion(q)))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", q.ID, q.Session, q.Harness, q.Via, q.Answerable, q.AskedAt.Local().Format(time.DateTime), questionText(q))
 	}
 	return tw.Flush()
 }
@@ -177,6 +177,50 @@ func (c *cli) questionShow(ctx context.Context, args []string) error {
 	return nil
 }
 
+// questionReply is the answer of one call of question answer: a text, or the choices of an item.
+type questionReply struct {
+	id, item, note, text string
+	choices              []string
+}
+
+// value is the answer as an app action takes it.
+func (r questionReply) value() any {
+	if len(r.choices) > 0 {
+		return r.choices
+	}
+	return r.text
+}
+
+// pick gives the item of q that the reply answers. With no item, q must have one item only.
+func (r questionReply) pick(q session.DaemonQuestion) (*session.DaemonQuestionItem, error) {
+	var it *session.DaemonQuestionItem
+	for j := range q.Items {
+		if (r.item == "" && len(q.Items) == 1) || q.Items[j].ID == r.item {
+			it = &q.Items[j]
+		}
+	}
+	if it == nil {
+		ids := make([]string, len(q.Items))
+		for j, x := range q.Items {
+			ids[j] = x.ID
+		}
+		return nil, questionUsageErr(fmt.Errorf("the question has the items %s: give one with --item", strings.Join(ids, ", ")))
+	}
+	return it, nil
+}
+
+// answer makes the answer of the item. A text that is the label of an option is that choice.
+func (r questionReply) answer(it *session.DaemonQuestionItem) session.QuestionAnswer {
+	ans := session.QuestionAnswerItem{ID: it.ID, Choices: r.choices, Other: r.text}
+	if ans.Choices == nil {
+		ans.Choices = []string{}
+	}
+	if r.text != "" && slices.ContainsFunc(it.Options, func(o session.QuestionOption) bool { return o.Label == r.text }) {
+		ans.Choices, ans.Other = []string{r.text}, ""
+	}
+	return session.QuestionAnswer{ID: r.id, Items: []session.QuestionAnswerItem{ans}, Note: r.note}
+}
+
 func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 	f := c.newAppFlags("question answer")
 	item := f.fs.String("item", "", "the id of the item to answer; needed when the question has more than one item")
@@ -196,30 +240,32 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 	if len(pos) < 1 || len(pos) > 2 || (strings.TrimSpace(text) == "") == (len(choices) == 0) {
 		return questionUsageErr(errors.New("give the id and an answer: a text or a --choice"))
 	}
-	id := pos[0]
+	r := questionReply{id: pos[0], item: *item, note: *note, text: text, choices: choices}
 	if *machine != "" {
-		var v any = text
-		if len(choices) > 0 {
-			v = []string(choices)
-		}
-		return c.questionAnswerRemote(ctx, f, *machine, id, *item, v, *note)
+		return c.questionAnswerRemote(ctx, f, *machine, r.id, r.item, r.value(), r.note)
 	}
 	if *viaApp {
-		a := map[string]any{"id": id}
-		var v any = text
-		if len(choices) > 0 {
-			v = []string(choices)
-		}
-		if *item != "" {
-			a["answers"] = map[string]any{*item: v}
-		} else {
-			a["answer"] = v
-		}
-		if *note != "" {
-			a["note"] = *note
-		}
-		return c.runAction(ctx, f, "question.answer", a, nil)
+		return c.questionAnswerApp(ctx, f, r)
 	}
+	return c.questionAnswerHere(ctx, f, r)
+}
+
+// questionAnswerApp answers through the app action question.answer, which also reaches another machine.
+func (c *cli) questionAnswerApp(ctx context.Context, f *appFlags, r questionReply) error {
+	a := map[string]any{"id": r.id}
+	if r.item != "" {
+		a["answers"] = map[string]any{r.item: r.value()}
+	} else {
+		a["answer"] = r.value()
+	}
+	if r.note != "" {
+		a["note"] = r.note
+	}
+	return c.runAction(ctx, f, "question.answer", a, nil)
+}
+
+// questionAnswerHere answers an open question of this machine.
+func (c *cli) questionAnswerHere(ctx context.Context, f *appFlags, r questionReply) error {
 	s, err := c.sessionClient()
 	if err != nil {
 		return err
@@ -228,40 +274,25 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 	if err := s.call(ctx, http.MethodGet, "/v1/questions", nil, &page); err != nil {
 		return err
 	}
-	i := slices.IndexFunc(page.Questions, func(q session.DaemonQuestion) bool { return q.ID == id })
+	i := slices.IndexFunc(page.Questions, func(q session.DaemonQuestion) bool { return q.ID == r.id })
 	if i < 0 {
-		return fmt.Errorf("There is no open question %s on this machine. Use --app for a question of another machine.", id)
+		return fmt.Errorf("There is no open question %s on this machine. Use --app for a question of another machine.", r.id)
 	}
-	q := page.Questions[i]
-	var it *session.DaemonQuestionItem
-	for j := range q.Items {
-		if (*item == "" && len(q.Items) == 1) || q.Items[j].ID == *item {
-			it = &q.Items[j]
-		}
-	}
-	if it == nil {
-		ids := make([]string, len(q.Items))
-		for j, x := range q.Items {
-			ids[j] = x.ID
-		}
-		return questionUsageErr(fmt.Errorf("the question has the items %s: give one with --item", strings.Join(ids, ", ")))
-	}
-	ans := session.QuestionAnswerItem{ID: it.ID, Choices: []string(choices), Other: text}
-	if ans.Choices == nil {
-		ans.Choices = []string{}
-	}
-	if text != "" && slices.ContainsFunc(it.Options, func(o session.QuestionOption) bool { return o.Label == text }) {
-		ans.Choices, ans.Other = []string{text}, ""
+	it, err := r.pick(page.Questions[i])
+	if err != nil {
+		return err
 	}
 	var res session.DaemonAnswerResult
-	err = s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(id)+"/answer",
-		session.QuestionAnswer{ID: id, Items: []session.QuestionAnswerItem{ans}, Note: *note}, &res)
-	if err != nil {
+	if err := s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(r.id)+"/answer", r.answer(it), &res); err != nil {
 		return err
 	}
 	if *f.json {
 		return c.printJSON(res)
 	}
+	return c.printQuestionResult(res)
+}
+
+func (c *cli) printQuestionResult(res session.DaemonAnswerResult) error {
 	switch res.Result {
 	case session.AnswerSent:
 		fmt.Fprintln(c.out, "The answer is sent.")

@@ -57,21 +57,7 @@ func (c *cli) hooks(ctx context.Context, args []string) error {
 	i := c.installer()
 	switch sub {
 	case "install":
-		before := i.Status()
-		st, err := i.Install(names...)
-		if err != nil {
-			return err
-		}
-		if err := c.printHooks(st, c.hookSettings(), *asJSON); err != nil {
-			return err
-		}
-		for _, w := range i.Warnings() {
-			fmt.Fprintf(c.stderr(), "Warning: %s\n", w)
-		}
-		if !*asJSON && newPlugin(before, st) {
-			fmt.Fprintln(c.out, "OpenCode loads the plugin when a session starts. Restart the running sessions.")
-		}
-		return nil
+		return c.hooksInstall(i, names, *asJSON)
 	case "remove", "uninstall":
 		if err := i.Remove(names...); err != nil {
 			return err
@@ -85,6 +71,24 @@ func (c *cli) hooks(ctx context.Context, args []string) error {
 		return c.verifyRedirect(fs.Args())
 	}
 	return &exitError{2, fmt.Errorf("unknown hooks command %q\n\n%s", sub, hooksUsage)}
+}
+
+func (c *cli) hooksInstall(i *sessionhooks.Installer, names []string, asJSON bool) error {
+	before := i.Status()
+	st, err := i.Install(names...)
+	if err != nil {
+		return err
+	}
+	if err := c.printHooks(st, c.hookSettings(), asJSON); err != nil {
+		return err
+	}
+	for _, w := range i.Warnings() {
+		fmt.Fprintf(c.stderr(), "Warning: %s\n", w)
+	}
+	if !asJSON && newPlugin(before, st) {
+		fmt.Fprintln(c.out, "OpenCode loads the plugin when a session starts. Restart the running sessions.")
+	}
+	return nil
 }
 
 // newPlugin tells if the install made the hooks of a plugin harness (OpenCode): a running session does not load them.

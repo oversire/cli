@@ -44,11 +44,174 @@ The daemon keeps 20 changes for undo, and a restart drops them. Only a human run
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // runbookActions maps a command to its action.
+//
+//nolint:gochecknoglobals // a constant table
 var runbookActions = map[string]string{
 	"ls": "runbook.list", "show": "runbook.get", "check": "runbook.validate", "create": "runbook.create",
 	"update": "runbook.update", "default": "runbook.setDefault", "undo": "runbook.undo", "fix": "runbook.fix", "rm": "runbook.delete",
 	"start": "runbook.start", "status": "runbook.status", "approve": "runbook.approve", "pause": "runbook.pause",
 	"resume": "runbook.resume", "stop": "runbook.stop", "retry": "runbook.retry", "skip": "runbook.skip",
+}
+
+// runbookCall is one call of a runbook command that runs an app action.
+type runbookCall struct {
+	sub                                               string
+	f                                                 *appFlags
+	runbookID, at, step, file, patchFile, place, root string
+	pick                                              int
+	all                                               bool
+	pos                                               []string
+}
+
+// parseFlags registers the flags of the command, reads args and checks the number of arguments.
+func (q *runbookCall) parseFlags(args []string) error {
+	fs := q.f.fs
+	switch q.sub {
+	case "start":
+		fs.StringVar(&q.runbookID, "runbook", "", "the runbook id; default: the default of the project")
+		fs.StringVar(&q.at, "at", "", "the first step; the steps before are skipped")
+		fs.StringVar(&q.place, "in", "", "where each step opens: tab or workspace; the default is the setting of the project")
+		fs.StringVar(&q.root, "root", "", "the Orca workspace folder; the default is the saved workspace of the project")
+	case "retry", "skip":
+		fs.StringVar(&q.step, "step", "", "the step id; default: the current step")
+	case "fix":
+		fs.StringVar(&q.step, "step", "", "the step id: fix a problem of that step")
+		fs.IntVar(&q.pick, "pick", 0, "the index of the fix of the step, from 0")
+		fs.BoolVar(&q.all, "all", false, "apply the first fix of each problem that has one")
+	case "check", "create", "update":
+		fs.StringVar(&q.file, "file", "", "the runbook as JSON: a file, or - for stdin")
+	}
+	if q.sub == "update" {
+		fs.StringVar(&q.patchFile, "patch-file", "", "a JSON array of ops: a file, or - for stdin")
+	}
+	var err error
+	if q.pos, err = q.f.parse(args); err != nil {
+		return q.f.usage(runbookUsage, err)
+	}
+	want := map[string][2]int{"ls": {0, 0}, "undo": {0, 0}, "default": {2, 2}, "check": {0, 1}, "create": {0, 0}, "fix": {1, 1}}
+	lo, hi := 1, 1
+	if w, ok := want[q.sub]; ok {
+		lo, hi = w[0], w[1]
+	}
+	if len(q.pos) < lo || len(q.pos) > hi {
+		return q.f.usage(runbookUsage, nil)
+	}
+	return nil
+}
+
+// runbookTarget fills a with what the command works on, and gives the printer of its answer.
+func (c *cli) runbookTarget(q *runbookCall, a map[string]any) (func(json.RawMessage) error, error) {
+	switch q.sub {
+	case "show":
+		a["id"] = q.pos[0]
+		return c.printRunbook, nil
+	case "rm":
+		a["id"] = q.pos[0]
+	case "ls":
+		return c.printRunbookList, nil
+	case "undo":
+	case "default":
+		p, err := groom.NormalProject(q.pos[0])
+		if err != nil {
+			return nil, q.f.usage(runbookUsage, err)
+		}
+		a["project"], a["id"] = p, q.pos[1]
+	case "check":
+		if (len(q.pos) == 1) == (q.file != "") {
+			return nil, q.f.usage(runbookUsage, errors.New("give a runbook id or --file"))
+		}
+		if len(q.pos) == 1 {
+			a["id"] = q.pos[0]
+		}
+	case "fix":
+		return nil, q.fix(a)
+	case "create":
+		if q.file == "" {
+			return nil, q.f.usage(runbookUsage, errors.New("give --file"))
+		}
+	case "update":
+		return nil, q.update(a)
+	default: // start, status, approve, pause, resume, stop, retry, skip
+		key, err := session.NormalKey(q.pos[0])
+		if err != nil {
+			return nil, q.f.usage(runbookUsage, err)
+		}
+		a["key"] = key
+		return c.printRunbookStatus, nil
+	}
+	return nil, nil
+}
+
+func (q *runbookCall) fix(a map[string]any) error {
+	a["id"] = q.pos[0]
+	switch {
+	case (q.step != "") == q.all:
+		return q.f.usage(runbookUsage, errors.New("give --step or --all"))
+	case q.pick < 0:
+		return q.f.usage(runbookUsage, errors.New("--pick is 0 or more"))
+	case q.step == "" && q.pick != 0:
+		return q.f.usage(runbookUsage, errors.New("give --step with --pick"))
+	}
+	if q.all {
+		a["all"] = true
+	}
+	if q.pick != 0 {
+		a["pick"] = q.pick
+	}
+	return nil
+}
+
+func (q *runbookCall) update(a map[string]any) error {
+	if (q.file == "") == (q.patchFile == "") {
+		return q.f.usage(runbookUsage, errors.New("give --file or --patch-file"))
+	}
+	a["id"] = q.pos[0]
+	if q.file == "-" && q.patchFile == "-" {
+		return q.f.usage(runbookUsage, errors.New("only one file can read stdin"))
+	}
+	return nil
+}
+
+// options adds the flags that have a value to a.
+func (q *runbookCall) options(a map[string]any) error {
+	if q.runbookID != "" {
+		a["id"] = q.runbookID
+	}
+	if q.at != "" {
+		a["at"] = q.at
+	}
+	if q.place != "" {
+		if q.place != "tab" && q.place != "workspace" {
+			return q.f.usage(runbookUsage, errors.New("--in takes tab or workspace"))
+		}
+		a["in"] = q.place
+	}
+	if q.root != "" {
+		a["root"] = q.root
+	}
+	if q.step != "" {
+		a["step"] = q.step
+	}
+	return nil
+}
+
+// runbookFiles adds the JSON of --file and --patch-file to a.
+func (c *cli) runbookFiles(q *runbookCall, a map[string]any) error {
+	if q.file != "" {
+		v, err := c.readJSON(q.file, '{')
+		if err != nil {
+			return err
+		}
+		a["runbook"] = v
+	}
+	if q.patchFile != "" {
+		v, err := c.readJSON(q.patchFile, '[')
+		if err != nil {
+			return err
+		}
+		a["patch"] = v
+	}
+	return nil
 }
 
 // runbook runs `oversire runbook <command>`.
@@ -67,137 +230,25 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 	if !ok {
 		return &exitError{2, fmt.Errorf("unknown runbook command %q\n%s", sub, runbookUsage)}
 	}
-	f := c.newAppFlags("runbook " + sub)
-	var runbookID, at, step, file, patchFile, place, root *string
-	var pick *int
-	var all *bool
-	switch sub {
-	case "start":
-		runbookID = f.fs.String("runbook", "", "the runbook id; default: the default of the project")
-		at = f.fs.String("at", "", "the first step; the steps before are skipped")
-		place = f.fs.String("in", "", "where each step opens: tab or workspace; the default is the setting of the project")
-		root = f.fs.String("root", "", "the Orca workspace folder; the default is the saved workspace of the project")
-	case "retry", "skip":
-		step = f.fs.String("step", "", "the step id; default: the current step")
-	case "fix":
-		step = f.fs.String("step", "", "the step id: fix a problem of that step")
-		pick = f.fs.Int("pick", 0, "the index of the fix of the step, from 0")
-		all = f.fs.Bool("all", false, "apply the first fix of each problem that has one")
-	case "check", "create", "update":
-		file = f.fs.String("file", "", "the runbook as JSON: a file, or - for stdin")
+	q := &runbookCall{sub: sub, f: c.newAppFlags("runbook " + sub)}
+	if err := q.parseFlags(args[1:]); err != nil {
+		return err
 	}
-	if sub == "update" {
-		patchFile = f.fs.String("patch-file", "", "a JSON array of ops: a file, or - for stdin")
-	}
-	pos, err := f.parse(args[1:])
-	if err != nil {
-		return f.usage(runbookUsage, err)
-	}
-	want := map[string][2]int{"ls": {0, 0}, "undo": {0, 0}, "default": {2, 2}, "check": {0, 1}, "create": {0, 0}, "fix": {1, 1}}
-	lo, hi := 1, 1
-	if w, ok := want[sub]; ok {
-		lo, hi = w[0], w[1]
-	}
-	if len(pos) < lo || len(pos) > hi {
-		return f.usage(runbookUsage, nil)
-	}
-
 	a := map[string]any{}
-	var show func(json.RawMessage) error
-	switch sub {
-	case "show":
-		a["id"] = pos[0]
-		show = c.printRunbook
-	case "rm":
-		a["id"] = pos[0]
-	case "ls":
-		show = c.printRunbookList
-	case "undo":
-	case "default":
-		p, err := groom.NormalProject(pos[0])
-		if err != nil {
-			return f.usage(runbookUsage, err)
-		}
-		a["project"], a["id"] = p, pos[1]
-	case "check":
-		if (len(pos) == 1) == (*file != "") {
-			return f.usage(runbookUsage, errors.New("give a runbook id or --file"))
-		}
-		if len(pos) == 1 {
-			a["id"] = pos[0]
-		}
-	case "fix":
-		a["id"] = pos[0]
-		switch {
-		case (*step != "") == *all:
-			return f.usage(runbookUsage, errors.New("give --step or --all"))
-		case *pick < 0:
-			return f.usage(runbookUsage, errors.New("--pick is 0 or more"))
-		case *step == "" && *pick != 0:
-			return f.usage(runbookUsage, errors.New("give --step with --pick"))
-		}
-		if *all {
-			a["all"] = true
-		}
-		if *pick != 0 {
-			a["pick"] = *pick
-		}
-	case "create":
-		if *file == "" {
-			return f.usage(runbookUsage, errors.New("give --file"))
-		}
-	case "update":
-		if (*file == "") == (*patchFile == "") {
-			return f.usage(runbookUsage, errors.New("give --file or --patch-file"))
-		}
-		a["id"] = pos[0]
-		if *file == "-" && *patchFile == "-" {
-			return f.usage(runbookUsage, errors.New("only one file can read stdin"))
-		}
-	default: // start, status, approve, pause, resume, stop, retry, skip
-		show = c.printRunbookStatus
-		key, err := session.NormalKey(pos[0])
-		if err != nil {
-			return f.usage(runbookUsage, err)
-		}
-		a["key"] = key
+	show, err := c.runbookTarget(q, a)
+	if err != nil {
+		return err
 	}
-	if runbookID != nil && *runbookID != "" {
-		a["id"] = *runbookID
+	if err := q.options(a); err != nil {
+		return err
 	}
-	if at != nil && *at != "" {
-		a["at"] = *at
-	}
-	if place != nil && *place != "" {
-		if *place != "tab" && *place != "workspace" {
-			return f.usage(runbookUsage, errors.New("--in takes tab or workspace"))
-		}
-		a["in"] = *place
-	}
-	if root != nil && *root != "" {
-		a["root"] = *root
-	}
-	if step != nil && *step != "" {
-		a["step"] = *step
-	}
-	if file != nil && *file != "" {
-		v, err := c.readJSON(*file, '{')
-		if err != nil {
-			return err
-		}
-		a["runbook"] = v
-	}
-	if patchFile != nil && *patchFile != "" {
-		v, err := c.readJSON(*patchFile, '[')
-		if err != nil {
-			return err
-		}
-		a["patch"] = v
+	if err := c.runbookFiles(q, a); err != nil {
+		return err
 	}
 	if sub == "check" {
-		return c.runbookCheck(ctx, f, a)
+		return c.runbookCheck(ctx, q.f, a)
 	}
-	return c.runAction(ctx, f, action, a, show)
+	return c.runAction(ctx, q.f, action, a, show)
 }
 
 // readJSON reads a JSON value of the kind that open names ({ or [) from a file or stdin.
@@ -413,15 +464,23 @@ func (c *cli) runbookRuns(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(pos) == 1 {
-		var r runbook.RunbookRun
-		if err := d.call(ctx, http.MethodGet, "/v1/runbook-runs/"+url.PathEscape(pos[0]), nil, &r); err != nil {
-			return err
-		}
-		if *f.json {
-			return c.printJSON(r)
-		}
-		return c.printRun(r)
+		return c.runbookRunShow(ctx, f, d, pos[0])
 	}
+	return c.runbookRunList(ctx, f, d, q)
+}
+
+func (c *cli) runbookRunShow(ctx context.Context, f *appFlags, d daemonClient, id string) error {
+	var r runbook.RunbookRun
+	if err := d.call(ctx, http.MethodGet, "/v1/runbook-runs/"+url.PathEscape(id), nil, &r); err != nil {
+		return err
+	}
+	if *f.json {
+		return c.printJSON(r)
+	}
+	return c.printRun(r)
+}
+
+func (c *cli) runbookRunList(ctx context.Context, f *appFlags, d daemonClient, q url.Values) error {
 	path := "/v1/runbook-runs"
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -489,20 +548,8 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 		return f.usage(runbookUsage, errors.New("only one file can read stdin"))
 	}
 	patch := runbook.StepPatch{Agent: *agent}
-	if *promptFile != "" {
-		if patch.Prompt, err = c.readBody(*promptFile); err != nil {
-			return err
-		}
-	}
-	if *launchFile != "" {
-		text, err := c.readBody(*launchFile)
-		if err != nil {
-			return err
-		}
-		patch.Launch = &session.AgentLaunch{}
-		if err := json.Unmarshal([]byte(text), patch.Launch); err != nil {
-			return &exitError{2, fmt.Errorf("%s is not valid JSON: %w", *launchFile, err)}
-		}
+	if err := c.runbookStepFiles(&patch, *promptFile, *launchFile); err != nil {
+		return err
 	}
 	d, err := c.daemonClient()
 	if err != nil {
@@ -516,6 +563,28 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 		return c.printJSON(r)
 	}
 	return c.printRun(r)
+}
+
+// runbookStepFiles reads the prompt and the launch of a step from their files. No path reads nothing.
+func (c *cli) runbookStepFiles(patch *runbook.StepPatch, prompt, launch string) error {
+	var err error
+	if prompt != "" {
+		if patch.Prompt, err = c.readBody(prompt); err != nil {
+			return err
+		}
+	}
+	if launch == "" {
+		return nil
+	}
+	text, err := c.readBody(launch)
+	if err != nil {
+		return err
+	}
+	patch.Launch = &session.AgentLaunch{}
+	if err := json.Unmarshal([]byte(text), patch.Launch); err != nil {
+		return &exitError{2, fmt.Errorf("%s is not valid JSON: %w", launch, err)}
+	}
+	return nil
 }
 
 // runbookHelp is the part of the main usage text for runbook.

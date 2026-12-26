@@ -57,6 +57,10 @@ func (c *cli) why(ctx context.Context, args []string) error {
 	case *asJSON:
 		return nil
 	}
+	return c.printTrace(page)
+}
+
+func (c *cli) printTrace(page server.TracePage) error {
 	fmt.Fprintf(c.out, "trace %s\n", page.Trace)
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "TIME\tSIGNAL\tSOURCE\tTEXT\tCAUSE")

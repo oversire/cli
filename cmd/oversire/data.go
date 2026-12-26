@@ -52,23 +52,8 @@ func (c *cli) data(ctx context.Context, args []string) error {
 		return err
 	}
 	if args[0] == "status" {
-		var s wire.VendorDataState
-		if err := d.call(ctx, http.MethodGet, "/v1/vendor-data", nil, &s); err != nil {
-			return dataError(err)
-		}
-		if *asJSON {
-			if err := json.NewEncoder(c.out).Encode(s); err != nil {
-				return err
-			}
-		} else {
-			c.printDataStatus(s)
-		}
-		if s.Reader == "none" {
-			return &exitError{1, errSilent}
-		}
-		return nil
+		return c.dataStatus(ctx, d, *asJSON)
 	}
-
 	req := vendors.VendorRefresh{Wait: *wait}
 	if *project != "" {
 		// The daemon finds the project of the key in its plan.
@@ -77,12 +62,34 @@ func (c *cli) data(ctx context.Context, args []string) error {
 	if *repo != "" {
 		req.Repos = []string{*repo}
 	}
-	d.http = &http.Client{Timeout: time.Duration(*wait+30) * time.Second}
+	return c.dataRefresh(ctx, d, req, *asJSON)
+}
+
+func (c *cli) dataStatus(ctx context.Context, d daemonClient, asJSON bool) error {
+	var s wire.VendorDataState
+	if err := d.call(ctx, http.MethodGet, "/v1/vendor-data", nil, &s); err != nil {
+		return dataError(err)
+	}
+	if asJSON {
+		if err := json.NewEncoder(c.out).Encode(s); err != nil {
+			return err
+		}
+	} else {
+		c.printDataStatus(s)
+	}
+	if s.Reader == "none" {
+		return &exitError{1, errSilent}
+	}
+	return nil
+}
+
+func (c *cli) dataRefresh(ctx context.Context, d daemonClient, req vendors.VendorRefresh, asJSON bool) error {
+	d.http = &http.Client{Timeout: time.Duration(req.Wait+30) * time.Second}
 	var a vendors.VendorRefreshAnswer
 	if err := d.call(ctx, http.MethodPost, "/v1/vendor-data/refresh", req, &a); err != nil {
 		return dataError(err)
 	}
-	if *asJSON {
+	if asJSON {
 		if err := json.NewEncoder(c.out).Encode(a); err != nil {
 			return err
 		}

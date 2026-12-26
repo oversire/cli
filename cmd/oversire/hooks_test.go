@@ -220,7 +220,7 @@ func TestHooksStatusAsksTheDaemon(t *testing.T) {
 			return
 		}
 		calls++
-		json.NewEncoder(w).Encode([]session.HarnessHooks{{Name: "claude", Hooks: session.HooksInstalled, Problem: session.HookStale, LastCall: &last}})
+		_ = json.NewEncoder(w).Encode([]session.HarnessHooks{{Name: "claude", Hooks: session.HooksInstalled, Problem: session.HookStale, LastCall: &last}})
 	}))
 	if err := c.hooks(context.Background(), []string{"status"}); err != nil {
 		t.Fatal(err)

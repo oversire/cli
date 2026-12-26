@@ -46,17 +46,7 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 	case sub == "show" && len(pos) <= 1 && *file == "":
 		return c.runAction(ctx, f, "settings.show", map[string]any{"section": section}, c.printSections)
 	case sub == "set" && len(pos) > 1 && *file == "":
-		values := map[string]any{}
-		for _, kv := range pos[1:] {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return f.usage(usage, errors.New("give each change as KEY=VALUE"))
-			}
-			if values[k] = any(v); json.Valid([]byte(v)) {
-				values[k] = json.RawMessage(v)
-			}
-		}
-		return c.runAction(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
+		return c.settingsSet(ctx, f, section, pos[1:])
 	case sub == "patch" && len(pos) == 1 && *file != "":
 		value, err := c.readBody(*file)
 		if err != nil {
@@ -65,18 +55,37 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 		if !json.Valid([]byte(value)) {
 			return f.usage(usage, errors.New("the file must hold a JSON object"))
 		}
-		res, err := c.callAction(ctx, f, "settings.show", map[string]any{"section": section})
-		if err != nil {
-			return err
-		}
-		var now shownSections
-		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &now) != nil {
-			return c.showAction(f, res, nil)
-		}
-		return c.runAction(ctx, f, "settings.patch",
-			map[string]any{"section": section, "value": json.RawMessage(value), "baseHash": now.Sections[section].Hash}, nil)
+		return c.settingsPatch(ctx, f, section, json.RawMessage(value))
 	}
 	return f.usage(usage, nil)
+}
+
+func (c *cli) settingsSet(ctx context.Context, f *appFlags, section string, pairs []string) error {
+	values := map[string]any{}
+	for _, kv := range pairs {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return f.usage(settingsUsage+"\n"+settingsHelp, errors.New("give each change as KEY=VALUE"))
+		}
+		if values[k] = any(v); json.Valid([]byte(v)) {
+			values[k] = json.RawMessage(v)
+		}
+	}
+	return c.runAction(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
+}
+
+// settingsPatch replaces a section with value. It gives the hash that it reads, so the daemon refuses a change in between.
+func (c *cli) settingsPatch(ctx context.Context, f *appFlags, section string, value json.RawMessage) error {
+	res, err := c.callAction(ctx, f, "settings.show", map[string]any{"section": section})
+	if err != nil {
+		return err
+	}
+	var now shownSections
+	if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &now) != nil {
+		return c.showAction(f, res, nil)
+	}
+	return c.runAction(ctx, f, "settings.patch",
+		map[string]any{"section": section, "value": value, "baseHash": now.Sections[section].Hash}, nil)
 }
 
 func (c *cli) printSections(data json.RawMessage) error {

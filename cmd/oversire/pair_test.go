@@ -22,8 +22,8 @@ func fakeLinkDaemon(t *testing.T, c *cli, cfg config.Config, got *alerts.AlertsL
 			http.NotFound(w, r)
 			return
 		}
-		json.NewDecoder(r.Body).Decode(got)
-		json.NewEncoder(w).Encode(alerts.DaemonAlerts{State: alerts.AlertsReporting, Device: "DEV1"})
+		_ = json.NewDecoder(r.Body).Decode(got)
+		_ = json.NewEncoder(w).Encode(alerts.DaemonAlerts{State: alerts.AlertsReporting, Device: "DEV1"})
 	}))
 	t.Cleanup(srv.Close)
 	off := false
@@ -74,7 +74,7 @@ func TestPairRunnerCodeAddsTheRunnerRole(t *testing.T) {
 
 func TestHubCredentialsKeepTheRoles(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp", MaxSessions: 3})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp", MaxSessions: 3})
 	creds := hubCredentials{c}
 	if _, _, _, ok := creds.Load(context.Background()); ok {
 		t.Fatal("an unpaired daemon has a credential")

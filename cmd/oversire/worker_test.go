@@ -43,13 +43,13 @@ func (w *workerDaemon) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		w.query = r.URL.RawQuery
 		if w.status != 0 {
 			rw.WriteHeader(w.status)
-			json.NewEncoder(rw).Encode(map[string]string{"error": "The read failed."})
+			_ = json.NewEncoder(rw).Encode(map[string]string{"error": "The read failed."})
 			return
 		}
-		json.NewEncoder(rw).Encode(w.read)
+		_ = json.NewEncoder(rw).Encode(w.read)
 	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/workers/OVERSIRE-12/cursors/"):
 		var c worker.Cursor
-		json.NewDecoder(r.Body).Decode(&c)
+		_ = json.NewDecoder(r.Body).Decode(&c)
 		w.puts = append(w.puts, r.URL.Path)
 		w.cursor = append(w.cursor, c)
 		rw.WriteHeader(http.StatusNoContent)
@@ -150,16 +150,16 @@ type waitDaemon struct {
 }
 
 func (w *waitDaemon) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.URL.Path == "/v1/workers/OVERSIRE-12/wait":
+	switch r.URL.Path {
+	case "/v1/workers/OVERSIRE-12/wait":
 		w.mu.Lock()
 		reason := w.waits[min(w.calls, len(w.waits)-1)]
 		w.calls++
 		w.maxes = append(w.maxes, r.URL.Query().Get("max"))
 		w.mu.Unlock()
-		json.NewEncoder(rw).Encode(worker.Wake{Reason: reason, Header: w.header})
-	case r.URL.Path == "/v1/workers/OVERSIRE-12/brief":
-		json.NewEncoder(rw).Encode(w.brief)
+		_ = json.NewEncoder(rw).Encode(worker.Wake{Reason: reason, Header: w.header})
+	case "/v1/workers/OVERSIRE-12/brief":
+		_ = json.NewEncoder(rw).Encode(w.brief)
 	default:
 		w.workerDaemon.ServeHTTP(rw, r)
 	}
@@ -280,16 +280,16 @@ func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
 		rec.answer = func(w http.ResponseWriter, x call) bool {
 			switch {
 			case x.Path == "/v1/runs/r-4a44bd":
-				json.NewEncoder(w).Encode(run)
+				_ = json.NewEncoder(w).Encode(run)
 			case strings.HasSuffix(x.Path, "/wait"):
 				reason := worker.WakeNone
 				if x.Path == workerPath("w-b")+"/wait" && rec.count(x.Path) >= 2 {
 					reason = worker.WakeInput
 				}
-				json.NewEncoder(w).Encode(worker.Wake{Reason: reason})
+				_ = json.NewEncoder(w).Encode(worker.Wake{Reason: reason})
 			case strings.HasSuffix(x.Path, "/read"):
 				id := strings.TrimSuffix(strings.TrimPrefix(x.Path, "/v1/workers/"), "/read")
-				json.NewEncoder(w).Encode(worker.Read{Header: worker.Header{Session: id, Key: "work:" + strings.ToUpper(id), Harness: "codex", State: session.PhaseWorking, First: 4, Last: 4},
+				_ = json.NewEncoder(w).Encode(worker.Read{Header: worker.Header{Session: id, Key: "work:" + strings.ToUpper(id), Harness: "codex", State: session.PhaseWorking, First: 4, Last: 4},
 					Turns: []session.SessionTurn{{Seq: 4, Role: session.RoleAssistant, Text: "The map is drawn."}}, Next: 4})
 			case strings.Contains(x.Path, "/cursors/"):
 				w.WriteHeader(http.StatusNoContent)
@@ -314,7 +314,7 @@ func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
 		t.Fatalf("calls %+v", rec.calls)
 	}
 	// At the timeout, the key of a worker and the header of its unread turns come out, and the exit is 3.
-	run.Tickets[1].State, rec = conduct.WorkerOpen, serve()
+	run.Tickets[1].State, _ = conduct.WorkerOpen, serve()
 	out.Reset()
 	var e *exitError
 	err := c.worker(context.Background(), []string{"wait", "--run", "r-4a44bd", "--reader", "main", "--timeout", "60ms"})
@@ -349,7 +349,7 @@ type recorder struct {
 
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var body map[string]any
-	json.NewDecoder(req.Body).Decode(&body)
+	_ = json.NewDecoder(req.Body).Decode(&body)
 	c := call{req.Method, req.URL.Path, req.URL.RawQuery, body, req.Header.Get(webserver.AgentHeader)}
 	r.mu.Lock()
 	r.calls = append(r.calls, c)
@@ -357,15 +357,15 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.mu.Unlock()
 	switch {
 	case c.Method == http.MethodGet && c.Path == "/v1/runs":
-		json.NewEncoder(w).Encode(runs)
+		_ = json.NewEncoder(w).Encode(runs)
 	case answer != nil && answer(w, c):
 	case r.status != 0:
 		w.WriteHeader(r.status)
-		json.NewEncoder(w).Encode(map[string]string{"error": "The worker has an open escalation."})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "The worker has an open escalation."})
 	case r.reply == nil:
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		json.NewEncoder(w).Encode(r.reply)
+		_ = json.NewEncoder(w).Encode(r.reply)
 	}
 }
 
@@ -506,7 +506,7 @@ func TestWorkerDoneSendsTheReportToTheRun(t *testing.T) {
 			return false
 		}
 		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "There is no worker session OVERSIRE-12."})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "There is no worker session OVERSIRE-12."})
 		return true
 	}
 	out.Reset()
@@ -627,7 +627,7 @@ func TestWorkerStartHeldExits4(t *testing.T) {
 	c.wd = t.TempDir()
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(worker.HeldReply{Error: "Claude Max …3f2a is ahead of its pace.", Held: pace.PaceHold{
+		_ = json.NewEncoder(w).Encode(worker.HeldReply{Error: "Claude Max …3f2a is ahead of its pace.", Held: pace.PaceHold{
 			Account: "claude-0a1b2c3d4e5f60718293", State: pace.PaceAhead, Text: "Claude Max …3f2a is ahead of its pace."}})
 	}))
 	var e *exitError
@@ -689,9 +689,9 @@ func sessionRun(t *testing.T) (conduct.ConductRun, *recorder) {
 		switch {
 		case x.Method == http.MethodGet && x.Path == "/v1/runs/r-4a44bd",
 			x.Method == http.MethodPatch && strings.HasPrefix(x.Path, "/v1/runs/r-4a44bd/workers/"):
-			json.NewEncoder(w).Encode(run)
+			_ = json.NewEncoder(w).Encode(run)
 		case x.Method == http.MethodGet && strings.HasPrefix(x.Path, "/v1/agents/"):
-			json.NewEncoder(w).Encode(agent.AgentView{Def: agent.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm"}})
+			_ = json.NewEncoder(w).Encode(agent.AgentView{Def: agent.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm"}})
 		default:
 			return false
 		}
@@ -740,7 +740,7 @@ func TestWorkerStartWithRunRefusesATicketThatDidNotStart(t *testing.T) {
 	rec.answer = func(w http.ResponseWriter, x call) bool {
 		if x.Path == "/v1/runs/r-nope" {
 			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]string{"error": "There is no run r-nope."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "There is no run r-nope."})
 			return true
 		}
 		return answer(w, x)
@@ -788,7 +788,7 @@ func TestWorkerStartResolvesTheAgent(t *testing.T) {
 	}
 	// An agent with no CLI cannot be a worker.
 	rec.answer = func(w http.ResponseWriter, x call) bool {
-		json.NewEncoder(w).Encode(agent.AgentView{Def: agent.AgentDef{Name: "terminal", Account: "codex:glm"}})
+		_ = json.NewEncoder(w).Encode(agent.AgentView{Def: agent.AgentDef{Name: "terminal", Account: "codex:glm"}})
 		return true
 	}
 	err := c.worker(ctx, []string{"start", "OVERSIRE-12", "--agent", "terminal", "--session", "ov1"})
@@ -811,7 +811,7 @@ func TestWorkerStartRefusesHarnessAndAgent(t *testing.T) {
 	run, _ := sessionRun(t)
 	run.Agent = ""
 	rec.answer = func(w http.ResponseWriter, x call) bool {
-		json.NewEncoder(w).Encode(run)
+		_ = json.NewEncoder(w).Encode(run)
 		return true
 	}
 	if err := c.worker(context.Background(), []string{"start", "OVERSIRE-1068", "--session", "s", "--run", "r-4a44bd"}); exitCode(err) != 2 || len(rec.calls) != 1 {
@@ -823,7 +823,7 @@ func TestWorkerStartRefusesHarnessAndAgent(t *testing.T) {
 // body: the daemon sends it to the daemon of the other machine.
 func remoteRoute(got *conduct.RemoteWorker) webserver.Route {
 	return webserver.Route{Pattern: "POST /v1/conduct/remote-workers", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(got)
+		_ = json.NewDecoder(r.Body).Decode(got)
 		webserver.WriteJSON(w, http.StatusCreated, conduct.RemoteStarted{Session: "s-mini"})
 	}}
 }
@@ -886,7 +886,7 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 	if _, err := exec.Command("git", "-C", filepath.Join(r.Root, "cli"), "rev-parse", "--verify", "--quiet", "refs/heads/oversire-1070").Output(); err == nil {
 		t.Fatal("the branch of the ticket stays on this machine")
 	}
-	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[0]; w.State != conduct.WorkerWorking || w.Session != "s-mini" || w.Machine != "other-mac" ||
+	if w := storedRun(ctx, t, c, "r-4a44bd").Tickets[0]; w.State != conduct.WorkerWorking || w.Session != "s-mini" || w.Machine != "other-mac" ||
 		w.Root != "/m" || w.Harness != "codex" || w.Account != "codex:glm" {
 		t.Fatalf("%+v", w)
 	}
@@ -956,7 +956,7 @@ func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 					run.Tickets[0].Until = &until
 				}
 			}
-			json.NewEncoder(w).Encode(run)
+			_ = json.NewEncoder(w).Encode(run)
 			return true
 		}
 		fakeDaemon(t, c, rec)
@@ -996,7 +996,7 @@ func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
 	run.Tickets[0].State = conduct.WorkerParked
 	rec = &recorder{}
 	rec.answer = func(w http.ResponseWriter, _ call) bool {
-		json.NewEncoder(w).Encode(run)
+		_ = json.NewEncoder(w).Encode(run)
 		return true
 	}
 	fakeDaemon(t, c, rec)
@@ -1016,7 +1016,7 @@ func TestWorkerStartOfARunHeldExits4(t *testing.T) {
 			return answer(w, x)
 		}
 		w.WriteHeader(http.StatusConflict)
-		json.NewEncoder(w).Encode(worker.HeldReply{Held: pace.PaceHold{Account: "codex:glm", State: pace.PaceAhead, Text: "Codex Plus …1111 is ahead of its pace."}})
+		_ = json.NewEncoder(w).Encode(worker.HeldReply{Held: pace.PaceHold{Account: "codex:glm", State: pace.PaceAhead, Text: "Codex Plus …1111 is ahead of its pace."}})
 		return true
 	}
 	fakeDaemon(t, c, rec)

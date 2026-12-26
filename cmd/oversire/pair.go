@@ -20,89 +20,137 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// pair accepts flags before and after the code. The code "-" reads one line from stdin.
-func (c *cli) pair(ctx context.Context, args []string) error {
+// pairCall is one call of hub pair.
+type pairCall struct {
+	hubURL, name string
+	account      bool
+	codes        []string
+}
+
+// parsePair accepts flags before and after the code.
+func parsePair(args []string) (*pairCall, error) {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
-	hubURL := fs.String("hub", "", "the hub URL, for example https://hub.example.com")
-	name := fs.String("name", "", "the name of this machine in the console (default: the host name)")
-	account := fs.Bool("account", false, "take a runner code from the cloud account of the home machine")
-	var positional []string
+	a := &pairCall{}
+	fs.StringVar(&a.hubURL, "hub", "", "the hub URL, for example https://hub.example.com")
+	fs.StringVar(&a.name, "name", "", "the name of this machine in the console (default: the host name)")
+	fs.BoolVar(&a.account, "account", false, "take a runner code from the cloud account of the home machine")
 	for {
 		if err := fs.Parse(args); err != nil {
-			return &exitError{2, err}
+			return nil, &exitError{2, err}
 		}
 		if fs.NArg() == 0 {
-			break
+			return a, nil
 		}
-		positional = append(positional, fs.Arg(0))
+		a.codes = append(a.codes, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
+}
+
+// pair runs `oversire hub pair`.
+func (c *cli) pair(ctx context.Context, args []string) error {
+	a, err := parsePair(args)
+	if err != nil {
+		return err
+	}
+	code, err := c.pairCode(ctx, a)
+	if err != nil {
+		return err
+	}
+	old, err := c.setup(ctx)
+	if err != nil {
+		return err
+	}
+	if a.hubURL == "" {
+		a.hubURL = os.Getenv("OVERSIRE_HUB")
+	}
+	if a.hubURL == "" {
+		a.hubURL = old.Hub
+	}
+	if a.hubURL == "" {
+		return &exitError{2, errors.New("Give the hub URL with --hub.")}
+	}
+	a.hubURL = strings.TrimRight(a.hubURL, "/")
+	if a.name == "" {
+		a.name, _ = os.Hostname()
+	}
+	res, err := a.redeem(ctx, code)
+	if err != nil {
+		return err
+	}
+	cfg, err := c.pairSave(ctx, old, a, res)
+	if err != nil {
+		return err
+	}
+	if res.Role == vendors.DeviceRoleReporter {
+		return c.handReporter(ctx, cfg, alerts.AlertsLink{Hub: a.hubURL, Code: code, Name: a.name})
+	}
+	if err := c.service.Restart(ctx); err != nil {
+		c.log.WarnContext(ctx, "service restart failed", "err", err)
+	}
+	fmt.Fprintf(c.out, "Paired as %s (device %s). The token is in the %s.\n", cfg.Name, cfg.Device, c.secrets.Where())
+	return nil
+}
+
+// pairCode gives the pairing code: the argument, a line of stdin for "-", or a code of the cloud account, which also
+// gives the hub.
+func (c *cli) pairCode(ctx context.Context, a *pairCall) (string, error) {
 	var code string
 	switch {
-	case *account && len(positional) == 0:
+	case a.account && len(a.codes) == 0:
 		var from string
 		var err error
 		if code, from, err = c.accountCode(ctx); err != nil {
-			return err
+			return "", err
 		}
-		*hubURL = cmp.Or(*hubURL, from) // the code is of this hub
-	case !*account && len(positional) == 1:
-		code = positional[0]
+		a.hubURL = cmp.Or(a.hubURL, from) // the code is of this hub
+	case !a.account && len(a.codes) == 1:
+		code = a.codes[0]
 	default:
-		return &exitError{2, errors.New("usage: oversire hub pair <code>|-|--account [--hub URL] [--name NAME]")}
+		return "", &exitError{2, errors.New("usage: oversire hub pair <code>|-|--account [--hub URL] [--name NAME]")}
 	}
 	if code == "-" {
 		line, err := bufio.NewReader(c.in).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return err
+			return "", err
 		}
 		code = line
 	}
 	code = strings.ToLower(strings.TrimSpace(code))
 	if code == "" {
-		return &exitError{2, errors.New("The code is empty.")}
+		return "", &exitError{2, errors.New("The code is empty.")}
 	}
+	return code, nil
+}
 
-	old, err := c.setup(ctx)
+// redeem gives the code to the hub. It refuses a code of a client.
+func (a *pairCall) redeem(ctx context.Context, code string) (vendors.PairResult, error) {
+	res, err := hub.Pair(ctx, a.hubURL, code, a.name)
 	if err != nil {
-		return err
+		return res, err
 	}
-	if *hubURL == "" {
-		*hubURL = os.Getenv("OVERSIRE_HUB")
-	}
-	if *hubURL == "" {
-		*hubURL = old.Hub
-	}
-	if *hubURL == "" {
-		return &exitError{2, errors.New("Give the hub URL with --hub.")}
-	}
-	*hubURL = strings.TrimRight(*hubURL, "/")
-	if *name == "" {
-		*name, _ = os.Hostname()
-	}
-
-	res, err := hub.Pair(ctx, *hubURL, code, *name)
-	if err != nil {
-		return err
-	}
-	reporter := res.Role == vendors.DeviceRoleReporter
-	if res.Role != vendors.DeviceRoleRunner && !reporter {
-		return errors.New("This code is for a client. Make a runner code in the console.")
+	if res.Role != vendors.DeviceRoleRunner && res.Role != vendors.DeviceRoleReporter {
+		return res, errors.New("This code is for a client. Make a runner code in the console.")
 	}
 	if res.Token == "" || res.DeviceID == "" {
-		return errors.New("The hub gave no token or device id.")
+		return res, errors.New("The hub gave no token or device id.")
 	}
+	return res, nil
+}
+
+// pairSave stores the token and writes the config of the new device.
+func (c *cli) pairSave(ctx context.Context, old config.Config, a *pairCall, res vendors.PairResult) (config.Config, error) {
+	reporter := res.Role == vendors.DeviceRoleReporter
 	if old.Device != "" && old.Device != res.DeviceID {
 		c.secrets.Delete(ctx, old.Device)
 	}
 	if err := c.secrets.Set(ctx, res.DeviceID, res.Token); err != nil {
-		return fmt.Errorf("store the token: %w", err)
+		return old, fmt.Errorf("store the token: %w", err)
 	}
 	cfg := old
-	cfg.Hub, cfg.Device = *hubURL, res.DeviceID
+	cfg.Hub, cfg.Device = a.hubURL, res.DeviceID
 	// Name is the machine name of the daemon. A reporter code keeps it.
 	if !reporter || cfg.Name == "" {
-		cfg.Name = *name
+		cfg.Name = a.name
 	}
 	if !cfg.Has(config.RoleServe) && len(cfg.Roles) == 0 {
 		cfg.Roles = []string{config.RoleServe}
@@ -110,17 +158,7 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 	if !reporter && !cfg.Has(config.RoleRunner) {
 		cfg.Roles = append(cfg.Roles, config.RoleRunner)
 	}
-	if err := c.paths.SaveConfig(cfg); err != nil {
-		return err
-	}
-	if reporter {
-		return c.handReporter(ctx, cfg, alerts.AlertsLink{Hub: *hubURL, Code: code, Name: *name})
-	}
-	if err := c.service.Restart(ctx); err != nil {
-		c.log.Warn("service restart failed", "err", err)
-	}
-	fmt.Fprintf(c.out, "Paired as %s (device %s). The token is in the %s.\n", cfg.Name, cfg.Device, c.secrets.Where())
-	return nil
+	return cfg, c.paths.SaveConfig(cfg)
 }
 
 // accountCode gets a runner code from the cloud account, and the hub of that account.
@@ -152,7 +190,7 @@ func (c *cli) handReporter(ctx context.Context, cfg config.Config, l alerts.Aler
 	switch {
 	case errors.As(err, &de) && de.Status == 0:
 		if err := c.service.Restart(ctx); err != nil {
-			c.log.Warn("service restart failed", "err", err)
+			c.log.WarnContext(ctx, "service restart failed", "err", err)
 		}
 		fmt.Fprintf(c.out, "Paired for cloud alerts (device %s). The token is in the %s.\n", cfg.Device, c.secrets.Where())
 		return nil

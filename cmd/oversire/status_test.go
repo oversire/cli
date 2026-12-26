@@ -20,12 +20,12 @@ func TestStatusShowsHealth(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write([]byte(`{"ok":true,"uptime":3700,"sources":{"hooks":"live","orca":"failed: no socket","hub":"off"}}`))
+		_, _ = w.Write([]byte(`{"ok":true,"uptime":3700,"sources":{"hooks":"live","orca":"failed: no socket","hub":"off"}}`))
 	}))
 	defer srv.Close()
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 	c, out, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.status(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -48,13 +48,13 @@ func TestStatusServe(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mbp", Group: "g1", Home: "mba",
+		_ = json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mbp", Group: "g1", Home: "mba",
 			Listen: fleet.DaemonListen{Loopback: "127.0.0.1:7690", Tailscale: "100.97.81.23:7690"}})
 	}))
 	defer srv.Close()
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 	c, out, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.status(context.Background(), []string{"--json"}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,13 +74,13 @@ func TestStatusShowsTheUpdateFix(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mini", Listen: fleet.DaemonListen{Loopback: "127.0.0.1:7690"},
+		_ = json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mini", Listen: fleet.DaemonListen{Loopback: "127.0.0.1:7690"},
 			Update: &fleet.UpdateStatus{Latest: "0.3.53", Error: "update: no write access to /usr/local/bin", Fix: fleet.UpdateFixMove}})
 	}))
 	defer srv.Close()
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 	c, out, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.status(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}

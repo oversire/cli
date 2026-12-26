@@ -30,12 +30,7 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 	var rt session.DaemonRuntime
 	switch {
 	case args[0] == "pair" && len(args) == 1:
-		fmt.Fprintln(c.out, "Paste the Orca pairing link, then press Return:")
-		line, err := bufio.NewReader(c.in).ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		if err := d.call(ctx, "POST", "/v1/runtimes/orca/pair", session.RuntimePair{Link: line}, &rt); err != nil {
+		if rt, err = c.orcaPair(ctx, d); err != nil {
 			return err
 		}
 	case args[0] == "unpair" && len(args) == 1:
@@ -43,15 +38,9 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 			return err
 		}
 	case args[0] == "status" && (len(args) == 1 || len(args) == 2 && args[1] == "--json"):
-		var page session.DaemonRuntimesPage
-		if err := d.call(ctx, "GET", "/v1/runtimes", nil, &page); err != nil {
+		if rt, err = d.orcaRuntime(ctx); err != nil {
 			return err
 		}
-		i := slices.IndexFunc(page.Runtimes, func(r session.DaemonRuntime) bool { return r.ID == "orca" })
-		if i < 0 {
-			return errors.New("The daemon has no Orca runtime.")
-		}
-		rt = page.Runtimes[i]
 		if len(args) == 2 {
 			return json.NewEncoder(c.out).Encode(rt.Stream)
 		}
@@ -59,6 +48,30 @@ func (c *cli) orca(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(orcaUsage)}
 	}
 	return c.printOrca(rt)
+}
+
+// orcaPair reads the pairing link from stdin and sends it to the daemon.
+func (c *cli) orcaPair(ctx context.Context, d daemonClient) (session.DaemonRuntime, error) {
+	var rt session.DaemonRuntime
+	fmt.Fprintln(c.out, "Paste the Orca pairing link, then press Return:")
+	line, err := bufio.NewReader(c.in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return rt, err
+	}
+	err = d.call(ctx, "POST", "/v1/runtimes/orca/pair", session.RuntimePair{Link: line}, &rt)
+	return rt, err
+}
+
+func (d daemonClient) orcaRuntime(ctx context.Context) (session.DaemonRuntime, error) {
+	var page session.DaemonRuntimesPage
+	if err := d.call(ctx, "GET", "/v1/runtimes", nil, &page); err != nil {
+		return session.DaemonRuntime{}, err
+	}
+	i := slices.IndexFunc(page.Runtimes, func(r session.DaemonRuntime) bool { return r.ID == "orca" })
+	if i < 0 {
+		return session.DaemonRuntime{}, errors.New("The daemon has no Orca runtime.")
+	}
+	return page.Runtimes[i], nil
 }
 
 func (c *cli) printOrca(rt session.DaemonRuntime) error {

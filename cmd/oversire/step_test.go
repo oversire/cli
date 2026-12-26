@@ -78,8 +78,8 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan runbook.RunbookR
 	srv.Handle(webserver.NewRunbookRuns(engine, func() string { return "" }).Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { srv.Run(ctx); close(done) }()
-	go engine.Run(ctx)
+	go func() { _ = srv.Run(ctx); close(done) }()
+	go func() { _ = engine.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
 	base = "http://127.0.0.1:" + strconv.Itoa(port)
 
@@ -177,7 +177,7 @@ func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 		t.Fatal(err, resp)
 	}
 	var open []runbook.RunbookRun
-	json.NewDecoder(resp.Body).Decode(&open)
+	_ = json.NewDecoder(resp.Body).Decode(&open)
 	resp.Body.Close()
 	if open == nil || len(open) != 0 {
 		t.Fatal(open)
@@ -189,7 +189,7 @@ func TestStepDoneWithNoDaemon(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	err := c.dispatch(context.Background(), []string{"step", "done", "--run", "rb_1", "--step", "plan", "--verdict", "done"})
 	if err == nil || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatal(err)

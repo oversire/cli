@@ -66,44 +66,44 @@ func (d *paceDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.calls = append(d.calls, r.Method+" "+r.URL.RequestURI())
 	if d.status == http.StatusNotFound {
 		w.WriteHeader(d.status)
-		io.WriteString(w, "404 page not found")
+		_, _ = io.WriteString(w, "404 page not found")
 		return
 	} else if d.status != 0 {
 		w.WriteHeader(d.status)
-		json.NewEncoder(w).Encode(map[string]string{"error": "mini is home", "home": "mini"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "mini is home", "home": "mini"})
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-accounts":
-		json.NewEncoder(w).Encode(agent.AgentAccountsPage{Accounts: d.accounts, Acks: []agent.AgentAccountAck{}, Levels: agent.DefaultAgentLimitLevels, Home: "mbp"})
+		_ = json.NewEncoder(w).Encode(agent.AgentAccountsPage{Accounts: d.accounts, Acks: []agent.AgentAccountAck{}, Levels: agent.DefaultAgentLimitLevels, Home: "mbp"})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/pace":
-		json.NewEncoder(w).Encode(pace.PacePage{Settings: d.settings, Accounts: d.states, Home: "mbp", At: time.Date(2026, 12, 21, 9, 5, 30, 0, time.UTC)})
+		_ = json.NewEncoder(w).Encode(pace.PacePage{Settings: d.settings, Accounts: d.states, Home: "mbp", At: time.Date(2026, 12, 21, 9, 5, 30, 0, time.UTC)})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/pace/gate":
 		var req pace.PaceGateRequest
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		d.gates = append(d.gates, req)
 		if len(d.gate) == 0 {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(d.gate[min(len(d.gates)-1, len(d.gate)-1)])
+		_ = json.NewEncoder(w).Encode(d.gate[min(len(d.gates)-1, len(d.gate)-1)])
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/pace/wait":
 		d.waits = append(d.waits, r.URL.RawQuery)
-		json.NewEncoder(w).Encode(d.wait)
+		_ = json.NewEncoder(w).Encode(d.wait)
 	case r.Method == http.MethodPut && r.URL.Path == "/v1/pace/settings":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
 		if d.stale > 0 {
 			d.stale--
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]any{"error": "the settings changed since you read them", "current": d.settings})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "the settings changed since you read them", "current": d.settings})
 			return
 		}
 		var s pace.PaceSettings
-		json.Unmarshal(body, &s)
+		_ = json.Unmarshal(body, &s)
 		s.Revision++
 		d.settings = s
-		json.NewEncoder(w).Encode(s)
+		_ = json.NewEncoder(w).Encode(s)
 	default:
 		http.NotFound(w, r)
 	}
@@ -423,7 +423,7 @@ func TestPaceGateGoesOnWhenTheDaemonIsDown(t *testing.T) {
 		t.Fatalf("no daemon: %v %q", err, out.String())
 	}
 	// Another error of the daemon is an error.
-	c, out, d = gateCLI(t)
+	c, _, d = gateCLI(t)
 	d.status = http.StatusForbidden
 	if err := c.pace(context.Background(), []string{"gate"}); exitCode(err) != -1 {
 		t.Fatalf("a 403: %v", err)

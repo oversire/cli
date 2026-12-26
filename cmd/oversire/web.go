@@ -18,10 +18,11 @@ const webHelp = `  oversire web pair [--json]                           show a c
   oversire web https [on|off] [--json]                 HTTPS over Tailscale (on: the machine name becomes public)
 `
 
+func webUsage() error { return &exitError{2, errors.New("usage:\n" + webHelp)} }
+
 func (c *cli) web(ctx context.Context, args []string) error {
-	wrong := &exitError{2, errors.New("usage:\n" + webHelp)}
 	if len(args) == 0 {
-		return wrong
+		return webUsage()
 	}
 	pos, asJSON, err := c.runtimeFlags("web "+args[0], webHelp, args[1:], nil)
 	if err != nil {
@@ -33,39 +34,50 @@ func (c *cli) web(ctx context.Context, args []string) error {
 	}
 	switch {
 	case args[0] == "pair" && len(pos) == 0:
-		var code fleet.WebCode
-		if err := d.call(ctx, http.MethodPost, "/v1/web/codes", struct{}{}, &code); err != nil {
-			return err
-		}
-		if asJSON {
-			return c.printJSON(code)
-		}
-		fmt.Fprintf(c.out, "Code %s\nOn the other browser, open %s and enter the code.\nThe code works one time, until %s.\n",
-			code.Code, code.URL, code.ExpiresAt.Local().Format(time.TimeOnly))
-		return nil
+		return c.webPair(ctx, d, asJSON)
 	case args[0] == "ls" && len(pos) == 0:
-		var page fleet.WebDevicesPage
-		if err := d.call(ctx, http.MethodGet, "/v1/web/devices", nil, &page); err != nil {
-			return err
-		}
-		if asJSON {
-			return c.printJSON(page)
-		}
-		return c.printBrowsers(page.Devices)
+		return c.webList(ctx, d, asJSON)
 	case args[0] == "access" && len(pos) == 2:
-		in := fleet.WebDeviceAccess{Access: fleet.WebAccess(pos[1])}
-		if in.Access != fleet.WebFull && in.Access != fleet.WebAnswer {
-			return wrong
-		}
-		if err := d.call(ctx, http.MethodPut, "/v1/web/devices/"+url.PathEscape(pos[0]), in, nil); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "The browser %s now has the access %s.\n", pos[0], in.Access)
-		return nil
+		return c.webAccess(ctx, d, pos[0], fleet.WebAccess(pos[1]))
 	case args[0] == "https" && (len(pos) == 0 || len(pos) == 1 && (pos[0] == "on" || pos[0] == "off")):
 		return c.webHTTPS(ctx, d, pos, asJSON)
 	}
-	return wrong
+	return webUsage()
+}
+
+func (c *cli) webPair(ctx context.Context, d daemonClient, asJSON bool) error {
+	var code fleet.WebCode
+	if err := d.call(ctx, http.MethodPost, "/v1/web/codes", struct{}{}, &code); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.printJSON(code)
+	}
+	fmt.Fprintf(c.out, "Code %s\nOn the other browser, open %s and enter the code.\nThe code works one time, until %s.\n",
+		code.Code, code.URL, code.ExpiresAt.Local().Format(time.TimeOnly))
+	return nil
+}
+
+func (c *cli) webList(ctx context.Context, d daemonClient, asJSON bool) error {
+	var page fleet.WebDevicesPage
+	if err := d.call(ctx, http.MethodGet, "/v1/web/devices", nil, &page); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.printJSON(page)
+	}
+	return c.printBrowsers(page.Devices)
+}
+
+func (c *cli) webAccess(ctx context.Context, d daemonClient, id string, access fleet.WebAccess) error {
+	if access != fleet.WebFull && access != fleet.WebAnswer {
+		return webUsage()
+	}
+	if err := d.call(ctx, http.MethodPut, "/v1/web/devices/"+url.PathEscape(id), fleet.WebDeviceAccess{Access: access}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "The browser %s now has the access %s.\n", id, access)
+	return nil
 }
 
 func (c *cli) webHTTPS(ctx context.Context, d daemonClient, pos []string, asJSON bool) error {
