@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -44,7 +45,7 @@ func member(t *testing.T, list ...wire.DaemonSession) *httptest.Server {
 func TestCheckerFindsAGoneSession(t *testing.T) {
 	srv := member(t, wire.DaemonSession{ID: "x1", Key: "work:OVERSIRE-835"}, wire.DaemonSession{ID: "x2"})
 	g := &fakeGroup{self: "mbp", bases: map[string]string{"mini": srv.URL}}
-	c := NewChecker(localBook{{ID: "l1"}}, g, nil, clock)
+	c := NewChecker(localBook{{ID: "l1"}}, g, webserver.MemberSessions, clock)
 	b := NewBook(clock)
 	b.Apply([]wire.Event{
 		startRow("hook:keyed", "mini", "work:OVERSIRE-835", 0, `{"reason":"permission"}`),
@@ -71,7 +72,7 @@ func TestCheckerKeepsWaitsOfAnUnreachableMember(t *testing.T) {
 	srv := member(t, wire.DaemonSession{ID: "x1"})
 	g := &fakeGroup{self: "mbp", bases: map[string]string{"mini": srv.URL}}
 	now := t0
-	c := NewChecker(localBook{}, g, nil, func() time.Time { return now })
+	c := NewChecker(localBook{}, g, webserver.MemberSessions, func() time.Time { return now })
 	if got := c.Check(context.Background(), []string{"mini"})["mini"]; !got.Reachable {
 		t.Fatalf("first check %+v", got)
 	}

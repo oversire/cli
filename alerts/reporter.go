@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/wire"
 )
@@ -46,7 +45,6 @@ type Hub interface {
 // HTTPHub posts the reports to <Base>/v1/alerts/report.
 type HTTPHub struct {
 	Base, Token string
-	HTTP        events.Doer // nil is a client with a 30 s timeout
 }
 
 func (h *HTTPHub) Report(ctx context.Context, r wire.WaitReport) (wire.WaitReportAnswer, error) {
@@ -61,11 +59,7 @@ func (h *HTTPHub) Report(ctx context.Context, r wire.WaitReport) (wire.WaitRepor
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+h.Token)
-	client := h.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return ans, err
 	}

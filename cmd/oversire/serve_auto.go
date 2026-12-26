@@ -66,7 +66,7 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 		c.log.Warn("alerts: read the open waits", "err", err)
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
-		Checker: alerts.NewChecker(book, store, nil, time.Now), Group: store, Rows: rows, Web: web.Get,
+		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
 		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
 		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
 	rows.Subscribe(func(e []wire.Event) {

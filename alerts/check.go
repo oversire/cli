@@ -2,18 +2,15 @@ package alerts
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/wire"
 )
 
-const checkTimeout = 10 * time.Second
+// ListFunc reads the live sessions of a member of the group (server.MemberSessions).
+type ListFunc func(ctx context.Context, base, token string) ([]wire.DaemonSession, error)
 
 // Local lists the sessions of this machine (session.Book).
 type Local interface {
@@ -38,18 +35,15 @@ type MachineCheck struct {
 type Checker struct {
 	local   Local
 	members Members
-	http    events.Doer
+	list    ListFunc
 	now     func() time.Time
 
 	mu   sync.Mutex
 	last map[string]time.Time
 }
 
-func NewChecker(local Local, members Members, client events.Doer, now func() time.Time) *Checker {
-	if client == nil {
-		client = &http.Client{Timeout: checkTimeout}
-	}
-	return &Checker{local: local, members: members, http: client, now: now, last: map[string]time.Time{}}
+func NewChecker(local Local, members Members, list ListFunc, now func() time.Time) *Checker {
+	return &Checker{local: local, members: members, list: list, now: now, last: map[string]time.Time{}}
 }
 
 // Check lists the sessions of each machine. A session is alive when its Key or its ID is in the list.
@@ -90,30 +84,5 @@ func (c *Checker) remote(ctx context.Context, machine string) ([]wire.DaemonSess
 	if !ok {
 		return nil, fmt.Errorf("alerts: no endpoint for %s", machine)
 	}
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/sessions", nil)
-	if err != nil {
-		return nil, err
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("alerts: %s answered %d", machine, resp.StatusCode)
-	}
-	var page wire.DaemonSessionsPage
-	if err := json.Unmarshal(data, &page); err != nil {
-		return nil, err
-	}
-	return page.Sessions, nil
+	return c.list(ctx, base, token)
 }
