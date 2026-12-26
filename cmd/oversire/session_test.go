@@ -51,23 +51,23 @@ func (d *sesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Unlock()
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
-		json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: d.sessions})
+		_ = json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: d.sessions})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sessions/") && strings.Count(r.URL.Path, "/") == 3:
 		for _, s := range d.sessions {
 			if s.ID == strings.TrimPrefix(r.URL.Path, "/v1/sessions/") {
-				json.NewEncoder(w).Encode(s)
+				_ = json.NewEncoder(w).Encode(s)
 				return
 			}
 		}
 		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "no session"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "no session"})
 	case strings.HasSuffix(r.URL.Path, "/ask"):
 		w.WriteHeader(d.askCode)
-		json.NewEncoder(w).Encode(d.askReply)
+		_ = json.NewEncoder(w).Encode(d.askReply)
 	case r.URL.Path == "/v1/questions":
-		json.NewEncoder(w).Encode(session.DaemonQuestionsPage{Questions: d.questions})
+		_ = json.NewEncoder(w).Encode(session.DaemonQuestionsPage{Questions: d.questions})
 	case strings.HasSuffix(r.URL.Path, "/answer") && strings.HasPrefix(r.URL.Path, "/v1/questions/"):
-		json.NewEncoder(w).Encode(session.DaemonAnswerResult{Result: session.AnswerSent})
+		_ = json.NewEncoder(w).Encode(session.DaemonAnswerResult{Result: session.AnswerSent})
 	default:
 		if h := d.routes[r.Method+" "+r.URL.Path]; h != nil {
 			h(w, r)
@@ -151,7 +151,7 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := func(v any) func(http.ResponseWriter, *http.Request) {
-		return func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(v) }
+		return func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(v) }
 	}
 	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
 		"GET /v1/actions/session.list":  answer(coreapp.AppCallResult{Status: coreapp.AppCallOK, Data: data}),
@@ -198,7 +198,7 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 	for _, id := range []string{"session.stop", "session.summary", "session.summarize", "session.about"} {
 		d.routes["POST /v1/actions/"+id] = func(w http.ResponseWriter, r *http.Request) {
 			ran = append(ran, d.last())
-			json.NewEncoder(w).Encode(coreapp.AppCallResult{Status: coreapp.AppCallOK, Summary: "Done it.",
+			_ = json.NewEncoder(w).Encode(coreapp.AppCallResult{Status: coreapp.AppCallOK, Summary: "Done it.",
 				Data: json.RawMessage(`{"done":["a fix"],"files":[],"decisions":[],"questions":["why?"],"at":"2026-10-22T09:33:20Z"}`)})
 		}
 	}
@@ -294,7 +294,7 @@ func TestSessionResume(t *testing.T) {
 			l := *base.Limit
 			l.ResumeAt = &at
 			s.Limit = &l
-			json.NewEncoder(w).Encode(s)
+			_ = json.NewEncoder(w).Encode(s)
 		},
 	}}
 	fakeDaemon(t, c, d)
@@ -422,12 +422,12 @@ func TestSessionTurnsAndHandover(t *testing.T) {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
 		"GET /v1/sessions/s1/turns": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(session.SessionTurnsPage{More: true, Turns: []session.SessionTurn{
+			_ = json.NewEncoder(w).Encode(session.SessionTurnsPage{More: true, Turns: []session.SessionTurn{
 				{Seq: 3, Role: session.RoleUser, At: at, Text: "Go."}, {Seq: 4, Role: session.RoleAssistant, At: at, Text: "Done."}}})
 		},
 		"POST /v1/sessions/s1/handover": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
-			w.Write([]byte("{}"))
+			_, _ = w.Write([]byte("{}"))
 		},
 	}}
 	fakeDaemon(t, c, d)
@@ -455,8 +455,8 @@ func TestSessionTurnsAndHandover(t *testing.T) {
 func TestSessionAnswerPermission(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
-		"POST /v1/runner-sessions/s9/permission": func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) },
-		"POST /v1/runner-sessions/s9/answer":     func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) },
+		"POST /v1/runner-sessions/s9/permission": func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("{}")) },
+		"POST /v1/runner-sessions/s9/answer":     func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("{}")) },
 	}}
 	fakeDaemon(t, c, d)
 	if err := c.dispatch(context.Background(), []string{"session", "answer", "s9", "--permission", "p1", "--deny"}); err != nil {
@@ -506,7 +506,7 @@ func TestSessionWatchPrintsTurns(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			_, data, _ := conn.Read(r.Context())
 			m, _ := session.DecodeClientFrame(data)
 			attach, _ = m.(session.StreamAttach)
@@ -516,7 +516,7 @@ func TestSessionWatchPrintsTurns(t *testing.T) {
 				session.StreamEnded{Reason: "exited"},
 			} {
 				b, _ := session.Encode(f)
-				conn.Write(r.Context(), websocket.MessageText, b)
+				_ = conn.Write(r.Context(), websocket.MessageText, b)
 			}
 		},
 	}}
@@ -544,13 +544,13 @@ func TestSessionWatchTerminalAcks(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			_, data, _ := conn.Read(r.Context())
 			m, _ := session.DecodeClientFrame(data)
 			if at, _ := m.(session.StreamAttach); at.View != session.ViewTerminal {
 				t.Errorf("view %q", at.View)
 			}
-			conn.Write(r.Context(), websocket.MessageBinary, session.EncodeBinary(session.OpSnapshot, 5, []byte("hello")))
+			_ = conn.Write(r.Context(), websocket.MessageBinary, session.EncodeBinary(session.OpSnapshot, 5, []byte("hello")))
 			_, data, err = conn.Read(r.Context())
 			if err == nil {
 				if m, _ := session.DecodeClientFrame(data); m != nil {
@@ -558,7 +558,7 @@ func TestSessionWatchTerminalAcks(t *testing.T) {
 				}
 			}
 			b, _ := session.Encode(session.StreamEnded{Reason: "closed"})
-			conn.Write(r.Context(), websocket.MessageText, b)
+			_ = conn.Write(r.Context(), websocket.MessageText, b)
 		},
 	}}
 	fakeDaemon(t, c, d)
@@ -755,11 +755,11 @@ func TestQuestionHold(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
 		"POST /v1/questions/q1/hold": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(session.KeepGoingPlan{State: session.KeepGoingHeld, Reason: session.KeepReasonHeld})
+			_ = json.NewEncoder(w).Encode(session.KeepGoingPlan{State: session.KeepGoingHeld, Reason: session.KeepReasonHeld})
 		},
 		"POST /v1/questions/q9/hold": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]string{"error": "Keep going has no plan for this question."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Keep going has no plan for this question."})
 		},
 	}}
 	fakeDaemon(t, c, d)
@@ -785,7 +785,7 @@ func TestSessionKeepGoingOff(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
 		"PUT /v1/sessions/s2/keep-going": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(session.SessionAuto{Allowed: 4, Answered: 2, InRow: 1})
+			_ = json.NewEncoder(w).Encode(session.SessionAuto{Allowed: 4, Answered: 2, InRow: 1})
 		},
 	}}
 	fakeDaemon(t, c, d)
@@ -831,14 +831,14 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{routes: map[string]func(w http.ResponseWriter, r *http.Request){
 		"PUT /v1/session-accounts/h1": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(session.SessionAccount{Session: "h1", Account: "btd", Source: "cli", At: time.Now()})
+			_ = json.NewEncoder(w).Encode(session.SessionAccount{Session: "h1", Account: "btd", Source: "cli", At: time.Now()})
 		},
 		"GET /v1/session-accounts/h1": func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(session.SessionAccount{Session: "h1", Account: "btd", Source: "defined", At: time.Now()})
+			_ = json.NewEncoder(w).Encode(session.SessionAccount{Session: "h1", Account: "btd", Source: "defined", At: time.Now()})
 		},
 		"GET /v1/session-accounts/none": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]string{"error": "No account is recorded for none."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "No account is recorded for none."})
 		},
 	}}
 	fakeDaemon(t, c, d)
