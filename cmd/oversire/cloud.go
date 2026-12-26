@@ -14,7 +14,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -133,7 +133,7 @@ func (c *cli) cloudHooks(ctx context.Context, args []string) error {
 }
 
 func (c *cli) printCloudHooks(data json.RawMessage) error {
-	var d struct{ Hooks []hub.HookRow }
+	var d struct{ Hooks []vendors.HookRow }
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The answer is not valid: %w", err)
 	}

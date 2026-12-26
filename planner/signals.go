@@ -45,7 +45,7 @@ type Options struct {
 	Git      proc.Git
 	Paths    fleet.Collection[wire.ChangedPaths]
 	Areas    fleet.Collection[Candidate]
-	CanPlan  func() bool // a cloud account with the Planner (hub.Account.CanPlan)
+	CanPlan  func() bool // a cloud account with the Planner (vendors.Cloud.CanPlan)
 	Owns     func() bool // this daemon owns the automatic work
 	Now      func() time.Time
 	Log      *slog.Logger
