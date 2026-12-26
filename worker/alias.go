@@ -31,9 +31,7 @@ const (
 	MaxLimit      = worker.MaxLimit
 	MaxWait       = worker.MaxWait
 
-	ReasonBudget   = worker.ReasonBudget
-	ReasonFallback = worker.ReasonFallback
-	ReasonPace     = worker.ReasonPace
+	ReasonPace = worker.ReasonPace
 
 	StateAwaitingCheck = worker.StateAwaitingCheck
 	StateWorking       = worker.StateWorking
