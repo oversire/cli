@@ -11,7 +11,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/approve"
@@ -33,6 +32,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/agent/agentsecret"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
 

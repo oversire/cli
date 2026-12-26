@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/config"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/provider"

@@ -17,12 +17,13 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	agentwire "github.com/trebi-ai/agent-wire"
@@ -73,8 +74,8 @@ func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 		Path: filepath.Join(d.data, "ai.json"), Settings: d.settings,
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
 		// A redirect can take the key to another host.
-		HTTP:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		Start: d.probe, Limits: d.accounts, Usage: d.rows, Machine: d.machine, Now: time.Now, Log: c.log,
+		Key:   aiapi.New(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}),
+		Start: d.probe, Limits: d.accounts, Usage: aiSpend{rows: d.rows, machine: d.machine}, Machine: d.machine, Now: time.Now, Log: c.log,
 		Secrets: func() []string {
 			var out []string
 			for _, r := range d.tokens.List() {
@@ -93,11 +94,24 @@ func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 			}
 		},
 	})
-	d.acts.Add(client.Actions()...)
-	d.srv.Handle(client.Routes()...)
+	d.acts.Add(webserver.AIActions(client)...)
+	d.srv.Handle(webserver.AIRoutes(client, d.machine)...)
 	out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
 	return client, ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
 		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: c.log}
+}
+
+// aiSpend writes the cost of a call with the AI key as a usage row (ai.Usage).
+type aiSpend struct {
+	rows    *events.Store
+	machine func() string
+}
+
+func (a aiSpend) AddSpend(ctx context.Context, s ai.Spend) error {
+	_, err := a.rows.AppendUsage(ctx, []wire.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
+		Session: s.Session, Phase: wire.UsageOther, Item: s.Item,
+		Tokens: wire.TokenCounts{Input: s.Input, Output: s.Output, CacheRead: s.CacheRead}}})
+	return err
 }
 
 // jobsServe is what the jobs of the daemon read (OVERSIRE-1187).

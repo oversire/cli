@@ -10,25 +10,28 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
-// Engine ids, and the values of the settings section engine.
+// The ids of the engines.
 const (
-	engineKey = "api-key"
-	engineCLI = "local-cli"
+	EngineKey = "api-key"
+	EngineCLI = "local-cli"
+)
 
+// The values of the settings section engine.
+const (
 	settingCLI     = "localCLI"
 	fallbackKey    = "apiKey"
 	fallbackWait   = "wait"
@@ -47,7 +50,7 @@ const (
 
 // ErrNotConfigured tells that AI is off or that no engine can take a task. errors.Is also finds it in the error
 // of an engine that is not ready, whose text tells what is missing.
-var ErrNotConfigured = errors.New("Set up AI in Settings → AI.")
+var ErrNotConfigured = errors.New("Set up AI in Settings → AI.") //nolint:staticcheck // a person reads the text
 
 type notReady string
 
@@ -59,24 +62,48 @@ type UnavailableError struct{ Why string }
 
 func (e UnavailableError) Error() string { return e.Why }
 
-// Usage keeps the token rows (*events.Store).
+// Engine runs one prompt. Two I/O seams fit it: an agent CLI and an API key (adapter/aiapi).
+type Engine interface {
+	Run(ctx context.Context, p Prompt) (Reply, error)
+}
+
+// Reply is the answer of an engine. ID names the reply at the AI service.
+type Reply struct {
+	Text, Model, ID string
+	Usage           AIUsage
+}
+
+// BadReply holds a part of the body, so the log does not get its text.
+type BadReply string
+
+func (e BadReply) Error() string { return "Unexpected reply: " + string(e) }
+
+// Spend is the cost of one call with an API key.
+type Spend struct {
+	ID, Harness, Session, Model, Item string
+	At                                time.Time
+	Input, Output, CacheRead          int64
+}
+
+// Usage keeps the cost of the calls with the key.
 type Usage interface {
-	AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error)
+	AddSpend(ctx context.Context, s Spend) error
 }
 
 type Options struct {
 	Path     string // <data>/ai.json: the passed Tests, the tested address, the count of the day
 	Settings *settings.Book
 	Vault    secret.Vault // the key, in a service of its own
-	HTTP     *http.Client
-	Start    Starter
-	Limits   Limits
-	Secrets  func() []string // known secret values
-	Usage    Usage
-	Machine  func() string
-	Now      func() time.Time
-	Sleep    func(context.Context, time.Duration) error
-	Log      *slog.Logger
+	// Key gives the engine of the API key.
+	Key     func(cfg settings.EngineSettings, key string) Engine
+	Start   Starter
+	Limits  Limits
+	Secrets func() []string // known secret values
+	Usage   Usage
+	Machine func() string
+	Now     func() time.Time
+	Sleep   func(context.Context, time.Duration) error
+	Log     *slog.Logger
 }
 
 // Client runs the AI tasks on the engines of the settings, and limits and counts them.
@@ -158,11 +185,11 @@ func (c *Client) config() settings.EngineSettings { return c.o.Settings.Now().En
 func order(cfg settings.EngineSettings) []string {
 	switch {
 	case cfg.Engine != settingCLI:
-		return []string{engineKey}
+		return []string{EngineKey}
 	case cfg.Fallback == fallbackKey:
-		return []string{engineCLI, engineKey}
+		return []string{EngineCLI, EngineKey}
 	}
-	return []string{engineCLI}
+	return []string{EngineCLI}
 }
 
 func hashOf(raw string) string {
@@ -181,13 +208,13 @@ func (c *Client) apiKey(ctx context.Context) string {
 }
 
 // SetKey keeps the key of the AI service; an empty key deletes it. With a pair, a person tested that address.
-func (c *Client) SetKey(ctx context.Context, k wire.AIKeySet) error {
+func (c *Client) SetKey(ctx context.Context, k AIKeySet) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if k.Key == "" {
 		c.o.Vault.Delete(ctx, keyAccount)
 	} else if err := c.o.Vault.Set(ctx, keyAccount, k.Key); err != nil {
-		return errors.New("The secret store did not keep the key.")
+		return errors.New("The secret store did not keep the key.") //nolint:staticcheck // a person reads the text
 	}
 	c.key = k.Key
 	clear(c.failed)
@@ -201,7 +228,7 @@ func (c *Client) SetKey(ctx context.Context, k wire.AIKeySet) error {
 func (c *Client) saveLocked() error {
 	if err := config.WriteJSON(c.o.Path, c.state); err != nil {
 		c.o.Log.Error("ai: cannot save the state", "path", c.o.Path, "err", err)
-		return errors.New("The daemon did not save the state of the AI.")
+		return errors.New("The daemon did not save the state of the AI.") //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -218,17 +245,17 @@ func (c *Client) knows(cfg settings.EngineSettings) bool {
 }
 
 // engine makes one engine of the current values. print is the fingerprint of those values.
-func (c *Client) engine(ctx context.Context, id string, cfg settings.EngineSettings) (e engine, print string, err error) {
+func (c *Client) engine(ctx context.Context, id string, cfg settings.EngineSettings) (e Engine, print string, err error) {
 	switch id {
-	case engineCLI:
+	case EngineCLI:
 		if cfg.CLIHarness == "" {
 			return nil, "", notReady("No agent CLI is set. Choose claude.")
 		}
 		if _, ok := noTools(cfg.CLIHarness); !ok {
 			return nil, "", notReady(notPermitted(cfg.CLIHarness))
 		}
-		return localEngine{start: c.o.Start, cfg: cfg, guard: c.guard, now: c.o.Now}, hashOf(engineCLI + "|" + cfg.CLIHarness), nil
-	case engineKey:
+		return localEngine{start: c.o.Start, cfg: cfg, guard: c.guard, now: c.o.Now}, hashOf(EngineCLI + "|" + cfg.CLIHarness), nil
+	case EngineKey:
 		key := c.apiKey(ctx)
 		switch {
 		case key == "":
@@ -236,21 +263,21 @@ func (c *Client) engine(ctx context.Context, id string, cfg settings.EngineSetti
 		case cfg.BaseURL == "" || cfg.Model == "":
 			return nil, "", notReady("The AI service needs an address and a model.")
 		}
-		return keyEngine{http: c.o.HTTP, cfg: cfg, key: key}, hashOf(cfg.Format + "|" + cfg.BaseURL + "|" + cfg.Model + "|" + key), nil
+		return c.o.Key(cfg, key), hashOf(cfg.Format + "|" + cfg.BaseURL + "|" + cfg.Model + "|" + key), nil
 	}
 	return nil, "", notReady("There is no AI engine " + id + ".")
 }
 
 // usable tells why the engine cannot take a task now, with no call to it. passed: its Test passed for the current values.
-func (c *Client) usable(ctx context.Context, id string, cfg settings.EngineSettings) (e engine, print string, passed bool, err error) {
+func (c *Client) usable(ctx context.Context, id string, cfg settings.EngineSettings) (e Engine, print string, passed bool, err error) {
 	e, print, err = c.engine(ctx, id, cfg)
 	if err != nil {
 		return nil, "", false, err
 	}
-	if id == engineKey && !c.knows(cfg) {
+	if id == EngineKey && !c.knows(cfg) {
 		return nil, "", false, notReady(addressChanged)
 	}
-	if id == engineCLI {
+	if id == EngineCLI {
 		if why := c.guard.pause(cfg.CLIHarness, c.o.Machine(), cfg.CLILimitPause, c.o.Now()); why != "" {
 			return nil, "", false, UnavailableError{why}
 		}
@@ -265,7 +292,7 @@ func (c *Client) usable(ctx context.Context, id string, cfg settings.EngineSetti
 }
 
 // prepare gives the engine for a task. It tests current values that have no passed Test.
-func (c *Client) prepare(ctx context.Context, id string, cfg settings.EngineSettings) (engine, error) {
+func (c *Client) prepare(ctx context.Context, id string, cfg settings.EngineSettings) (Engine, error) {
 	e, _, passed, err := c.usable(ctx, id, cfg)
 	if err != nil || passed {
 		return e, err
@@ -284,12 +311,12 @@ func (c *Client) prepare(ctx context.Context, id string, cfg settings.EngineSett
 }
 
 // ping is the Test of an engine. It keeps the result.
-func (c *Client) ping(ctx context.Context, id string, cfg settings.EngineSettings, e engine, print string, person bool) error {
-	p, err := Render("ping", wire.AIInput{})
+func (c *Client) ping(ctx context.Context, id string, cfg settings.EngineSettings, e Engine, print string, person bool) error {
+	p, err := Render("ping", AIInput{})
 	if err != nil {
 		return err
 	}
-	_, err = c.call(ctx, wire.AITask{ID: "ping", Kind: "ping"}, p, id, e)
+	_, err = c.call(ctx, AITask{ID: "ping", Kind: "ping"}, p, id, e)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -301,7 +328,7 @@ func (c *Client) ping(ctx context.Context, id string, cfg settings.EngineSetting
 		c.state.Passed = map[string]string{}
 	}
 	c.state.Passed[id] = print
-	if person && id == engineKey {
+	if person && id == EngineKey {
 		c.state.Address = &address{Format: cfg.Format, BaseURL: cfg.BaseURL}
 	}
 	return c.saveLocked()
@@ -339,7 +366,7 @@ func (c *Client) Ready() bool {
 func (c *Client) State(ctx context.Context) State {
 	cfg := c.config()
 	s := State{Enabled: cfg.Enabled, Ready: c.Ready(), Engine: order(cfg)[0]}
-	for _, e := range []struct{ id, label string }{{engineCLI, "Agent CLI"}, {engineKey, "API key"}} {
+	for _, e := range []struct{ id, label string }{{EngineCLI, "Agent CLI"}, {EngineKey, "API key"}} {
 		_, _, passed, err := c.usable(ctx, e.id, cfg)
 		st := EngineState{ID: e.id, Label: e.label, Ready: passed && err == nil}
 		switch {
@@ -392,38 +419,38 @@ func (c *Client) count(kind string, auto bool) error {
 }
 
 // Run runs a task that a person asked for.
-func (c *Client) Run(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
+func (c *Client) Run(ctx context.Context, t AITask) (AIResult, error) {
 	return c.run(ctx, t, false)
 }
 
 // RunAuto runs a task that a job started.
-func (c *Client) RunAuto(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
+func (c *Client) RunAuto(ctx context.Context, t AITask) (AIResult, error) {
 	return c.run(ctx, t, true)
 }
 
-func (c *Client) run(ctx context.Context, t wire.AITask, auto bool) (wire.AIResult, error) {
+func (c *Client) run(ctx context.Context, t AITask, auto bool) (AIResult, error) {
 	cfg := c.config()
 	if !cfg.Enabled {
-		return wire.AIResult{}, ErrNotConfigured
+		return AIResult{}, ErrNotConfigured
 	}
 	p, err := Render(t.Kind, t.Input)
 	if err != nil {
-		return wire.AIResult{}, err
+		return AIResult{}, err
 	}
 	p.System, p.User = c.redact(ctx, p.System), c.redact(ctx, p.User)
 	if n := utf8.RuneCountInString(p.System) + utf8.RuneCountInString(p.User); n > maxPrompt {
-		return wire.AIResult{}, fmt.Errorf("The AI task is too long: %d characters of %d.", n, maxPrompt)
+		return AIResult{}, fmt.Errorf("The AI task is too long: %d characters of %d.", n, maxPrompt) //nolint:staticcheck // a person reads the text
 	}
 	if auto {
 		select {
 		case c.auto <- struct{}{}:
 			defer func() { <-c.auto }()
 		case <-ctx.Done():
-			return wire.AIResult{}, ctx.Err()
+			return AIResult{}, ctx.Err()
 		}
 	}
 	if err := c.count(t.Kind, auto); err != nil {
-		return wire.AIResult{}, err
+		return AIResult{}, err
 	}
 	res, err := c.attempt(ctx, t, p, cfg)
 	var cannot UnavailableError
@@ -434,26 +461,26 @@ func (c *Client) run(ctx context.Context, t wire.AITask, auto bool) (wire.AIResu
 		return res, err
 	}
 	if err := c.count(t.Kind, auto); err != nil {
-		return wire.AIResult{}, err
+		return AIResult{}, err
 	}
 	return c.attempt(ctx, t, p, cfg)
 }
 
 // attempt is one try through the engines of the settings.
-func (c *Client) attempt(ctx context.Context, t wire.AITask, p Prompt, cfg settings.EngineSettings) (wire.AIResult, error) {
+func (c *Client) attempt(ctx context.Context, t AITask, p Prompt, cfg settings.EngineSettings) (AIResult, error) {
 	last := ErrNotConfigured
 	for _, id := range order(cfg) {
 		e, err := c.prepare(ctx, id, cfg)
-		var r reply
+		var r Reply
 		if err == nil {
 			r, err = c.call(ctx, t, p, id, e)
 		}
 		var cannot UnavailableError
 		switch {
 		case err == nil:
-			res := wire.AIResult{Schema: 1, Task: t.ID, Engine: id, Text: r.text, At: c.o.Now().UTC().Truncate(time.Millisecond)}
-			if r.usage != (wire.AIUsage{}) {
-				res.Usage = &r.usage
+			res := AIResult{Schema: 1, Task: t.ID, Engine: id, Text: r.Text, At: c.o.Now().UTC().Truncate(time.Millisecond)}
+			if r.Usage != (AIUsage{}) {
+				res.Usage = &r.Usage
 			}
 			return res, nil
 		case errors.As(err, &cannot):
@@ -464,25 +491,25 @@ func (c *Client) attempt(ctx context.Context, t wire.AITask, p Prompt, cfg setti
 				last = err
 			}
 		default:
-			return wire.AIResult{}, err
+			return AIResult{}, err
 		}
 	}
-	return wire.AIResult{}, last
+	return AIResult{}, last
 }
 
 // call runs one prompt on one engine, counts its tokens and writes one log line. The line holds no prompt and no reply.
-func (c *Client) call(ctx context.Context, t wire.AITask, p Prompt, id string, e engine) (reply, error) {
+func (c *Client) call(ctx context.Context, t AITask, p Prompt, id string, e Engine) (Reply, error) {
 	start := c.o.Now()
-	r, err := e.run(ctx, p)
+	r, err := e.Run(ctx, p)
 	_, subject, _ := strings.Cut(t.ID, ":")
-	log := c.o.Log.With("kind", t.Kind, "subject", subject, "engine", id, "model", r.model, "ms", c.o.Now().Sub(start).Milliseconds())
+	log := c.o.Log.With("kind", t.Kind, "subject", subject, "engine", id, "model", r.Model, "ms", c.o.Now().Sub(start).Milliseconds())
 	if err != nil {
 		why := c.redact(ctx, err.Error()) // an AI service can echo the key
 		logged := why
-		if errors.As(err, new(badReply)) {
+		if errors.As(err, new(BadReply)) {
 			logged = "Unexpected reply."
 		}
-		log.Warn("ai: task", "err", logged)
+		log.WarnContext(ctx, "ai: task", "err", logged)
 		switch {
 		case errors.Is(err, ErrNotConfigured):
 		case errors.As(err, new(UnavailableError)):
@@ -490,36 +517,35 @@ func (c *Client) call(ctx context.Context, t wire.AITask, p Prompt, id string, e
 		default:
 			err = errors.New(why)
 		}
-		return reply{}, err
+		return Reply{}, err
 	}
-	log.Info("ai: task", "input", r.usage.Input, "output", r.usage.Output)
+	log.InfoContext(ctx, "ai: task", "input", r.Usage.Input, "output", r.Usage.Output)
 	c.mu.Lock()
 	c.todayLocked()
-	c.state.Today.Input += r.usage.Input
-	c.state.Today.Output += r.usage.Output
+	c.state.Today.Input += r.Usage.Input
+	c.state.Today.Output += r.Usage.Output
 	_ = c.saveLocked()
 	c.mu.Unlock()
-	if id == engineKey {
+	if id == EngineKey {
 		c.record(ctx, t, r)
 	}
 	return r, nil
 }
 
-// record writes the usage row of a call with the key. A call of an agent CLI gets its row from the usage capture.
-func (c *Client) record(ctx context.Context, t wire.AITask, r reply) {
+// record keeps the cost of a call with the key. A call of an agent CLI gets its row from the usage capture.
+func (c *Client) record(ctx context.Context, t AITask, r Reply) {
 	var cached int64
-	if r.usage.Cached != nil {
-		cached = *r.usage.Cached
+	if r.Usage.Cached != nil {
+		cached = *r.Usage.Cached
 	}
-	row := wire.TokenUsage{ID: engineKey + ":" + cmp.Or(r.id, wire.RandomHex(8)), At: c.o.Now(), Machine: c.o.Machine(), Harness: engineKey,
-		Model: r.model, Session: usageSession, Phase: wire.UsageOther,
-		Tokens: wire.TokenCounts{Input: max(0, r.usage.Input-cached), Output: r.usage.Output, CacheRead: cached}}
-	var item wire.ItemRef
+	spend := Spend{ID: EngineKey + ":" + cmp.Or(r.ID, app.RandomHex(8)), At: c.o.Now(), Harness: EngineKey, Model: r.Model,
+		Session: usageSession, Input: max(0, r.Usage.Input-cached), Output: r.Usage.Output, CacheRead: cached}
+	var item session.ItemRef
 	if s := t.Subject; s != nil && s.Kind == "item" && json.Unmarshal(s.Ref, &item) == nil {
-		row.Item = item.Key
+		spend.Item = item.Key
 	}
-	if _, err := c.o.Usage.AppendUsage(ctx, []wire.TokenUsage{row}); err != nil {
-		c.o.Log.Warn("ai: cannot write the usage", "err", err)
+	if err := c.o.Usage.AddSpend(ctx, spend); err != nil {
+		c.o.Log.WarnContext(ctx, "ai: cannot write the usage", "err", err)
 	}
 }
 
