@@ -3,14 +3,14 @@ package server_test
 import (
 	"context"
 	"errors"
-	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/server"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/server"
 )
 
 // mcpSession is the header of the session id.
@@ -19,7 +19,7 @@ const mcpSession = "Mcp-Session-Id"
 // mcpHandler gives the handler of the routes of a table with one test family for each rule.
 func mcpHandler(owner *fakeOwner, home string) http.Handler {
 	o := server.ActionOptions{Keeper: owner, Machine: "mbp", Version: "1.2.3",
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		Log: slog.New(slog.DiscardHandler)}
 	if home != "" {
 		o.Home = (&actionHome{}).forward(home, "http://"+home+":7690")
 	}

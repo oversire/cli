@@ -17,7 +17,7 @@ import (
 )
 
 // mcpVersions are the versions of MCP that the route speaks. The first one is the default.
-var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
+var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"} //nolint:gochecknoglobals // a constant list
 
 const mcpSession = "Mcp-Session-Id"
 

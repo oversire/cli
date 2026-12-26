@@ -20,7 +20,7 @@ import (
 
 var (
 	errUnknownAction = errors.New("no such action")
-	errActionNotHome = errors.New("This machine is not home.")
+	errActionNotHome = errors.New("This machine is not home.") //nolint:staticcheck // ST1005: a person reads the text
 )
 
 // Owner tells who has the state of the automatic work (lease.Keeper).
@@ -334,7 +334,7 @@ func mayHop(r *http.Request) bool {
 
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`")
+var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`") //nolint:gochecknoglobals // a constant table
 
 // timeoutText is the text of a call with no answer in time. who is the subject of the sentence. A change can be made
 // after the timeout, so the text tells the caller to check first.
