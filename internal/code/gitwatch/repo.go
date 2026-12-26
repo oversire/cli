@@ -2,6 +2,7 @@ package gitwatch
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -103,14 +104,14 @@ func (r repo) logs() map[string]string {
 	out := map[string]string{}
 	for _, top := range []string{"refs/heads", "refs/remotes"} {
 		base := filepath.Join(r.gitdir, "logs")
-		filepath.WalkDir(filepath.Join(base, top), func(p string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(filepath.Join(base, top), func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
 				if rel, err := filepath.Rel(base, p); err == nil {
 					out[filepath.ToSlash(rel)] = p
 				}
 			}
 			return nil
-		})
+		}) // the func gives no error
 	}
 	return out
 }
@@ -120,12 +121,12 @@ func (r repo) logs() map[string]string {
 func (r repo) dirs() []string {
 	out := []string{r.gitdir, filepath.Join(r.gitdir, "worktrees")}
 	for _, top := range []string{"refs/heads", "refs/remotes"} {
-		filepath.WalkDir(filepath.Join(r.gitdir, top), func(p string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(filepath.Join(r.gitdir, top), func(p string, d os.DirEntry, err error) error {
 			if err == nil && d.IsDir() {
 				out = append(out, p)
 			}
 			return nil
-		})
+		}) // the func gives no error
 	}
 	return out
 }
@@ -159,3 +160,120 @@ func parseEntry(line []byte) (entry, bool) {
 
 // zero tells if a sha is the null sha of a new ref.
 func zero(sha string) bool { return strings.Trim(sha, "0") == "" }
+
+// change is what one reflog line of a branch says. A summary that is empty comes from the commit.
+type change struct {
+	kind, summary, branch, remote string
+	payload                       map[string]any
+}
+
+// change reads the line of the reflog of ref. ok is false for a line that gives no row.
+func (e entry) change(ref string) (change, bool) {
+	var c change
+	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		c.branch = b
+	} else if rest, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+		c.remote, c.branch, _ = strings.Cut(rest, "/")
+	}
+	if c.branch == "" || c.branch == "HEAD" || zero(e.new) {
+		return c, false
+	}
+	c.payload = map[string]any{"sha": e.new, "ref": ref}
+	if c.remote != "" {
+		return c, c.push(e.message)
+	}
+	return c, c.local(e.message)
+}
+
+// push reads the message of a line of a remote branch. Only a push gives a row.
+func (c *change) push(msg string) bool {
+	if !strings.HasPrefix(msg, "update by push") {
+		return false
+	}
+	c.kind, c.summary = KindGitPush, fmt.Sprintf("Pushed %s to %s", c.branch, c.remote)
+	c.payload["remote"] = c.remote
+	return true
+}
+
+// local reads the message of a line of a local branch.
+func (c *change) local(msg string) bool {
+	switch {
+	case strings.HasPrefix(msg, "commit (merge)"):
+		c.kind = KindGitMerge
+		c.payload["mode"] = "merge"
+	case strings.HasPrefix(msg, "commit") || strings.HasPrefix(msg, "cherry-pick") || strings.HasPrefix(msg, "revert"):
+		c.kind = KindGitCommit
+	case strings.HasPrefix(msg, "rebase") && strings.Contains(msg, "(finish)"):
+		c.kind, c.summary = KindGitRebase, "Rebased "+c.branch
+		if _, onto, ok := strings.Cut(msg, " onto "); ok {
+			c.payload["onto"] = strings.TrimSpace(onto)
+			c.summary += " onto " + short(strings.TrimSpace(onto))
+		}
+	case strings.HasPrefix(msg, "merge ") || strings.HasPrefix(msg, "pull"):
+		c.merge(pulled(msg))
+	case fetchFF(msg, c.branch) != "":
+		c.merge(fetchFF(msg, c.branch), "fastForward")
+	case strings.HasPrefix(msg, "reset: moving to "):
+		to := strings.TrimPrefix(msg, "reset: moving to ")
+		c.kind, c.summary = KindGitReset, fmt.Sprintf("Reset %s to %s", c.branch, short(to))
+		c.payload["to"] = to
+	default:
+		return false
+	}
+	return true
+}
+
+func (c *change) merge(from, mode string) {
+	c.kind, c.summary = KindGitMerge, fmt.Sprintf("Merged %s into %s", from, c.branch)
+	c.payload["branch"], c.payload["mode"] = from, mode
+}
+
+// pulled reads the message of a merge or a pull: the merged branch ("pull" for a pull) and how git did it.
+func pulled(msg string) (from, mode string) {
+	from, mode = "pull", "merge"
+	if f, _, ok := strings.Cut(strings.TrimPrefix(msg, "merge "), ":"); ok && strings.HasPrefix(msg, "merge ") {
+		from = f
+	}
+	if strings.Contains(msg, "Fast-forward") {
+		mode = "fastForward"
+	} else if strings.Contains(msg, "rebase") {
+		mode = "rebase"
+	}
+	return from, mode
+}
+
+// fetchFF reads the reflog message of a fast-forward by git fetch <remote> <src>:<branch>. It gives <remote>/<src>,
+// or "" for any other message. Git writes the whole command line, so options such as --quiet come first.
+func fetchFF(msg, branch string) string {
+	rest, ok := strings.CutPrefix(msg, "fetch ")
+	if !ok {
+		return ""
+	}
+	rest, ok = strings.CutSuffix(rest, ": fast-forward")
+	if !ok {
+		return ""
+	}
+	var words []string
+	for _, w := range strings.Fields(rest) {
+		if !strings.HasPrefix(w, "-") {
+			words = append(words, w)
+		}
+	}
+	if len(words) < 2 {
+		return ""
+	}
+	for _, spec := range words[1:] {
+		src, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+		if ok && src != "" && strings.TrimPrefix(dst, "refs/heads/") == branch {
+			return words[0] + "/" + strings.TrimPrefix(src, "refs/heads/")
+		}
+	}
+	return ""
+}
+
+func short(sha string) string {
+	if len(sha) > 7 && strings.Trim(sha, "0123456789abcdef") == "" {
+		return sha[:7]
+	}
+	return sha
+}

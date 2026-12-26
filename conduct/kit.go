@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/wtgroup"
 )
 
 // Kit does the git steps of a run on the machine of the conductor: the run worktree and the group of a worker.

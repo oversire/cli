@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/gitwatch"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/session"
 )
 
 type fakeList []gitwatch.Worktree
@@ -77,9 +74,9 @@ func (s *Scanner) idle(t *testing.T) {
 	t.Fatal("refresh does not end")
 }
 
-type fakeSessions []wire.DaemonSession
+type fakeSessions []session.DaemonSession
 
-func (f fakeSessions) All() []wire.DaemonSession { return f }
+func (f fakeSessions) All() []session.DaemonSession { return f }
 
 func wt(path, branch string) gitwatch.Worktree {
 	return gitwatch.Worktree{Path: path, Branch: branch, Repo: "/r/app", Base: "main"}
@@ -284,7 +281,7 @@ func TestScannerServesOldPageWhileRefresh(t *testing.T) {
 	g.block = make(chan struct{})
 	g.mu.Unlock()
 	now = now.Add(31 * time.Second)
-	got := make(chan wire.WorktreesPage)
+	got := make(chan WorktreesPage)
 	go func() {
 		s.Worktrees(context.Background(), false, "")
 		got <- s.Worktrees(context.Background(), false, "")
@@ -336,13 +333,13 @@ func TestScannerGuessOrder(t *testing.T) {
 		name     string
 		wt       gitwatch.Worktree
 		sessions fakeSessions
-		want     *wire.WorktreeGuess
+		want     *WorktreeGuess
 	}{
-		{"prompt wins", wt("/w/x-9", "x-8"), fakeSessions{{ID: "s1", Cwd: "/w/x-9/sub", Prompt: "Fix X-2 now"}}, &wire.WorktreeGuess{Key: "X-2", From: "prompt"}},
-		{"session key", wt("/w/quick", ""), fakeSessions{{ID: "s1", Cwd: "/w/quick", Key: "X-5"}}, &wire.WorktreeGuess{Key: "X-5", From: "prompt"}},
-		{"two keys fall back to the path", wt("/w/x-9", "x-8"), fakeSessions{{ID: "s1", Cwd: "/w/x-9", Prompt: "X-2 and X-3"}}, &wire.WorktreeGuess{Key: "X-9", From: "cwd"}},
-		{"two keys fall back to the branch", wt("/w/quick-fix", "x-8-menu"), fakeSessions{{ID: "s1", Cwd: "/w/quick-fix", Prompt: "X-2 and X-3"}}, &wire.WorktreeGuess{Key: "X-8", From: "branch"}},
-		{"group folder", wt("/root/.wt/x-4/app", "feature"), nil, &wire.WorktreeGuess{Key: "X-4", From: "cwd"}},
+		{"prompt wins", wt("/w/x-9", "x-8"), fakeSessions{{ID: "s1", Cwd: "/w/x-9/sub", Prompt: "Fix X-2 now"}}, &WorktreeGuess{Key: "X-2", From: "prompt"}},
+		{"session key", wt("/w/quick", ""), fakeSessions{{ID: "s1", Cwd: "/w/quick", Key: "X-5"}}, &WorktreeGuess{Key: "X-5", From: "prompt"}},
+		{"two keys fall back to the path", wt("/w/x-9", "x-8"), fakeSessions{{ID: "s1", Cwd: "/w/x-9", Prompt: "X-2 and X-3"}}, &WorktreeGuess{Key: "X-9", From: "cwd"}},
+		{"two keys fall back to the branch", wt("/w/quick-fix", "x-8-menu"), fakeSessions{{ID: "s1", Cwd: "/w/quick-fix", Prompt: "X-2 and X-3"}}, &WorktreeGuess{Key: "X-8", From: "branch"}},
+		{"group folder", wt("/root/.wt/x-4/app", "feature"), nil, &WorktreeGuess{Key: "X-4", From: "cwd"}},
 		{"far parent is no guess", wt("/tmp/claude-501/a/quick", "quick"), nil, nil},
 		{"session elsewhere", wt("/w/quick", ""), fakeSessions{{ID: "s1", Cwd: "/w/quick2", Key: "X-5"}}, nil},
 	}
@@ -367,28 +364,5 @@ func TestScannerNoPromptText(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"session":"s1"`) {
 		t.Fatalf("no session: %s", b)
-	}
-}
-
-func TestWorktreesRoute(t *testing.T) {
-	s := NewScanner(fakeList{wt(abs("/w/a"), "a"), wt(abs("/v/b"), "b")}, &fakeGit{}, moving(), fakeSessions{}, clockAt(time.Unix(100, 0)))
-	get := func(q string) (int, wire.WorktreesPage) {
-		w := httptest.NewRecorder()
-		s.serve(w, httptest.NewRequest(http.MethodGet, "/v1/worktrees?"+q, nil))
-		var p wire.WorktreesPage
-		json.Unmarshal(w.Body.Bytes(), &p)
-		return w.Code, p
-	}
-	if code, p := get(""); code != 200 || len(p.Worktrees) != 2 {
-		t.Fatalf("all: %d %+v", code, p)
-	}
-	if code, p := get("dir=" + url.QueryEscape(abs("/w"))); code != 200 || len(p.Worktrees) != 1 || p.Worktrees[0].Path != abs("/w/a") {
-		t.Fatalf("dir: %d %+v", code, p)
-	}
-	if code, p := get("changed=1"); code != 200 || p.Worktrees == nil || len(p.Worktrees) != 0 {
-		t.Fatalf("changed: %d %+v", code, p)
-	}
-	if code, _ := get("dir=rel"); code != 400 {
-		t.Fatalf("a relative dir: %d", code)
 	}
 }

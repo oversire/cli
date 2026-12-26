@@ -904,7 +904,7 @@ With a sign-in (`cloud login`), the home daemon syncs this store with the cloud 
 - `<data>/cloud-sync.json` keeps the hub, the device, the two positions and the records that the cloud refuses. It never keeps the token. Another hub or device starts at 0. The refused records go again at the next start of the daemon.
 - `cloud status` shows the state (`sync`): `off`, `ok`, `offline`, `signedOut` or `plan`, the number of changes that wait, and the refused records.
 
-The daemon keeps the `worktree-bindings` records of the store in memory (package `binding`). Each one binds an item key to a folder on one machine. `GET /v1/worktree-bindings` gives them all, or `?key=K`, `?parent=P` (the sub-items) or `?dir=/abs/path` (the binding of this machine whose folder holds the path). A member has no home store. The home daemon sends all bindings to each member with `PUT /v1/worktree-bindings`, at each change. A member keeps them in `<data>/worktree-bindings.json`. A binding of the home store wins. The review engine finds the group of a key through its binding first, then through `<root>/.wt/<key>`. A bound folder that is one git worktree is a group with one repo. A sub-item in `parent` mode uses the group of its parent. `oversire review ready` in a bound folder finds the key through the binding. The runbook placeholder `{group}` gives the bound group.
+The daemon keeps the `worktree-bindings` records of the store in memory (package `internal/code/binding`). Each one binds an item key to a folder on one machine. `GET /v1/worktree-bindings` gives them all, or `?key=K`, `?parent=P` (the sub-items) or `?dir=/abs/path` (the binding of this machine whose folder holds the path). A member has no home store. The home daemon sends all bindings to each member with `PUT /v1/worktree-bindings`, at each change. A member keeps them in `<data>/worktree-bindings.json`. A binding of the home store wins. The review engine finds the group of a key through its binding first, then through `<root>/.wt/<key>`. A bound folder that is one git worktree is a group with one repo. A sub-item in `parent` mode uses the group of its parent. `oversire review ready` in a bound folder finds the key through the binding. The runbook placeholder `{group}` gives the bound group.
 
 `GET /v1/worktrees` gives the linked git worktrees that the git watcher found (`?changed=1`: only the worktrees with files not committed or commits not on the base branch; `?dir=/abs/path`: only the worktrees in that folder). Each row has the counts, the session in the folder, and a guess of the item: the session key or a prompt that names one key (`prompt`), then the path (`cwd`), then the branch (`branch`). The answer has no prompt text. The daemon keeps a read for 30 s. A new read runs git only on a worktree that is new, whose HEAD, index, reflog or base ref changed, or whose session changed. It also reads again up to 16 worktrees with no read in 10 min. A worktree whose folder is gone is not in the answer. The web UI shows the rows with no binding.
 
@@ -2108,7 +2108,6 @@ The layout:
 | `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
-| `gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
 | `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
@@ -2127,6 +2126,10 @@ The layout:
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `internal/usage` | The usage, span and price types, the time math and the tie math of the agent spans. |
+| `internal/code/wtgroup` | The folders of a worktree group. |
+| `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
+| `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
+| `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |

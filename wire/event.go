@@ -3,6 +3,7 @@ package wire
 import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
@@ -127,13 +128,13 @@ const (
 	KindReviewUnviewed            = "review.unviewed"
 	KindItemShipped               = "item.shipped"
 	KindPlanStarted               = "plan.started"
-	KindWorktreeAdded             = "worktree.added"
-	KindWorktreeRemoved           = "worktree.removed"
-	KindGitCommit                 = "git.commit"
-	KindGitRebase                 = "git.rebase"
-	KindGitReset                  = "git.reset"
-	KindGitMerge                  = "git.merge"
-	KindGitPush                   = "git.push"
+	KindWorktreeAdded             = gitwatch.KindWorktreeAdded
+	KindWorktreeRemoved           = gitwatch.KindWorktreeRemoved
+	KindGitCommit                 = gitwatch.KindGitCommit
+	KindGitRebase                 = gitwatch.KindGitRebase
+	KindGitReset                  = gitwatch.KindGitReset
+	KindGitMerge                  = gitwatch.KindGitMerge
+	KindGitPush                   = gitwatch.KindGitPush
 	KindQueuePicked               = "queue.picked"
 	KindQueueHeld                 = "queue.held"
 	KindQueueAdded                = "queue.added"

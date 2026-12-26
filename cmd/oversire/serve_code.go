@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
@@ -97,7 +97,7 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 	p.arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
 	srv.Handle(webserver.ArborRoutes(p.arborKeeper)...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
-	srv.Handle(scanner.Routes()...)
+	srv.Handle(webserver.NewWorktreeRoutes(scanner).Routes()...)
 	return nil
 }
 

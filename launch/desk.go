@@ -17,8 +17,8 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll/docs"

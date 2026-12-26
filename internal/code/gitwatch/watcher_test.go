@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -13,24 +14,26 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 )
 
 type rows struct {
 	mu  sync.Mutex
-	got []wire.EventDraft
+	got []event.Draft
 	ses []string
 }
 
-func (r *rows) AddSession(_ context.Context, session string, d wire.EventDraft) {
+func (r *rows) AddSession(_ context.Context, id string, d event.Draft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.got, r.ses = append(r.got, d), append(r.ses, session)
+	r.got, r.ses = append(r.got, d), append(r.ses, id)
 }
 
-func (r *rows) take() []wire.EventDraft {
+func (r *rows) take() []event.Draft {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := r.got
@@ -38,9 +41,9 @@ func (r *rows) take() []wire.EventDraft {
 	return out
 }
 
-type book []wire.DaemonSession
+type book []session.DaemonSession
 
-func (b book) All() []wire.DaemonSession { return b }
+func (b book) All() []session.DaemonSession { return b }
 
 func script(t *testing.T, root, step string) {
 	t.Helper()
@@ -52,12 +55,71 @@ func script(t *testing.T, root, step string) {
 	}
 }
 
-// testGit runs git. The package review reaches this package, so the test cannot import it.
-type testGit struct{}
+// places gives the item of a row by the rules that these tests need: the key app-N in the worktree path, the
+// branch or the message.
+type places struct{}
 
-func (testGit) Run(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
-	return strings.TrimRight(string(out), "\n"), err
+var appKey = regexp.MustCompile(`(?i)\bapp-\d+\b`)
+
+func (places) Item(h event.Hint) string {
+	for _, text := range []string{filepath.ToSlash(h.Path), h.Branch, h.Message} {
+		if key := appKey.FindString(text); key != "" {
+			return strings.ToUpper(key)
+		}
+	}
+	return ""
+}
+
+func payload(t *testing.T, d event.Draft) (p map[string]any) {
+	t.Helper()
+	if err := json.Unmarshal(d.Payload, &p); err != nil {
+		t.Fatalf("%s: payload %s", d.ID, d.Payload)
+	}
+	return p
+}
+
+// checked compares a row with its entry in event-kinds.json.
+func checked(t *testing.T, d event.Draft) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "schema", "event-kinds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cat struct {
+		Kinds []struct {
+			Kind       string            `json:"kind"`
+			ActorTypes []event.ActorType `json:"actorTypes"`
+			Private    bool              `json:"private"`
+			Payload    struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"payload"`
+		} `json:"kinds"`
+	}
+	if err := json.Unmarshal(data, &cat); err != nil {
+		t.Fatal(err)
+	}
+	got := payload(t, d)
+	for _, k := range cat.Kinds {
+		if k.Kind != d.Kind {
+			continue
+		}
+		if !slices.Contains(k.ActorTypes, d.ActorType) || k.Private != d.Private || utf8.RuneCountInString(d.Summary) > event.MaxSummary {
+			t.Errorf("%s: actor type %s, private %v, summary %q", d.ID, d.ActorType, d.Private, d.Summary)
+		}
+		for name := range got {
+			if _, ok := k.Payload.Properties[name]; !ok {
+				t.Errorf("%s: payload field %s", d.ID, name)
+			}
+		}
+		for _, name := range k.Payload.Required {
+			if _, ok := got[name]; !ok {
+				t.Errorf("%s: payload needs %s", d.ID, name)
+			}
+		}
+		return
+	}
+	t.Errorf("%s: %s is not in the catalog", d.ID, d.Kind)
 }
 
 func setup(t *testing.T, sessions Sessions) (string, *rows, func() *Watcher) {
@@ -70,7 +132,7 @@ func setup(t *testing.T, sessions Sessions) (string, *rows, func() *Watcher) {
 	out := &rows{}
 	cursors := filepath.Join(t.TempDir(), "gitwatch.json")
 	mk := func() *Watcher {
-		return NewWatcher(testGit{}, sessions, out, events.NewResolver(nil, nil),
+		return NewWatcher(proc.NewGit(proc.Local{}), sessions, out, places{},
 			func(context.Context) []string { return []string{root} }, cursors, nil)
 	}
 	return root, out, mk
@@ -85,8 +147,8 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func byKind(got []wire.EventDraft) map[string][]wire.EventDraft {
-	m := map[string][]wire.EventDraft{}
+func byKind(got []event.Draft) map[string][]event.Draft {
+	m := map[string][]event.Draft{}
 	for _, d := range got {
 		m[d.Kind] = append(m[d.Kind], d)
 	}
@@ -113,15 +175,9 @@ func TestReflogRows(t *testing.T) {
 	if !slices.Equal(kinds, want) {
 		t.Fatalf("kinds %v, want %v", kinds, want)
 	}
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
 	ids := map[string]bool{}
 	for _, d := range got {
-		if p := cat.Problems(d); len(p) > 0 {
-			t.Errorf("%s: %v", d.ID, p)
-		}
+		checked(t, d)
 		if ids[d.ID] {
 			t.Errorf("same id %s", d.ID)
 		}
@@ -129,20 +185,19 @@ func TestReflogRows(t *testing.T) {
 	}
 	k := byKind(got)
 	wt := filepath.Join(root, ".wt", "app-7", "app")
-	var add wire.EventDraft
+	var add event.Draft
 	for _, d := range k["git.commit"] {
 		if d.Summary == "Add b" {
 			add = d
 		}
 	}
-	var p map[string]any
-	json.Unmarshal(add.Payload, &p)
-	if add.Item != "APP-7" || add.ActorType != wire.ActorHuman || add.Actor != "dev@example.com" || p["worktree"] != wt ||
+	p := payload(t, add)
+	if add.Item != "APP-7" || add.ActorType != event.ActorHuman || add.Actor != "dev@example.com" || p["worktree"] != wt ||
 		p["files"] != 1.0 || p["add"] != 2.0 || p["del"] != 0.0 {
 		t.Errorf("commit %+v %s", add, add.Payload)
 	}
 	m := k["git.merge"][0]
-	json.Unmarshal(m.Payload, &p)
+	p = payload(t, m)
 	if m.Summary != "Merged app-7 into main" || m.Item != "APP-7" || p["mode"] != "fastForward" || p["commits"] != 2.0 || p["from"] == nil || m.ID != "git:"+p["sha"].(string)+":refs/heads/main" {
 		t.Errorf("merge %+v %s", m, m.Payload)
 	}
@@ -171,7 +226,7 @@ func TestReflogRows(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	w.Scan(ctx)
-	if got := out.take(); len(got) != 1 || got[0].Kind != wire.KindWorktreeRemoved || got[0].Item != "APP-7" {
+	if got := out.take(); len(got) != 1 || got[0].Kind != KindWorktreeRemoved || got[0].Item != "APP-7" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -184,17 +239,17 @@ func TestAgentCommit(t *testing.T) {
 	w := mk()
 	w.Scan(ctx)
 	wt := filepath.Join(root, ".wt", "app-7", "app")
-	sessions = book{{ID: "s1", Key: "work:APP-7", Harness: "claude", State: wire.PhaseWorking, Cwd: wt}}
+	sessions = book{{ID: "s1", Key: "work:APP-7", Harness: "claude", State: session.PhaseWorking, Cwd: wt}}
 	script(t, root, "work")
 	w.Scan(ctx)
 	out.mu.Lock()
 	defer out.mu.Unlock()
 	agent := 0
 	for i, d := range out.got {
-		if d.Kind == wire.KindGitCommit && d.Summary == "Add b" && (d.ActorType != wire.ActorAgent || out.ses[i] != "s1" || d.Actor != "") {
+		if d.Kind == KindGitCommit && d.Summary == "Add b" && (d.ActorType != event.ActorAgent || out.ses[i] != "s1" || d.Actor != "") {
 			t.Errorf("%+v %q", d, out.ses[i])
 		}
-		if d.ActorType == wire.ActorAgent {
+		if d.ActorType == event.ActorAgent {
 			agent++
 		}
 	}
@@ -216,20 +271,20 @@ func TestCommitBeforeTheTurnEnded(t *testing.T) {
 	git(t, filepath.Join(root, "app"), "worktree", "add", "-q", wt, "-b", "app-7")
 	w.Scan(ctx)
 	git(t, wt, "commit", "--allow-empty", "-qm", "In the turn")
-	sessions = book{{ID: "s1", Harness: "claude", State: wire.PhaseWaiting, StateSince: time.Now().Add(time.Second), Cwd: wt}}
+	sessions = book{{ID: "s1", Harness: "claude", State: session.PhaseWaiting, StateSince: time.Now().Add(time.Second), Cwd: wt}}
 	w.Scan(ctx)
 	sessions[0].StateSince = time.Now().Add(-time.Hour)
 	git(t, wt, "commit", "--allow-empty", "-qm", "After the turn")
 	w.Scan(ctx)
 	out.mu.Lock()
 	defer out.mu.Unlock()
-	got := map[string]wire.ActorType{}
+	got := map[string]event.ActorType{}
 	for _, d := range out.got {
-		if d.Kind == wire.KindGitCommit {
+		if d.Kind == KindGitCommit {
 			got[d.Summary] = d.ActorType
 		}
 	}
-	if got["In the turn"] != wire.ActorAgent || got["After the turn"] != wire.ActorHuman {
+	if got["In the turn"] != event.ActorAgent || got["After the turn"] != event.ActorHuman {
 		t.Errorf("%v", got)
 	}
 }
@@ -257,12 +312,12 @@ func TestExpectedRemoval(t *testing.T) {
 		name   string
 		expect bool
 		fails  bool // the folder stays at the first try, and a person removes it by hand
-		actor  wire.ActorType
+		actor  event.ActorType
 		who    string
 	}{
-		{name: "expected", expect: true, actor: wire.ActorSystem, who: "cleanup"},
-		{name: "not expected", actor: wire.ActorHuman},
-		{name: "cancelled", expect: true, fails: true, actor: wire.ActorHuman},
+		{name: "expected", expect: true, actor: event.ActorSystem, who: "cleanup"},
+		{name: "not expected", actor: event.ActorHuman},
+		{name: "cancelled", expect: true, fails: true, actor: event.ActorHuman},
 	} {
 		dir := filepath.Join(root, "quick")
 		git(t, app, "worktree", "add", "-q", "-B", "quick", dir)
@@ -270,14 +325,14 @@ func TestExpectedRemoval(t *testing.T) {
 		w.Scan(ctx)
 		out.take()
 		if tc.expect {
-			cancel := w.Expect(dir, wire.ActorSystem, "cleanup")
+			cancel := w.Expect(dir, event.ActorSystem, "cleanup")
 			if tc.fails {
 				cancel()
 			}
 		}
 		git(t, app, "worktree", "remove", dir)
 		w.Scan(ctx)
-		got := byKind(out.take())[wire.KindWorktreeRemoved]
+		got := byKind(out.take())[KindWorktreeRemoved]
 		if len(got) != 1 || got[0].ActorType != tc.actor || got[0].Actor != tc.who {
 			t.Fatalf("%s: %+v", tc.name, got)
 		}
@@ -315,21 +370,14 @@ func TestFetchFastForwardIsAMerge(t *testing.T) {
 	}
 	w.Scan(ctx)
 	got := out.take()
-	if len(got) != 1 || got[0].Kind != wire.KindGitMerge {
+	if len(got) != 1 || got[0].Kind != KindGitMerge {
 		t.Fatalf("%+v", got)
 	}
-	var p map[string]any
-	json.Unmarshal(got[0].Payload, &p)
+	p := payload(t, got[0])
 	if got[0].Summary != "Merged origin/main into main" || p["mode"] != "fastForward" || p["branch"] != "origin/main" || p["ref"] != "refs/heads/main" || p["commits"] != 2.0 {
 		t.Fatalf("%+v %s", got[0], got[0].Payload)
 	}
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if probs := cat.Problems(got[0]); len(probs) > 0 {
-		t.Fatal(probs)
-	}
+	checked(t, got[0])
 }
 
 func TestFetchFF(t *testing.T) {
