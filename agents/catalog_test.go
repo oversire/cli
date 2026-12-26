@@ -3,7 +3,6 @@ package agents
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -157,7 +157,7 @@ func TestCatalogPutValidates(t *testing.T) {
 		{"env with no value", wire.AgentDef{Name: "x", CLI: "claude", Env: []wire.AgentEnvVar{{Key: "A"}}}, "Type a value"},
 	} {
 		_, err := f.catalog.Put(context.Background(), c.def, person)
-		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+		if !app.Invalid.Of(err) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -243,7 +243,7 @@ func TestCatalogPutStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude", Model: "y", UpdatedAt: t0}, person)
-	if !errors.Is(err, ErrStale) {
+	if !app.Conflict.Of(err) {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude", Model: "y", UpdatedAt: t0.Add(time.Hour)}, person); err != nil {
@@ -253,7 +253,7 @@ func TestCatalogPutStale(t *testing.T) {
 
 func TestCatalogRemove(t *testing.T) {
 	f := newFixture(t)
-	if err := f.catalog.Remove(context.Background(), "a", person); !errors.Is(err, ErrNotFound) {
+	if err := f.catalog.Remove(context.Background(), "a", person); !app.NotFound.Of(err) {
 		t.Fatalf("missing: %v", err)
 	}
 	f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude"}, person)
@@ -300,7 +300,7 @@ func TestCatalogListAndGet(t *testing.T) {
 	if !slices.Equal(list[1].UsedBy, []string{"OVERSIRE-1", "s2"}) || list[0].UsedBy == nil || list[0].Command != "codex --dangerously-bypass-approvals-and-sandbox" {
 		t.Fatalf("list = %+v", list)
 	}
-	if _, err := f.catalog.Get("zz"); !errors.Is(err, ErrNotFound) {
+	if _, err := f.catalog.Get("zz"); !app.NotFound.Of(err) {
 		t.Fatalf("get: %v", err)
 	}
 	// The app reads the env of all agents by its name.

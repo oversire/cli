@@ -2,9 +2,6 @@ package agents
 
 import (
 	"bytes"
-	"context"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 
@@ -41,23 +38,10 @@ func (c *Catalog) Routes(fwd Wrapper, self func() string) []server.Route {
 	}
 }
 
-func fail(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, ErrInvalid):
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrNotFound):
-		server.WriteError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrStale):
-		server.WriteError(w, http.StatusConflict, err.Error())
-	default:
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-	}
-}
-
 func (c *Catalog) list(w http.ResponseWriter, _ *http.Request) {
 	l, err := c.List()
 	if err != nil {
-		fail(w, err)
+		server.Fail(w, err)
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, wire.AgentList{Agents: l})
@@ -66,7 +50,7 @@ func (c *Catalog) list(w http.ResponseWriter, _ *http.Request) {
 func (c *Catalog) get(w http.ResponseWriter, r *http.Request) {
 	v, err := c.Get(r.PathValue("name"))
 	if err != nil {
-		fail(w, err)
+		server.Fail(w, err)
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, v)
@@ -87,7 +71,7 @@ func (c *Catalog) put(self func() string) http.HandlerFunc {
 		}
 		v, err := c.Put(r.Context(), d, server.WhoCalls(r, self()))
 		if err != nil {
-			fail(w, err)
+			server.Fail(w, err)
 			return
 		}
 		server.WriteJSON(w, http.StatusOK, v)
@@ -108,41 +92,19 @@ func (c *Catalog) test(self func() string) http.HandlerFunc {
 				return
 			}
 		}
-		res, err := c.testHere(r.Context(), r.PathValue("name"), in, self())
-		switch {
-		case errors.Is(err, errElsewhere):
-			server.WriteError(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, errNoStarter):
-			server.WriteError(w, http.StatusServiceUnavailable, err.Error())
-		case err != nil:
-			fail(w, err)
-		default:
-			server.WriteJSON(w, http.StatusOK, res)
+		res, err := c.Test(r.Context(), r.PathValue("name"), in, self())
+		if err != nil {
+			server.Fail(w, err)
+			return
 		}
+		server.WriteJSON(w, http.StatusOK, res)
 	}
-}
-
-var (
-	errElsewhere = errors.New("Run the test on that machine.")
-	errNoStarter = errors.New("This daemon cannot start a session.")
-)
-
-// testHere runs a test on the machine me, for a request that names no other machine.
-func (c *Catalog) testHere(ctx context.Context, name string, in wire.AgentTestRequest, me string) (wire.AgentTestResult, error) {
-	if in.Machine != "" && in.Machine != me {
-		return wire.AgentTestResult{}, fmt.Errorf("This daemon is on %s, not on %s. %w", me, in.Machine, errElsewhere)
-	}
-	in.Machine = me
-	if c.run == nil {
-		return wire.AgentTestResult{}, errNoStarter
-	}
-	return c.Test(ctx, name, in)
 }
 
 func (c *Catalog) remove(self func() string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := c.Remove(r.Context(), r.PathValue("name"), server.WhoCalls(r, self())); err != nil {
-			fail(w, err)
+			server.Fail(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

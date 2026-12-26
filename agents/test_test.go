@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -95,7 +96,7 @@ var turnEnd = agent.Session{Turn: agent.TurnEnded, LastMessage: " OK\n", Model: 
 
 func TestAgentTestOneTurn(t *testing.T) {
 	f := newTestFixture(t, turnEnd)
-	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"})
+	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestAgentTestOneTurn(t *testing.T) {
 func TestAgentTestTimeout(t *testing.T) {
 	f := newTestFixture(t, agent.Session{})
 	f.catalog.testWait = 50 * time.Millisecond
-	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"})
+	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if err != nil || res.OK || !strings.Contains(res.Error, "did not end a turn") || len(f.run.stopped) != 1 {
 		t.Fatalf("result = %+v, err = %v, stopped = %v", res, err, f.run.stopped)
 	}
@@ -132,33 +133,33 @@ func TestAgentTestTimeout(t *testing.T) {
 
 func TestAgentTestFailures(t *testing.T) {
 	f := newTestFixture(t, agent.Session{Turn: agent.TurnFailed, LastMessage: "bad key"})
-	res, _ := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"})
+	res, _ := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if res.OK || !strings.HasPrefix(res.Error, "The session failed. bad key") {
 		t.Fatalf("failed session = %+v", res)
 	}
 	f.run.err = errors.New("claude:zai cannot run on mbp. Its machines are mba.")
-	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"})
+	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if err != nil || res.OK || res.Error != f.run.err.Error() {
 		t.Fatalf("start error = %+v, %v", res, err)
 	}
 	f.run.err, f.run.reused = nil, true
 	before := len(f.run.stopped)
-	if res, _ = f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}); res.OK || !strings.Contains(res.Error, "runs now") || len(f.run.stopped) != before {
+	if res, _ = f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp"); res.OK || !strings.Contains(res.Error, "runs now") || len(f.run.stopped) != before {
 		t.Fatalf("reused = %+v, stopped = %v", res, f.run.stopped)
 	}
-	if _, err := f.catalog.Test(context.Background(), "none", agent.AgentTestRequest{Machine: "mbp"}); !errors.Is(err, ErrNotFound) {
+	if _, err := f.catalog.Test(context.Background(), "none", agent.AgentTestRequest{Machine: "mbp"}, "mbp"); !app.NotFound.Of(err) {
 		t.Fatalf("missing agent: %v", err)
 	}
 	if _, err := f.catalog.Put(context.Background(), agent.AgentDef{Name: "far", CLI: "claude", RunsOn: []string{"mba"}}, person); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.catalog.Test(context.Background(), "far", agent.AgentTestRequest{Machine: "mbp"}); !errors.Is(err, ErrInvalid) {
+	if _, err := f.catalog.Test(context.Background(), "far", agent.AgentTestRequest{Machine: "mbp"}, "mbp"); !app.Invalid.Of(err) {
 		t.Fatalf("runs on: %v", err)
 	}
 	if _, err := f.catalog.Put(context.Background(), agent.AgentDef{Name: "shell"}, person); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.catalog.Test(context.Background(), "shell", agent.AgentTestRequest{Machine: "mbp"}); !errors.Is(err, ErrInvalid) {
+	if _, err := f.catalog.Test(context.Background(), "shell", agent.AgentTestRequest{Machine: "mbp"}, "mbp"); !app.Invalid.Of(err) {
 		t.Fatalf("no cli: %v", err)
 	}
 }
@@ -166,7 +167,7 @@ func TestAgentTestFailures(t *testing.T) {
 func TestAgentTestLimitedFails(t *testing.T) {
 	resets := time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
 	f := newTestFixture(t, agent.Session{Turn: agent.TurnLimited, ResetsAt: &resets})
-	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"})
+	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if err != nil || res.OK || res.Error != "Usage limit; resets at 2026-12-20T17:44:03Z" || len(f.run.stopped) != 1 {
 		t.Fatalf("result = %+v, err = %v", res, err)
 	}
@@ -225,9 +226,9 @@ func TestAgentTestReadsFromHome(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			member, run, home := newFixture(t), newFakeRun(turnEnd), &fakeHome{err: c.err}
 			member.catalog.WithTests(run, fakeFinder{c.base}, home, nil)
-			res, err := member.catalog.Test(context.Background(), "a b", agent.AgentTestRequest{Machine: "mba"})
+			res, err := member.catalog.Test(context.Background(), "a b", agent.AgentTestRequest{Machine: "mba"}, "mba")
 			if c.want != "" {
-				if err == nil || err.Error() != c.want || errors.Is(err, ErrNotFound) != (c.name == "not there") || len(run.trials) != 0 {
+				if err == nil || err.Error() != c.want || app.NotFound.Of(err) != (c.name == "not there") || len(run.trials) != 0 {
 					t.Fatalf("err = %v", err)
 				}
 				return
@@ -249,7 +250,7 @@ func TestAgentTestKicksTheLink(t *testing.T) {
 		s.Account = "claude-zai-0001"
 		f.run.put(s)
 	})
-	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"})
+	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if err != nil || !res.OK || res.Observed != "claude-zai-0001" {
 		t.Fatalf("result = %+v, err = %v", res, err)
 	}

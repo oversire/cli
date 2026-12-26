@@ -23,25 +23,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 )
 
-// The errors of Put and Remove. Each has the HTTP status of its route.
-var (
-	ErrInvalid  = errors.New("invalid")   // 400
-	ErrNotFound = errors.New("not found") // 404
-	ErrStale    = errors.New("stale")     // 409
-)
-
-type refusal struct {
-	kind error
-	text string
-}
-
-func (e refusal) Error() string { return e.text }
-func (e refusal) Unwrap() error { return e.kind }
-
-func invalid(format string, a ...any) error {
-	return refusal{ErrInvalid, fmt.Sprintf(format, a...)}
-}
-
 // Accounts reads the defined accounts (*agentaccount.Defs).
 type Accounts interface {
 	Account(id string) (agent.AgentAccountDef, bool, error)
@@ -108,17 +89,18 @@ func (c *Catalog) List() ([]agent.AgentView, error) {
 
 // Get gives one agent.
 func (c *Catalog) Get(name string) (agent.AgentView, error) {
-	d, ok, err := c.read(name)
+	d, ok, err := c.Def(name)
 	if err != nil {
 		return agent.AgentView{}, err
 	}
 	if !ok {
-		return agent.AgentView{}, refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+		return agent.AgentView{}, app.Refuse(app.NotFound, "No agent %s.", name)
 	}
 	return c.view(d, c.used()), nil
 }
 
-func (c *Catalog) read(name string) (agent.AgentDef, bool, error) {
+// Def gives the record of the agent name. ok is false when there is none.
+func (c *Catalog) Def(name string) (agent.AgentDef, bool, error) {
 	d, ok, err := c.defs.Get(name)
 	switch {
 	case err != nil && ok:
@@ -139,11 +121,11 @@ type LaunchValues struct {
 // Prepare gives the env of all agents and of the shared agent name for one start, with its account and its mode. A secret
 // goes as a reference. The agent wins on the same env key. key and title fill the placeholders.
 func (c *Catalog) Prepare(name, key, title string) (LaunchValues, error) {
-	all, _, err := c.read(agent.AllAgents)
+	all, _, err := c.Def(agent.AllAgents)
 	if err != nil {
 		return LaunchValues{}, err
 	}
-	d, _, err := c.read(name)
+	d, _, err := c.Def(name)
 	if err != nil {
 		return LaunchValues{}, err
 	}
@@ -189,12 +171,12 @@ func (c *Catalog) Put(ctx context.Context, d agent.AgentDef, by event.Actor) (ag
 	if err := c.check(&d); err != nil {
 		return agent.AgentView{}, err
 	}
-	old, had, err := c.read(d.Name)
+	old, had, err := c.Def(d.Name)
 	if err != nil {
 		return agent.AgentView{}, err
 	}
 	if had && !d.UpdatedAt.IsZero() && d.UpdatedAt.Before(old.UpdatedAt) {
-		return agent.AgentView{}, refusal{ErrStale, fmt.Sprintf("The agent %s changed after you read it. Read it again.", d.Name)}
+		return agent.AgentView{}, app.Refuse(app.Conflict, "The agent %s changed after you read it. Read it again.", d.Name)
 	}
 	fields := app.ChangedFields(old, d)
 	if had && len(fields) == 0 {
@@ -226,9 +208,9 @@ func (c *Catalog) Put(ctx context.Context, d agent.AgentDef, by event.Actor) (ag
 func (c *Catalog) Remove(ctx context.Context, name string, by event.Actor) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok, err := c.read(name); err != nil || !ok {
+	if _, ok, err := c.Def(name); err != nil || !ok {
 		if err == nil {
-			err = refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+			err = app.Refuse(app.NotFound, "No agent %s.", name)
 		}
 		return err
 	}
@@ -256,9 +238,9 @@ func (c *Catalog) write(name string, d *agent.AgentDef) error {
 	var bad *fleet.InvalidError
 	switch {
 	case errors.As(err, &bad):
-		return invalid("%s", bad.Text)
+		return app.Refuse(app.Invalid, "%s", bad.Text)
 	case errors.Is(err, fleet.ErrStale):
-		return refusal{ErrStale, fmt.Sprintf("The agent %s changed at the same time. Try again.", name)}
+		return app.Refuse(app.Conflict, "The agent %s changed at the same time. Try again.", name)
 	}
 	return err
 }
@@ -275,7 +257,7 @@ func (c *Catalog) add(ctx context.Context, by event.Actor, d event.Draft) {
 func (c *Catalog) check(d *agent.AgentDef) error {
 	switch {
 	case d.Name == "" || utf8.RuneCountInString(d.Name) > 200 || strings.ContainsFunc(d.Name, func(r rune) bool { return r == '/' || unicode.IsControl(r) }):
-		return invalid("The agent name has 1 to 200 characters, with no slash.")
+		return app.Refuse(app.Invalid, "The agent name has 1 to 200 characters, with no slash.")
 	case d.Name == agent.AllAgents:
 		return checkAllEnv(d)
 	}
@@ -288,12 +270,12 @@ func (c *Catalog) check(d *agent.AgentDef) error {
 // checkStart checks the fields of an agent that start its CLI.
 func checkStart(d *agent.AgentDef) error {
 	if d.CLI != "" && !knownHarness(d.CLI) {
-		return invalid("The cli %s is not a known harness.", d.CLI)
+		return app.Refuse(app.Invalid, "The cli %s is not a known harness.", d.CLI)
 	}
 	harness := cmp.Or(d.CLI, d.Name)
 	if d.Mode != "" {
 		if _, ok := agent.ModeFlags(harness, d.Mode); !ok {
-			return invalid("The harness %s has no mode %s.", harness, d.Mode)
+			return app.Refuse(app.Invalid, "The harness %s has no mode %s.", harness, d.Mode)
 		}
 	}
 	for _, f := range []struct {
@@ -302,20 +284,20 @@ func checkStart(d *agent.AgentDef) error {
 		max   int
 	}{{"model", d.Model, 200}, {"effort", d.Effort, 40}, {"command", d.Command, 2000}} {
 		if utf8.RuneCountInString(f.value) > f.max {
-			return invalid("The %s has at most %d characters.", f.name, f.max)
+			return app.Refuse(app.Invalid, "The %s has at most %d characters.", f.name, f.max)
 		}
 	}
 	if p := agent.FlagProblems(d.Flags); len(p) > 0 {
-		return invalid("%s", p[0])
+		return app.Refuse(app.Invalid, "%s", p[0])
 	}
 	if len(d.RunsOn) > 50 || slices.Contains(d.RunsOn, "") {
-		return invalid("Runs on has at most 50 machine names, none empty.")
+		return app.Refuse(app.Invalid, "Runs on has at most 50 machine names, none empty.")
 	}
 	if len(d.Env) > agent.MaxEnvVars {
-		return invalid("An agent has at most %d env rows.", agent.MaxEnvVars)
+		return app.Refuse(app.Invalid, "An agent has at most %d env rows.", agent.MaxEnvVars)
 	}
 	if p := agent.EnvProblems(d.Env, "agent"); len(p) > 0 {
-		return invalid("%s", p[0])
+		return app.Refuse(app.Invalid, "%s", p[0])
 	}
 	return nil
 }
@@ -323,16 +305,16 @@ func checkStart(d *agent.AgentDef) error {
 // checkAccount checks that the account of d is there, is for its harness and sets no env key of d.
 func (c *Catalog) checkAccount(d *agent.AgentDef) error {
 	if !agent.ValidAccountID(d.Account) {
-		return invalid("The account %s is not an id like claude:btd.", d.Account)
+		return app.Refuse(app.Invalid, "The account %s is not an id like claude:btd.", d.Account)
 	}
 	a, ok, err := c.accounts.Account(d.Account)
 	switch {
 	case err != nil:
 		return err
 	case !ok:
-		return invalid("The account %s does not exist.", d.Account)
+		return app.Refuse(app.Invalid, "The account %s does not exist.", d.Account)
 	case d.CLI != a.Harness:
-		return invalid("The account %s is for %s. Set the cli of the agent to %s.", d.Account, a.Harness, a.Harness)
+		return app.Refuse(app.Invalid, "The account %s is for %s. Set the cli of the agent to %s.", d.Account, a.Harness, a.Harness)
 	}
 	set := map[string]bool{}
 	for _, r := range a.Preview() {
@@ -340,7 +322,7 @@ func (c *Catalog) checkAccount(d *agent.AgentDef) error {
 	}
 	for _, v := range d.Env {
 		if set[v.Key] {
-			return invalid("The account %s sets %s already. Remove the env row: oversire agent set %s --unset-env %s", d.Account, v.Key, d.Name, v.Key)
+			return app.Refuse(app.Invalid, "The account %s sets %s already. Remove the env row: oversire agent set %s --unset-env %s", d.Account, v.Key, d.Name, v.Key)
 		}
 	}
 	return nil
@@ -349,13 +331,13 @@ func (c *Catalog) checkAccount(d *agent.AgentDef) error {
 // checkAllEnv checks the record * (the env of all agents): env rows only.
 func checkAllEnv(d *agent.AgentDef) error {
 	if d.CLI != "" || d.Command != "" || d.Account != "" || d.Model != "" || d.Effort != "" || d.Mode != "" || len(d.Flags) > 0 || len(d.RunsOn) > 0 {
-		return invalid("The env of all agents has only env rows.")
+		return app.Refuse(app.Invalid, "The env of all agents has only env rows.")
 	}
 	if len(d.Env) > agent.MaxEnvVars {
-		return invalid("The env of all agents has at most %d rows.", agent.MaxEnvVars)
+		return app.Refuse(app.Invalid, "The env of all agents has at most %d rows.", agent.MaxEnvVars)
 	}
 	if p := agent.EnvProblems(d.Env, "agent"); len(p) > 0 {
-		return invalid("%s", p[0])
+		return app.Refuse(app.Invalid, "%s", p[0])
 	}
 	return nil
 }

@@ -67,9 +67,16 @@ func (c *Catalog) WithTests(run Starter, home Home, remote fleet.Remote, kick fu
 
 // Test runs one short turn of the agent, with the env of its account, in a new folder on this machine. The session is
 // an oversire session with the key test:<name>. It stops at the end. A start that fails or a turn that does not end
-// gives a result with Error. An agent that is not there gives ErrNotFound. in.Machine is the machine of this daemon.
-func (c *Catalog) Test(ctx context.Context, name string, in agent.AgentTestRequest) (agent.AgentTestResult, error) {
-	res := agent.AgentTestResult{Agent: name, Machine: in.Machine}
+// gives a result with Error. An agent that is not there is an app.NotFound refusal. machine is the machine of this
+// daemon: a request that names a different one is refused.
+func (c *Catalog) Test(ctx context.Context, name string, in agent.AgentTestRequest, machine string) (agent.AgentTestResult, error) {
+	if in.Machine != "" && in.Machine != machine {
+		return agent.AgentTestResult{}, app.Refuse(app.Invalid, "This daemon is on %s, not on %s. Run the test on that machine.", machine, in.Machine)
+	}
+	if c.run == nil {
+		return agent.AgentTestResult{}, app.Refuse(app.Unavailable, "This daemon cannot start a session.")
+	}
+	res := agent.AgentTestResult{Agent: name, Machine: machine}
 	d, err := c.agentOnHome(ctx, name)
 	if err != nil {
 		return res, err
@@ -78,9 +85,9 @@ func (c *Catalog) Test(ctx context.Context, name string, in agent.AgentTestReque
 	harness := d.CLI
 	switch {
 	case harness == "":
-		return res, invalid("The agent %s has no cli. Set the cli to test it.", name)
-	case len(d.RunsOn) > 0 && !slices.Contains(d.RunsOn, in.Machine):
-		return res, invalid("The agent %s runs on %s, not on %s.", name, strings.Join(d.RunsOn, ", "), in.Machine)
+		return res, app.Refuse(app.Invalid, "The agent %s has no cli. Set the cli to test it.", name)
+	case len(d.RunsOn) > 0 && !slices.Contains(d.RunsOn, machine):
+		return res, app.Refuse(app.Invalid, "The agent %s runs on %s, not on %s.", name, strings.Join(d.RunsOn, ", "), machine)
 	}
 	dir, err := os.MkdirTemp("", "oversire-agent-test-")
 	if err != nil {
@@ -188,9 +195,9 @@ func (c *Catalog) agentOnHome(ctx context.Context, name string) (agent.AgentDef,
 		base, token, self = c.home.MirrorHome()
 	}
 	if self {
-		d, ok, err := c.read(name)
+		d, ok, err := c.Def(name)
 		if err == nil && !ok {
-			err = refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+			err = app.Refuse(app.NotFound, "No agent %s.", name)
 		}
 		return d, err
 	}
@@ -205,7 +212,7 @@ func (c *Catalog) agentOnHome(ctx context.Context, name string) (agent.AgentDef,
 	case err == nil:
 		return v.Def, nil
 	case refused && answer.Code == statusNotFound:
-		return agent.AgentDef{}, refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+		return agent.AgentDef{}, app.Refuse(app.NotFound, "No agent %s.", name)
 	case refused:
 		return agent.AgentDef{}, fmt.Errorf("Home refused to give the agent %s: %d.", name, answer.Code)
 	case errors.Is(err, fleet.ErrDown):

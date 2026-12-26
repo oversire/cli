@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -59,8 +60,13 @@ func noLocal(run func(context.Context, action.Call) (action.Answer, error)) func
 	}
 }
 
-// refused makes a check of the catalog a refusal of the action. Each other error stays a failure.
-func refused(err error) error { return action.Refuse(err, ErrInvalid, ErrNotFound, ErrStale) }
+// refused gives a refusal of the catalog as the error of a call that did not run.
+func refused(err error) error {
+	if r, ok := errors.AsType[*app.Refusal](err); ok {
+		return action.NotAllowed("%s", r.Text)
+	}
+	return err
+}
 
 func (c *Catalog) listAction(context.Context, action.Call) (action.Answer, error) {
 	l, err := c.List()
@@ -120,7 +126,7 @@ func (c *Catalog) saveAction(ctx context.Context, call action.Call) (action.Answ
 	if in.Name == "" || in.Name == wire.AllAgents {
 		return action.Answer{}, action.NotAllowed("Give the name of the agent.")
 	}
-	d, had, err := c.read(in.Name)
+	d, had, err := c.Def(in.Name)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -167,11 +173,8 @@ func (c *Catalog) testAction(self func() string) func(context.Context, action.Ca
 		if err := call.Decode(&in); err != nil {
 			return action.Answer{}, err
 		}
-		res, err := c.testHere(ctx, in.Name, in.AgentTestRequest, self())
+		res, err := c.Test(ctx, in.Name, in.AgentTestRequest, self())
 		if err != nil {
-			if errors.Is(err, errElsewhere) || errors.Is(err, errNoStarter) {
-				return action.Answer{}, action.NotAllowed("%s", err)
-			}
 			return action.Answer{}, refused(err)
 		}
 		if !res.OK {
