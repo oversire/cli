@@ -18,10 +18,10 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// Routes holds the HTTP handlers of the artifacts. It uses only the exported methods of Service.
+// ArtifactRoutes holds the HTTP handlers of the artifacts.
 type ArtifactRoutes struct{ s *artifact.Service }
 
-// NewRoutes makes the handlers of s.
+// NewArtifactRoutes makes the handlers of s.
 func NewArtifactRoutes(s *artifact.Service) *ArtifactRoutes { return &ArtifactRoutes{s: s} }
 
 // Routes gives the /v1 routes of the artifacts. The put and pull routes read a folder of the
