@@ -259,9 +259,9 @@ func (s *Server) Run(ctx context.Context) error {
 	if ln6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); err == nil {
 		lns = append(lns, ln6)
 	} else {
-		s.Log.Warn("no IPv6 loopback listener", "err", err)
+		s.Log.Warn("no IPv6 loopback listener", "err", err) //nolint:sloglint // the line stays as it was
 	}
-	s.Log.Info("server listen", "port", port, "tailscale", s.cfg.UseTailscale())
+	s.Log.Info("server listen", "port", port, "tailscale", s.cfg.UseTailscale()) //nolint:sloglint // the line stays as it was
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -315,7 +315,7 @@ func (s *Server) tailnetLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if addrs, err := s.tailnet.Addrs(ctx); err != nil {
-			s.Log.Debug("tailnet addresses", "err", err)
+			s.Log.Debug("tailnet addresses", "err", err) //nolint:sloglint // the line stays as it was
 		} else {
 			s.rebind(addrs)
 		}
@@ -348,7 +348,7 @@ func (s *Server) rebind(addrs []netip.Addr) {
 		srv := newHTTPServer(s.listener("tailnet", s.netMux))
 		s.nets[a] = srv
 		s.Log.Info("tailnet listen", "addr", ln.Addr().String())
-		go srv.Serve(ln)
+		go srv.Serve(ln) //nolint:errcheck // Close ends it
 	}
 	for a, srv := range s.nets {
 		if !want[a] {
@@ -458,19 +458,7 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 		}
 		origin := r.Header.Get("Origin")
 		if s.isWeb(r.URL.Path) {
-			switch {
-			case origin == "null" && nullOriginRead(r):
-				// A sandboxed page (a canvas viewer, a board, a plain page) sends Origin: null for its
-				// module scripts and its fetches. These paths serve signed content and the public library,
-				// with no writes, so a read passes.
-				next.ServeHTTP(w, r)
-			case origin != "" && origin != "http://"+r.Host:
-				WriteError(w, http.StatusForbidden, "origin not allowed")
-			case !slices.Contains(hosts, strings.ToLower(r.Host)):
-				WriteError(w, http.StatusForbidden, "host not allowed")
-			default:
-				next.ServeHTTP(w, r)
-			}
+			guardPage(w, r, hosts, next)
 			return
 		}
 		_, pattern := s.loopMux.Handler(r)
@@ -488,7 +476,7 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			WriteError(w, http.StatusForbidden, "origin not allowed")
 		case !slices.Contains(hosts, strings.ToLower(r.Host)):
 			WriteError(w, http.StatusForbidden, "host not allowed")
-		case writes(r.Method) && !takesBody(r, route) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
+		case writes(r.Method) && !takesBody(r, route) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"): //nolint:staticcheck // the rule stays as it was
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
 		case browserFetch(r.Header.Get("Sec-Fetch-Site")) && !opensLink(r):
 			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
@@ -496,6 +484,24 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// guardPage is the guard of a page path: a prefix of HandleWeb.
+func guardPage(w http.ResponseWriter, r *http.Request, hosts []string, next http.Handler) {
+	origin := r.Header.Get("Origin")
+	switch {
+	case origin == "null" && nullOriginRead(r):
+		// A sandboxed page (a canvas viewer, a board, a plain page) sends Origin: null for its
+		// module scripts and its fetches. These paths serve signed content and the public library,
+		// with no writes, so a read passes.
+		next.ServeHTTP(w, r)
+	case origin != "" && origin != "http://"+r.Host:
+		WriteError(w, http.StatusForbidden, "origin not allowed")
+	case !slices.Contains(hosts, strings.ToLower(r.Host)):
+		WriteError(w, http.StatusForbidden, "host not allowed")
+	default:
+		next.ServeHTTP(w, r)
+	}
 }
 
 // opensLink tells that a person opens a /go/ link: the only page of another site that the daemon takes.
@@ -563,24 +569,7 @@ func (s *Server) onTailnet(route Route) http.Handler {
 			s.verifier.DeviceSeen(c.DeviceID)
 		}
 		web := ok && c.IsWeb()
-		switch {
-		case route.Access == HostOnly && !web:
-			http.NotFound(w, req)
-			return
-		case route.Access == Member && !ok:
-			WriteError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		case route.Access == LoopbackOnly && !ok && req.Header.Get("Authorization") == "" && token == "":
-			http.NotFound(w, req)
-			return
-		case route.Access == LoopbackOnly && !ok:
-			WriteError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		case route.Access == LoopbackOnly && !c.IsCLI() && !web:
-			http.NotFound(w, req)
-			return
-		}
-		if web && !webAllows(w, req, c, route) {
+		if !admits(w, req, c, route, ok, web, token) {
 			return
 		}
 		if ok {
@@ -592,6 +581,29 @@ func (s *Server) onTailnet(route Route) http.Handler {
 		}
 		route.Handle(w, req)
 	})
+}
+
+// admits applies the access level of the route and the rights of a browser to the caller c. ok tells that c has a
+// valid credential, web that it is a browser, token is the session cookie. It writes the refusal.
+func admits(w http.ResponseWriter, req *http.Request, c Caller, route Route, ok, web bool, token string) bool {
+	switch {
+	case route.Access == HostOnly && !web:
+		http.NotFound(w, req)
+		return false
+	case route.Access == Member && !ok:
+		WriteError(w, http.StatusUnauthorized, "unauthorized")
+		return false
+	case route.Access == LoopbackOnly && !ok && req.Header.Get("Authorization") == "" && token == "":
+		http.NotFound(w, req)
+		return false
+	case route.Access == LoopbackOnly && !ok:
+		WriteError(w, http.StatusUnauthorized, "unauthorized")
+		return false
+	case route.Access == LoopbackOnly && !c.IsCLI() && !web:
+		http.NotFound(w, req)
+		return false
+	}
+	return !web || webAllows(w, req, c, route)
 }
 
 func (s *Server) verify(r *http.Request) (Caller, bool) {
@@ -771,7 +783,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.leave(c)
 	err = s.Stream.Serve(context.Background(), conn, c.stream, func(data []byte) { s.clientState(c, data) })
-	s.Log.Debug("a stream ends", "err", err)
+	s.Log.Debug("a stream ends", "err", err) //nolint:sloglint // the line stays as it was
 }
 
 // WebReportRoute takes the failures of the pages. Only a browser calls it.

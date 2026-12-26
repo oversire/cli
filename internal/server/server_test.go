@@ -410,13 +410,13 @@ func TestTailnetAuth(t *testing.T) {
 	f.v.callers["good"] = Caller{DeviceID: "D1", Loopback: true}
 	var d notify.DaemonInfo
 	_, b := call(t, "GET", f.net.URL+"/v1/whoami", "", "Authorization", "Bearer good")
-	json.Unmarshal(b, &d)
+	_ = json.Unmarshal(b, &d)
 	if d.Device != "D1" || d.Machine != "mbp" {
 		t.Fatalf("%s", b)
 	}
 	_, b = call(t, "GET", f.net.URL+"/v1/whoami", "")
 	d = notify.DaemonInfo{}
-	json.Unmarshal(b, &d)
+	_ = json.Unmarshal(b, &d)
 	if d.Device != "" {
 		t.Fatalf("whoami without a credential: %s", b)
 	}
@@ -444,14 +444,14 @@ func TestRoutes(t *testing.T) {
 
 	var info notify.DaemonInfo
 	_, b := call(t, "GET", f.loop.URL+"/v1/whoami", "")
-	json.Unmarshal(b, &info)
+	_ = json.Unmarshal(b, &info)
 	if info.Machine != "mbp" || info.Group != "g1" || info.Listen.Loopback != "127.0.0.1:"+strconv.Itoa(f.s.port) || info.Device != "" {
 		t.Fatalf("whoami %s", b)
 	}
 
 	var page vendors.EventsPage
 	_, b = call(t, "GET", f.loop.URL+"/v1/events?after=1&limit=10&schema=1", "")
-	json.Unmarshal(b, &page)
+	_ = json.Unmarshal(b, &page)
 	if len(page.Events) != 1 || page.Events[0].ID != "e2" || page.Head != 2 || page.Next != 2 {
 		t.Fatalf("events %s", b)
 	}
@@ -459,7 +459,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatal("schema 9:", code)
 	}
 	_, b = call(t, "GET", f.loop.URL+"/v1/events?limit=1", "")
-	json.Unmarshal(b, &page)
+	_ = json.Unmarshal(b, &page)
 	if len(page.Events) != 1 || !page.More {
 		t.Fatalf("limit %s", b)
 	}
@@ -477,7 +477,7 @@ func TestRoutes(t *testing.T) {
 
 	_, b = call(t, "GET", f.loop.URL+"/v1/sessions", "")
 	var sp session.DaemonSessionsPage
-	json.Unmarshal(b, &sp)
+	_ = json.Unmarshal(b, &sp)
 	if len(sp.Sessions) != 1 || sp.Sessions[0].ID != "s1" {
 		t.Fatalf("sessions %s", b)
 	}
@@ -492,7 +492,7 @@ func TestRoutes(t *testing.T) {
 	f.s.started = time.Now().Add(-90 * time.Second)
 	var h Health
 	_, b = call(t, "GET", f.loop.URL+"/v1/health", "")
-	json.Unmarshal(b, &h)
+	_ = json.Unmarshal(b, &h)
 	if !h.OK || h.Uptime < 89 || h.Sources.Hub != "failed: refused" || h.Sources.Hooks != "live" {
 		t.Fatalf("health %s", b)
 	}
@@ -517,7 +517,7 @@ func dial(t *testing.T, base string, header http.Header) *websocket.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.CloseNow() })
+	t.Cleanup(func() { _ = conn.CloseNow() })
 	return conn
 }
 

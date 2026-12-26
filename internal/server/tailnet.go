@@ -21,7 +21,7 @@ import (
 // macTailscale is the CLI in the Tailscale app on macOS. The app does not put `tailscale` on the PATH.
 const macTailscale = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
-var tailnetRanges = []netip.Prefix{
+var tailnetRanges = []netip.Prefix{ //nolint:gochecknoglobals // a constant table
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
 }

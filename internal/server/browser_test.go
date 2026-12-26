@@ -267,7 +267,7 @@ func TestBrowserRules(t *testing.T) {
 				t.Errorf("socket on %s: %v", url, err)
 				continue
 			}
-			conn.CloseNow()
+			_ = conn.CloseNow()
 		}
 	})
 }
@@ -359,7 +359,7 @@ func TestWebRights(t *testing.T) {
 		}
 		expect(t, "bad bearer and cookie", 401, "GET", tail+"/v1/thing", "", w.tailHeader("full", "Authorization", "Bearer wrong"))
 		var d notify.DaemonInfo
-		json.Unmarshal([]byte(expect(t, "whoami", 200, "GET", tail+"/v1/whoami", "", w.tailHeader("answer"))), &d)
+		_ = json.Unmarshal([]byte(expect(t, "whoami", 200, "GET", tail+"/v1/whoami", "", w.tailHeader("answer"))), &d)
 		if d.Device != "W2" {
 			t.Errorf("whoami: %+v", d)
 		}

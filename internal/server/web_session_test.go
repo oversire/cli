@@ -581,7 +581,7 @@ func (h *home) dial(url, host string, header http.Header) (*websocket.Conn, erro
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Host: host, HTTPHeader: header})
 	if err == nil {
-		h.t.Cleanup(func() { conn.CloseNow() })
+		h.t.Cleanup(func() { _ = conn.CloseNow() })
 	}
 	return conn, err
 }
@@ -662,7 +662,7 @@ func TestRevokeClosesSockets(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer conn.CloseNow()
+				defer func() { _ = conn.CloseNow() }()
 				defer h.srv.Hold(c, conn)()
 				for {
 					if _, _, err := conn.Read(context.Background()); err != nil {
