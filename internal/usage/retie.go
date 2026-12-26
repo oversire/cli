@@ -258,7 +258,7 @@ func (s *Store) writeTies(ctx context.Context, d *retieData, spans, usage []tieC
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("events: write the ties: %w", err)
+		return fmt.Errorf("usage: write the ties: %w", err)
 	}
 	if len(usage) > 0 {
 		s.Invalidate()
@@ -480,9 +480,9 @@ func (r *Retier) Run(ctx context.Context) error {
 			}
 			res, err := r.store.Retie(ctx, sessions)
 			if err != nil && ctx.Err() == nil {
-				r.log.WarnContext(ctx, "events: tie the sessions again", "sessions", len(sessions), "err", err)
+				r.log.WarnContext(ctx, "usage: tie the sessions again", "sessions", len(sessions), "err", err)
 			} else if res.Spans+res.Usage > 0 {
-				r.log.DebugContext(ctx, "events: tied the sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
+				r.log.DebugContext(ctx, "usage: tied the sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
 			}
 		}
 	}
@@ -500,7 +500,7 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 	if b, err := os.ReadFile(r.statePath); err == nil {
 		_ = json.Unmarshal(b, &st) // a broken file is an old state
 	} else if !errors.Is(err, os.ErrNotExist) {
-		r.log.WarnContext(ctx, "events: read the tie state", "err", err)
+		r.log.WarnContext(ctx, "usage: read the tie state", "err", err)
 	}
 	rulesNow, phasesNow := st.Rules, st.Phases
 	rulesOld := rulesNow < RulesVersion
@@ -513,11 +513,11 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 		res, err := r.store.RetieAll(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.log.WarnContext(ctx, "events: tie all sessions again", "err", err)
+				r.log.WarnContext(ctx, "usage: tie all sessions again", "err", err)
 			}
 			return false
 		}
-		r.log.InfoContext(ctx, "events: tied all sessions again", "rules", RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
+		r.log.InfoContext(ctx, "usage: tied all sessions again", "rules", RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
 			"usage", res.Usage, "took", time.Since(start).Round(time.Millisecond))
 		rulesNow = RulesVersion
 		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
@@ -527,11 +527,11 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 		res, err := r.store.Rephase(ctx, r.phaseFn)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.log.WarnContext(ctx, "events: give all subagents their phase again", "err", err)
+				r.log.WarnContext(ctx, "usage: give all subagents their phase again", "err", err)
 			}
 			return false
 		}
-		r.log.InfoContext(ctx, "events: gave all subagents their phase again", "phases", r.phaseVer, "subagents", res.Subagents,
+		r.log.InfoContext(ctx, "usage: gave all subagents their phase again", "phases", r.phaseVer, "subagents", res.Subagents,
 			"usage", res.Usage, "spans", res.Spans, "took", time.Since(start).Round(time.Millisecond))
 		phasesNow = r.phaseVer
 		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
@@ -550,6 +550,6 @@ func (r *Retier) saveState(st retieState) {
 		err = os.Rename(tmp, r.statePath)
 	}
 	if err != nil {
-		r.log.Warn("events: save the tie state", "err", err)
+		r.log.Warn("usage: save the tie state", "err", err)
 	}
 }
