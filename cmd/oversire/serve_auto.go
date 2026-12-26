@@ -33,6 +33,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/notify/light"
 	"github.com/oversire/cli/internal/notify/needs"
 	"github.com/oversire/cli/internal/notify/notices"
@@ -49,7 +50,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/snap"
 
 	"github.com/oversire/cli/internal/checks/verify"
 	homestore "github.com/oversire/cli/store"

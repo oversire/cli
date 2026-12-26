@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"image/png"
-	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -14,9 +13,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const sendWait = 45 * time.Second // the wait for a session to take the text
@@ -24,22 +25,22 @@ const sendWait = 45 * time.Second // the wait for a session to take the text
 // sending is one send of a basket. No other send or edit holds the basket.
 type sending struct {
 	b   *Book
-	who server.Who
+	who event.Actor
 	r   record
 }
 
 // Send gives a basket to the target of req. A partial basket keeps its target, and a send uploads the files that it
 // misses.
-func (b *Book) Send(ctx context.Context, who server.Who, id string, req wire.SnapSend) (wire.SnapSendResult, error) {
-	var none wire.SnapSendResult
+func (b *Book) Send(ctx context.Context, who event.Actor, id string, req SnapSend) (SnapSendResult, error) {
+	var none SnapSendResult
 	b.mu.Lock()
 	r, err := b.claim(id)
 	switch {
 	case err != nil:
-	case r.State == wire.SnapSent:
-		err = refuse(http.StatusConflict, "This basket was sent.")
+	case r.State == SnapSent:
+		err = refuse(statusConflict, "This basket was sent.")
 	case len(r.Shots) == 0:
-		err = refuse(http.StatusBadRequest, "The basket is empty.")
+		err = refuse(statusBadRequest, "The basket is empty.")
 	default:
 		b.busy[id] = true
 	}
@@ -58,55 +59,55 @@ func (b *Book) Send(ctx context.Context, who server.Who, id string, req wire.Sna
 	if err != nil {
 		return none, err
 	}
-	return wire.SnapSendResult{Summary: summary, Basket: s.r.SnapBasket}, nil
+	return SnapSendResult{Summary: summary, Basket: s.r.SnapBasket}, nil
 }
 
-func (s *sending) run(ctx context.Context, req wire.SnapSend) (string, error) {
-	if s.r.State == wire.SnapPartial {
+func (s *sending) run(ctx context.Context, req SnapSend) (string, error) {
+	if s.r.State == SnapPartial {
 		return s.upload(ctx, "Uploaded the missing files to "+s.r.Key+".")
 	}
 	to := req.To
 	if to == "" {
-		if to = s.b.o.Settings.Now().Snap.SendMode; to != wire.SnapToIntake {
-			to = wire.SnapToAgent
+		if to = s.b.o.Settings.Now().Snap.SendMode; to != settings.SnapToIntake {
+			to = settings.SnapToAgent
 		}
 	}
 	switch to {
-	case wire.SnapToIntake, wire.SnapToAgent:
+	case settings.SnapToIntake, settings.SnapToAgent:
 		return s.intake(ctx, to)
-	case wire.SnapToItem:
+	case settings.SnapToItem:
 		return s.item(ctx, strings.TrimSpace(req.Key))
-	case wire.SnapToSession:
+	case settings.SnapToSession:
 		return s.session(ctx, strings.TrimSpace(req.Session))
 	}
-	return "", refuse(http.StatusBadRequest, "Give to as intake, agent, item or session.")
+	return "", refuse(statusBadRequest, "Give to as intake, agent, item or session.")
 }
 
 // tracker gives the tracker of an account. It refuses one that cannot take the pictures.
-func (s *sending) tracker(ctx context.Context, account wire.AccountID) (provider.Tracker, error) {
+func (s *sending) tracker(ctx context.Context, account vendors.AccountID) (source.Tracker, error) {
 	t, err := s.b.o.Board.Tracker(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := t.(provider.AttachmentUploader); !ok {
-		return nil, refuse(http.StatusConflict, "%s cannot take attachments.", s.b.o.Vendor(t.ID()))
+	if _, ok := t.(source.AttachmentUploader); !ok {
+		return nil, refuse(statusConflict, "%s cannot take attachments.", s.b.o.Vendor(t.ID()))
 	}
 	return t, nil
 }
 
 // person refuses an agent: a session takes text only from a person.
 func (s *sending) person() error {
-	if s.who.Type == wire.ActorAgent {
-		return refuse(http.StatusForbidden, "An agent cannot start a session or type into one.")
+	if s.who.Type == event.ActorAgent {
+		return refuse(statusForbidden, "An agent cannot start a session or type into one.")
 	}
 	return nil
 }
 
 // intake makes an intake item with the pictures. For the agent target it then starts a session on the item. Each
 // check comes before the item exists.
-func (s *sending) intake(ctx context.Context, to wire.SnapTarget) (string, error) {
+func (s *sending) intake(ctx context.Context, to settings.SnapTarget) (string, error) {
 	if s.r.Project == "" {
-		return "", refuse(http.StatusBadRequest, "Pick a project first.")
+		return "", refuse(statusBadRequest, "Pick a project first.")
 	}
 	p, err := s.b.o.Board.Project(s.r.Project)
 	if err != nil {
@@ -116,12 +117,12 @@ func (s *sending) intake(ctx context.Context, to wire.SnapTarget) (string, error
 	if err != nil {
 		return "", err
 	}
-	if _, ok := t.(provider.IntakeCreator); !ok || p.Intake == nil {
-		return "", refuse(http.StatusConflict, "Intake is off for %s.", s.r.Project)
+	if _, ok := t.(source.IntakeCreator); !ok || p.Intake == nil {
+		return "", refuse(statusConflict, "Intake is off for %s.", s.r.Project)
 	}
 	text := ticket(s.r.SnapBasket)
 	var start func(ctx context.Context, key, prompt string) error
-	if to == wire.SnapToAgent {
+	if to == settings.SnapToAgent {
 		if err := s.person(); err != nil {
 			return "", err
 		}
@@ -164,7 +165,7 @@ func (s *sending) intake(ctx context.Context, to wire.SnapTarget) (string, error
 // item adds the pictures and one comment with the notes to the item key.
 func (s *sending) item(ctx context.Context, key string) (string, error) {
 	if key == "" {
-		return "", refuse(http.StatusBadRequest, "Give the key of the item.")
+		return "", refuse(statusBadRequest, "Give the key of the item.")
 	}
 	it, err := s.b.o.Board.Item(key)
 	if err != nil {
@@ -177,7 +178,7 @@ func (s *sending) item(ctx context.Context, key string) (string, error) {
 		map[string]any{"key": it.Item.Key, "body": ticket(s.r.SnapBasket).markdown()}, new(any)); err != nil {
 		return "", err
 	}
-	s.r.To, s.r.Key, s.r.URL = wire.SnapToItem, it.Item.Key, it.Item.URL
+	s.r.To, s.r.Key, s.r.URL = settings.SnapToItem, it.Item.Key, it.Item.URL
 	s.r.ItemID, s.r.ItemProject = it.Item.ID, it.Project.Summary.Identifier
 	return s.upload(ctx, "Added "+shots(len(s.r.Shots))+" to "+it.Item.Key+".")
 }
@@ -212,7 +213,7 @@ func (s *sending) upload(ctx context.Context, summary string) (string, error) {
 	var missing []string
 	var cause error
 	err := s.files(func(f picture) error {
-		if s.r.State == wire.SnapPartial && !slices.Contains(s.r.Missing, f.name) {
+		if s.r.State == SnapPartial && !slices.Contains(s.r.Missing, f.name) {
 			return nil
 		}
 		err := s.b.o.Acts.Invoke(ctx, s.who, "item.attach", map[string]any{"key": s.r.Key, "name": f.name, "data": f.data,
@@ -238,7 +239,7 @@ func (s *sending) session(ctx context.Context, id string) (string, error) {
 	}
 	to, ok := s.b.o.Session(id)
 	if !ok {
-		return "", refuse(http.StatusConflict, "Only a session on %s can take a basket.", s.b.o.Machine)
+		return "", refuse(statusConflict, "Only a session on %s can take a basket.", s.b.o.Machine)
 	}
 	var paths []string
 	err := s.files(func(f picture) error {
@@ -251,19 +252,19 @@ func (s *sending) session(ctx context.Context, id string) (string, error) {
 	}
 	// One line: a new line can submit the text early.
 	text := strings.Join(strings.Fields(ticket(s.r.SnapBasket).markdown()), " ") + " Files: " + strings.Join(paths, " ")
-	if _, err := s.b.o.Desk.Order(ctx, s.b.o.Machine, wire.SendPayload{Session: to.Ref(), Text: text}, sendWait); err != nil {
+	if _, err := s.b.o.Desk.Order(ctx, s.b.o.Machine, session.SendPayload{Session: to.Ref(), Text: text}, sendWait); err != nil {
 		return "", err
 	}
-	s.r.To, s.r.Session = wire.SnapToSession, to.ID
+	s.r.To, s.r.Session = settings.SnapToSession, to.ID
 	return "Sent " + shots(len(s.r.Shots)) + " to the session.", s.done(ctx, nil)
 }
 
 // done keeps where the basket went, and writes the row of the first send.
 func (s *sending) done(ctx context.Context, missing []string) error {
-	first, now := s.r.State == wire.SnapOpen, s.b.o.Now().UTC().Truncate(time.Second)
-	s.r.State, s.r.Missing, s.r.SentAt = wire.SnapSent, missing, &now
+	first, now := s.r.State == SnapOpen, s.b.o.Now().UTC().Truncate(time.Second)
+	s.r.State, s.r.Missing, s.r.SentAt = SnapSent, missing, &now
 	if len(missing) > 0 {
-		s.r.State = wire.SnapPartial
+		s.r.State = SnapPartial
 	}
 	s.b.mu.Lock()
 	err := s.b.save(&s.r)
@@ -271,13 +272,13 @@ func (s *sending) done(ctx context.Context, missing []string) error {
 	if err != nil || !first {
 		return err
 	}
-	target := map[wire.SnapTarget]string{wire.SnapToIntake: "a new ticket", wire.SnapToAgent: "a new ticket with an agent",
-		wire.SnapToItem: s.r.Key, wire.SnapToSession: "a session"}[s.r.To]
+	target := map[settings.SnapTarget]string{settings.SnapToIntake: "a new ticket", settings.SnapToAgent: "a new ticket with an agent",
+		settings.SnapToItem: s.r.Key, settings.SnapToSession: "a session"}[s.r.To]
 	summary := "Sent " + shots(len(s.r.Shots))
 	if s.r.Project != "" {
 		summary += " of " + s.r.Project
 	}
-	s.b.row(ctx, s.who, s.r, wire.KindSnapSent, "snap:"+s.r.ID+":sent", s.r.Key, summary+" to "+target,
+	s.b.row(ctx, s.who, s.r, KindSnapSent, "snap:"+s.r.ID+":sent", s.r.Key, summary+" to "+target,
 		map[string]any{"target": s.r.To})
 	return nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/flow/orders"
 
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -24,7 +25,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -43,7 +43,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 	acts.Add(starts.Actions()...)
 	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: p.board, Settings: prefs.book,
 		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.AddSession, Vendor: desk.Name, Now: time.Now})
-	srv.Handle(snaps.Routes(ciFwd.Wrap)...)
+	srv.Handle(webserver.SnapRoutes(snaps, cfg.Machine(), ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s wire.DaemonSession) string {
 		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
