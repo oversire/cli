@@ -48,6 +48,7 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/prices"
+	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -67,7 +68,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/update"
-	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -126,7 +126,7 @@ type parts struct {
 	linker  *agentaccount.Linker
 
 	// buildUsageCapture
-	usageCapture *usage.Capture
+	usageCapture *transcript.Capture
 
 	// buildSession
 	orcaCLI   *orca.Orca

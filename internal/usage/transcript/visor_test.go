@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"context"
@@ -11,13 +11,13 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const paneID, codexHS = "pane-1", "hs-codex"
 
 // visorRig has a capture with an oversire session in the book.
-func visorRig(t *testing.T, s wire.DaemonSession) (*rig, *Capture) {
+func visorRig(t *testing.T, s session.DaemonSession) (*rig, *Capture) {
 	r := newRig(t)
 	r.book[paneID] = s
 	return r, r.capture()
@@ -36,13 +36,13 @@ func (r *rig) flush(c *Capture, turns ...session.VisorTurn) {
 }
 
 func TestVisorUsageRows(t *testing.T) {
-	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire", Key: "work:B-3", Profile: "main", Account: "codex:team", Cwd: "/x"})
+	r, c := visorRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire", Key: "work:B-3", Profile: "main", Account: "codex:team", Cwd: "/x"})
 	r.flush(c, codexTurn(7, agentwire.Usage{Model: "m-a", Input: 6, Output: 4}, agentwire.Usage{Model: "m-b", Input: 4, Output: 1}))
 	if len(r.store.rows) != 2 {
 		t.Fatalf("rows %d", len(r.store.rows))
 	}
 	u := r.store.rows["codex:"+codexHS+":7:m-a"]
-	if u.Tokens.Input != 6 || u.Tokens.Output != 4 || u.Item != "B-3" || u.Role != "work" || u.Phase != wire.UsageWork || u.Runtime != "oversire" ||
+	if u.Tokens.Input != 6 || u.Tokens.Output != 4 || u.Item != "B-3" || u.Role != "work" || u.Phase != usage.UsageWork || u.Runtime != "oversire" ||
 		u.Agent != "main" || u.ObservedAccount != "codex:team" || u.Harness != "codex" || u.Session != codexHS || u.Subagent != "" || u.Machine != "mini" {
 		t.Fatalf("%+v", u)
 	}
@@ -57,7 +57,7 @@ func TestVisorUsageRows(t *testing.T) {
 }
 
 func TestVisorUsageModelFallback(t *testing.T) {
-	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire", Model: "gpt-book"})
+	r, c := visorRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire", Model: "gpt-book"})
 	turn := codexTurn(1)
 	turn.Model = ""
 	r.flush(c, turn)
@@ -78,7 +78,7 @@ func claudeTurn(hs string, msgs ...agentwire.Usage) session.VisorTurn {
 }
 
 func TestVisorUsageClaudeFallback(t *testing.T) {
-	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire"})
+	r, c := visorRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire"})
 	r.write("-p/has.jsonl", now.Add(-time.Hour), line("has", "m1", 5, now.Add(-time.Minute), "/x"))
 	r.flush(c, claudeTurn("has", agentwire.Usage{MessageID: "m1", Input: 1, Output: 5}))
 	if len(r.store.rows) != 0 {
@@ -102,7 +102,7 @@ func TestVisorUsageClaudeFallback(t *testing.T) {
 }
 
 func TestVisorFindsClaudeTranscript(t *testing.T) {
-	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire"})
+	r, c := visorRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire"})
 	if _, err := agentwire.FindTranscript(agentwire.Claude, filepath.Dir(r.root), "missing"); !errors.Is(err, agentwire.ErrNoTranscript) {
 		t.Fatalf("missing transcript: %v", err)
 	}
@@ -120,20 +120,20 @@ func TestVisorFindsClaudeTranscript(t *testing.T) {
 }
 
 func TestVisorUsageCacheSplit(t *testing.T) {
-	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire"})
+	r, c := visorRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire"})
 	r.flush(c, codexTurn(1, agentwire.Usage{Model: "m", Input: 1, Output: 2, CacheRead: 3, CacheCreation: 100, CacheCreation5m: 20, CacheCreation1h: 50, Reasoning: 1}))
-	if got := r.store.rows["codex:"+codexHS+":1:m"].Tokens; got != (wire.TokenCounts{Input: 1, Output: 2, CacheRead: 3, CacheWrite5m: 50, CacheWrite1h: 50, Reasoning: 1}) {
+	if got := r.store.rows["codex:"+codexHS+":1:m"].Tokens; got != (usage.TokenCounts{Input: 1, Output: 2, CacheRead: 3, CacheWrite5m: 50, CacheWrite1h: 50, Reasoning: 1}) {
 		t.Fatalf("%+v", got)
 	}
 }
 
 func TestVisorUsageSubagent(t *testing.T) {
-	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire", Key: "work:B-3"})
+	r, c := visorRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire", Key: "work:B-3"})
 	r.flush(c, claudeTurn("none", agentwire.Usage{MessageID: "main", Output: 1}, agentwire.Usage{MessageID: "sub", Output: 2, ParentToolUseID: "tool_1"}))
-	if m := r.store.rows["claude:main"]; m.Subagent != "" || m.Phase != wire.UsageWork {
+	if m := r.store.rows["claude:main"]; m.Subagent != "" || m.Phase != usage.UsageWork {
 		t.Fatalf("main %+v", m)
 	}
-	if s := r.store.rows["claude:sub"]; s.Subagent != "tool_1" || s.Phase != wire.UsageOther {
+	if s := r.store.rows["claude:sub"]; s.Subagent != "tool_1" || s.Phase != usage.UsageOther {
 		t.Fatalf("subagent %+v", s)
 	}
 }
@@ -166,7 +166,7 @@ func (f *fakeVisor) SessionSpans(_ context.Context, id string, after uint64) (ag
 }
 
 // spanRig has a capture with a fake visor and an oversire session in the book.
-func spanRig(t *testing.T, s wire.DaemonSession, spans ...agentvisor.Span) (*rig, *fakeVisor, *Capture) {
+func spanRig(t *testing.T, s session.DaemonSession, spans ...agentvisor.Span) (*rig, *fakeVisor, *Capture) {
 	r := newRig(t)
 	r.book[paneID] = s
 	fv := &fakeVisor{ok: true, spans: spans}
@@ -197,11 +197,11 @@ func vrequest(tool, kind, key string, seq uint64, d time.Duration) agentvisor.Sp
 	return s
 }
 
-func codexSession() wire.DaemonSession {
-	return wire.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "codex", HarnessSession: codexHS, Profile: "main", Cwd: "/x"}
+func codexSession() session.DaemonSession {
+	return session.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "codex", HarnessSession: codexHS, Profile: "main", Cwd: "/x"}
 }
 
-func spanOf(t *testing.T, r *rig, id string) wire.AgentSpan {
+func spanOf(t *testing.T, r *rig, id string) usage.AgentSpan {
 	t.Helper()
 	sp, ok := r.store.spans["visor:v-"+paneID+":"+id]
 	if !ok {
@@ -218,15 +218,15 @@ func TestVisorSpansCodexTurn(t *testing.T) {
 		t.Fatalf("spans %+v", r.store.spans)
 	}
 	m := spanOf(t, r, "model:4")
-	if m.Kind != wire.SpanModel || m.Sub != "response" || m.Model != "gpt-x" || m.Harness != "codex" || m.Session != codexHS ||
-		m.Source != wire.SpanDaemon || m.Machine != "mini" || m.Runtime != "oversire" || m.Agent != "main" || m.Turn != 1 ||
+	if m.Kind != usage.SpanModel || m.Sub != "response" || m.Model != "gpt-x" || m.Harness != "codex" || m.Session != codexHS ||
+		m.Source != usage.SpanDaemon || m.Machine != "mini" || m.Runtime != "oversire" || m.Agent != "main" || m.Turn != 1 ||
 		!m.End.Equal(m.Start.Add(10*time.Second)) {
 		t.Fatalf("model %+v", m)
 	}
-	if sh := spanOf(t, r, "tool:call_1"); sh.Kind != wire.SpanMachine || sh.Sub != "other" || sh.Name != "command" {
+	if sh := spanOf(t, r, "tool:call_1"); sh.Kind != usage.SpanMachine || sh.Sub != "other" || sh.Name != "command" {
 		t.Fatalf("shell %+v", sh)
 	}
-	if y := spanOf(t, r, "request:req_1"); y.Kind != wire.SpanYou || y.Sub != "approval" || y.Approx || y.Name != "command" {
+	if y := spanOf(t, r, "request:req_1"); y.Kind != usage.SpanYou || y.Sub != "approval" || y.Approx || y.Name != "command" {
 		t.Fatalf("request %+v", y)
 	}
 }
@@ -235,22 +235,22 @@ func TestVisorSpansCodexTools(t *testing.T) {
 	r, _, c := spanRig(t, codexSession(), vtool("web_search", "w", 1, 3*time.Minute), vtool("fileChange", "f", 2, 2*time.Minute),
 		vtool("mcp:fs/read", "m", 3, 2*time.Minute), vrequest("request_user_input", "other", "q", 4, time.Minute))
 	r.flush(c, codexTurn(1))
-	if w := spanOf(t, r, "tool:w"); w.Kind != wire.SpanRemote || w.Sub != "web" {
+	if w := spanOf(t, r, "tool:w"); w.Kind != usage.SpanRemote || w.Sub != "web" {
 		t.Fatalf("web %+v", w)
 	}
-	if f := spanOf(t, r, "tool:f"); f.Kind != wire.SpanTool || f.Sub != "edit" {
+	if f := spanOf(t, r, "tool:f"); f.Kind != usage.SpanTool || f.Sub != "edit" {
 		t.Fatalf("edit %+v", f)
 	}
-	if m := spanOf(t, r, "tool:m"); m.Kind != wire.SpanTool || m.Sub != "mcp" {
+	if m := spanOf(t, r, "tool:m"); m.Kind != usage.SpanTool || m.Sub != "mcp" {
 		t.Fatalf("mcp %+v", m)
 	}
-	if q := spanOf(t, r, "request:q"); q.Kind != wire.SpanYou || q.Sub != "question" {
+	if q := spanOf(t, r, "request:q"); q.Kind != usage.SpanYou || q.Sub != "question" {
 		t.Fatalf("question %+v", q)
 	}
 }
 
 func TestVisorSpansSkipsClaudeWithTranscript(t *testing.T) {
-	r, fv, c := spanRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "claude"}, vspan(agentvisor.SpanModel, "1", 2, time.Minute))
+	r, fv, c := spanRig(t, session.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "claude"}, vspan(agentvisor.SpanModel, "1", 2, time.Minute))
 	r.write("-p/has.jsonl", now.Add(-time.Hour), line("has", "m1", 5, now.Add(-time.Minute), "/x"))
 	r.flush(c, claudeTurn("has"))
 	if len(r.store.spans) != 0 || len(fv.afters) != 0 {
@@ -299,14 +299,14 @@ func TestVisorSpansTie(t *testing.T) {
 	s.Key = "work:B-3"
 	r, _, c := spanRig(t, s, vspan(agentvisor.SpanModel, "1", 3, time.Minute))
 	r.flush(c, codexTurn(1))
-	if sp := spanOf(t, r, "model:1"); sp.Item != "B-3" || sp.Tie != wire.TieSession || sp.Phase != wire.UsageWork {
+	if sp := spanOf(t, r, "model:1"); sp.Item != "B-3" || sp.Tie != usage.TieSession || sp.Phase != usage.UsageWork {
 		t.Fatalf("%+v", sp)
 	}
 }
 
 func TestFillVisorSession(t *testing.T) {
 	r := newRig(t)
-	r.book[paneID] = wire.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "codex", HarnessSession: codexHS}
+	r.book[paneID] = session.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "codex", HarnessSession: codexHS}
 	fv := &fakeVisor{ok: true, total: agentvisor.Usage{Input: 100, Output: 50, CacheRead: 7, CacheCreation: 30, CacheCreation1h: 10}}
 	c := NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Machine: "mini", Projects: r.root, StatePath: r.statePth, Visor: fv,
 		Clock: func() time.Time { return now }})
@@ -317,21 +317,21 @@ func TestFillVisorSession(t *testing.T) {
 	old := codexTurn(2, agentwire.Usage{Model: "m", Input: 1000})
 	old.At = now.Add(-time.Hour)
 	c.VisorUsage(old)
-	d := draft(wire.KindTurnEnded, now, `{"turn":1,"tools":0,"durationSec":120}`)
+	d := draft(session.KindTurnEnded, now, `{"turn":1,"tools":0,"durationSec":120}`)
 	c.Fill(context.Background(), &d, sess)
 	if got, _, ok := tokensOf(t, d); !ok || got.Input != 6 || got.Output != 4 {
 		t.Fatalf("turn tokens %+v %s", got, d.Payload)
 	}
 
-	end := draft(wire.KindSessionEnded, now, `{"turns":2}`)
+	end := draft(session.KindSessionEnded, now, `{"turns":2}`)
 	c.Fill(context.Background(), &end, sess)
 	got, _, ok := tokensOf(t, end)
-	if !ok || fv.asked != paneID || got != (wire.TokenCounts{Input: 100, Output: 50, CacheRead: 7, CacheWrite5m: 20, CacheWrite1h: 10}) {
+	if !ok || fv.asked != paneID || got != (usage.TokenCounts{Input: 100, Output: 50, CacheRead: 7, CacheWrite5m: 20, CacheWrite1h: 10}) {
 		t.Fatalf("the visor total of the book session: %+v asked %q", got, fv.asked)
 	}
 
 	fv.ok = false
-	again := draft(wire.KindSessionEnded, now, `{"turns":2}`)
+	again := draft(session.KindSessionEnded, now, `{"turns":2}`)
 	c.Fill(context.Background(), &again, sess)
 	if got, _, ok := tokensOf(t, again); !ok || got.Input != 1006 {
 		t.Fatalf("no visor answer sums the rows: %+v", got)
@@ -340,11 +340,11 @@ func TestFillVisorSession(t *testing.T) {
 
 func TestFillClaudeVisorWithoutTranscript(t *testing.T) {
 	r := newRig(t)
-	sess := wire.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "claude", HarnessSession: "none"}
+	sess := session.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "claude", HarnessSession: "none"}
 	r.book[paneID] = sess
 	c := r.capture()
 	c.VisorUsage(claudeTurn("none", agentwire.Usage{MessageID: "msg_a", Input: 1, Output: 5}))
-	d := draft(wire.KindTurnEnded, now, `{"turn":1,"tools":0,"durationSec":120}`)
+	d := draft(session.KindTurnEnded, now, `{"turn":1,"tools":0,"durationSec":120}`)
 	c.Fill(context.Background(), &d, sess)
 	if got, _, ok := tokensOf(t, d); !ok || got.Output != 5 {
 		t.Fatalf("%+v %s", got, d.Payload)

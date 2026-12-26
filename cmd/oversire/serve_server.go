@@ -107,7 +107,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.AgentImportRoutes(importer)...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(p.usageRoutes.Routes(webserver.NewRowForward(store, &http.Client{Timeout: 30 * time.Second}))...)
-	srv.Handle(usageCapture.Routes()...)
+	srv.Handle(webserver.SpanReportRoutes(usageCapture)...)
 	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
 	srv.Handle(alerts.NewRoutes(alertPairing).Routes()...)
 	leases.OnChange = func(l wire.Lease) {

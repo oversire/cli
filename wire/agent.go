@@ -86,9 +86,8 @@ const (
 
 	AgentSourceProbe = agent.AgentSourceProbe
 
-	OriginLogin    = agent.OriginLogin
-	OriginSecret   = agent.OriginSecret
-	OriginHomeUser = agent.OriginHomeUser
+	OriginLogin  = agent.OriginLogin
+	OriginSecret = agent.OriginSecret
 
 	AccountErrUnsupported = agent.AccountErrUnsupported
 	AccountErrFailed      = agent.AccountErrFailed
