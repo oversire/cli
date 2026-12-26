@@ -80,7 +80,7 @@ func readPushRefs(in io.Reader) []verifyPushRef {
 }
 
 // pushBlocked writes one line for each ref with no full pass, and tells if one of them blocks the push.
-// A call with no answer stops the check and blocks nothing.
+// A call with no answer stops the check. The refs before it still count.
 func (c *cli) pushBlocked(ctx context.Context, d *daemonClient, repo string, refs []verifyPushRef) bool {
 	wd, _ := c.workdir()
 	blocked := false
@@ -94,7 +94,7 @@ func (c *cli) pushBlocked(ctx context.Context, d *daemonClient, repo string, ref
 		q := url.Values{"repo": {repo}, "tree": {tree}}
 		if err := d.call(ctx, http.MethodGet, "/v1/verify/covered?"+q.Encode(), nil, &a); err != nil {
 			c.pushCheckSkipped(err)
-			return false
+			return blocked
 		}
 		if a.Covered || a.Mode == checks.PushCheckOff {
 			continue
@@ -225,7 +225,7 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 type verifyRepoCmd struct {
 	repo   string
 	asJSON bool
-	set    map[string]bool // the flags that the user gave
+	set    map[string]bool // the given flags that change a setting
 	flags  repoFlags
 }
 
@@ -257,7 +257,11 @@ func (c *cli) parseVerifyRepo(ctx context.Context, args []string) (verifyRepoCmd
 		return cmd, verifyUsageErr()
 	}
 	cmd.set = map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { cmd.set[f.Name] = true })
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "repo" && f.Name != "json" {
+			cmd.set[f.Name] = true
+		}
+	})
 	if cmd.set["prepare"] && strings.TrimSpace(*prepare) == "" || cmd.set["os"] && strings.TrimSpace(*oses) == "" {
 		return cmd, verifyUsageErr()
 	}
