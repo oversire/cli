@@ -68,11 +68,11 @@ func NewAttestor(git Git, home *HomeClient, gh GH, rows StatusRows, machine stri
 }
 
 // OnPush queues the push for Run. It does not wait (gitwatch.Watcher.OnPush).
-func (a *Attestor) OnPush(_ context.Context, p Push) {
+func (a *Attestor) OnPush(ctx context.Context, p Push) {
 	select {
 	case a.jobs <- p:
 	default:
-		a.log.Warn("verify: too many pushes to attest; one is dropped", "sha", p.SHA)
+		a.log.WarnContext(ctx, "verify: too many pushes to attest; one is dropped", "sha", p.SHA)
 	}
 }
 
@@ -129,7 +129,7 @@ func (a *Attestor) attest(ctx context.Context, p Push) {
 		st := checks.VerifyStatus{Repo: repo, SHA: p.SHA, Tree: tree, Job: name, State: "success", Run: run, Machine: a.machine, At: a.clock().UTC()}
 		added, err := a.home.AddStatus(ctx, st)
 		if err != nil {
-			a.log.Warn("verify: home did not keep the status record", "repo", repo, "job", name, "err", err)
+			a.log.WarnContext(ctx, "verify: home did not keep the status record", "repo", repo, "job", name, "err", err)
 			continue
 		}
 		if added && a.rows != nil {
@@ -148,7 +148,7 @@ func (a *Attestor) pushedTree(ctx context.Context, p Push) (repo, tree string, o
 		return "", "", false
 	}
 	if tree, err = a.git.Run(ctx, p.Dir, nil, "rev-parse", p.SHA+"^{tree}"); err != nil {
-		a.log.Debug("verify: no tree for the push", "sha", p.SHA, "err", err)
+		a.log.DebugContext(ctx, "verify: no tree for the push", "sha", p.SHA, "err", err)
 		return "", "", false
 	}
 	return repo, tree, true

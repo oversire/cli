@@ -27,7 +27,7 @@ func TestHeavyByFullAndMedian(t *testing.T) {
 		for i := range 3 {
 			r := run("x"+string(rune('a'+i))+time.Duration(d).String(), "k"+string(rune('a'+i))+time.Duration(d).String(), checks.VerifyPassed, t0.Add(time.Duration(d)*time.Millisecond+time.Duration(i)*time.Second))
 			r.DurationMs = d
-			l.Merge(ctx, r)
+			_ = l.Merge(ctx, r)
 		}
 	}
 	add(59000)
@@ -52,7 +52,7 @@ func loadServer(t *testing.T, l *checks.VerifyLoad, delay time.Duration) *httpte
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(l)
+		_ = json.NewEncoder(w).Encode(l)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -310,7 +310,7 @@ func counting(t *testing.T, l *checks.VerifyLoad) (*httptest.Server, *atomic.Int
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
-		json.NewEncoder(w).Encode(l)
+		_ = json.NewEncoder(w).Encode(l)
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &n
@@ -470,7 +470,7 @@ func TestPickSkipsADifferentVersion(t *testing.T) {
 	load := &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
 	mini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		json.NewEncoder(w).Encode(load)
+		_ = json.NewEncoder(w).Encode(load)
 	}))
 	t.Cleanup(mini.Close)
 	servers := map[string]*httptest.Server{"mini": mini, "mba": loadServer(t, load, 0)}

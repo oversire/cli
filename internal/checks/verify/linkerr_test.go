@@ -59,7 +59,7 @@ func TestLinkErrorRetriesClean(t *testing.T) {
 	linkFail := func(s proc.Spec) proc.Result {
 		_, err := os.Stat(filepath.Join(s.Dir, ".build"))
 		gone = append(gone, err != nil)
-		io.WriteString(s.Out, "ld: Undefined symbols for architecture arm64\n")
+		_, _ = io.WriteString(s.Out, "ld: Undefined symbols for architecture arm64\n")
 		return proc.Result{Exit: 1}
 	}
 	pass := func(s proc.Spec) proc.Result {
@@ -80,8 +80,8 @@ func TestLinkErrorRetriesClean(t *testing.T) {
 
 func TestLinkErrorRetriesOnlyOnce(t *testing.T) {
 	r, sr, slot := linkRig(t, func(s proc.Spec) proc.Result {
-		io.WriteString(s.Out, "ld: symbol(s) not found for architecture arm64\n")
-		os.MkdirAll(filepath.Join(s.Dir, ".build"), 0o755)
+		_, _ = io.WriteString(s.Out, "ld: symbol(s) not found for architecture arm64\n")
+		_ = os.MkdirAll(filepath.Join(s.Dir, ".build"), 0o755)
 		return proc.Result{Exit: 1}
 	})
 	if done := r.accept(t, []string{"swift", "test"}, slot, true); done.State != checks.VerifyFailed || sr.calls != 2 {
@@ -91,7 +91,7 @@ func TestLinkErrorRetriesOnlyOnce(t *testing.T) {
 
 func TestLinkErrorNoRetryOutsideASlot(t *testing.T) {
 	r, sr, slot := linkRig(t, func(s proc.Spec) proc.Result {
-		io.WriteString(s.Out, "Undefined symbols\n")
+		_, _ = io.WriteString(s.Out, "Undefined symbols\n")
 		return proc.Result{Exit: 1}
 	})
 	if done := r.accept(t, []string{"swift", "test"}, slot, false); done.State != checks.VerifyFailed || sr.calls != 1 {
@@ -105,13 +105,13 @@ func TestLinkErrorNoRetryOutsideASlot(t *testing.T) {
 func TestLinkWatchFindsAnErrorAcrossWrites(t *testing.T) {
 	w := &linkWatch{w: io.Discard}
 	for _, p := range []string{"ok\nUndef", "ined sym", "bols for"} {
-		io.WriteString(w, p)
+		_, _ = io.WriteString(w, p)
 	}
 	if !w.hit {
 		t.Fatal("no hit")
 	}
 	w = &linkWatch{w: io.Discard}
-	io.WriteString(w, "Undefined behavior, no symbols\n")
+	_, _ = io.WriteString(w, "Undefined behavior, no symbols\n")
 	if w.hit {
 		t.Fatal("false hit")
 	}

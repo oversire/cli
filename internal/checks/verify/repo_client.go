@@ -84,7 +84,7 @@ func (s *SettingsCache) Get(ctx context.Context, repo string) checks.VerifyRepoS
 		if log == nil {
 			log = slog.Default()
 		}
-		log.Debug("verify: cannot read the repo settings", "repo", repo, "err", err)
+		log.DebugContext(ctx, "verify: cannot read the repo settings", "repo", repo, "err", err)
 		c.at = now
 		s.cache[repo] = c
 		if !c.good {

@@ -235,7 +235,7 @@ func (b *Broker) Stats(ctx context.Context, days int, org string) (checks.Verify
 	if b.Turns != nil {
 		rows, err := b.Turns.Between(ctx, []string{session.KindTurnEnded}, s.Since, s.Until, maxBypassRows)
 		if err != nil {
-			b.log.Warn("verify: cannot read the turns for the bypass stats", "err", err)
+			b.log.WarnContext(ctx, "verify: cannot read the turns for the bypass stats", "err", err)
 		} else {
 			by := Bypass(rows, org)
 			s.Bypass = &by

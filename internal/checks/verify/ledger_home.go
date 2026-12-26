@@ -25,10 +25,10 @@ const (
 const beatTimeout = 2 * time.Minute
 
 func rank(s checks.VerifyRunState) int {
-	switch {
-	case s == checks.VerifyQueued:
+	switch s {
+	case checks.VerifyQueued:
 		return 0
-	case s == checks.VerifyRunning:
+	case checks.VerifyRunning:
 		return 1
 	}
 	return 2
@@ -68,7 +68,7 @@ func (l *Ledger) Claim(ctx context.Context, c checks.VerifyClaim, now time.Time)
 	if err != nil {
 		return checks.VerifyClaimAnswer{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	answer := func(run, kind string) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO answers (run, answer, at, machine) VALUES (?, ?, ?, ?)`, run, kind, now.UnixMilli(), c.Machine)
 		return err
@@ -133,7 +133,7 @@ func (l *Ledger) Merge(ctx context.Context, r checks.VerifyRun) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	changes := true
 	var old, was string
 	err = tx.QueryRowContext(ctx, `SELECT state, body FROM runs WHERE id = ?`, r.ID).Scan(&old, &was)

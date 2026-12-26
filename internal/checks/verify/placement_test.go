@@ -83,7 +83,7 @@ func TestClaimCarriesThePlacement(t *testing.T) {
 		t.Fatalf("%v %+v", err, a)
 	}
 	// A passed key gives a cached answer.
-	l.Merge(ctx, run("p", "kp", checks.VerifyPassed, t0))
+	_ = l.Merge(ctx, run("p", "kp", checks.VerifyPassed, t0))
 	if a, err = l.Claim(ctx, claim("kp", "mba"), t0); err != nil || a.State != checks.VerifyClaimCached || a.Placement != nil {
 		t.Fatalf("%v %+v", err, a)
 	}
@@ -99,14 +99,14 @@ func oldHome(t *testing.T, p *checks.VerifyPlacement) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/verify/ledger/runs", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("a", "k", checks.VerifyPassed, t0)}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("a", "k", checks.VerifyPassed, t0)}})
 	})
 	mux.HandleFunc("GET /v1/verify/placement", func(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(p)
+		_ = json.NewEncoder(w).Encode(p)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -138,7 +138,7 @@ func TestTakeHomeCopiesThePlacement(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	l3, _ := testLedger(t)
-	l3.TakeHome(ctx, oldHome(t, nil).URL, "tok")
+	_, _, _ = l3.TakeHome(ctx, oldHome(t, nil).URL, "tok")
 	if got, _ = l3.Placement(ctx); got.UpdatedAt != nil || got.Place != checks.VerifyPlaceHeavy {
 		t.Fatalf("%+v", got)
 	}

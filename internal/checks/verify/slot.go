@@ -29,17 +29,17 @@ type SlotLink struct {
 func (l LinkedRepo) slotFault(name string) error {
 	switch {
 	case l.State == LinkMissing:
-		return fmt.Errorf("The link %s does not exist.", name)
+		return fmt.Errorf("The link %s does not exist.", name) //nolint:staticcheck // a person reads the text
 	case l.State != LinkRepo:
-		return fmt.Errorf("The link %s is not in a git repo.", name)
+		return fmt.Errorf("The link %s is not in a git repo.", name) //nolint:staticcheck // a person reads the text
 	case l.Top == "":
-		return fmt.Errorf("The link %s goes through a symlink in its repo.", name)
+		return fmt.Errorf("The link %s goes through a symlink in its repo.", name) //nolint:staticcheck // a person reads the text
 	case !l.Named:
-		return fmt.Errorf("The link %s has no origin remote.", name)
+		return fmt.Errorf("The link %s has no origin remote.", name) //nolint:staticcheck // a person reads the text
 	case !validRepoPath(l.Repo):
-		return fmt.Errorf("The repo name %s of the link %s is not valid on another machine.", l.Repo, name)
+		return fmt.Errorf("The repo name %s of the link %s is not valid on another machine.", l.Repo, name) //nolint:staticcheck // a person reads the text
 	case l.Head == "":
-		return fmt.Errorf("The repo of the link %s has no commit.", name)
+		return fmt.Errorf("The repo of the link %s has no commit.", name) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -82,14 +82,14 @@ func slotLayout(root string, links []LinkedRepo) (SlotLayout, error) {
 		}
 		switch {
 		case up > maxLinkUp:
-			return SlotLayout{}, fmt.Errorf("The link %s is more than two folders up.", name)
+			return SlotLayout{}, fmt.Errorf("The link %s is more than two folders up.", name) //nolint:staticcheck // a person reads the text
 		case up == 0 || up == len(segs):
-			return SlotLayout{}, fmt.Errorf("The link %s holds the repo.", name)
+			return SlotLayout{}, fmt.Errorf("The link %s holds the repo.", name) //nolint:staticcheck // a person reads the text
 		}
 		reaches = append(reaches, reach{l, top, up})
 	}
 	if len(reaches) > maxLinks {
-		return SlotLayout{}, fmt.Errorf("The run has more than %d linked repos.", maxLinks)
+		return SlotLayout{}, fmt.Errorf("The run has more than %d linked repos.", maxLinks) //nolint:staticcheck // a person reads the text
 	}
 	base := root
 	for range slices.MaxFunc(reaches, func(a, b reach) int { return a.up - b.up }).up {
@@ -104,7 +104,7 @@ func slotLayout(root string, links []LinkedRepo) (SlotLayout, error) {
 		paths, names[p] = append(paths, p), rel(r.l.Path)
 	}
 	if a, b, found := overlapping(paths); found {
-		return SlotLayout{}, fmt.Errorf("The links %s and %s overlap.", names[a], names[b])
+		return SlotLayout{}, fmt.Errorf("The links %s and %s overlap.", names[a], names[b]) //nolint:staticcheck // a person reads the text
 	}
 	slices.SortFunc(lay.Links, func(a, b SlotLink) int { return strings.Compare(a.Path, b.Path) })
 	return lay, nil

@@ -211,7 +211,7 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 		r.frames = append(r.frames, run.Summary())
 	}
 	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: session.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
-		r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
+		r.clock.Now, slog.New(slog.DiscardHandler), nil, nil, nil)
 	// Registered last, so it runs first: no run writes a file after the folders go.
 	t.Cleanup(r.b.Close)
 	return r
@@ -767,11 +767,11 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/verify/ledger/claim", func(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprintf("vr_stub%d", h.claims.Add(1))
-		json.NewEncoder(w).Encode(checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &checks.VerifyRun{ID: id}, Placement: h.placement})
+		_ = json.NewEncoder(w).Encode(checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &checks.VerifyRun{ID: id}, Placement: h.placement})
 	})
 	mux.HandleFunc("PUT /v1/verify/ledger/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var run checks.VerifyRun
-		json.NewDecoder(r.Body).Decode(&run)
+		_ = json.NewDecoder(r.Body).Decode(&run)
 		h.mu.Lock()
 		h.puts = append(h.puts, run)
 		h.mu.Unlock()
@@ -783,7 +783,7 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 		if h.full.Load() {
 			l.Running = l.Slots
 		}
-		json.NewEncoder(w).Encode(l)
+		_ = json.NewEncoder(w).Encode(l)
 	})
 	if remote != nil {
 		mux.HandleFunc("POST /v1/verify/remote", func(w http.ResponseWriter, r *http.Request) {
@@ -797,7 +797,7 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 				<-r.Context().Done()
 				return
 			}
-			json.NewEncoder(w).Encode(checks.VerifyRun{ID: r.PathValue("id"), State: checks.VerifyPassed, Machine: "mbt"})
+			_ = json.NewEncoder(w).Encode(checks.VerifyRun{ID: r.PathValue("id"), State: checks.VerifyPassed, Machine: "mbt"})
 		})
 		mux.HandleFunc("POST /v1/verify/remote/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 			h.cancels.Add(1)
@@ -905,7 +905,7 @@ func TestHeartbeatEach30s(t *testing.T) {
 func TestRemoteFallsBackOnce(t *testing.T) {
 	stub := newHomeStub(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		w.Write([]byte(`{"error":"The toolchain differs."}`))
+		_, _ = w.Write([]byte(`{"error":"The toolchain differs."}`))
 	})
 	ms := newLateServer(t)
 	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
@@ -1003,7 +1003,7 @@ func (r *moveRig) ended(t *testing.T, id string) checks.VerifyRun {
 
 func accept(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
-	w.Write([]byte(`{}`))
+	_, _ = w.Write([]byte(`{}`))
 }
 
 func refuse(text string) http.HandlerFunc {

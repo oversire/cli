@@ -128,7 +128,7 @@ type Broker struct {
 	screen   func(context.Context) screenLock     // readScreenLock; a test swaps it
 
 	started    time.Time
-	base       context.Context
+	base       context.Context //nolint:containedctx // Close cancels the runs of the broker
 	baseCancel context.CancelFunc
 	wg         sync.WaitGroup
 
@@ -296,7 +296,7 @@ func (b *Broker) newRequest(ctx context.Context, req checks.VerifyRequest) (*run
 	default:
 		var nr *NotRepoError
 		if !errors.As(err, &nr) {
-			b.log.Warn("verify: cannot make the key; the run has no cache", "dir", dir, "err", err)
+			b.log.WarnContext(ctx, "verify: cannot make the key; the run has no cache", "dir", dir, "err", err)
 		}
 		run.Repo = filepath.Base(dir)
 	}
@@ -320,7 +320,7 @@ func (b *Broker) selectUnits(ctx context.Context, r *runRequest) (a checks.Verif
 		if ctx.Err() != nil {
 			return a, false, ctx.Err()
 		}
-		b.log.Warn("verify: the test map cannot select; the command runs as it is", "dir", r.req.Dir, "err", err)
+		b.log.WarnContext(ctx, "verify: the test map cannot select; the command runs as it is", "dir", r.req.Dir, "err", err)
 	case sel.Mode == checks.SelectCached:
 		a, err = b.cachedUnits(ctx, r.run, sel)
 		return a, true, err
@@ -345,7 +345,7 @@ func (b *Broker) claimHome(ctx context.Context, r *runRequest) (a checks.VerifyR
 	ans, err := b.claim(ctx, checks.VerifyClaim{Key: r.run.Key, Repo: r.run.Repo, Machine: b.o.Machine, Tree: r.run.Tree, Full: r.req.Full, Fresh: r.noCache()})
 	switch {
 	case homeGone(err) || err == nil && ans.Run == nil: // an empty answer has no run
-		b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
+		b.log.DebugContext(ctx, "verify: home does not answer; the run uses the local ledger", "err", err)
 		r.viaHome = false
 	case err != nil:
 		return a, false, err
@@ -404,7 +404,7 @@ func (b *Broker) joinOrStart(ctx context.Context, r *runRequest) (checks.VerifyR
 	}
 	if !r.viaHome {
 		if err := b.ledger.Answer(ctx, r.run.ID, checks.VerifyRan, b.o.Machine); err != nil {
-			b.log.Warn("verify: cannot record the answer", "err", err)
+			b.log.WarnContext(ctx, "verify: cannot record the answer", "err", err)
 		}
 	}
 	return checks.VerifyRunAnswer{Run: r.run, Answer: checks.VerifyRan, Waiter: waiter}, nil
@@ -635,7 +635,7 @@ func (b *Broker) publish(ctx context.Context, run checks.VerifyRun) {
 			b.outbox.Poke()
 		}
 	default:
-		b.log.Warn("verify: home refused a run", "run", run.ID, "err", err)
+		b.log.WarnContext(ctx, "verify: home refused a run", "run", run.ID, "err", err)
 	}
 }
 
@@ -792,7 +792,7 @@ func (b *Broker) setRunning(ctx context.Context, l *liveRun, run checks.VerifyRu
 	l.env = nil
 	b.mu.Unlock()
 	if err := b.ledger.Update(context.WithoutCancel(ctx), running); err != nil {
-		b.log.Warn("verify: cannot write the run", "run", running.ID, "err", err)
+		b.log.WarnContext(ctx, "verify: cannot write the run", "run", running.ID, "err", err)
 	}
 	b.publish(ctx, running)
 	b.poke(l)
@@ -851,7 +851,7 @@ func (b *Broker) waitSlot(ctx context.Context, l *liveRun, t *Ticket) bool {
 				return false
 			}
 			if ctx.Err() == nil {
-				b.log.Info("verify: the run stays here", "run", l.run.ID, "machine", l.remote, "why", err)
+				b.log.InfoContext(ctx, "verify: the run stays here", "run", l.run.ID, "machine", l.remote, "why", err)
 				b.setPlace(ctx, l, "", err.Error())
 				t.Unhold()
 				// Each other error ends the new tries, so an accepted run never goes out again.
@@ -908,7 +908,7 @@ func (b *Broker) setPlace(ctx context.Context, l *liveRun, machine, reason strin
 	run := l.run
 	b.mu.Unlock()
 	if err := b.ledger.Update(ctx, run); err != nil {
-		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+		b.log.WarnContext(ctx, "verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
 	b.poke(l)
@@ -1001,7 +1001,7 @@ func (b *Broker) ensurePins(ctx context.Context, run checks.VerifyRun, limit tim
 		if err != nil {
 			if ctx.Err() == nil && lctx.Err() != nil {
 				v, _, _ := strings.Cut(pin.Version, " ")
-				return fmt.Errorf("The install of %s %s passed the limit of %s.", pin.Name, v, limitText(limit))
+				return fmt.Errorf("The install of %s %s passed the limit of %s.", pin.Name, v, limitText(limit)) //nolint:staticcheck // a person reads the text
 			}
 			return err
 		}
@@ -1131,12 +1131,12 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run checks.VerifyRun) {
 		done, err := b.Selector.Done(ctx, *sel, testmap.Outcome{Repo: run.Repo, Passed: run.State == checks.VerifyPassed, Output: out,
 			Run: run.ID, Machine: run.Machine, At: at})
 		if err != nil {
-			b.log.Warn("verify: cannot write the unit passes", "run", run.ID, "err", err)
+			b.log.WarnContext(ctx, "verify: cannot write the unit passes", "run", run.ID, "err", err)
 		}
 		run.Selection = &done
 	}
 	if err := b.ledger.Update(ctx, run); err != nil {
-		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+		b.log.WarnContext(ctx, "verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
 	b.mu.Lock()
@@ -1507,9 +1507,9 @@ func (b *Broker) Installs(ctx context.Context) []string {
 // It stops the runs when ctx ends.
 func (b *Broker) Run(ctx context.Context) error {
 	if runs, err := b.ledger.FailOpen(context.Background(), b.started, "The daemon stopped."); err != nil {
-		b.log.Warn("verify: cannot close the old runs", "err", err)
+		b.log.WarnContext(ctx, "verify: cannot close the old runs", "err", err)
 	} else if len(runs) > 0 {
-		b.log.Info("verify: closed the runs of the last daemon", "runs", len(runs))
+		b.log.InfoContext(ctx, "verify: closed the runs of the last daemon", "runs", len(runs))
 	}
 	tick := time.NewTicker(sweepInterval)
 	defer tick.Stop()
@@ -1569,10 +1569,10 @@ func (b *Broker) expire(ctx context.Context, now time.Time) {
 	}
 	n, err := b.ledger.Expire(ctx, now)
 	if err != nil {
-		b.log.Warn("verify: cannot expire runs", "err", err)
+		b.log.WarnContext(ctx, "verify: cannot expire runs", "err", err)
 	}
 	if n > 0 {
-		b.log.Info("verify: closed runs without a heartbeat", "runs", n)
+		b.log.InfoContext(ctx, "verify: closed runs without a heartbeat", "runs", n)
 	}
 }
 
@@ -1580,13 +1580,13 @@ func (b *Broker) prune(ctx context.Context, now time.Time) {
 	before := now.Add(-b.o.KeepFor)
 	n, err := b.ledger.Prune(ctx, before)
 	if err != nil {
-		b.log.Warn("verify: cannot prune the ledger", "err", err)
+		b.log.WarnContext(ctx, "verify: cannot prune the ledger", "err", err)
 	}
 	if n > 0 {
-		b.log.Info("verify: pruned old runs", "runs", n)
+		b.log.InfoContext(ctx, "verify: pruned old runs", "runs", n)
 	}
 	b.logs.Prune(before)
 	if _, err := b.ledger.PruneUnitPasses(ctx, before); err != nil {
-		b.log.Warn("verify: cannot prune the unit passes", "err", err)
+		b.log.WarnContext(ctx, "verify: cannot prune the unit passes", "err", err)
 	}
 }

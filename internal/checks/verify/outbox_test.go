@@ -12,7 +12,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 )
 
-var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+var quiet = slog.New(slog.DiscardHandler)
 
 func TestOutboxSendsPendingWhenHomeIsBack(t *testing.T) {
 	ctx := context.Background()
@@ -48,7 +48,7 @@ func TestOutboxKeepsRecordsWhileHomeIsDown(t *testing.T) {
 	base := dead.URL
 	dead.Close()
 	member, _ := testLedger(t)
-	member.Add(ctx, run("a", "k", checks.VerifyPassed, t0))
+	_ = member.Add(ctx, run("a", "k", checks.VerifyPassed, t0))
 	o := NewOutbox(member, testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: base}, ""), quiet)
 	if n, err := o.Flush(ctx); err == nil || n != 0 {
 		t.Fatalf("%d %v", n, err)
@@ -60,7 +60,7 @@ func TestOutboxKeepsRecordsWhileHomeIsDown(t *testing.T) {
 
 func TestOutboxDoesNothingOnHome(t *testing.T) {
 	l, _ := testLedger(t)
-	l.Add(context.Background(), run("a", "k", checks.VerifyPassed, t0))
+	_ = l.Add(context.Background(), run("a", "k", checks.VerifyPassed, t0))
 	o := NewOutbox(l, testHome(&fakeGroup{self: "mbp", home: "mbp"}, "http://127.0.0.1:1"), quiet)
 	if n, err := o.Flush(context.Background()); err != nil || n != 0 {
 		t.Fatalf("%d %v", n, err)

@@ -24,10 +24,10 @@ const (
 )
 
 var (
-	miseFiles      = []string{"mise.toml", ".mise.toml", ".tool-versions"}
+	miseFiles      = []string{"mise.toml", ".mise.toml", ".tool-versions"} //nolint:gochecknoglobals // a fixed table that no code changes
 	goPinPattern   = regexp.MustCompile(`^go[0-9]\S*$`)
 	goInstallable  = regexp.MustCompile(`^go1\.(\d+)`)
-	minGoToolchain = 21 // the first Go that downloads a toolchain
+	minGoToolchain = 21 //nolint:gochecknoglobals // a fixed table that no code changes the first Go that downloads a toolchain
 )
 
 // misePins gives the tools that a mise config file inside the repo pins. A version that is not installed is a pin when the request is exact:
@@ -196,7 +196,7 @@ func (t *Toolchains) goToolchain(ctx context.Context, root, dir string, env map[
 }
 
 // crossEnv are the env vars that pick the target of a Go build. A run on another machine gets them too.
-var crossEnv = []string{"GOOS", "GOARCH"}
+var crossEnv = []string{"GOOS", "GOARCH"} //nolint:gochecknoglobals // a fixed table that no code changes
 
 // goEnv gives name from the request env, else from the env of the daemon when the request has none, else def.
 func goEnv(env map[string]string, name, def string) string {
@@ -257,11 +257,11 @@ func (t *Toolchains) Env(ctx context.Context, pins []checks.VerifyToolchain, env
 		case isMisePin(p):
 			m, ok := t.mise()
 			if !ok {
-				return nil, fmt.Errorf("%s %s (%s) needs mise, which is not found.", p.Name, p.Version, p.Source)
+				return nil, fmt.Errorf("%s %s (%s) needs mise, which is not found.", p.Name, p.Version, p.Source) //nolint:staticcheck // a person reads the text
 			}
 			paths, err := m.BinPaths(ctx, p.Name, p.Version)
 			if err != nil || len(paths) == 0 {
-				return nil, fmt.Errorf("%s %s (%s) is not installed.", p.Name, p.Version, p.Source)
+				return nil, fmt.Errorf("%s %s (%s) is not installed.", p.Name, p.Version, p.Source) //nolint:staticcheck // a person reads the text
 			}
 			bins = append(bins, paths...)
 		case p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work"):
@@ -276,7 +276,7 @@ func (t *Toolchains) Env(ctx context.Context, pins []checks.VerifyToolchain, env
 			apps := t.apps()
 			i := slices.IndexFunc(apps, func(a XcodeApp) bool { return a.Probe() == p.Version })
 			if i < 0 {
-				return nil, fmt.Errorf("%s (%s) is not installed.", p.Version, xcodeSource)
+				return nil, fmt.Errorf("%s (%s) is not installed.", p.Version, xcodeSource) //nolint:staticcheck // a person reads the text
 			}
 			out = append(out, "DEVELOPER_DIR="+apps[i].DeveloperDir())
 		}
@@ -361,14 +361,14 @@ func (t *Toolchains) Install(ctx context.Context, pin checks.VerifyToolchain) (i
 		v, _, _ := strings.Cut(pin.Version, " ")
 		return t.goDownload(ctx, v)
 	case pin.Source == xcodeSource:
-		return false, errors.New("Verify does not install Xcode.")
+		return false, errors.New("Verify does not install Xcode.") //nolint:staticcheck // a person reads the text
 	}
 	return false, nil
 }
 
 func (t *Toolchains) miseInstall(ctx context.Context, pin checks.VerifyToolchain) (bool, error) {
 	fail := func(why string) (bool, error) {
-		return false, fmt.Errorf("Cannot install %s %s with mise: %s", pin.Name, pin.Version, why)
+		return false, fmt.Errorf("Cannot install %s %s with mise: %s", pin.Name, pin.Version, why) //nolint:staticcheck // a person reads the text
 	}
 	m, ok := t.mise()
 	if !ok {
@@ -391,7 +391,7 @@ func (t *Toolchains) miseInstall(ctx context.Context, pin checks.VerifyToolchain
 
 // goDownload makes the go command fetch the toolchain v. It does nothing when the go command runs v already or has v in its module cache.
 func (t *Toolchains) goDownload(ctx context.Context, v string) (bool, error) {
-	fail := func(why string) (bool, error) { return false, fmt.Errorf("Cannot download %s: %s", v, why) }
+	fail := func(why string) (bool, error) { return false, fmt.Errorf("Cannot download %s: %s", v, why) } //nolint:staticcheck // a person reads the text
 	dir := os.TempDir()
 	version := func(env string) (string, error) {
 		return t.runIn(ctx, dir, append(os.Environ(), "GOTOOLCHAIN="+env), toolGo.exe, "version")

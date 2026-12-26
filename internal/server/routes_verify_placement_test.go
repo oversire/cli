@@ -68,7 +68,7 @@ func TestVerifyPlacementPutWritesTheRowAndFrame(t *testing.T) {
 		Keys    []string `json:"keys"`
 		From    string   `json:"from"`
 	}
-	json.Unmarshal(row.Payload, &payload)
+	_ = json.Unmarshal(row.Payload, &payload)
 	if row.Kind != "settings.changed" || row.ActorType != event.ActorHuman || row.Via != "app@mbp" || row.Summary != "Verify order changed from mbp" ||
 		!strings.HasPrefix(row.ID, "verifyplacement:") || payload.Section != "verify" || !slices.Equal(payload.Keys, []string{"order"}) || payload.From != "mbp" {
 		t.Fatalf("%+v %+v", row, payload)
@@ -106,7 +106,7 @@ func TestVerifyPlacementPutRefusesUnknownMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	json.NewDecoder(resp.Body).Decode(&body)
+	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if resp.StatusCode != 400 || body["error"] != "devbox is not a machine of the group." {
 		t.Fatalf("%d %v", resp.StatusCode, body)
 	}

@@ -286,7 +286,7 @@ func (t *Target) remoteRunEnv(vars map[string]string) ([]string, error) {
 	env := os.Environ()
 	for _, k := range slices.Sorted(mapKeys(vars)) {
 		if !slices.Contains(names, k) && !slices.Contains(crossEnv, k) {
-			return nil, errors.New("The env differs.")
+			return nil, errors.New("The env differs.") //nolint:staticcheck // a person reads the text
 		}
 		env = append(env, k+"="+vars[k])
 	}
@@ -328,7 +328,7 @@ func (t *Target) expectFiles(rem checks.VerifyRemote, run checks.VerifyRun, part
 func resolveTool(argv, env []string, machine string) (out []string, note string, err error) {
 	name := argv[0]
 	pathEnv := proc.EnvValue(env, "PATH")
-	missing := func(n string) error { return fmt.Errorf("The command %s is not on %s.", n, machine) }
+	missing := func(n string) error { return fmt.Errorf("The command %s is not on %s.", n, machine) } //nolint:staticcheck // a person reads the text
 	switch {
 	case !strings.ContainsAny(name, "/"+string(filepath.Separator)):
 		if _, err := proc.LookPathIn(name, pathEnv); err != nil {
@@ -493,11 +493,11 @@ func (t *Target) PutFiles(id string, link int, requester string, src io.Reader) 
 func tarPath(name string) error {
 	clean := path.Clean(name)
 	if name == "" || path.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsRune(name, 0) {
-		return fmt.Errorf("The path %q is not allowed.", name)
+		return fmt.Errorf("The path %q is not allowed.", name) //nolint:staticcheck // a person reads the text
 	}
 	for _, seg := range strings.Split(clean, "/") {
 		if strings.EqualFold(seg, ".git") {
-			return fmt.Errorf("The path %q is not allowed.", name)
+			return fmt.Errorf("The path %q is not allowed.", name) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return nil
@@ -512,7 +512,7 @@ func checkTar(r io.Reader) error {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("The tar is not valid: %v", err)
+			return fmt.Errorf("The tar is not valid: %v", err) //nolint:staticcheck // a person reads the text
 		}
 		if h.Name == deletedList {
 			list, err := io.ReadAll(io.LimitReader(tr, 64<<20))
@@ -535,10 +535,10 @@ func checkTar(r io.Reader) error {
 		case tar.TypeReg, tar.TypeDir:
 		case tar.TypeSymlink:
 			if path.IsAbs(h.Linkname) || strings.HasPrefix(path.Join(path.Dir(h.Name), h.Linkname), "..") {
-				return fmt.Errorf("The link %q is not allowed.", h.Name)
+				return fmt.Errorf("The link %q is not allowed.", h.Name) //nolint:staticcheck // a person reads the text
 			}
 		default:
-			return fmt.Errorf("The entry %q has a type that is not allowed.", h.Name)
+			return fmt.Errorf("The entry %q has a type that is not allowed.", h.Name) //nolint:staticcheck // a person reads the text
 		}
 	}
 }
@@ -553,7 +553,7 @@ func (t *Target) prepare(run checks.VerifyRun, rel string, parts []checkoutPart,
 		dirs, err := t.checkoutAll(ctx, run.Key, slot, rel, parts)
 		if err != nil {
 			cleanup()
-			return Prepared{}, fmt.Errorf("Cannot set up the folder: %v", err)
+			return Prepared{}, fmt.Errorf("Cannot set up the folder: %v", err) //nolint:staticcheck // a person reads the text
 		}
 		came, err := t.takeFiles(ctx, parts, dirs)
 		if err != nil {
@@ -630,7 +630,7 @@ func (t *Target) takeFiles(ctx context.Context, parts []checkoutPart, dirs []str
 		select {
 		case <-p.up.ready:
 		case <-deadline:
-			return nil, errors.New("The files did not arrive.")
+			return nil, errors.New("The files did not arrive.") //nolint:staticcheck // a person reads the text
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -639,7 +639,7 @@ func (t *Target) takeFiles(ctx context.Context, parts []checkoutPart, dirs []str
 		}
 		names, err := applyTar(p.up.path, dirs[i])
 		if err != nil {
-			return nil, fmt.Errorf("Cannot write the files: %v", err)
+			return nil, fmt.Errorf("Cannot write the files: %v", err) //nolint:staticcheck // a person reads the text
 		}
 		if i == 0 {
 			came = names
@@ -941,7 +941,7 @@ func safeJoin(root, name string) (string, error) {
 		case err != nil:
 			return "", err
 		case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
-			return "", fmt.Errorf("The path %q goes through a link or a file.", name)
+			return "", fmt.Errorf("The path %q goes through a link or a file.", name) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return filepath.Join(cur, segs[len(segs)-1]), nil

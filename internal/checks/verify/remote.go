@@ -33,7 +33,7 @@ const (
 )
 
 // errNoFreeSlot marks a refusal that permits a new try.
-var errNoFreeSlot = errors.New("No free slot.")
+var errNoFreeSlot = errors.New("No free slot.") //nolint:staticcheck // a person reads the text
 
 // repoPath gives the folder of a repo on a target: owner/name, or _/name for a repo with no origin.
 func repoPath(repo string) (owner, name string) {
@@ -243,7 +243,7 @@ func (b *Broker) prepareCommand(ctx context.Context, repo string) string {
 	defer cancel()
 	cmd, err := b.o.Prepare(cctx, repo)
 	if err != nil {
-		b.log.Debug("verify: cannot read the prepare command", "repo", repo, "err", err)
+		b.log.DebugContext(ctx, "verify: cannot read the prepare command", "repo", repo, "err", err)
 	}
 	return strings.TrimSpace(cmd)
 }
@@ -373,7 +373,7 @@ func (b *Broker) changedFiles(ctx context.Context, root string) (present, delete
 	}
 	for _, p := range strings.Split(others, "\x00") {
 		// The target installs its own packages, and it refuses a link that goes outside.
-		if p != "" && !(path.Base(p) == "node_modules" && linksOutside(root, p)) {
+		if p != "" && (path.Base(p) != "node_modules" || !linksOutside(root, p)) {
 			present = append(present, p)
 		}
 	}
@@ -386,7 +386,7 @@ func writeFilesTar(w io.Writer, root string, present, deleted []string, mark map
 	tw, total := tar.NewWriter(w), int64(0)
 	for _, p := range present {
 		if strings.ContainsAny(p, "\n") {
-			return errors.New("A file name has a line break.")
+			return errors.New("A file name has a line break.") //nolint:staticcheck // a person reads the text
 		}
 		full := filepath.Join(root, filepath.FromSlash(p))
 		info, err := os.Lstat(full)
@@ -408,7 +408,7 @@ func writeFilesTar(w io.Writer, root string, present, deleted []string, mark map
 			hdr.PAXRecords = map[string]string{ignoredMark: "1"}
 		}
 		if total += hdr.Size; total > MaxFilesTar {
-			return errors.New("The changed files are over 200 MB.")
+			return errors.New("The changed files are over 200 MB.") //nolint:staticcheck // a person reads the text
 		}
 		if err := writeTarFile(tw, hdr, full); err != nil {
 			return err
@@ -435,7 +435,7 @@ func tarHeader(info os.FileInfo, full, name string) (*tar.Header, error) {
 			return nil, err
 		}
 	} else if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file.", name)
+		return nil, fmt.Errorf("%s is not a file.", name) //nolint:staticcheck // a person reads the text
 	}
 	hdr.Name, hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = name, 0, 0, "", ""
 	return hdr, nil
@@ -516,7 +516,7 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 				l.preface = tail
 				b.mu.Unlock()
 				b.place.NoteHandBack(machine, l.run.Repo, r.EnvFault)
-				return fmt.Errorf("Ran here. %s could not run it: %s", machine, r.Reason)
+				return fmt.Errorf("Ran here. %s could not run it: %s", machine, r.Reason) //nolint:staticcheck // a person reads the text
 			}
 			if r.State.Done() {
 				b.endRemote(ctx, l, r)
@@ -525,10 +525,10 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 			b.mirror(ctx, l, r)
 			continue
 		case errors.As(err, &se) && se.Status == statusNotFound:
-			return fmt.Errorf("Ran here. %s lost the run.", machine)
+			return fmt.Errorf("Ran here. %s lost the run.", machine) //nolint:staticcheck // a person reads the text
 		case b.clock().Sub(last) >= noAnswerFor:
 			b.cancelRemote(base, token, id)
-			return fmt.Errorf("Ran here. %s did not answer for %d s.", machine, int(noAnswerFor.Seconds()))
+			return fmt.Errorf("Ran here. %s did not answer for %d s.", machine, int(noAnswerFor.Seconds())) //nolint:staticcheck // a person reads the text
 		}
 		select {
 		case <-b.after(time.Second):
@@ -600,7 +600,7 @@ func (b *Broker) mirror(ctx context.Context, l *liveRun, r checks.VerifyRun) {
 	l.run = run
 	b.mu.Unlock()
 	if err := b.ledger.Update(ctx, run); err != nil {
-		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+		b.log.WarnContext(ctx, "verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
 	b.poke(l)

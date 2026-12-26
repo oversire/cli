@@ -46,7 +46,7 @@ func (l *Ledger) AddUnitPasses(ctx context.Context, passes []checks.UnitPass) er
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, p := range passes {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO unit_passes (key, repo, suite, unit, run, machine, at) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, suite = excluded.suite, unit = excluded.unit, run = excluded.run,

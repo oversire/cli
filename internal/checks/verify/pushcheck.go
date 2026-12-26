@@ -164,7 +164,7 @@ func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx 
 		m = cmpMode(m)
 		state, err := h.Ensure(ctx, gitdir, m)
 		if err != nil {
-			h.log.Warn("verify: cannot write the pre-push hook", "dir", gitdir, "err", err)
+			h.log.WarnContext(ctx, "verify: cannot write the pre-push hook", "dir", gitdir, "err", err)
 			continue
 		}
 		st := HookStatus{GitDir: gitdir, Repo: repo, Mode: m, State: state}
@@ -176,7 +176,7 @@ func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx 
 		h.status[gitdir] = st
 		h.mu.Unlock()
 		if old.State != state && (state == HookInstalled || state == HookRemoved) {
-			h.log.Info("verify: pre-push hook "+string(state), "dir", gitdir, "mode", m)
+			h.log.InfoContext(ctx, "verify: pre-push hook "+string(state), "dir", gitdir, "mode", m)
 		}
 	}
 }

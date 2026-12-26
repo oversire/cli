@@ -10,7 +10,7 @@ import (
 	"github.com/oversire/cli/internal/core/shellcmd"
 )
 
-var linkErrors = [][]byte{
+var linkErrors = [][]byte{ //nolint:gochecknoglobals // a fixed table that no code changes
 	[]byte("Undefined symbols"),
 	[]byte("symbol(s) not found"),
 	[]byte("undefined reference to"),

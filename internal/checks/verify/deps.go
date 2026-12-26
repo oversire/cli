@@ -60,7 +60,7 @@ type jsManager struct {
 }
 
 // jsManagers is the order of the JS managers when package.json names none.
-var jsManagers = []jsManager{
+var jsManagers = []jsManager{ //nolint:gochecknoglobals // a fixed table that no code changes
 	{"npm", []string{"package-lock.json"}},
 	{"pnpm", []string{"pnpm-lock.yaml"}},
 	{"yarn", []string{"yarn.lock"}},
@@ -191,7 +191,7 @@ func (t *Target) installDeps(ctx context.Context, run checks.VerifyRun, steps []
 	for _, s := range steps {
 		hash, err := depsHash(s, run.Toolchains)
 		if err != nil {
-			return fmt.Errorf("Cannot read %s in %s: %v", s.Lockfile, s.where(), err)
+			return fmt.Errorf("Cannot read %s in %s: %v", s.Lockfile, s.where(), err) //nolint:staticcheck // a person reads the text
 		}
 		if t.depsDone(s, hash) {
 			fmt.Fprintf(out, "oversire: %s in %s has not changed. No install.\n", s.Lockfile, s.where())
@@ -228,11 +228,11 @@ func (t *Target) runDeps(ctx context.Context, run checks.VerifyRun, s DepsStep, 
 	case res.Cancelled || ctx.Err() != nil:
 		return ctx.Err()
 	case res.TimedOut:
-		return fmt.Errorf("%s in %s passed the limit of %s.", s.text(), s.where(), limitText(limit))
+		return fmt.Errorf("%s in %s passed the limit of %s.", s.text(), s.where(), limitText(limit)) //nolint:staticcheck // a person reads the text
 	case res.Err != nil && res.Exit == 127:
-		return fmt.Errorf("%s is not on this machine.", s.Argv[0])
+		return fmt.Errorf("%s is not on this machine.", s.Argv[0]) //nolint:staticcheck // a person reads the text
 	case res.Err != nil:
-		return fmt.Errorf("Cannot run %s in %s: %v", s.text(), s.where(), res.Err)
+		return fmt.Errorf("Cannot run %s in %s: %v", s.text(), s.where(), res.Err) //nolint:staticcheck // a person reads the text
 	case res.Exit != 0:
 		msg := fmt.Sprintf("%s in %s exited with %d", s.text(), s.where(), res.Exit)
 		if last := tail.last(); last != "" {

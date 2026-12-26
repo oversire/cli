@@ -31,7 +31,7 @@ func (s *seenReq) handler(h http.Handler) http.Handler {
 func claimServer(t *testing.T, s *seenReq) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(s.handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &checks.VerifyRun{ID: "vr_1"}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &checks.VerifyRun{ID: "vr_1"}})
 	})))
 	t.Cleanup(srv.Close)
 	return srv
@@ -79,7 +79,7 @@ func TestHomeClientStatusErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
 			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte(`{"error":"Only the machine of the run can write it."}`))
+			_, _ = w.Write([]byte(`{"error":"Only the machine of the run can write it."}`))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)

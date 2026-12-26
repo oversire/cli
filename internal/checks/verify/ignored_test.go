@@ -160,7 +160,7 @@ func tarNames(t *testing.T, path string) (names []string, marked map[string]bool
 		}
 		if h.Name == deletedList {
 			var b bytes.Buffer
-			b.ReadFrom(tr)
+			_, _ = b.ReadFrom(tr)
 			deleted = b.String()
 			continue
 		}
@@ -227,9 +227,9 @@ func ignoredTar(t *testing.T, files map[string]string) []byte {
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
-		tw.Write([]byte(body))
+		_, _ = tw.Write([]byte(body))
 	}
-	tw.WriteHeader(&tar.Header{Name: deletedList, Mode: 0o600, Typeflag: tar.TypeReg})
+	_ = tw.WriteHeader(&tar.Header{Name: deletedList, Mode: 0o600, Typeflag: tar.TypeReg})
 	tw.Close()
 	return buf.Bytes()
 }

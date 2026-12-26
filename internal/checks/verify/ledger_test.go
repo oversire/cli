@@ -212,7 +212,7 @@ func TestClaimRunning(t *testing.T) {
 func TestClaimFreshSkipsTheCache(t *testing.T) {
 	ctx := context.Background()
 	l, now := testLedger(t)
-	l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
+	_ = l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
 	c := claim("k", "mba")
 	c.Fresh = true
 	a, err := l.Claim(ctx, c, *now)
@@ -245,7 +245,7 @@ func TestBeatKeepsARunAlive(t *testing.T) {
 	l, now := testLedger(t)
 	first, _ := l.Claim(ctx, claim("k", "mba"), *now)
 	*now = now.Add(time.Minute)
-	l.Beat(ctx, first.Run.ID)
+	_ = l.Beat(ctx, first.Run.ID)
 	*now = now.Add(time.Minute + 30*time.Second)
 	if n, _ := l.Expire(ctx, *now); n != 0 {
 		t.Fatalf("%d expired", n)
@@ -255,14 +255,14 @@ func TestBeatKeepsARunAlive(t *testing.T) {
 func TestMergeNeverGoesBack(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
-	l.Merge(ctx, run("a", "k", checks.VerifyRunning, t0))
+	_ = l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
+	_ = l.Merge(ctx, run("a", "k", checks.VerifyRunning, t0))
 	got, _ := l.Get(ctx, "a")
 	if got.State != checks.VerifyPassed {
 		t.Fatalf("%s", got.State)
 	}
-	l.Merge(ctx, run("b", "k2", checks.VerifyRunning, t0))
-	l.Merge(ctx, run("b", "k2", checks.VerifyQueued, t0))
+	_ = l.Merge(ctx, run("b", "k2", checks.VerifyRunning, t0))
+	_ = l.Merge(ctx, run("b", "k2", checks.VerifyQueued, t0))
 	if got, _ := l.Get(ctx, "b"); got.State != checks.VerifyRunning {
 		t.Fatalf("%s", got.State)
 	}
@@ -272,19 +272,19 @@ func TestPendingAndMarkSynced(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
 	r := run("a", "k", checks.VerifyRunning, t0)
-	l.Add(ctx, r)
+	_ = l.Add(ctx, r)
 	p, _ := l.Pending(ctx, 10)
 	if len(p) != 1 {
 		t.Fatalf("%d", len(p))
 	}
 	// A newer state is not marked by the old record.
 	r.State = checks.VerifyPassed
-	l.Update(ctx, r)
-	l.MarkSynced(ctx, p[0])
+	_ = l.Update(ctx, r)
+	_ = l.MarkSynced(ctx, p[0])
 	if p, _ = l.Pending(ctx, 10); len(p) != 1 {
 		t.Fatalf("%d pending", len(p))
 	}
-	l.MarkSynced(ctx, r)
+	_ = l.MarkSynced(ctx, r)
 	if p, _ = l.Pending(ctx, 10); len(p) != 0 {
 		t.Fatalf("%d pending", len(p))
 	}
@@ -296,7 +296,7 @@ func TestPassDurationsAndMedian(t *testing.T) {
 	for i, d := range []int64{10000, 70000, 90000} {
 		r := run(string(rune('a'+i)), string(rune('k'+i)), checks.VerifyPassed, t0.Add(time.Duration(i)*time.Hour))
 		r.DurationMs = d
-		l.Merge(ctx, r)
+		_ = l.Merge(ctx, r)
 	}
 	got, err := l.PassDurations(ctx, "o/r", "go test", 10)
 	if err != nil || len(got) != 3 || median(got) != 70000 {
@@ -312,10 +312,10 @@ func TestTakeHome(t *testing.T) {
 			return
 		}
 		if r.URL.Query().Get("after") == "" {
-			json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("a", "k1", checks.VerifyPassed, t0)}, Next: "p2"})
+			_ = json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("a", "k1", checks.VerifyPassed, t0)}, Next: "p2"})
 			return
 		}
-		json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("b", "k2", checks.VerifyFailed, t0)}})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("b", "k2", checks.VerifyFailed, t0)}})
 	}))
 	l, _ := testLedger(t)
 	n, offline, err := l.TakeHome(ctx, old.URL, "tok")

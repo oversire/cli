@@ -192,10 +192,10 @@ func (fs flagSet) parse(args []string) parsed {
 }
 
 var (
-	repoDef = flagDef{"repo", true, []string{"-R", "--repo"}}
+	repoDef = flagDef{"repo", true, []string{"-R", "--repo"}} //nolint:gochecknoglobals // a fixed table that no code changes
 
-	watchFlags = newFlagSet(repoDef, flagDef{"interval", true, []string{"-i", "--interval"}})
-	viewFlags  = newFlagSet(repoDef,
+	watchFlags = newFlagSet(repoDef, flagDef{"interval", true, []string{"-i", "--interval"}}) //nolint:gochecknoglobals // a fixed table that no code changes
+	viewFlags  = newFlagSet(repoDef,                                                          //nolint:gochecknoglobals // a fixed table that no code changes
 		flagDef{"job", true, []string{"-j", "--job"}},
 		flagDef{"log", false, []string{"--log"}},
 		flagDef{"log-failed", false, []string{"--log-failed"}},
@@ -204,7 +204,7 @@ var (
 		flagDef{"attempt", true, []string{"-a", "--attempt"}},
 		flagDef{"jq", true, []string{"-q", "--jq"}},
 		flagDef{"template", true, []string{"-t", "--template"}})
-	listFlags = newFlagSet(repoDef,
+	listFlags = newFlagSet(repoDef, //nolint:gochecknoglobals // a fixed table that no code changes
 		flagDef{"branch", true, []string{"-b", "--branch"}},
 		flagDef{"workflow", true, []string{"-w", "--workflow"}},
 		flagDef{"limit", true, []string{"-L", "--limit"}},
@@ -216,7 +216,7 @@ var (
 		flagDef{"created", true, []string{"--created"}},
 		flagDef{"jq", true, []string{"-q", "--jq"}},
 		flagDef{"template", true, []string{"-t", "--template"}})
-	checksFlags = newFlagSet(repoDef,
+	checksFlags = newFlagSet(repoDef, //nolint:gochecknoglobals // a fixed table that no code changes
 		flagDef{"watch", false, []string{"--watch"}},
 		flagDef{"fail-fast", false, []string{"--fail-fast"}},
 		flagDef{"interval", true, []string{"-i", "--interval"}},
@@ -224,7 +224,7 @@ var (
 		flagDef{"json", true, []string{"--json"}},
 		flagDef{"jq", true, []string{"-q", "--jq"}},
 		flagDef{"template", true, []string{"-t", "--template"}})
-	glabFlags = newFlagSet(repoDef,
+	glabFlags = newFlagSet(repoDef, //nolint:gochecknoglobals // a fixed table that no code changes
 		flagDef{"branch", true, []string{"-b", "--branch"}},
 		flagDef{"live", false, []string{"-l", "--live"}},
 		flagDef{"web", false, []string{"-w", "--web"}},
@@ -233,7 +233,7 @@ var (
 )
 
 // ghStates maps the gh --status values to the CIRollupState values. Other values drop.
-var ghStates = map[string]string{"failure": "failure", "in_progress": "running", "queued": "pending", "success": "success", "cancelled": "cancelled"}
+var ghStates = map[string]string{"failure": "failure", "in_progress": "running", "queued": "pending", "success": "success", "cancelled": "cancelled"} //nolint:gochecknoglobals // a fixed table that no code changes
 
 // ghRule gives the arguments of the oversire ci command for a gh command, or nil.
 func ghRule(args []string) []string {

@@ -69,7 +69,7 @@ func newAttestRig(t *testing.T, remote string) *attestRig {
 	settingsRoute := func(mux *http.ServeMux) {
 		mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, req *http.Request) {
 			s, _ := r.sets.Settings(req.URL.Query().Get("repo"))
-			json.NewEncoder(w).Encode(s)
+			_ = json.NewEncoder(w).Encode(s)
 		})
 	}
 	self := func() string { return "mbp" }

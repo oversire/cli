@@ -37,7 +37,7 @@ func TestLinks(t *testing.T) {
 			for _, w := range c.want {
 				want = append(want, filepath.Join(parent, w))
 			}
-			if !reflect.DeepEqual(got, want) && !(len(got) == 0 && len(want) == 0) {
+			if !reflect.DeepEqual(got, want) && (len(got) != 0 || len(want) != 0) {
 				t.Fatalf("got %v, want %v", got, want)
 			}
 		})

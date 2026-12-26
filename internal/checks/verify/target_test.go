@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -95,7 +94,7 @@ func mkTar(t *testing.T, files map[string]string, deleted ...string) []byte {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
-		tw.Write([]byte(body))
+		_, _ = tw.Write([]byte(body))
 	}
 	for n, b := range files {
 		add(n, b)
@@ -280,7 +279,7 @@ func applyTarBytes(t *testing.T, files map[string]string) error {
 		t.Fatal(err)
 	}
 	f := filepath.Join(t.TempDir(), "f.tar")
-	os.WriteFile(f, mkTar(t, files), 0o600)
+	_ = os.WriteFile(f, mkTar(t, files), 0o600)
 	_, err := applyTar(f, root)
 	if _, serr := os.Stat(filepath.Join(outside, "x")); serr == nil {
 		t.Fatal("the file went outside")
@@ -900,9 +899,6 @@ func TestSlotDropsStaleLocks(t *testing.T) {
 
 // The smudge filter holds the checkout while git has index.lock.
 func TestGitCancelLeavesNoLock(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no SIGTERM")
-	}
 	r := newTargetRig(t)
 	if code := r.send(t, "vr_warm", false); code != http.StatusAccepted {
 		t.Fatal(code)

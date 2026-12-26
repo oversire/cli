@@ -158,7 +158,7 @@ func (s *WrapperSync) check(ctx context.Context, dirs []string, settings func(ct
 		return
 	}
 	if err := config.WriteJSON(s.path, next); err != nil {
-		s.log.Warn("verify: cannot write the test scripts", "err", err)
+		s.log.WarnContext(ctx, "verify: cannot write the test scripts", "err", err)
 		return
 	}
 	s.cur = next

@@ -96,11 +96,11 @@ type tool struct {
 }
 
 var (
-	toolSwift      = tool{"swift", "swift", []string{"--version"}}
-	toolXcodebuild = tool{"xcodebuild", "xcodebuild", []string{"-version"}}
-	toolGo         = tool{"go", "go", []string{"env", "GOVERSION", "GOOS", "GOARCH"}}
-	toolNode       = tool{"node", "node", []string{"--version"}}
-	toolRust       = tool{"rust", "rustc", []string{"-vV"}}
+	toolSwift      = tool{"swift", "swift", []string{"--version"}}                    //nolint:gochecknoglobals // a fixed table that no code changes
+	toolXcodebuild = tool{"xcodebuild", "xcodebuild", []string{"-version"}}           //nolint:gochecknoglobals // a fixed table that no code changes
+	toolGo         = tool{"go", "go", []string{"env", "GOVERSION", "GOOS", "GOARCH"}} //nolint:gochecknoglobals // a fixed table that no code changes
+	toolNode       = tool{"node", "node", []string{"--version"}}                      //nolint:gochecknoglobals // a fixed table that no code changes
+	toolRust       = tool{"rust", "rustc", []string{"-vV"}}                           //nolint:gochecknoglobals // a fixed table that no code changes
 )
 
 // All gives the versions of each tool that a key can cover, on this machine, sorted. A machine with no marker folder gives the same list as For,

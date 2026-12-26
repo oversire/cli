@@ -59,7 +59,7 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 			case err == nil:
 			case errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != statusNotFound && he.Status != statusRequestTimeout:
 				// Home refuses this record for good: drop it from the outbox.
-				o.log.Warn("verify: home refused a run", "run", r.ID, "err", err)
+				o.log.WarnContext(ctx, "verify: home refused a run", "run", r.ID, "err", err)
 			default:
 				return sent, err
 			}
@@ -88,7 +88,7 @@ func (o *Outbox) Run(ctx context.Context) error {
 	for {
 		_, err := o.Flush(ctx)
 		if err != nil {
-			o.log.Debug("verify: outbox", "err", err)
+			o.log.DebugContext(ctx, "verify: outbox", "err", err)
 		}
 		t := time.NewTimer(o.step(err))
 		select {

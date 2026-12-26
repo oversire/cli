@@ -91,11 +91,11 @@ func (i Input) Globals() string {
 	return i.Key()
 }
 
-var lockFiles = []string{"go.sum", "Package.resolved", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+var lockFiles = []string{"go.sum", "Package.resolved", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", //nolint:gochecknoglobals // a fixed table that no code changes
 	"Cargo.lock", "poetry.lock", "uv.lock", "Gemfile.lock", "Podfile.lock"}
 
 // ignoredNames are the manifests and lock files that change a run. The asker sends them when git ignores them.
-var ignoredNames = append([]string{"go.mod", "go.work", "go.work.sum", "package.json", "Package.swift"}, lockFiles...)
+var ignoredNames = append([]string{"go.mod", "go.work", "go.work.sum", "package.json", "Package.swift"}, lockFiles...) //nolint:gochecknoglobals // a fixed table that no code changes
 
 // Keyer makes the Input of a request.
 type Keyer struct {
@@ -253,7 +253,7 @@ func (k *Keyer) treeID(ctx context.Context, root string) (string, error) {
 	}
 	env := []string{"GIT_INDEX_FILE=" + tmp}
 	if _, err := k.git.Run(ctx, root, env, "add", "-A"); err != nil {
-		return "", fmt.Errorf("Cannot read the working tree: %w", err)
+		return "", fmt.Errorf("Cannot read the working tree: %w", err) //nolint:staticcheck // a person reads the text
 	}
 	return k.git.Run(ctx, root, env, "write-tree")
 }
@@ -334,7 +334,7 @@ func (k *Keyer) ignored(ctx context.Context, root, dir string) (map[string]strin
 	}
 	ids := strings.Split(res, "\n")
 	if len(ids) != len(hit) {
-		return nil, errors.New("Cannot read the ignored files.")
+		return nil, errors.New("Cannot read the ignored files.") //nolint:staticcheck // a person reads the text
 	}
 	out := make(map[string]string, len(hit))
 	for i, p := range hit {

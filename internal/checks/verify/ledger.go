@@ -17,7 +17,7 @@ import (
 )
 
 // ErrNotFound is the Get error for an unknown run.
-var ErrNotFound = errors.New("The run is not in the ledger.")
+var ErrNotFound = errors.New("The run is not in the ledger.") //nolint:staticcheck // a person reads the text
 
 // Ledger keeps the runs of the Verify broker (<data>/verify.db) and the answers that each run gave.
 type Ledger struct {
@@ -411,7 +411,7 @@ func (l *Ledger) Prune(ctx context.Context, before time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM answers WHERE run = ?`, id); err != nil {
 			return 0, err

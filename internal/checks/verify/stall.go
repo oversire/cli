@@ -37,7 +37,7 @@ type CPUSampler interface {
 	Sample(ctx context.Context, roots []int) (map[int]TreeCPU, error)
 }
 
-var errNoSampler = errors.New("This system has no CPU sampler.")
+var errNoSampler = errors.New("This system has no CPU sampler.") //nolint:staticcheck // a person reads the text
 
 // screenLock is the lock state of the screen of this machine. Only macOS knows it.
 type screenLock int
@@ -130,7 +130,7 @@ func (b *Broker) watchStalls(ctx context.Context) {
 	trees, err := b.cpu.Sample(ctx, pids)
 	if err != nil {
 		if !errors.Is(err, errNoSampler) {
-			b.log.Debug("verify: cannot sample the CPU time", "err", err)
+			b.log.DebugContext(ctx, "verify: cannot sample the CPU time", "err", err)
 		}
 		return
 	}
@@ -185,7 +185,7 @@ func (b *Broker) setStall(ctx context.Context, l *liveRun, s *checks.VerifyStall
 	err := b.ledger.Update(ctx, run)
 	b.mu.Unlock()
 	if err != nil {
-		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+		b.log.WarnContext(ctx, "verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
 	b.poke(l)
