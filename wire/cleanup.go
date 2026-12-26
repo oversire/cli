@@ -1,29 +1,21 @@
 package wire
 
-// CleanupKind is the kind of a CleanupLine.
-type CleanupKind string
+import "github.com/oversire/cli/internal/flow/cleanup"
 
-const (
-	CleanupPane         CleanupKind = "pane"
-	CleanupSession      CleanupKind = "session"
-	CleanupCard         CleanupKind = "card"
-	CleanupWorktree     CleanupKind = "worktree"
-	CleanupGroup        CleanupKind = "group"
-	CleanupLocalBranch  CleanupKind = "localBranch"
-	CleanupRemoteBranch CleanupKind = "remoteBranch"
-	CleanupPR           CleanupKind = "pr"
+// The lines of the cleanup are in internal/flow/cleanup.
+
+type (
+	CleanupKind = cleanup.CleanupKind
+	CleanupLine = cleanup.CleanupLine
 )
 
-// CleanupLine is one thing that a finished item left behind (actions worktree.lines and worktree.remove).
-type CleanupLine struct {
-	ID        string      `json:"id"`
-	Kind      CleanupKind `json:"kind"`
-	Title     string      `json:"title"`
-	Detail    string      `json:"detail"`
-	Safe      bool        `json:"safe"`
-	Removable bool        `json:"removable"`
-	Machine   string      `json:"machine,omitempty"`
-	Workspace string      `json:"workspace,omitempty"` // the id for the runtime
-	Folder    string      `json:"folder,omitempty"`    // a branch line: the main checkout
-	URL       string      `json:"url,omitempty"`
-}
+const (
+	CleanupPane         = cleanup.CleanupPane
+	CleanupSession      = cleanup.CleanupSession
+	CleanupCard         = cleanup.CleanupCard
+	CleanupWorktree     = cleanup.CleanupWorktree
+	CleanupGroup        = cleanup.CleanupGroup
+	CleanupLocalBranch  = cleanup.CleanupLocalBranch
+	CleanupRemoteBranch = cleanup.CleanupRemoteBranch
+	CleanupPR           = cleanup.CleanupPR
+)
