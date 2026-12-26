@@ -24,8 +24,8 @@ import (
 //
 //	//contract:file <file> <x-oversire-schema> <title>   the head of a file; the comment is its description
 //	//contract:<file> [Name] [rule...]                   the type is the definition Name (default: its own name).
-//	                                                     Name "root" is the type of the file itself, also in ref=file.root. Name a/b is
-//	                                                     the member b of the namespace a.
+//	                                                     Name "root" is the type of the file itself, also in
+//	                                                     ref=file.root. Name a/b is the member b of the namespace a.
 //	//contract:union <folder> Type...                    one of these messages; Type() gives the "type" field
 //	//contract:raw <JSON>                                oneOf, anyOf, allOf, not or more properties; the lines join
 //	//contract:doc <file> <Name> <text>                  the description of one definition of a type with more claims
@@ -36,8 +36,8 @@ import (
 // A rule is a schema keyword as key=value (enum=a|b, type=a|b), ref=[file.]Name, uniqueItems, writeOnly,
 // optional (not required), oneOfNull and anyOfNull (or null), or open (takes unknown fields, or unknown values of
 // a string type). "-" leaves a field out of the schema, and as=<folder>.<Type> gives the schema of an other Go type
-// for a raw JSON value. A ~ in an enum value is a space. items.<rule>, values.<rule> and keys.<rule> are for the elements of an array, and for the values
-// and the keys of a map.
+// for a raw JSON value. A ~ in an enum value is a space. items.<rule>, values.<rule> and keys.<rule> are for the
+// elements of an array, and for the values and the keys of a map.
 //
 // Some rules are only for a definition:
 //
