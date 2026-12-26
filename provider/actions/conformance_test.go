@@ -2,6 +2,7 @@ package actions
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/oversire/cli/provider"
@@ -32,6 +33,10 @@ func TestConformance(t *testing.T) {
 		t.Error(err)
 	}
 	ci := mk("testdata").(*CI)
+	flags := []provider.Capability{provider.CapRerun, provider.CapCancel, provider.CapAnnotations}
+	if got := ci.Flags(); !slices.Equal(got, flags) {
+		t.Error("flags", got) // a flag has no interface
+	}
 	err = providertest.CI(ctx, ci, providertest.CIOptions{Repo: ci.RepoRef("acme/app"), DispatchWorkflow: "ci.yml", DispatchRef: "main"})
 	if err != nil {
 		t.Error(err)

@@ -1,4 +1,4 @@
-package providertest
+package adaptertest
 
 import (
 	"bytes"
@@ -7,17 +7,16 @@ import (
 	"io"
 	"net/http"
 	"strings"
-
-	"github.com/oversire/cli/provider"
 )
 
 // GH answers "gh api -i -X METHOD path" from a, with the output and the exit code of gh.
 // The URL of a request is the path.
-func GH(a *Answers) provider.Runner { return gh{a} }
+func GH(a *Answers) GHRunner { return GHRunner{a} }
 
-type gh struct{ answers *Answers }
+// GHRunner is the Runner of GH.
+type GHRunner struct{ answers *Answers }
 
-func (g gh) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
+func (g GHRunner) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
 	fail := func() ([]byte, []byte, error) {
 		return nil, []byte("gh: no answer for " + strings.Join(args, " ")), ExitError(1)
 	}

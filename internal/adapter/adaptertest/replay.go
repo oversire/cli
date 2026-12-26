@@ -1,4 +1,4 @@
-package providertest
+package adaptertest
 
 import (
 	"bytes"
@@ -18,16 +18,26 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/vendors"
 )
+
+// HTTP is the upstream of the calls of an adapter, for example *http.Client.
+type HTTP interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+// Runner runs the command line tool of a vendor. An exit that is not 0 gives an error with ExitCode() int.
+type Runner interface {
+	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
+}
 
 // Replay plays <dir>/<name>.json. The nth equal call plays <name>.<n>.json when it is there, else the last one.
 // With OVERSIRE_RECORD=1 and an upstream it records, with no tokens.
 // The format and the names are those of ReplayTransport and ReplayCommandRunner in the app.
 type Replay struct {
 	dir    string
-	http   provider.HTTP
-	run    provider.Runner
+	http   HTTP
+	run    Runner
 	record bool
 
 	mu      sync.Mutex
@@ -36,7 +46,7 @@ type Replay struct {
 }
 
 // NewReplay takes nil upstreams to replay only.
-func NewReplay(dir string, http provider.HTTP, run provider.Runner) *Replay {
+func NewReplay(dir string, http HTTP, run Runner) *Replay {
 	return &Replay{dir: dir, http: http, run: run, record: os.Getenv("OVERSIRE_RECORD") == "1", calls: map[string]int{}}
 }
 
@@ -102,7 +112,7 @@ func (r *Replay) load(name string, n int, what string, fixture any) error {
 	r.mu.Lock()
 	r.missing = append(r.missing, miss)
 	r.mu.Unlock()
-	return provider.Transport(errors.New("no fixture " + miss))
+	return vendors.Transport(errors.New("no fixture " + miss))
 }
 
 func (r *Replay) save(name string, n int, fixture any) error {

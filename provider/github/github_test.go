@@ -54,6 +54,9 @@ func TestConformance(t *testing.T) {
 		t.Error(err)
 	}
 	h, _ := mk(providertest.Normal)
+	if got := h.Flags(); !slices.Equal(got, []provider.Capability{provider.CapChangeActions}) {
+		t.Error("flags", got) // a flag has no interface
+	}
 	o := providertest.CodeHostOptions{SHA: sha}
 	if err := providertest.CodeHost(t.Context(), h.(provider.CodeHost), o); err != nil {
 		t.Error(err)
