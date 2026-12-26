@@ -14,9 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -46,7 +45,7 @@ type Sources struct {
 	Questions func(ctx context.Context) []wire.QuestionRow
 	Item      func(key string) (Item, bool)
 	Problems  func() []wire.Problem
-	Joins     func() []group.Pending
+	Joins     func() []fleet.Pending
 	Runs      func(ctx context.Context) []wire.VerifyRun // queued and running
 	State     func() wire.StateOwner                     // who has the state of the automatic work
 	Flaky     func(repo, run string) bool                // the daemon runs the failed run again
@@ -181,7 +180,7 @@ func (d *Desk) put(n *notice) {
 	if set.Notices.Quiet.Covers(d.now()) {
 		n.Level, n.Sound = wire.NoticePassive, false
 	}
-	if _, err := link.ParsePath(n.Route, ""); err != nil {
+	if _, err := fleet.ParseLinkPath(n.Route, ""); err != nil {
 		n.Route = "home"
 	}
 	if !slices.ContainsFunc(n.buttons, func(b Button) bool { return b.Run == nil && b.Route == n.Route }) && len(n.buttons) < 4 {

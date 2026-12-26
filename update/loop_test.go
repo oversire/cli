@@ -90,7 +90,9 @@ func TestLoopHint(t *testing.T) {
 
 type rowSink struct{ got []wire.EventDraft }
 
-func (r *rowSink) Add(_ context.Context, _ string, d wire.EventDraft) { r.got = append(r.got, d) }
+func (r *rowSink) AddSession(_ context.Context, _ string, d wire.EventDraft) {
+	r.got = append(r.got, d)
+}
 
 func TestLoopWritesTheMovedRow(t *testing.T) {
 	moved := Result{Latest: "0.2.2", Installed: "0.2.2", Exe: "/u/oversire", From: "/usr/local/bin/oversire"}

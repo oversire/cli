@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -75,7 +75,7 @@ type Sources struct {
 	Ignored  func() map[string]wire.IgnoredFailure
 	User     func() string // the login on the code host
 	Mentions func() []Mention
-	Snoozes  store.Collection[wire.Snooze]
+	Snoozes  fleet.Collection[wire.Snooze]
 }
 
 // Book makes the list and keeps the snoozes.

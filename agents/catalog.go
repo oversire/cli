@@ -15,11 +15,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // The errors of Put and Remove. Each has the HTTP status of its route.
@@ -58,7 +58,7 @@ type Sessions interface {
 
 // Catalog reads and writes the shared agents of the home store.
 type Catalog struct {
-	defs     store.Collection[wire.AgentDef]
+	defs     fleet.Collection[wire.AgentDef]
 	accounts AccountRecords
 	events   Events
 	device   func() string
@@ -75,11 +75,11 @@ type Catalog struct {
 }
 
 // NewCatalog makes the catalog. device gives the device id of this daemon, the writer of the store ops.
-func NewCatalog(l *store.OpLog, accounts AccountRecords, events Events, device func() string, clock func() time.Time) *Catalog {
+func NewCatalog(l *fleet.Records, accounts AccountRecords, events Events, device func() string, clock func() time.Time) *Catalog {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Catalog{defs: store.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), accounts: accounts, events: events, device: device,
+	return &Catalog{defs: fleet.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), accounts: accounts, events: events, device: device,
 		clock: clock, testWait: testWait}
 }
 
@@ -246,11 +246,11 @@ func (c *Catalog) write(name string, d *wire.AgentDef) error {
 		}
 		err = c.defs.Put(name, *d)
 	}
-	var bad *store.InvalidError
+	var bad *fleet.InvalidError
 	switch {
 	case errors.As(err, &bad):
 		return invalid("%s", bad.Text)
-	case errors.Is(err, store.ErrStale):
+	case errors.Is(err, fleet.ErrStale):
 		return refusal{ErrStale, fmt.Sprintf("The agent %s changed at the same time. Try again.", name)}
 	}
 	return err

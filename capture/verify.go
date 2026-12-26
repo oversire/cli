@@ -95,7 +95,7 @@ func (r *VerifyRows) OnToolInstalled(ctx context.Context, run wire.VerifyRun, ma
 	if run.Requester != "" {
 		pl["requester"] = run.Requester
 	}
-	r.w.Add(ctx, "", wire.EventDraft{
+	r.w.Add(ctx, wire.EventDraft{
 		ID: ID("verify", run.ID, tool.Name, "installed"), Kind: wire.KindVerifyToolchainInstalled, Via: "verify",
 		Item: run.Item, Repo: run.Repo, Machine: machine, ActorType: wire.ActorSystem, Actor: "verify",
 		Summary: fmt.Sprintf("Installed %s %s (%s) on %s in %s", tool.Name, version, tool.Source, machine, duration(took.Milliseconds())),
@@ -117,7 +117,7 @@ func (r *VerifyRows) OnDepsInstalled(ctx context.Context, run wire.VerifyRun, ma
 	if manager == "prepare" {
 		summary = fmt.Sprintf("Ran the prepare command of %s on %s in %s", repo, machine, duration(took.Milliseconds()))
 	}
-	r.w.Add(ctx, "", wire.EventDraft{
+	r.w.Add(ctx, wire.EventDraft{
 		ID: ID("verify", run.ID, repo, path, manager, "deps"), Kind: wire.KindVerifyDepsInstalled, Via: "verify",
 		Item: run.Item, Repo: repo, Machine: machine, ActorType: wire.ActorSystem, Actor: "verify",
 		Summary: summary, Payload: payload(pl),
@@ -154,7 +154,7 @@ func (r *VerifyRows) OnStatus(ctx context.Context, s wire.VerifyStatus) {
 	if s.State != "" {
 		pl["state"] = s.State
 	}
-	r.w.Add(ctx, "", wire.EventDraft{
+	r.w.Add(ctx, wire.EventDraft{
 		ID: ID("verify", s.SHA, s.Job, "status"), At: s.At, Kind: wire.KindVerifyStatusPosted, Via: "verify",
 		Repo: s.Repo, Machine: s.Machine, ActorType: wire.ActorSystem,
 		Summary: fmt.Sprintf("Posted oversire/verify/%s on %s", s.Job, s.SHA[:min(len(s.SHA), 7)]),

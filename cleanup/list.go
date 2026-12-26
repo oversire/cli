@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +37,7 @@ func (c *Cleaner) list(ctx context.Context, _ action.Call) (action.Answer, error
 			if err == nil {
 				err = c.o.Group.Call(ctx, m.Machine, http.MethodGet, "/v1/worktree-bindings", nil, &bound)
 			}
-			if remote, ok := errors.AsType[*group.RemoteError](err); ok && remote.Code == http.StatusNotFound {
+			if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && remote.Code == http.StatusNotFound {
 				row.TooOld = true
 			} else if err != nil {
 				row.Offline = true

@@ -22,7 +22,7 @@ type memEvents struct {
 	sessions []string
 }
 
-func (m *memEvents) Add(_ context.Context, session string, d wire.EventDraft) {
+func (m *memEvents) AddSession(_ context.Context, session string, d wire.EventDraft) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.rows = append(m.rows, d)

@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/notices"
@@ -50,7 +51,7 @@ func TestNoticeCommands(t *testing.T) {
 		},
 		Needs:    needs,
 		Problems: func() []wire.Problem { return nil },
-		Joins:    func() []group.Pending { return nil },
+		Joins:    func() []fleet.Pending { return nil },
 		Runs:     func(context.Context) []wire.VerifyRun { return nil },
 	}, srv, now)
 	empty := func() map[string][]wire.CIRun { return nil }

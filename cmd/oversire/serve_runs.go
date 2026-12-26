@@ -13,6 +13,8 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
@@ -24,7 +26,6 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -43,7 +44,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
 	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: p.board, Settings: prefs.book,
-		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now})
+		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.AddSession, Vendor: desk.Name, Now: time.Now})
 	srv.Handle(snaps.Routes(ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s wire.DaemonSession) string {
@@ -67,7 +68,7 @@ func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
 	var projectActions []action.Spec
 	p.runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(p.cat, agentCatalog, accDefs, reg), agentCatalog,
 		func(ctx context.Context, id string) error { return p.runs.InUse(ctx, id) },
-		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), settingsRows{capt})
+		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), capt)
 	acts.Add(projectActions...)
 	return nil
 }
@@ -129,8 +130,8 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 }
 
 // openStarts makes the starts of sessions (OVERSIRE-1271). The links of the sessions go to the home store.
-func openStarts(o launch.Options, oplog *homestore.OpLog, device func() string) *launch.Desk {
-	o.Links, o.Now = homestore.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), time.Now
+func openStarts(o launch.Options, oplog *fleet.Records, device func() string) *launch.Desk {
+	o.Links, o.Now = fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), time.Now
 	return launch.NewDesk(o)
 }
 

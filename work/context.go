@@ -12,9 +12,9 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -200,7 +200,7 @@ type ContextOptions struct {
 	Queue     func(key string) (QueueFact, bool)
 	Sessions  func(key string) []SessionFact
 	Questions func(key string) []QuestionFact
-	Orders    store.Collection[wire.WorkOrder] // `work-orders`; the cloud writes it
+	Orders    fleet.Collection[wire.WorkOrder] // `work-orders`; the cloud writes it
 }
 
 // Context answers work.context.
@@ -366,7 +366,7 @@ func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item) {
 		f.Notes = append(f.Notes, fmt.Sprintf("%d sub-items are not loaded.", n))
 	}
 	x.relations(ctx, f, it)
-	areas, err := store.NewCollection[struct {
+	areas, err := fleet.NewCollection[struct {
 		Item  wire.ItemRef `json:"item"`
 		Areas []string     `json:"areas"`
 	}](b.o.Store, "item-areas", b.o.Machine).All()

@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -60,7 +61,7 @@ func TestGroomCommands(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -82,7 +83,7 @@ func TestGroomCommands(t *testing.T) {
 	must(err)
 	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []provider.IntakeItem{}, FetchedAt: now}, nil))
 	journal := groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter("", ""), func() time.Time { return now })
-	reviews := ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
+	reviews := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)
 	held := sessions.NewBook("mbp", "", nil, nil)
 	launcher := &bookLauncher{book: held}

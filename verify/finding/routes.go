@@ -127,7 +127,7 @@ func (r *Routes) set(ctx context.Context, id string, patch wire.VerifyFindingPat
 		return f, err
 	}
 	if r.events != nil && before.State != f.State {
-		r.events.Add(ctx, "", changedDraft(f, before.State, by, patch.Reason))
+		r.events.AddSession(ctx, "", changedDraft(f, before.State, by, patch.Reason))
 	}
 	r.notify(f)
 	return f, nil

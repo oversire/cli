@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -19,12 +20,7 @@ import (
 // The rules are a port of cloud/src/contract/decode.ts, for the records that the store checks.
 type shape func(v any, path string) error
 
-func fail(path, why string) error {
-	if path == "" {
-		path = "value"
-	}
-	return fmt.Errorf("%s: %s", path, why)
-}
+var fail = fleet.FieldError
 
 func str(v any, path string) error {
 	if _, ok := v.(string); !ok {
@@ -139,7 +135,6 @@ var (
 	aiOutputKind = pattern(regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`), "not an AI output kind")
 	envKey       = pattern(regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,199}$`), "not an env key")
 	itemKey      = pattern(regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]*$`), "not an item key")
-	hlcPattern   = regexp.MustCompile(`^[0-9]{15}-[0-9]{6}-.+$`)
 )
 
 var agentAccountID = pattern(regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$`), "not an account id (<harness>:<name>)")
@@ -401,8 +396,11 @@ var (
 	})
 )
 
-// recordShapes are the record rules of the synced collections that have one. The other synced collections take any object.
-var recordShapes = map[string]shape{
+// Shapes gives the record rules of the synced collections that have one. The other synced collections take any object.
+func Shapes() fleet.Shapes { return recordShapes }
+
+// recordShapes is the table of Shapes.
+var recordShapes = fleet.Shapes{
 	"memory": object(fields{"id": nonEmpty, "scope": memoryScope, "scopeRef?": subjectRef, "text": text(1, 500), "kind?": memoryKind,
 		"source": oneOf("user", "suggestion"), "suggestion?": str, "updatedAt": date}),
 	"jobs": object(fields{"id": nonEmpty, "kind": str, "trigger": jobTrigger, "scope": arrayOf(subjectRef), "enabled": boolean,

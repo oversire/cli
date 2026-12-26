@@ -15,12 +15,12 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +37,7 @@ type Options struct {
 	Docs     *docs.Book
 	Vendors  Vendors
 	Settings *settings.Book
-	Store    *store.OpLog
+	Store    *fleet.Records
 	Refresh  func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error)
 	Rows     *capture.Writer
 	Machine  func() string
@@ -145,7 +145,7 @@ func (b *Board) Vision(p wire.ProjectRef) (string, error) {
 		Text string `json:"text"`
 	}
 	// The vision entry has a fixed id.
-	v, ok, err := store.NewCollection[entry](b.o.Store, "memory", b.o.Machine).Get("vision-" + p.StoreKey())
+	v, ok, err := fleet.NewCollection[entry](b.o.Store, "memory", b.o.Machine).Get("vision-" + p.StoreKey())
 	if err != nil || !ok || v.Kind != "vision" {
 		return "", err
 	}
@@ -158,7 +158,7 @@ func (b *Board) Areas() (map[string][]string, error) {
 		Item  wire.ItemRef `json:"item"`
 		Areas []string     `json:"areas"`
 	}
-	all, err := store.NewCollection[record](b.o.Store, "item-areas", b.o.Machine).All()
+	all, err := fleet.NewCollection[record](b.o.Store, "item-areas", b.o.Machine).All()
 	out := map[string][]string{}
 	for _, r := range all {
 		out[strings.ToUpper(r.Item.Key)] = r.Areas
@@ -561,7 +561,7 @@ func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wir
 		if run != nil { // two calls of one batch can come in the same millisecond
 			d.Corr, d.ID = run.id, d.ID+":"+strconv.Itoa(run.call)
 		}
-		b.o.Rows.Add(ctx, "", d)
+		b.o.Rows.Add(ctx, d)
 	}
 	if run != nil {
 		run.later(r.Projects)

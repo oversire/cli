@@ -18,14 +18,17 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
+
 	agentdir "github.com/oversire/cli/agents"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/group"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -507,7 +510,7 @@ func (noAccounts) Account(string) (wire.AgentAccountDef, bool, error) {
 type groupRig struct {
 	home, mini *rig
 	down       *atomic.Bool // mini does not answer
-	machines   *group.Store
+	machines   *fleet.Roster
 	books      *Definitions
 	starter    *Starter
 	edit       func(settings.Section, func(map[string]any))
@@ -553,7 +556,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(d.PutProject(t.Context(), read, nil))
 
 	rows := &eventRows{}
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), home.c.now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), home.c.now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows})
@@ -578,7 +581,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{}, nil, nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{}, peertest.Remote{}, nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniServer.URL, Roles: []string{"serve"}},
@@ -590,10 +593,10 @@ func newGroupRig(t *testing.T) *groupRig {
 	writer := capture.NewWriter(rows, nil, nil, "mbp", "fritz", nil)
 	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.now})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.now,
-		Records: store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
+		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: catalog, Binder: binder, Group: machines,
-		Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.now,
+		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.now,
 		PlanBook: func(string) (wire.Runbook, error) { return wire.Runbook{}, errors.New("no book") }})
 
 	books := NewDefinitions(DefOptions{Settings: set, Rows: rows, Machine: "mbp", Agents: func() []string { return []string{"claude", "reviewer"} }})

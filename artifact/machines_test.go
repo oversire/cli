@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -30,7 +30,7 @@ func (g fakeGroup) MemberEndpoint(machine string) (string, string, bool) {
 
 func (g fakeGroup) Call(ctx context.Context, machine, method, path string, _, out any) error {
 	if machine != "mini" {
-		return fmt.Errorf("%s: %w", machine, group.ErrOffline)
+		return fmt.Errorf("%s: %w", machine, fleet.ErrDown)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, g.mini+path, nil)
 	if err != nil {

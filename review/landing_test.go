@@ -17,7 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
@@ -45,7 +46,7 @@ type landRig struct {
 	p      *pulls
 	key    string
 	rv     review.PRRig
-	g      *group.Store
+	g      *fleet.Roster
 	l      *review.Landing
 	looked chan struct{}
 	tick   chan time.Time
@@ -57,7 +58,7 @@ type landRig struct {
 func serveReviews(t *testing.T, e *review.Engine, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
 	t.Helper()
 	mux := http.NewServeMux()
-	views := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &secrets{}, time.Now, nil)
+	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peertest.Remote{}, time.Now)
 	views.Log = slog.New(slog.DiscardHandler)
 	if err := views.EnsureCreated(wire.GroupMember{Machine: "mbp"}); err != nil {
 		t.Fatal(err)
@@ -102,7 +103,7 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	}
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, _ = strconv.Atoi(port)
-	r.g = group.NewStore(filepath.Join(t.TempDir(), "group.json"), &secrets{}, nil, nil)
+	r.g = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peertest.Remote{}, nil)
 	if err := r.g.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}

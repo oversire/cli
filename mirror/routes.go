@@ -7,12 +7,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // LeaseAutomations is the lease that the source of the mirror holds.
-const LeaseAutomations = "automations"
+const LeaseAutomations = fleet.LeaseAutomations
 
 // Group gives the roster of this machine (group.Store). It is the same as lease.Group.
 type Group interface {

@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/enhance"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -116,7 +117,7 @@ type rig struct {
 	docs     *docs.Book
 	board    *work.Board
 	settings *settings.Book
-	store    *store.OpLog
+	store    *fleet.Records
 	sessions *sessions.Book
 	run      *launches
 	root     string
@@ -142,7 +143,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	r.store, err = store.Open(filepath.Join(dir, "store.db"), clock)
+	r.store, err = fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	r.must(err)
 	t.Cleanup(func() { r.store.Close() })
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -160,11 +161,11 @@ func newRig(t *testing.T) *rig {
 	r.relations = work.NewRelations(r.board, filepath.Join(dir, "relations.json"))
 	r.writes = action.NewBook(action.Options{Machine: "mbp"})
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.settings, Now: clock,
-		Records: store.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device),
+		Records: fleet.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	r.writes.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
 	r.writes.Add(work.NewItemWrites(r.board, r.relations).Actions()...)
-	r.reviews = ai.NewOutputs(store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), clock)
+	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), clock)
 	r.setRoot(r.root)
 	r.publish()
 	return r
@@ -341,7 +342,7 @@ func TestStart(t *testing.T) {
 		{name: "a template of a command", setup: func(r *rig) { r.set(settings.Agents, "intakePrompt", "enhance {KEY}") },
 			item: "FAKE-3", key: "enhance:FAKE-3", prompt: []string{"oversire-result"}},
 		{name: "the vision of the project", setup: func(r *rig) {
-			r.must(store.NewCollection[map[string]any](r.store, "memory", device).Put("vision-fake/p1", map[string]any{
+			r.must(fleet.NewCollection[map[string]any](r.store, "memory", device).Put("vision-fake/p1", map[string]any{
 				"id": "vision-fake/p1", "scope": "project", "text": "Small and calm.", "kind": "vision", "source": "user",
 				"updatedAt": "2026-10-01T08:00:00Z", "scopeRef": map[string]any{"kind": "project", "ref": r.p.Ref}}))
 		}, item: "FAKE-3", key: "enhance:FAKE-3", prompt: []string{"Small and calm."}},
@@ -400,7 +401,7 @@ func TestStart(t *testing.T) {
 
 func TestStartEnv(t *testing.T) {
 	r := newRig(t)
-	defs := store.NewCollection[wire.AgentDef](r.store, wire.CollectionAgents, device)
+	defs := fleet.NewCollection[wire.AgentDef](r.store, wire.CollectionAgents, device)
 	v := func(s string) *string { return &s }
 	r.must(defs.Put(wire.AllAgents, wire.AgentDef{Name: wire.AllAgents,
 		Env: []wire.AgentEnvVar{{Key: "REGION", Value: v("eu")}, {Key: "MODEL", Value: v("small")}, {Key: "TOKEN", Secret: true}}}))

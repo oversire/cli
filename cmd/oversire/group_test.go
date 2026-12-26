@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/lease"
+	"github.com/oversire/cli/internal/fleet"
+
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -50,7 +52,7 @@ func (s *memSecrets) Delete(_ context.Context, a string) {
 
 // groupDaemon serves the group routes and the lease routes as the loopback listener of a daemon, and points the
 // config of c at it. The daemon is mbp, the home of a group of one.
-func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*group.Store, *group.Joins, *lease.Book) {
+func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*fleet.Roster, *fleet.Joins, *fleet.LeaseBook) {
 	t.Helper()
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
@@ -59,17 +61,18 @@ func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*group.Store, *gr
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}}); err != nil {
 		t.Fatal(err)
 	}
-	store := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	store := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 	if err := store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
-	joins := group.NewJoins(store, nil, nil)
-	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
-	routes := append(joins.Routes(), group.NewSyncer(store, nil, nil).Routes()...)
-	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
+	joins := fleet.NewJoins(store, peer.New(http.DefaultClient), nil, nil, nil)
+	leases := fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
+	routes := append(webserver.JoinRoutes(joins, store.Self),
+		webserver.GroupRoutes(store, fleet.NewSyncer(store, peer.New(http.DefaultClient), nil, nil), nil)...)
+	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
 		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json"), Fresh: func() bool { return false }})
-	routes = append(append(routes, keeper.Routes(store)...), extra...)
-	for _, r := range append(routes, lease.NewRoutes(leases, store).Routes()...) {
+	routes = append(append(routes, webserver.StateOwnerRoutes(keeper, "mbp", store)...), extra...)
+	for _, r := range append(routes, webserver.LeaseRoutes(leases, store)...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if req.Method != http.MethodGet && req.Header.Get("Content-Type") != "application/json" {
 				http.Error(w, "content type", http.StatusForbidden)
@@ -114,7 +117,7 @@ func TestGroupCommands(t *testing.T) {
 	mbaWindows := true
 	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		caller, ok := store.Verify(token)
+		caller, ok := webserver.Devices{DeviceRoster: store}.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
 			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})

@@ -29,7 +29,7 @@ type ActivityRows interface {
 
 // EventAdder writes event rows (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Wrapper runs a handler on home (ci.Forward).
@@ -134,7 +134,7 @@ func (r *Routes) changed(ctx context.Context, old, now wire.ApprovalSettings, by
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"section": "approvals", "keys": keys, "from": from})
-	r.events.Add(ctx, "", wire.EventDraft{
+	r.events.AddSession(ctx, "", wire.EventDraft{
 		ID: fmt.Sprintf("approvals:%s:settings:%d", r.self(), now.Revision), At: r.clock(), Kind: wire.KindSettingsChanged,
 		ActorType: wire.ActorHuman, Via: by, Summary: "Approval settings changed from " + from, Payload: payload,
 	})

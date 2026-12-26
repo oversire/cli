@@ -89,9 +89,14 @@ func (w *Writer) Human() string {
 	return w.human
 }
 
-// Add completes d from the session of the book with that id (it can be "") and queues it.
+// Add is AddSession for a row that no session made.
+func (w *Writer) Add(ctx context.Context, d wire.EventDraft) {
+	w.AddSession(ctx, "", d)
+}
+
+// AddSession completes d from the session of the book with that id (it can be "") and queues it.
 // Each empty field gets a value: session, repo, item, parent, machine, actor, on_behalf and the trace of ctx.
-func (w *Writer) Add(ctx context.Context, session string, d wire.EventDraft) {
+func (w *Writer) AddSession(ctx context.Context, session string, d wire.EventDraft) {
 	if w == nil {
 		return
 	}
@@ -112,7 +117,7 @@ func (w *Writer) Add(ctx context.Context, session string, d wire.EventDraft) {
 	w.AddFor(ctx, s, d)
 }
 
-// AddFor is Add with the session in hand. It does not call the book.
+// AddFor is AddSession with the session in hand. It does not call the book.
 func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft) {
 	d.Trace = cmp.Or(d.Trace, obs.Trace(ctx))
 	if d.Session == "" {

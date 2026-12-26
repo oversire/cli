@@ -12,12 +12,13 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
@@ -203,7 +204,7 @@ type ciServe struct {
 	plan     func() poll.Plan
 	changes  func(repo string) ([]provider.ChangeRequest, bool)
 	settings *settings.Book
-	oplog    *homestore.OpLog
+	oplog    *fleet.Records
 	device   func() string // the writer of the store ops
 	rows     *capture.Writer
 }
@@ -222,7 +223,7 @@ func ciOps(d ciServe) *ci.Ops {
 		},
 		Wrote: func(ctx context.Context, _ server.Who, row *wire.EventDraft, r wire.VendorRefresh) error {
 			if row != nil {
-				d.rows.Add(ctx, "", *row)
+				d.rows.Add(ctx, *row)
 			}
 			_, err := d.poller.Refresh(ctx, r)
 			return err
@@ -234,7 +235,7 @@ func ciOps(d ciServe) *ci.Ops {
 			return links.OfRun(repo, r)
 		},
 		Index: d.index, Logs: d.logs, Read: d.read, Outputs: d.oplog, Now: time.Now,
-		Ignored: homestore.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
+		Ignored: fleet.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
 	})
 }
 

@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -68,8 +68,8 @@ type Events interface {
 
 // Book reads and writes the rate cards and the pricing of the accounts, and makes the engine.
 type Book struct {
-	cards    store.Collection[wire.RateCard]
-	pricing  store.Collection[wire.AccountPricing]
+	cards    fleet.Collection[wire.RateCard]
+	pricing  fleet.Collection[wire.AccountPricing]
 	accounts AccountSource
 	agents   AgentSource
 	usage    ItemUsage
@@ -82,7 +82,7 @@ type Book struct {
 }
 
 // NewBook makes the book. device gives the device id of this daemon, the writer of the store ops. zone is the zone of home.
-func NewBook(l *store.OpLog, accounts AccountSource, agents AgentSource, usage ItemUsage, links events.AccountLinks, ev Events,
+func NewBook(l *fleet.Records, accounts AccountSource, agents AgentSource, usage ItemUsage, links events.AccountLinks, ev Events,
 	zone func() *time.Location, clock func() time.Time, device func() string) *Book {
 	if clock == nil {
 		clock = time.Now
@@ -90,8 +90,8 @@ func NewBook(l *store.OpLog, accounts AccountSource, agents AgentSource, usage I
 	if zone == nil {
 		zone = func() *time.Location { return time.Local }
 	}
-	return &Book{cards: store.NewCollection[wire.RateCard](l, wire.CollectionRateCards, device),
-		pricing:  store.NewCollection[wire.AccountPricing](l, wire.CollectionAgentPrices, device),
+	return &Book{cards: fleet.NewCollection[wire.RateCard](l, wire.CollectionRateCards, device),
+		pricing:  fleet.NewCollection[wire.AccountPricing](l, wire.CollectionAgentPrices, device),
 		accounts: accounts, agents: agents, usage: usage, links: links, events: ev, zone: zone, clock: clock}
 }
 
@@ -621,11 +621,11 @@ func (b *Book) Forget(accepted []wire.StoreOp) {
 
 // writeError maps the error of a write of the record id to the text for the user.
 func writeError(id string, err error) error {
-	var bad *store.InvalidError
+	var bad *fleet.InvalidError
 	switch {
 	case errors.As(err, &bad):
 		return invalid("%s", bad.Text)
-	case errors.Is(err, store.ErrStale):
+	case errors.Is(err, fleet.ErrStale):
 		return refusal{ErrStale, fmt.Sprintf("%s changed at the same time. Try again.", id)}
 	}
 	return err

@@ -673,10 +673,10 @@ func (b *Book) TakeHome(ctx context.Context, base, token string) (records int, o
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return 0, false, ctx.Err()
 		}
-		return seed()
+		return seed() // also at the time limit of a recovery
 	}
 	defer resp.Body.Close()
 	var e wire.TestMapExport

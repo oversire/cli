@@ -17,7 +17,7 @@ import (
 
 type rows struct{ got []wire.EventDraft }
 
-func (r *rows) Add(_ context.Context, _ string, d wire.EventDraft) { r.got = append(r.got, d) }
+func (r *rows) AddSession(_ context.Context, _ string, d wire.EventDraft) { r.got = append(r.got, d) }
 
 func TestRecordedClaudeSession(t *testing.T) {
 	now := time.Unix(1000, 0)

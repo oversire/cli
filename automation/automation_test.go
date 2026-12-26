@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -194,7 +195,7 @@ type rig struct {
 	now       time.Time
 	since     time.Time
 	owns      bool
-	oplog     *store.OpLog
+	oplog     *fleet.Records
 	vendor    *vendors
 	bindings  *binding.Index
 	binds     *binding.Binder
@@ -210,7 +211,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.oplog = oplog

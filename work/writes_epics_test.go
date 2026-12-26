@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -192,8 +192,8 @@ func TestProjectWrites(t *testing.T) {
 		user  = "fritz@example.com"
 	)
 	asBare := func(f *providertest.FakeTracker) provider.Provider { return plain{bare{f}} }
-	memory := func(r *rig) store.Collection[map[string]any] {
-		return store.NewCollection[map[string]any](r.store, "memory", func() string { return "mini" })
+	memory := func(r *rig) fleet.Collection[map[string]any] {
+		return fleet.NewCollection[map[string]any](r.store, "memory", func() string { return "mini" })
 	}
 	// note puts a record of the project memory.
 	note := func(r *rig, id, text string) {

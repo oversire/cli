@@ -10,6 +10,7 @@ import (
 
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
@@ -20,7 +21,7 @@ import (
 type flakyRig struct {
 	*rig
 	list   []wire.CIRun
-	marks  store.Collection[wire.AIOutput]
+	marks  fleet.Collection[wire.AIOutput]
 	reruns []string // the ids of the runs that ran again
 	refuse error    // the answer of each re-run
 	busy   bool     // an agent is on each run
@@ -163,10 +164,10 @@ func TestFlaky(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &flakyRig{rig: newRig(t)}
-			oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return r.now })
+			oplog, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return r.now })
 			r.must(err)
 			t.Cleanup(func() { oplog.Close() })
-			r.marks = store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })
+			r.marks = fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })
 			c.run(r)
 			if !slices.Equal(r.reruns, c.reruns) {
 				t.Errorf("re-runs %v, memory %s", r.reruns, r.memory("flaky"))

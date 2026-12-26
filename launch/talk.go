@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -482,7 +482,7 @@ func (d *Desk) reveal(ctx context.Context, c action.Call) (action.Answer, error)
 		return action.Answer{}, errors.New("Orca cannot show the worktree: The worktree has no live terminal.")
 	}
 	err := d.reach(ctx, self, sendWait, http.MethodPost, "/v1/reveal", ref, nil)
-	if remote, ok := errors.AsType[*group.RemoteError](err); ok && remote.Code == http.StatusNotImplemented {
+	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && remote.Code == http.StatusNotImplemented {
 		return action.Answer{}, elsewhere // this machine has no screen for the runtime
 	}
 	if err != nil {
@@ -502,7 +502,7 @@ func (d *Desk) onMachine(title, name string, run func(machine string) (action.An
 	}
 	a, err := run(m.Machine)
 	switch {
-	case errors.Is(err, group.ErrOffline) || errors.Is(err, errNoDaemon):
+	case errors.Is(err, fleet.ErrDown) || errors.Is(err, errNoDaemon):
 		return gone(d.offline(m.Machine, m.LastSeen))
 	case err != nil && !action.Refused(err):
 		err = fmt.Errorf("%s on %s: %w", title, m.Machine, err)
@@ -565,7 +565,7 @@ func (d *Desk) ask(ctx context.Context, c action.Call) (action.Answer, error) {
 	return d.onMachine("Ask session", in.Machine, func(m string) (action.Answer, error) {
 		var r wire.SessionAskReply
 		err := d.reach(ctx, m, a.Timeout()+30*time.Second, http.MethodPost, "/v1/sessions/"+url.PathEscape(in.Session)+"/ask", a, &r)
-		if remote, ok := errors.AsType[*group.RemoteError](err); ok && json.Unmarshal(remote.Body, &r) == nil && r.Message != "" {
+		if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && json.Unmarshal(remote.Body, &r) == nil && r.Message != "" {
 			why := r.Message
 			if r.ScreenTail != "" {
 				why += "\nScreen:\n" + r.ScreenTail
@@ -668,7 +668,7 @@ func (d *Desk) answerOn(ctx context.Context, c action.Call) (action.Answer, erro
 	return d.onMachine("Answer on machine", in.Machine, func(m string) (action.Answer, error) {
 		var res wire.DaemonAnswerResult
 		err := d.reach(ctx, m, sendWait, http.MethodPost, "/v1/questions/"+url.PathEscape(in.ID)+"/answer", a, &res)
-		if remote, ok := errors.AsType[*group.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
+		if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
 			err = errors.New(res.Message)
 		}
 		if err != nil {

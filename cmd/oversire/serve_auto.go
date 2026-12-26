@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -25,9 +28,9 @@ import (
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
@@ -47,6 +50,7 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/statuslight"
+
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
@@ -85,8 +89,8 @@ func (c *cli) buildPlanner(ctx context.Context, p *parts) error {
 	// The news of the home for the Planner (OVERSIRE-1289).
 	signals := planner.NewSignals(planner.Options{Sessions: book, Board: p.board, Settings: prefs.book, Bindings: bindings,
 		Git: proc.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
-		Paths: homestore.NewCollection[wire.ChangedPaths](oplog, "changed-paths", device),
-		Areas: homestore.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
+		Paths: fleet.NewCollection[wire.ChangedPaths](oplog, "changed-paths", device),
+		Areas: fleet.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
 	acts.Add(signals.Actions()...)
 	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: cloudHints.account, Link: alertPairing,
 		Reporter: alertReporter, Now: time.Now, Name: cfg.Machine()}).Actions()...)
@@ -169,7 +173,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
 		data, c.paths.Dir, automationParts{
 			runs:    repoRuns,
-			marks:   homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
+			marks:   fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
 			rerun:   ops.Rerun,
 
@@ -264,7 +268,7 @@ func (c *cli) buildNotices(ctx context.Context, p *parts) error {
 // automationParts are what the jobs need besides automation.Deps.
 type automationParts struct {
 	runs    func() map[string][]wire.CIRun
-	marks   homestore.Collection[wire.AIOutput]
+	marks   fleet.Collection[wire.AIOutput]
 	watched func(repo string, r wire.CIRun) bool
 	rerun   func(context.Context, server.Who, ci.RunAsk) (wire.CIActionResult, error)
 
@@ -274,7 +278,7 @@ type automationParts struct {
 	sessions func() []wire.DaemonSession
 	history  func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error)
 	ai       *ai.Client
-	group    *group.Store
+	group    *fleet.Roster
 	bindings *binding.Index
 	binder   *binding.Binder
 
@@ -378,9 +382,9 @@ func openQueue(o queue.Options) *queue.Queue {
 func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine string, parts queue.AutopilotOptions) *queue.Autopilot {
 	return queue.NewAutopilot(queue.AutopilotOptions{Queue: q, Board: o.Board, Settings: o.Settings, Books: o.Books, Machine: machine,
 		Holds: parts.Holds, Limits: parts.Limits, Runs: parts.Runs,
-		Records: homestore.NewCollection[wire.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
-		Items:   homestore.NewCollection[wire.QueueAutopilotItem](o.Store, "queue-autopilot-items", o.Device),
-		Global:  homestore.NewCollection[wire.QueueAutopilotGlobal](o.Store, "queue-autopilot-global", o.Device),
+		Records: fleet.NewCollection[wire.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
+		Items:   fleet.NewCollection[wire.QueueAutopilotItem](o.Store, "queue-autopilot-items", o.Device),
+		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](o.Store, "queue-autopilot-global", o.Device),
 		Rows: func(ctx context.Context, project string) ([]wire.Event, error) {
 			// An item record stays 7 days after its end.
 			now := time.Now()
@@ -483,7 +487,7 @@ type needsServe struct {
 	board   *work.Board
 	feed    *docs.Book
 	plan    func() poll.Plan
-	oplog   *homestore.OpLog
+	oplog   *fleet.Records
 	device  func() string
 	log     *slog.Logger
 }
@@ -512,7 +516,7 @@ func (d needsServe) book() *needs.Book {
 			return c.Repos.User
 		},
 		Mentions: d.mentions,
-		Snoozes:  homestore.NewCollection[wire.Snooze](d.oplog, "snoozes", d.device),
+		Snoozes:  fleet.NewCollection[wire.Snooze](d.oplog, "snoozes", d.device),
 	}, time.Now)
 }
 
@@ -530,7 +534,7 @@ func (d needsServe) sessionKey(s wire.DaemonSession) string {
 
 // ignored gives the failed runs that the user ignores.
 func (d needsServe) ignored() map[string]wire.IgnoredFailure {
-	all, err := homestore.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device).All()
+	all, err := fleet.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device).All()
 	if err != nil {
 		d.log.Warn("needs: read the ignored runs", "err", err)
 	}
@@ -663,12 +667,12 @@ type noticesServe struct {
 	needsServe
 	rows      *needs.Book
 	srv       *server.Server
-	store     *group.Store
+	store     *fleet.Roster
 	events    *events.Store
 	settings  func() settings.Settings
 	problems  *problems.Set
 	state     func() wire.StateOwner
-	joins     *group.Joins
+	joins     *fleet.Joins
 	verify    *verify.Ledger
 	repoRuns  func() map[string][]wire.CIRun
 	flaky     *automation.Flaky

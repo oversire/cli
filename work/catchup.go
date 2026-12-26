@@ -13,8 +13,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -82,8 +82,8 @@ type keyState struct {
 	event  string
 }
 
-func (c *CatchUps) marks() store.Collection[wire.ReadMark] {
-	return store.NewCollection[wire.ReadMark](c.b.o.Store, wire.CollectionReadMarks, c.b.o.Machine)
+func (c *CatchUps) marks() fleet.Collection[wire.ReadMark] {
+	return fleet.NewCollection[wire.ReadMark](c.b.o.Store, wire.CollectionReadMarks, c.b.o.Machine)
 }
 
 func (c *CatchUps) item(ctx context.Context, key string) (Item, error) {

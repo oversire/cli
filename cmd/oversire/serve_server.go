@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"time"
@@ -15,21 +18,18 @@ import (
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hub"
+
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/lease"
-	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 )
 
 // buildWebBase builds the web base of the links.
 func (c *cli) buildWebBase(ctx context.Context, p *parts) error {
 	serveCfg, tailnet := p.serveCfg, p.tailnet
-	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
+	web := fleet.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 	p.web = web
 	return nil
 }
@@ -52,7 +52,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 		}
 		return d
 	}
-	srv := server.NewServer(serveCfg, info, store, hints, book, ingest)
+	srv := server.NewServer(serveCfg, info, webserver.Devices{DeviceRoster: store}, hints, book, ingest)
 	srv.Log, srv.Names = c.log, web.Hosts
 	srv.Stream = webserver.NewStream(rows.Log(), pageSignals, version)
 	srv.Handle(server.WebReportRoute(webserver.NewReportBook(c.log, srv.RoutePattern, time.Now)))
@@ -69,16 +69,18 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	srv.Health = func() server.HealthSources {
 		return server.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
 	}
-	srv.Handle(joins.Routes()...)
-	srv.Handle(syncer.Routes()...)
-	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
-		*group.Store
-		*group.Joins
-		*group.Syncer
-	}{store, joins, syncer}, srv, time.Now)
+	srv.Handle(webserver.JoinRoutes(joins, store.Self)...)
+	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []server.Peer) any {
+		return fleet.Discover(ctx, syncer, peers, func(i wire.DaemonInfo) string { return i.Machine })
+	})...)
+	browsers := webserver.NewWebSessions(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+		*fleet.Roster
+		*fleet.Joins
+		*fleet.Syncer
+	}{store, joins, syncer}, srv, srv.Stream, c.log, time.Now)
 	srv.Browsers = browsers
-	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
-	srv.Handle(browsers.Routes(srv, https)...)
+	https := webserver.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
+	srv.Handle(browsers.Routes(https)...)
 	p.srv, p.eventSpool, p.browsers, p.https = srv, eventSpool, browsers, https
 	return nil
 }
@@ -88,9 +90,9 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	pageSignals, capt, rows, usageCapture, apStore, asks := p.pageSignals, p.capt, p.rows, p.usageCapture, p.apStore, p.asks
 	kg, res, ciFwd, store, accDefs, accRoutes := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accRoutes
 	agentCatalog, paceBook, paceSettings, secretHome, selfMachine, eventRoutes := p.agentCatalog, p.paceBook, p.paceSettings, p.secretHome, p.selfMachine, p.eventRoutes
-	pricesBook, bindings, keeper, leases, storeRoutes, tickets := p.pricesBook, p.bindings, p.keeper, p.leases, p.storeRoutes, p.tickets
+	pricesBook, bindings, keeper, leases, oplog, tickets := p.pricesBook, p.bindings, p.keeper, p.leases, p.oplog, p.tickets
 	alertReporter, srv := p.alertReporter, p.srv
-	srv.Handle(storeRoutes.Routes()...)
+	srv.Handle(webserver.StoreRoutes(oplog, store)...)
 	for pattern, handle := range tickets.Routes() {
 		srv.Handle(server.Route{Pattern: pattern, Access: server.Member, Handle: fromDaemon(handle)})
 	}
@@ -112,8 +114,8 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 		p.handover.Wake()
 		pageSignals.Changed(webserver.SignalGroup)
 	}
-	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
-	srv.Handle(keeper.Routes(store)...)
+	srv.Handle(webserver.LeaseRoutes(leases, store)...)
+	srv.Handle(webserver.StateOwnerRoutes(keeper, p.cfg.Machine(), store)...)
 	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
 	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)

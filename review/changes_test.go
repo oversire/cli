@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -151,7 +152,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 

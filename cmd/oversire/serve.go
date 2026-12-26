@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
@@ -29,16 +29,15 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/lease"
-	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/orcawatch"
@@ -61,14 +60,12 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/snap"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
-	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -145,13 +142,13 @@ type parts struct {
 	// buildFleet
 	tailnet  *server.Tailnet
 	goos     string
-	store    *group.Store
+	store    *fleet.Roster
 	noHome   string
 	inHome   func() bool
 	isHome   func() bool
-	joins    *group.Joins
-	syncer   *group.Syncer
-	oplog    *homestore.OpLog
+	joins    *fleet.Joins
+	syncer   *fleet.Syncer
+	oplog    *fleet.Records
 	ciClient *http.Client
 	ciFwd    *ci.Forward
 
@@ -179,9 +176,9 @@ type parts struct {
 	mirrors *mirror.Store
 
 	// buildKeeper
-	leases      *lease.Book
-	keeper      *lease.Keeper
-	storeRoutes *homestore.Routes
+	leases     *fleet.LeaseBook
+	keeper     *fleet.Keeper
+	storeTaker *fleet.RecordTaker
 
 	// buildSettings
 	prefs *homeSettings
@@ -202,7 +199,7 @@ type parts struct {
 	retier *events.Retier
 
 	// buildWebBase
-	web *link.WebBase
+	web *fleet.WebBase
 
 	// buildAlerts
 	alertReporter *alerts.Reporter
@@ -210,8 +207,8 @@ type parts struct {
 	// buildServer
 	srv        *server.Server
 	eventSpool *events.Spool
-	browsers   *websession.Sessions
-	https      *websession.HTTPS
+	browsers   *webserver.WebSessions
+	https      *webserver.HTTPS
 
 	// buildRoutes
 	importRoutes *accountimport.Routes
@@ -254,7 +251,7 @@ type parts struct {
 	poller     *poll.Poller
 
 	// buildCloud
-	stateSync *homestore.CloudSync
+	stateSync *fleet.CloudSync
 	webhooks  *hub.Hooks
 
 	// buildPlanner
@@ -412,10 +409,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 
 	// The keeper is first: an old home without the state stops a move.
-	takers := []named[group.HomeTaker]{{"keeper", p.keeper}, {"store records", p.storeRoutes}, {"events", p.eventRoutes},
+	takers := []named[fleet.HomeTaker]{{"keeper", p.keeper}, {"store records", p.storeTaker}, {"events", p.eventRoutes},
 		{"account ledger", p.accLedger}, {"mirrors", p.mirrors}, {"settings", p.prefs.book}, {"vendor accounts", p.vendorAccounts},
 		{"automation memory", p.memory}, {"verify ledger", p.vledger}, {"test maps", p.testMaps}, {"icons", p.icons}}
-	required := named[group.RequiredTaker]{"tickets", p.tickets}
+	required := named[fleet.RequiredTaker]{"tickets", p.tickets}
 	// After the docs: the jobs do not read old state.
 	keeperSteps := []named[func(context.Context)]{{"settings doc", p.prefs.write}, {"cloud catch up", p.stateSync.CatchUp},
 		{"runbook seed", func(ctx context.Context) {
@@ -512,11 +509,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	tasks = append(tasks, p.prefTasks...)
 	tasks = append(tasks, task{"notices", p.noticeTask})
 
-	// A change of the group runs these in this order, then the page signal of NewStore.
+	// A change of the group runs these in this order.
 	p.store.OnChange(p.handover.Wake) // the home can change
 	p.store.OnChange(p.keeper.Wake)
 	p.store.OnChange(p.browsers.GroupChanged) // a session of a browser works only on the home
 	p.store.OnChange(func() { p.srv.NotifyShim(map[string]string{"type": "group"}) })
+	p.store.OnChange(func() { p.pageSignals.Changed(webserver.SignalGroup) })
 	p.keeper.WithRun(p.cat.Run, p.stateSync.Run, p.jobs.Run, p.status.Run, p.signals.Run, p.landing.Run, p.enhancer.Run, p.enhancer.Follow,
 		p.auto.Run, p.groomRuns.Run)
 	p.syncer.WithRequiredTaker(required.part)

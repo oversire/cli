@@ -14,8 +14,8 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/server"
@@ -78,7 +78,7 @@ type rig struct {
 	rows      []wire.NeedsRow
 	questions []wire.QuestionRow
 	problems  []wire.Problem
-	joins     []group.Pending
+	joins     []fleet.Pending
 	runs      []wire.VerifyRun
 	calls     []string // "METHOD path body" of the routes that a press ran
 	items     map[string]notices.Item
@@ -116,7 +116,7 @@ func newRig(t *testing.T) *rig {
 		Questions: func(context.Context) []wire.QuestionRow { return r.questions },
 		Item:      func(key string) (notices.Item, bool) { it, ok := r.items[key]; return it, ok },
 		Problems:  func() []wire.Problem { return r.problems },
-		Joins:     func() []group.Pending { return r.joins },
+		Joins:     func() []fleet.Pending { return r.joins },
 		Runs:      func(context.Context) []wire.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
 	}, r.srv, clock)
@@ -263,7 +263,7 @@ func TestNoticePress(t *testing.T) {
 	r.questions = []wire.QuestionRow{{ID: "daemon:mbp:q1", Answerable: true,
 		Items: []wire.QuestionRowItem{{Kind: wire.QuestionApprove, Text: "Delete all?"}}}}
 	question := r.row(wire.NeedsPermission, "A-1", "needs/daemon:mbp:q1")
-	r.joins = []group.Pending{{Request: "r-1", Machine: "mini", Confirm: "1234"}}
+	r.joins = []fleet.Pending{{Request: "r-1", Machine: "mini", Confirm: "1234"}}
 	r.rows = []wire.NeedsRow{question}
 	r.step()
 

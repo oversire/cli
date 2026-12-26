@@ -19,11 +19,11 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/enhance"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -577,7 +577,7 @@ func (r *Runs) put(key string, rec *wire.GroomReview) error {
 	}
 	for {
 		err := r.o.Reviews.Put(reviewKind, key, "", rec, keep)
-		var invalid *store.InvalidError
+		var invalid *fleet.InvalidError
 		if !errors.As(err, &invalid) {
 			return err
 		}

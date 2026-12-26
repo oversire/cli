@@ -16,7 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -72,7 +72,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := need(0, "requests"); err != nil {
 			return err
 		}
-		var list []group.Pending
+		var list []fleet.Pending
 		if err := d.call(ctx, http.MethodGet, "/v1/group/requests", nil, &list); err != nil {
 			return err
 		}
@@ -166,7 +166,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := d.call(ctx, http.MethodPost, "/v1/group/rotate", struct{}{}, nil); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.out, "The group has a new secret. The members get it with the next sync. The old secret stays valid for %s.\n", group.RotateGrace)
+		fmt.Fprintf(c.out, "The group has a new secret. The members get it with the next sync. The old secret stays valid for %s.\n", fleet.RotateGrace)
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
@@ -329,7 +329,7 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	fmt.Fprintf(c.out, "%s is the home.", g.Home)
 	if old.LastSeen != nil {
 		fmt.Fprintf(c.out, " It has not answered since %s (%s).", old.LastSeen.Local().Format("2006-01-02 15:04"),
-			group.OfflineFor(time.Since(*old.LastSeen)))
+			fleet.OfflineFor(time.Since(*old.LastSeen)))
 	} else {
 		fmt.Fprint(c.out, " This Mac has no last seen time of it.")
 	}
@@ -363,7 +363,7 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 		epoch = after.HomeEpoch
 	}
 	fmt.Fprintf(c.out, "%s is the home (home epoch %d). %s was offline for %s.\n", me.Machine, epoch, g.Home,
-		group.OfflineFor(time.Duration(res.SilentSeconds)*time.Second))
+		fleet.OfflineFor(time.Duration(res.SilentSeconds)*time.Second))
 	return nil
 }
 
@@ -385,12 +385,12 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 	fmt.Fprintf(c.out, "%s (group %s, version %d)\n", g.Name, g.ID, g.Version)
 	fmt.Fprintln(c.out, "machines:")
 	for _, m := range g.Members {
-		mark := "  " + group.Role(g, m.Machine)
+		mark := "  " + fleet.Role(g, m.Machine)
 		seen := ""
 		if m.LastSeen != nil {
 			seen = "  seen " + m.LastSeen.Local().Format(time.DateTime)
 		}
-		fmt.Fprintf(c.out, "  %s  %s%s%s\n", m.Machine, group.Endpoint(m.Host, m.Port), mark, seen)
+		fmt.Fprintf(c.out, "  %s  %s%s%s\n", m.Machine, fleet.Endpoint(m.Host, m.Port), mark, seen)
 	}
 	if len(g.Devices) > 0 {
 		fmt.Fprintln(c.out, "devices:")
@@ -402,7 +402,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 			}
 			// A client is a machine with an app or a CLI and no daemon: it has no line above.
 			client := ""
-			if group.Role(g, dev.Machine) == "client" {
+			if fleet.Role(g, dev.Machine) == "client" {
 				client = "\tclient"
 			}
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\tissued %s\t%s%s\n", dev.DeviceID, dev.Kind, dev.Name, dev.Machine,

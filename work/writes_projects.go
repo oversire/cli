@@ -13,9 +13,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -103,7 +103,7 @@ func (w *ProjectWrites) setNorthStar(ctx context.Context, c action.Call) (action
 	ref, _ := json.Marshal(s.Summary.Ref) // strings only
 	// The vision entry of the project memory has a fixed id.
 	id := "vision-" + s.Summary.Ref.StoreKey()
-	entries := store.NewCollection[map[string]any](w.b.o.Store, "memory", w.b.o.Machine)
+	entries := fleet.NewCollection[map[string]any](w.b.o.Store, "memory", w.b.o.Machine)
 	for again := true; ; again = false {
 		v, ok, err := entries.Get(id)
 		if err != nil {
@@ -118,7 +118,7 @@ func (w *ProjectWrites) setNorthStar(ctx context.Context, c action.Call) (action
 		if err = entries.Put(id, v); err == nil {
 			break
 		}
-		if !again || !errors.Is(err, store.ErrStale) {
+		if !again || !errors.Is(err, fleet.ErrStale) {
 			return action.Answer{}, err
 		}
 	}

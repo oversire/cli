@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -157,7 +158,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})
@@ -170,7 +171,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.set, Now: clock,
-		Records: store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
+		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	acts := action.NewBook(action.Options{Machine: "mbp"})
 	acts.Add(work.NewIntakeWrites(board, binder).Actions()...)

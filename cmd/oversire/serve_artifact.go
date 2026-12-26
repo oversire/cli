@@ -12,7 +12,6 @@ import (
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ask"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/link"
 	webui "github.com/oversire/cli/web"
 )
 
@@ -79,7 +78,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
-	opener := link.NewOpener(srv, store, capt, time.Now)
+	opener := webserver.NewOpener(srv, store, capt, time.Now)
 	opener.Log = c.log
 	opener.Home = func() (string, bool) { base, _, self := store.MirrorHome(); return base, self }
 	srv.Handle(opener.Routes()...)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -24,7 +25,7 @@ func (f fakeKeys) List() []wire.AgentSecretKey { return f }
 
 type defsFixture struct {
 	t      *testing.T
-	oplog  *store.OpLog
+	oplog  *fleet.Records
 	defs   *Defs
 	ledger *testLedger
 	keys   fakeKeys
@@ -36,7 +37,7 @@ var person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mini"}
 func newDefs(t *testing.T) *defsFixture {
 	t.Helper()
 	f := &defsFixture{t: t, now: t0, ledger: newTestLedger(t)}
-	l, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return f.now })
+	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}

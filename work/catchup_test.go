@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -70,7 +70,7 @@ func newCatchRig(t *testing.T) *catchRig {
 		NotPushed: func(context.Context) []wire.NotPushed { return r.notPushed },
 		Status:    func(string) *wire.CatchStatus { return nil },
 		AI:        &r.ai,
-		Outputs:   ai.NewOutputs(store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), func() time.Time { return r.at }),
+		Outputs:   ai.NewOutputs(fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), func() time.Time { return r.at }),
 	})
 	return r
 }
@@ -213,7 +213,7 @@ func TestSeen(t *testing.T) {
 	if n := len(r.rows.got); n != 1 || r.rows.got[0].Kind != "item.viewed" || r.rows.got[0].Item != "FAKE-2" {
 		t.Fatalf("rows %+v", r.rows.got)
 	}
-	mark, _, err := store.NewCollection[wire.ReadMark](r.store, wire.CollectionReadMarks, device).Get("FAKE-2")
+	mark, _, err := fleet.NewCollection[wire.ReadMark](r.store, wire.CollectionReadMarks, device).Get("FAKE-2")
 	if err != nil || mark.LookedAt == nil || !mark.LookedAt.Equal(r.at) {
 		t.Fatalf("mark %+v, %v", mark, err)
 	}

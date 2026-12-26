@@ -12,20 +12,18 @@ import (
 	"strings"
 	"sync"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/artifact"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/internal/core/event"
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -41,7 +39,7 @@ type homeSettings struct {
 	c       *cli
 	book    *settings.Book
 	mirrors *mirror.Store
-	keeper  *lease.Keeper
+	keeper  *fleet.Keeper
 	// The doc needs these parts. serve sets them before the first write.
 	feed     *docs.Book
 	desk     *vendors.Desk
@@ -50,7 +48,7 @@ type homeSettings struct {
 }
 
 // openSettings opens the book. A new book takes the values that the app has on this machine.
-func (c *cli) openSettings(machine string, rows settings.Rows, mirrors *mirror.Store, keeper *lease.Keeper) *homeSettings {
+func (c *cli) openSettings(machine string, rows settings.Rows, mirrors *mirror.Store, keeper *fleet.Keeper) *homeSettings {
 	book, err := settings.Open(settings.Options{Path: c.paths.Settings(), Machine: machine, Rows: rows,
 		Peers: peer.New(http.DefaultClient), Log: c.log})
 	if err != nil {
@@ -278,7 +276,7 @@ func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog,
 
 // shareTargets gives the artifact service of the home the project targets of the settings, and sends them to each
 // member.
-func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *group.Syncer) {
+func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *fleet.Syncer) {
 	changed := syncer.Share("/v1/artifact-targets", func() any { return svc.Targets() })
 	apply := func() {
 		if !syncer.Home() || !h.book.Usable() {
@@ -303,17 +301,10 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *group.Syncer)
 	})
 }
 
-// settingsRows writes the row of a change of the settings. No session made it.
-type settingsRows struct{ capt *capture.Writer }
-
-func (r settingsRows) Add(ctx context.Context, d event.Draft) {
-	r.capt.AddFor(ctx, wire.DaemonSession{}, d)
-}
-
 // buildSettings builds the settings of the home.
 func (c *cli) buildSettings(ctx context.Context, p *parts) error {
 	cfg, capt, mirrors, keeper := p.cfg, p.capt, p.mirrors, p.keeper
-	prefs := c.openSettings(cfg.Machine(), settingsRows{capt}, mirrors, keeper)
+	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
 	p.prefs = prefs
 	return nil
 }

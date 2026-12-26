@@ -9,10 +9,9 @@ import (
 	"os"
 	"slices"
 
-	"golang.org/x/term"
-
-	"github.com/oversire/cli/link"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
+	"golang.org/x/term"
 )
 
 const openUsage = "usage: oversire open <KEY|route> [--on <machine>] [--json] [--harness H --session ID]"
@@ -34,7 +33,7 @@ func (c *cli) openPage(ctx context.Context, command, start string, args []string
 	if err != nil || len(pos) != 1 {
 		return &exitError{2, errors.New(openUsage)}
 	}
-	p, err := link.ParseArg(pos[0])
+	p, err := fleet.ParseLinkArg(pos[0])
 	if err != nil {
 		return &exitError{2, err}
 	}
@@ -107,7 +106,7 @@ func (d daemonClient) WebBase(ctx context.Context) string {
 }
 
 // printLinks prints the app link and the web link of p. It never fails the command.
-func (c *cli) printLinks(ctx context.Context, d daemonClient, p link.Path) {
+func (c *cli) printLinks(ctx context.Context, d daemonClient, p fleet.LinkPath) {
 	_ = p.Print(c.out, p.Web(d.WebBase(ctx)), c.isTTY())
 }
 

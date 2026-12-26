@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -215,7 +215,7 @@ func (r *Reads) files(ctx context.Context, f intakeFound, row *wire.IntakeRow) {
 
 // enhanceState reads the state of the Enhance record of an item or of an intake item.
 func (r *Reads) enhanceState(subject string) string {
-	rec, ok, err := store.NewCollection[wire.AIOutput](r.b.o.Store, "ai-outputs", r.b.o.Machine).Get("enhance-review:" + subject)
+	rec, ok, err := fleet.NewCollection[wire.AIOutput](r.b.o.Store, "ai-outputs", r.b.o.Machine).Get("enhance-review:" + subject)
 	var body struct{ State string }
 	if err != nil || !ok || json.Unmarshal(rec.Body, &body) != nil {
 		return ""

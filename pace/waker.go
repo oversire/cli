@@ -55,7 +55,7 @@ type Heads interface {
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // WakeTick is the time between two passes of the Waker when nothing changes.
@@ -565,7 +565,7 @@ func (w *Waker) parkedRow(ctx context.Context, a Assessed, until time.Time, resu
 	}
 	p := parkedPayload{Account: a.Account, Window: a.Window, UsedPercent: a.UsedPercent, ReservePercent: a.ReservePercent, Until: a.Until,
 		Session: a.ID, Kind: a.Kind, Resume: resume, NoWork: noWork}
-	w.events.Add(ctx, a.Book, wire.EventDraft{ID: "pace:" + a.ID + ":parked:" + strconv.FormatInt(now.Unix(), 10), At: now, Kind: wire.KindPaceParked,
+	w.events.AddSession(ctx, a.Book, wire.EventDraft{ID: "pace:" + a.ID + ":parked:" + strconv.FormatInt(now.Unix(), 10), At: now, Kind: wire.KindPaceParked,
 		Item: a.Key, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia, Summary: wire.Clip(text, wire.MaxEventSummary), Payload: payload(p)})
 }
 
@@ -578,7 +578,7 @@ func (w *Waker) wokeRow(ctx context.Context, a Assessed, how string, woke time.T
 		waited = max(0, int(woke.Sub(*a.Parked).Seconds()))
 	}
 	p := wokePayload{Account: a.Account, How: how, Session: a.ID, Kind: a.Kind, WaitedSec: waited, Continues: continues}
-	w.events.Add(ctx, a.Book, wire.EventDraft{ID: "pace:" + a.ID + ":woke:" + strconv.FormatInt(woke.Unix(), 10), At: woke, Kind: wire.KindPaceWoke,
+	w.events.AddSession(ctx, a.Book, wire.EventDraft{ID: "pace:" + a.ID + ":woke:" + strconv.FormatInt(woke.Unix(), 10), At: woke, Kind: wire.KindPaceWoke,
 		Item: a.Key, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia,
 		Summary: "Woke " + cmp.Or(a.Key, a.ID) + ": " + a.Label + " back on pace", Payload: payload(p)})
 }

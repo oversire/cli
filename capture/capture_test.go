@@ -69,13 +69,13 @@ func TestWriterFillsTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.sessions = book{"s1": {ID: "s1", Key: "work:OVERSIRE-380", Harness: "claude", Model: "opus", Repo: "oversire/cli", Cwd: "/x"}}
-	w.Add(context.Background(), "s1", wire.EventDraft{ID: "t:1", Kind: wire.KindTurnStarted, ActorType: wire.ActorAgent, Via: "hook", Summary: "Turn 1 started",
+	w.AddSession(context.Background(), "s1", wire.EventDraft{ID: "t:1", Kind: wire.KindTurnStarted, ActorType: wire.ActorAgent, Via: "hook", Summary: "Turn 1 started",
 		Payload: json.RawMessage(`{"turn":1}`)})
-	w.Add(context.Background(), "", wire.EventDraft{ID: "t:2", Kind: wire.KindPromptSubmitted, Item: "OVERSIRE-380", ActorType: wire.ActorHuman, Via: "hook", Summary: "hi", Private: true,
+	w.AddSession(context.Background(), "", wire.EventDraft{ID: "t:2", Kind: wire.KindPromptSubmitted, Item: "OVERSIRE-380", ActorType: wire.ActorHuman, Via: "hook", Summary: "hi", Private: true,
 		Payload: json.RawMessage(`{"turn":1}`)})
 	delete(w.sessions.(book), "s1")
-	w.Add(context.Background(), "s1", wire.EventDraft{ID: "t:3", Kind: wire.KindSessionEnded, ActorType: wire.ActorSystem, Via: "hook", Summary: "Session ended"})
-	w.Add(context.Background(), "", wire.EventDraft{ID: "t:bad", Kind: "nodot", ActorType: wire.ActorHuman, Via: "hook"})
+	w.AddSession(context.Background(), "s1", wire.EventDraft{ID: "t:3", Kind: wire.KindSessionEnded, ActorType: wire.ActorSystem, Via: "hook", Summary: "Session ended"})
+	w.AddSession(context.Background(), "", wire.EventDraft{ID: "t:bad", Kind: "nodot", ActorType: wire.ActorHuman, Via: "hook"})
 	w.Flush(context.Background())
 
 	rows := item(t, st, "OVERSIRE-377")
@@ -572,9 +572,9 @@ func TestARowWithNoNameIsKept(t *testing.T) {
 	var got sink
 	w := NewWriter(&got, nil, book{}, "mini", "", nil)
 	row := wire.EventDraft{ID: "t:1", Kind: wire.KindSettingsChanged, ActorType: wire.ActorHuman, Via: "cli", Summary: "Changed"}
-	w.Add(context.Background(), "", row)
+	w.AddSession(context.Background(), "", row)
 	row.ID, row.ActorType, row.Via = "t:2", wire.ActorSystem, ""
-	w.Add(context.Background(), "", row)
+	w.AddSession(context.Background(), "", row)
 	w.Flush(context.Background())
 	if len(got) != 2 || got[0].Actor != "user" || got[1].Via != "daemon" {
 		t.Fatalf("rows %+v", got)
@@ -586,7 +586,7 @@ func TestARowHasTheTraceOfTheContext(t *testing.T) {
 	w := NewWriter(&got, nil, book{}, "mini", "me@example.com", nil)
 	ctx := obs.WithTrace(context.Background(), "0123456789abcdef0123456789abcdef")
 	row := wire.EventDraft{ID: "t:1", Kind: wire.KindSessionEnded, ActorType: wire.ActorSystem, Via: "hook", Summary: "Session ended"}
-	w.Add(ctx, "", row)
+	w.AddSession(ctx, "", row)
 	row.ID, row.Trace = "t:2", "ffffffffffffffffffffffffffffffff" // a row with a trace keeps it
 	w.AddFor(ctx, wire.DaemonSession{}, row)
 	w.Flush(context.Background())

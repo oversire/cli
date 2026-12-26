@@ -327,9 +327,13 @@ func TestTakeHome(t *testing.T) {
 		}
 	}
 	old.Close()
-	n, offline, err = l.TakeHome(ctx, old.URL, "tok")
-	if err != nil || !offline || n != 0 {
-		t.Fatalf("%d %v %v", n, offline, err)
+	late, cancel := context.WithDeadline(ctx, time.Now())
+	defer cancel()
+	for _, ctx := range []context.Context{ctx, late} {
+		n, offline, err = l.TakeHome(ctx, old.URL, "tok")
+		if err != nil || !offline || n != 0 {
+			t.Fatalf("%d %v %v", n, offline, err)
+		}
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	machines "github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
@@ -32,7 +32,7 @@ const (
 type LandingOptions struct {
 	Board    *work.Board
 	Settings *settings.Book
-	Group    *machines.Store
+	Group    *fleet.Roster
 	// ItemOf gives the item key of a pull request that no review lists.
 	ItemOf func(repo string, c provider.ChangeRequest) string
 	After  func(time.Duration) <-chan time.Time // nil is time.After
@@ -190,7 +190,7 @@ func (l *Landing) reviews(ctx context.Context, key string) ([]remoteReview, erro
 	for _, m := range l.o.Group.Members() {
 		var d wire.ReviewDetail
 		err := l.call(ctx, readLimit, m.Machine, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+"?kind=code", nil, &d)
-		var refused *machines.RemoteError
+		var refused *fleet.RemoteError
 		switch {
 		case errors.As(err, &refused) && refused.Code == http.StatusNotFound:
 		case err != nil:

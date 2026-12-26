@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -85,7 +86,7 @@ type opsRig struct {
 	ci              *opsCI
 	read            *fakeReader
 	book            *action.Book
-	ignored         store.Collection[wire.IgnoredFailure]
+	ignored         fleet.Collection[wire.IgnoredFailure]
 	cancel, approve bool
 	rows            []wire.EventDraft
 	marks           []wire.VendorMark
@@ -106,12 +107,12 @@ func newOpsRig(t *testing.T) *opsRig {
 	}
 	r.put(mdoc(wire.MirrorCIState, "home", wire.CIStateDoc{AsOf: t0, Source: wire.CISourcePoll,
 		Repos: []wire.CIRepoState{repo("fake/app"), repo("other/app")}}), runsDoc("fake/app", runs...))
-	oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), r.clk.now)
+	oplog, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), r.clk.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = oplog.Close() })
-	r.ignored = store.NewCollection[wire.IgnoredFailure](oplog, wire.CollectionIgnored, func() string { return "mbp" })
+	r.ignored = fleet.NewCollection[wire.IgnoredFailure](oplog, wire.CollectionIgnored, func() string { return "mbp" })
 	ops := NewOps(OpsOptions{
 		Provider: func(_ context.Context, repo string) (provider.CIProvider, error) {
 			if repo != "fake/app" {

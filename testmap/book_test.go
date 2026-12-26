@@ -153,7 +153,9 @@ func TestBookTakeHome(t *testing.T) {
 	}
 	seeded := openBook(t)
 	seeded.CachePath = cache
-	n, offline, err = seeded.TakeHome(context.Background(), "http://127.0.0.1:1", "tok")
+	late, cancel := context.WithDeadline(context.Background(), time.Now())
+	defer cancel()
+	n, offline, err = seeded.TakeHome(late, "http://127.0.0.1:1", "tok")
 	if err != nil || !offline || n != 1 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
