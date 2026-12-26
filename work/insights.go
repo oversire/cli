@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agenttime"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -292,12 +292,12 @@ func (in *Insights) work(ctx context.Context, w week) (map[string]any, error) {
 		lanes[k] = append(lanes[k], s)
 	}
 	// The subagents of a session that work at the same time count once.
-	var parts [7]map[string][]agenttime.Segment
+	var parts [7]map[string][]usage.Segment
 	for d := range parts {
-		parts[d] = map[string][]agenttime.Segment{}
+		parts[d] = map[string][]usage.Segment{}
 	}
 	for k, lane := range lanes {
-		for _, g := range agenttime.Flatten(lane) {
+		for _, g := range usage.Flatten(lane) {
 			if g.Kind == wire.SpanYou {
 				continue
 			}
@@ -321,7 +321,7 @@ func (in *Insights) work(ctx context.Context, w week) (map[string]any, error) {
 	for d, bySession := range parts {
 		var ms int64
 		for _, segs := range bySession {
-			ms += agenttime.Union(segs)
+			ms += usage.Union(segs)
 		}
 		days[d], total = tenth(ms), total+ms
 	}

@@ -35,8 +35,6 @@ type (
 	AgentTimeAgent        = usage.AgentTimeAgent
 	AgentTimeSub          = usage.AgentTimeSub
 	AgentTimeWaits        = usage.AgentTimeWaits
-	AgentAtWork           = usage.AgentAtWork
-	AgentTimeWall         = usage.AgentTimeWall
 	AgentTimePage         = usage.AgentTimePage
 
 	PricingKind      = usage.PricingKind

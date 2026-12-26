@@ -1,10 +1,8 @@
-package agenttime
+package usage
 
 import (
 	"slices"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 // AgentLane is the flat time of one agent: the main session (Subagent "") or one subagent.
@@ -22,8 +20,8 @@ type ItemWall struct {
 // Wall counts each millisecond once. When n agents are at work, each gets 1/n of the piece, on its kind and on the item
 // of its segment. A remainder of a piece goes to the first lanes, one ms each, so the shares add up to the wall time.
 // open and close are the bounds of the open range; a zero bound adds nothing.
-func Wall(lanes []AgentLane, open, close time.Time) (wire.AgentTimeWall, map[string]ItemWall) {
-	w := wire.AgentTimeWall{AtWork: []wire.AgentAtWork{}}
+func Wall(lanes []AgentLane, open, close time.Time) (AgentTimeWall, map[string]ItemWall) {
+	w := AgentTimeWall{AtWork: []AgentAtWork{}}
 	items := map[string]ItemWall{}
 	var bounds []time.Time
 	for _, l := range lanes {
@@ -55,7 +53,7 @@ func Wall(lanes []AgentLane, open, close time.Time) (wire.AgentTimeWall, map[str
 			}
 		}
 		n := len(at)
-		blocked := n > 0 && !slices.ContainsFunc(at, func(g Segment) bool { return g.Kind != wire.SpanYou })
+		blocked := n > 0 && !slices.ContainsFunc(at, func(g Segment) bool { return g.Kind != SpanYou })
 		if n > 0 {
 			w.WallMs += ms
 			share, rest := ms/int64(n), ms%int64(n)
@@ -79,7 +77,7 @@ func Wall(lanes []AgentLane, open, close time.Time) (wire.AgentTimeWall, map[str
 		if last := len(w.AtWork) - 1; last >= 0 && w.AtWork[last].Agents == n && w.AtWork[last].Blocked == blocked && w.AtWork[last].End.Equal(a) {
 			w.AtWork[last].End = b
 		} else {
-			w.AtWork = append(w.AtWork, wire.AgentAtWork{Start: a, End: b, Agents: n, Blocked: blocked})
+			w.AtWork = append(w.AtWork, AgentAtWork{Start: a, End: b, Agents: n, Blocked: blocked})
 		}
 	}
 	if !open.IsZero() && !close.IsZero() {
@@ -130,8 +128,8 @@ func Breaks(segs []Segment, limit time.Duration) []Segment {
 
 // Stats counts the spans of one kind and one sub-kind by their own length: count, sum, median and the longest.
 // With an even count, the median is the mean of the two middle values, rounded down.
-func Stats(spans []wire.AgentSpan, kind wire.SpanKind, sub string) wire.AgentWaitStats {
-	var st wire.AgentWaitStats
+func Stats(spans []AgentSpan, kind SpanKind, sub string) AgentWaitStats {
+	var st AgentWaitStats
 	var lens []int64
 	for _, s := range spans {
 		if s.Kind != kind || s.Sub != sub {

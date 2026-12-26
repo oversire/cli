@@ -1,37 +1,36 @@
-// Package agenttime turns the spans of one agent into pieces with one kind each, and adds them up.
-// It has no I/O. A span inside another span takes that time from it. The wait on a subagent gives no time.
-package agenttime
+package usage
 
 import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
+
+// The time math turns the spans of one agent into pieces with one kind each, and adds them up. It has no I/O.
+// A span inside another span takes that time from it. The wait on a subagent gives no time.
 
 // Segment is a piece of the time of one agent with one kind. Span is the id of the span that gives the kind.
 // Break marks a segment that Breaks cut.
 type Segment struct {
 	Start, End time.Time
-	Kind       wire.SpanKind
+	Kind       SpanKind
 	Sub        string
 	Span       string
 	Item       string
-	Tie        wire.SpanTie
+	Tie        SpanTie
 	Approx     bool
 	Break      bool
 }
 
 // rank orders the counted kinds for the spans of the same depth: the higher rank wins.
-var rank = map[wire.SpanKind]int{wire.SpanModel: 1, wire.SpanTool: 2, wire.SpanMachine: 3, wire.SpanRemote: 4, wire.SpanYou: 5}
+var rank = map[SpanKind]int{SpanModel: 1, SpanTool: 2, SpanMachine: 3, SpanRemote: 4, SpanYou: 5}
 
 // Flatten cuts the spans of one agent (one session and one subagent) into segments, in time order.
 // Each piece takes the kind of the deepest span that covers it. A span with a parent in the set, or inside another span,
 // is deeper than the outer span. Between spans of the same depth: you > remote > machine > tool > model.
 // A subagent span, a span of an unknown kind and a span with no length give no segment.
-func Flatten(spans []wire.AgentSpan) []Segment {
-	in := make([]wire.AgentSpan, 0, len(spans))
+func Flatten(spans []AgentSpan) []Segment {
+	in := make([]AgentSpan, 0, len(spans))
 	for _, s := range spans {
 		if rank[s.Kind] > 0 && s.End.After(s.Start) {
 			in = append(in, s)
@@ -40,7 +39,7 @@ func Flatten(spans []wire.AgentSpan) []Segment {
 	if len(in) == 0 {
 		return nil
 	}
-	slices.SortStableFunc(in, func(a, b wire.AgentSpan) int {
+	slices.SortStableFunc(in, func(a, b AgentSpan) int {
 		if c := a.Start.Compare(b.Start); c != 0 {
 			return c
 		}
@@ -103,7 +102,7 @@ func Flatten(spans []wire.AgentSpan) []Segment {
 
 // depths gives, for each span of in (sorted by start, the longest first), the count of the other spans that hold it.
 // A span with a parent in the set is at least one deeper than its parent.
-func depths(in []wire.AgentSpan) []int {
+func depths(in []AgentSpan) []int {
 	d := make([]int, len(in))
 	var open []int
 	for i, s := range in {
@@ -136,8 +135,8 @@ func depths(in []wire.AgentSpan) []int {
 }
 
 // Split adds the length of each segment inside [since, until) to its kind, in ms. A zero bound is no bound.
-func Split(segs []Segment, since, until time.Time) wire.AgentTimeSplit {
-	var t wire.AgentTimeSplit
+func Split(segs []Segment, since, until time.Time) AgentTimeSplit {
+	var t AgentTimeSplit
 	for _, g := range segs {
 		a, b := g.Start, g.End
 		if !since.IsZero() && a.Before(since) {
@@ -154,10 +153,10 @@ func Split(segs []Segment, since, until time.Time) wire.AgentTimeSplit {
 }
 
 // Waits gives the subagent spans: the waits on a subagent, which count as no time.
-func Waits(spans []wire.AgentSpan) []wire.AgentSpan {
-	var out []wire.AgentSpan
+func Waits(spans []AgentSpan) []AgentSpan {
+	var out []AgentSpan
 	for _, s := range spans {
-		if s.Kind == wire.SpanSubagent {
+		if s.Kind == SpanSubagent {
 			out = append(out, s)
 		}
 	}

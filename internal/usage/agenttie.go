@@ -1,9 +1,4 @@
-// Package agenttie ties the agent spans that have no exact item (OVERSIRE-928). The rules go from the most sure to the
-// least sure. Each rule sets its own tie value, so the data keeps the reason of each tie.
-//
-// Main lane: exact, manual, action, created, orchestrator, carry.
-// Subagent lane: exact, manual, epic, keys, parent, action, created, orchestrator, carry.
-package agenttie
+package usage
 
 import (
 	"cmp"
@@ -11,9 +6,13 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
+
+// The tie math ties the agent spans that have no exact item (OVERSIRE-928). The rules go from the most sure to the
+// least sure. Each rule sets its own tie value, so the data keeps the reason of each tie.
+//
+// Main lane: exact, manual, action, created, orchestrator, carry.
+// Subagent lane: exact, manual, epic, keys, parent, action, created, orchestrator, carry.
 
 // RulesVersion grows when the rules change, so that the home daemon ties all stored rows again one time.
 const RulesVersion = 1
@@ -51,7 +50,7 @@ type Homes interface {
 
 // Session holds the spans of one session (all lanes) and its clues. Tasks maps a subagent id to its task text.
 type Session struct {
-	Spans   []wire.AgentSpan
+	Spans   []AgentSpan
 	Actions []Action
 	Manual  []Manual
 	Tasks   map[string]string
@@ -62,7 +61,7 @@ type Session struct {
 // Change sets the item and the tie of the span ID. Item "" with Tie "" unties it.
 type Change struct {
 	ID, Item string
-	Tie      wire.SpanTie
+	Tie      SpanTie
 }
 
 var (
@@ -72,14 +71,14 @@ var (
 )
 
 // Exact tells if a span keeps its tie: an exact tie, an unknown tie, or an item with no tie (a row of an older daemon).
-func Exact(sp wire.AgentSpan) bool {
-	return (sp.Tie.Fixed() && sp.Tie != wire.TieManual) || (sp.Tie == "" && sp.Item != "")
+func Exact(sp AgentSpan) bool {
+	return (sp.Tie.Fixed() && sp.Tie != TieManual) || (sp.Tie == "" && sp.Item != "")
 }
 
 type slot struct {
-	sp   *wire.AgentSpan
+	sp   *AgentSpan
 	item string
-	tie  wire.SpanTie
+	tie  SpanTie
 }
 
 func (s *slot) tied() bool { return s.item != "" }
@@ -146,13 +145,13 @@ func (e *engine) lane(agent string, l []*slot) {
 	if agent != "" {
 		task := e.Tasks[agent]
 		epic := EpicIn(task, e.Epics)
-		e.each(l, func(*slot) (string, wire.SpanTie) { return epic, wire.TieEpic })
+		e.each(l, func(*slot) (string, SpanTie) { return epic, TieEpic })
 		if keys := distinctKeys(task); len(keys) >= 2 {
 			home := Common(keys, e.Homes)
-			e.each(l, func(*slot) (string, wire.SpanTie) { return home, wire.TieKeys })
+			e.each(l, func(*slot) (string, SpanTie) { return home, TieKeys })
 		}
 		parent := e.parent(agent)
-		e.each(l, func(*slot) (string, wire.SpanTie) { return parent, wire.TieParent })
+		e.each(l, func(*slot) (string, SpanTie) { return parent, TieParent })
 	}
 	e.each(l, e.action)
 	e.created(agent, l)
@@ -161,7 +160,7 @@ func (e *engine) lane(agent string, l []*slot) {
 }
 
 // each gives each open slot the item of rule. Slots tied in the same pass do not change the rule of the others.
-func (e *engine) each(l []*slot, rule func(*slot) (string, wire.SpanTie)) {
+func (e *engine) each(l []*slot, rule func(*slot) (string, SpanTie)) {
 	for _, sl := range l {
 		if !sl.tied() {
 			if item, tie := rule(sl); item != "" {
@@ -184,7 +183,7 @@ func (e *engine) manual(agent string, l []*slot) {
 			}
 		}
 		if last != nil && !last.Untie && last.Item != "" {
-			sl.item, sl.tie = last.Item, wire.TieManual
+			sl.item, sl.tie = last.Item, TieManual
 		}
 	}
 }
@@ -192,7 +191,7 @@ func (e *engine) manual(agent string, l []*slot) {
 func (m Manual) covers(agent string, at time.Time) bool {
 	switch m.Agent {
 	case "":
-	case wire.AgentMain:
+	case AgentMain:
 		if agent != "" {
 			return false
 		}
@@ -207,14 +206,14 @@ func (m Manual) covers(agent string, at time.Time) bool {
 // parent gives the item of the main-session span that waits on the subagent.
 func (e *engine) parent(agent string) string {
 	for _, sl := range e.mainLane {
-		if sl.sp.Kind == wire.SpanSubagent && sl.sp.WaitsOn == agent && sl.tied() {
+		if sl.sp.Kind == SpanSubagent && sl.sp.WaitsOn == agent && sl.tied() {
 			return sl.item
 		}
 	}
 	return ""
 }
 
-func (e *engine) action(sl *slot) (string, wire.SpanTie) {
+func (e *engine) action(sl *slot) (string, SpanTie) {
 	from, to := sl.sp.Start.Add(-Gap), sl.sp.End.Add(Gap)
 	i, _ := slices.BinarySearchFunc(e.actions, from, func(a Action, t time.Time) int { return a.At.Compare(t) })
 	count := map[string]int{}
@@ -236,10 +235,10 @@ func (e *engine) action(sl *slot) (string, wire.SpanTie) {
 	case 0:
 		return "", ""
 	case 1:
-		return items[0], wire.TieAction
+		return items[0], TieAction
 	}
 	if c := e.common(items); c != "" {
-		return c, wire.TieAction
+		return c, TieAction
 	}
 	best := items[0]
 	for _, it := range items[1:] {
@@ -247,11 +246,11 @@ func (e *engine) action(sl *slot) (string, wire.SpanTie) {
 			best = it
 		}
 	}
-	return best, wire.TieAction
+	return best, TieAction
 }
 
 // distance is the time from the span to at. It is 0 inside the span.
-func distance(sp *wire.AgentSpan, at time.Time) time.Duration {
+func distance(sp *AgentSpan, at time.Time) time.Duration {
 	switch {
 	case at.Before(sp.Start):
 		return sp.Start.Sub(at)
@@ -336,7 +335,7 @@ func (e *engine) created(agent string, l []*slot) {
 			}
 		}
 		if !blocked {
-			sl.item, sl.tie = item, wire.TieCreated
+			sl.item, sl.tie = item, TieCreated
 		}
 	}
 }
@@ -372,7 +371,7 @@ func (e *engine) orchestrator(l []*slot) {
 			}
 		}
 		if best != "" {
-			sl.item, sl.tie = best, wire.TieOrchestrator
+			sl.item, sl.tie = best, TieOrchestrator
 		}
 	}
 }
@@ -442,7 +441,7 @@ func (e *engine) carry(agent string, l []*slot) {
 		}
 	}
 	for _, o := range out {
-		o.sl.item, o.sl.tie = o.item, wire.TieCarry
+		o.sl.item, o.sl.tie = o.item, TieCarry
 	}
 }
 

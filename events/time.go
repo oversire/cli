@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/agenttime"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -223,7 +223,7 @@ func (s *Store) ItemSpans(ctx context.Context, key string, f SpanFilter) (wire.A
 type timeLane struct {
 	session, subagent string
 	spans             []wire.AgentSpan
-	segs              []agenttime.Segment
+	segs              []usage.Segment
 }
 
 // timeFold holds the spans of one read and their segments, clipped to the window.
@@ -231,7 +231,7 @@ type timeFold struct {
 	spans []wire.AgentSpan
 	byID  map[string]wire.AgentSpan
 	lanes []*timeLane
-	segs  []agenttime.Segment
+	segs  []usage.Segment
 }
 
 // rowKey is the item row of a span: its item, else its parent item, else "" (not tied).
@@ -257,7 +257,7 @@ func newTimeFold(spans []wire.AgentSpan, since, until time.Time) *timeFold {
 		l.spans = append(l.spans, s)
 	}
 	for _, l := range f.lanes {
-		for _, g := range agenttime.Flatten(l.spans) {
+		for _, g := range usage.Flatten(l.spans) {
 			if !since.IsZero() && g.Start.Before(since) {
 				g.Start = since
 			}
@@ -275,10 +275,10 @@ func newTimeFold(spans []wire.AgentSpan, since, until time.Time) *timeFold {
 	return f
 }
 
-func ms(g agenttime.Segment) int64 { return g.End.Sub(g.Start).Milliseconds() }
+func ms(g usage.Segment) int64 { return g.End.Sub(g.Start).Milliseconds() }
 
 // bounds gives the first start and the last end of the segments.
-func bounds(segs []agenttime.Segment) (first, last time.Time) {
+func bounds(segs []usage.Segment) (first, last time.Time) {
 	for _, g := range segs {
 		if first.IsZero() || g.Start.Before(first) {
 			first = g.Start
@@ -316,7 +316,7 @@ func (w *weights) top() string {
 	return best
 }
 
-func (f *timeFold) phase(g agenttime.Segment) wire.UsagePhase {
+func (f *timeFold) phase(g usage.Segment) wire.UsagePhase {
 	if p := f.byID[g.Span].Phase; p != "" {
 		return p
 	}
@@ -324,10 +324,10 @@ func (f *timeFold) phase(g agenttime.Segment) wire.UsagePhase {
 }
 
 func (f *timeFold) page(key string, tree, wall bool) wire.AgentTimePage {
-	p := wire.AgentTimePage{Key: key, Total: agenttime.Split(f.segs, time.Time{}, time.Time{}), Machine: []wire.AgentTimeSub{},
+	p := wire.AgentTimePage{Key: key, Total: usage.Split(f.segs, time.Time{}, time.Time{}), Machine: []wire.AgentTimeSub{},
 		Remote: []wire.AgentTimeSub{}}
 	p.First, p.Last = bounds(f.segs)
-	p.ActiveMs = agenttime.Union(f.segs)
+	p.ActiveMs = usage.Union(f.segs)
 	if !p.First.IsZero() {
 		p.OpenMs = p.Last.Sub(p.First).Milliseconds()
 	}
@@ -342,17 +342,17 @@ func (f *timeFold) page(key string, tree, wall bool) wire.AgentTimePage {
 	p.Agents = f.agents()
 	p.Machine, p.Remote = f.subs(wire.SpanMachine), f.subs(wire.SpanRemote)
 	p.Longest = f.longest()
-	p.Waits = wire.AgentTimeWaits{Approvals: agenttime.Stats(f.spans, wire.SpanYou, "approval"),
-		Questions: agenttime.Stats(f.spans, wire.SpanYou, "question")}
-	if r := agenttime.Stats(f.spans, wire.SpanRemote, "review"); r.Count > 0 {
+	p.Waits = wire.AgentTimeWaits{Approvals: usage.Stats(f.spans, wire.SpanYou, "approval"),
+		Questions: usage.Stats(f.spans, wire.SpanYou, "question")}
+	if r := usage.Stats(f.spans, wire.SpanRemote, "review"); r.Count > 0 {
 		p.Waits.Reviews = &r
 	}
 	if wall {
-		lanes := make([]agenttime.AgentLane, len(f.lanes))
+		lanes := make([]usage.AgentLane, len(f.lanes))
 		for i, l := range f.lanes {
-			lanes[i] = agenttime.AgentLane{Session: l.session, Subagent: l.subagent, Segs: l.segs}
+			lanes[i] = usage.AgentLane{Session: l.session, Subagent: l.subagent, Segs: l.segs}
 		}
-		w, items := agenttime.Wall(lanes, p.First, p.Last)
+		w, items := usage.Wall(lanes, p.First, p.Last)
 		p.Wall = &w
 		for i := range p.Items {
 			iw := items[p.Items[i].Item]
@@ -393,7 +393,7 @@ func (f *timeFold) phases() []wire.AgentTimePhase {
 }
 
 func (f *timeFold) items(key string, tree bool) []wire.AgentTimeItem {
-	byItem := map[string][]agenttime.Segment{}
+	byItem := map[string][]usage.Segment{}
 	var order []string
 	for _, g := range f.segs {
 		if _, ok := byItem[g.Item]; !ok {
@@ -407,7 +407,7 @@ func (f *timeFold) items(key string, tree bool) []wire.AgentTimeItem {
 	out := make([]wire.AgentTimeItem, 0, len(order))
 	for _, item := range order {
 		segs := byItem[item]
-		row := wire.AgentTimeItem{Item: item, Time: agenttime.Split(segs, time.Time{}, time.Time{}), ActiveMs: agenttime.Union(segs)}
+		row := wire.AgentTimeItem{Item: item, Time: usage.Split(segs, time.Time{}, time.Time{}), ActiveMs: usage.Union(segs)}
 		row.First, row.Last = bounds(segs)
 		if !row.First.IsZero() {
 			row.OpenMs = row.Last.Sub(row.First).Milliseconds()
@@ -437,7 +437,7 @@ func (f *timeFold) items(key string, tree bool) []wire.AgentTimeItem {
 func (f *timeFold) agents() []wire.AgentTimeAgent {
 	out := make([]wire.AgentTimeAgent, 0, len(f.lanes))
 	for _, l := range f.lanes {
-		a := wire.AgentTimeAgent{Session: l.session, Subagent: l.subagent, Time: agenttime.Split(l.segs, time.Time{}, time.Time{}),
+		a := wire.AgentTimeAgent{Session: l.session, Subagent: l.subagent, Time: usage.Split(l.segs, time.Time{}, time.Time{}),
 			Spans: len(l.spans)}
 		var models, items, phases weights
 		for _, g := range l.segs {
