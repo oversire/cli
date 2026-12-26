@@ -35,8 +35,10 @@ type OpsOptions struct {
 	Provider func(ctx context.Context, repo string) (provider.CIProvider, error)
 	// Rights tells what an agent can do.
 	Rights func() (cancel, approve bool)
-	// Wrote adds the row of a write, then starts the read of r. It does not wait for the read. A nil row writes none.
-	Wrote   func(ctx context.Context, who server.Who, row *wire.EventDraft, r wire.VendorRefresh) error
+	// Events takes the row of a write.
+	Events Events
+	// Refresh starts a read of repo after a write. It does not wait for the read. marks name the actor of a change.
+	Refresh func(ctx context.Context, repo string, marks []wire.VendorMark) error
 	ItemOf  func(repo string, r wire.CIRun) string
 	Index   *Index
 	Logs    *Logs
@@ -44,6 +46,11 @@ type OpsOptions struct {
 	Ignored fleet.Collection[wire.IgnoredFailure]
 	Outputs OutputReader
 	Now     func() time.Time
+}
+
+// Events takes event rows (capture.Writer).
+type Events interface {
+	Add(ctx context.Context, d wire.EventDraft)
 }
 
 // Ops sends the CI writes of the daemon.
@@ -177,9 +184,13 @@ func (o *Ops) once(ctx context.Context, key string, window time.Duration, wait b
 	return res, err
 }
 
-// wrote records a write that worked. The answer does not fail with it.
-func (o *Ops) wrote(ctx context.Context, who server.Who, row *wire.EventDraft, repo string, marks ...wire.VendorMark) {
-	if err := o.o.Wrote(ctx, who, row, wire.VendorRefresh{Repos: []string{repo}, Marks: marks}); err != nil {
+// wrote records a write that worked, then starts the read of the repo. The answer does not fail with it. A nil row
+// writes none.
+func (o *Ops) wrote(ctx context.Context, row *wire.EventDraft, repo string, marks ...wire.VendorMark) {
+	if row != nil {
+		o.o.Events.Add(ctx, *row)
+	}
+	if err := o.o.Refresh(ctx, repo, marks); err != nil {
 		slog.Warn("ci: no read after a write", "repo", repo, "err", err)
 	}
 }
@@ -227,7 +238,7 @@ func (o *Ops) Rerun(ctx context.Context, who server.Who, a RunAsk) (wire.CIActio
 			res.Summary = done
 			o.o.Index.ExpectAttempt(r.name, a.Run, attempt+1)
 			// No row here: the poll writes ci.rerun, and the mark names its actor.
-			o.wrote(ctx, who, nil, r.name, wire.VendorMark{Kind: "run", ID: a.Run, Attempt: attempt + 1,
+			o.wrote(ctx, nil, r.name, wire.VendorMark{Kind: "run", ID: a.Run, Attempt: attempt + 1,
 				ActorType: who.Type, Actor: who.Name, Via: who.Via})
 			return res, nil
 		})
@@ -259,7 +270,7 @@ func (o *Ops) Cancel(ctx context.Context, who server.Who, repo, run string) (wir
 	}
 	res.Summary = "Run " + run + " is cancelled."
 	p := rowPayload(before)
-	o.wrote(ctx, who, o.row(who, r, &before, "ci.cancelled", "cancelled", runTitle(r.name, before)+" cancelled", p), r.name)
+	o.wrote(ctx, o.row(who, r, &before, "ci.cancelled", "cancelled", runTitle(r.name, before)+" cancelled", p), r.name)
 	return res, nil
 }
 
@@ -335,7 +346,7 @@ func (o *Ops) Dispatch(ctx context.Context, who server.Who, d DispatchAsk) (wire
 		if res.Run != nil {
 			row.Item = o.o.ItemOf(r.name, run)
 		}
-		o.wrote(ctx, who, o.fill(row, who, title+" dispatched on "+d.Ref, p), r.name)
+		o.wrote(ctx, o.fill(row, who, title+" dispatched on "+d.Ref, p), r.name)
 		return res, nil
 	})
 }
@@ -408,7 +419,7 @@ func (o *Ops) Approve(ctx context.Context, who server.Who, a ApproveAsk) (wire.C
 	p := rowPayload(before)
 	p["environments"] = names
 	row := o.row(who, r, &before, "ci.approved", "approved:"+strings.Join(ids, ","), runTitle(r.name, before)+" approved for "+list, p)
-	o.wrote(ctx, who, row, r.name)
+	o.wrote(ctx, row, r.name)
 	return res, nil
 }
 

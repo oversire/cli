@@ -23,7 +23,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
@@ -243,11 +242,9 @@ func ciOps(d ciServe) *ci.Ops {
 			r := d.settings.Now().Agents.CI
 			return r.Cancel, r.Approve
 		},
-		Wrote: func(ctx context.Context, _ server.Who, row *wire.EventDraft, r wire.VendorRefresh) error {
-			if row != nil {
-				d.rows.Add(ctx, *row)
-			}
-			_, err := d.poller.Refresh(ctx, r)
+		Events: d.rows,
+		Refresh: func(ctx context.Context, repo string, marks []wire.VendorMark) error {
+			_, err := d.poller.Refresh(ctx, wire.VendorRefresh{Repos: []string{repo}, Marks: marks})
 			return err
 		},
 		ItemOf: func(repo string, r wire.CIRun) string {

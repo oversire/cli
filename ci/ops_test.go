@@ -121,11 +121,9 @@ func newOpsRig(t *testing.T) *opsRig {
 			return r.ci, nil
 		},
 		Rights: func() (bool, bool) { return r.cancel, r.approve },
-		Wrote: func(_ context.Context, _ server.Who, row *wire.EventDraft, refresh wire.VendorRefresh) error {
-			if row != nil {
-				r.rows = append(r.rows, *row)
-			}
-			r.marks = append(r.marks, refresh.Marks...)
+		Events: r,
+		Refresh: func(_ context.Context, _ string, marks []wire.VendorMark) error {
+			r.marks = append(r.marks, marks...)
 			return nil
 		},
 		ItemOf: func(_ string, run wire.CIRun) string { return "APP-" + run.ID },
@@ -135,6 +133,9 @@ func newOpsRig(t *testing.T) *opsRig {
 	r.book.Add(ops.Actions()...)
 	return r
 }
+
+// Add is the Events of the ops.
+func (r *opsRig) Add(_ context.Context, d wire.EventDraft) { r.rows = append(r.rows, d) }
 
 // call runs an action as the CLI on the home does.
 func (r *opsRig) call(id, args, agent string) wire.AppCallResult {
