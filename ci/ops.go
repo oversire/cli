@@ -435,7 +435,7 @@ func (o *Ops) fill(d *wire.EventDraft, who server.Who, summary string, p map[str
 	return d
 }
 
-// rowPayload has the fields of the rows of the poll (poll.RunRows).
+// rowPayload has the fields of the rows of the poll (checks.RunRows).
 func rowPayload(r wire.CIRun) map[string]any {
 	p := map[string]any{"workflow": workflowOf(r), "run": r.Number, "attempt": max(r.Attempt, 1),
 		"headSha": r.HeadSha[:min(len(r.HeadSha), 12)], "url": r.URL}
