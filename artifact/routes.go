@@ -41,9 +41,9 @@ func (s *Service) Routes() []server.Route {
 			Handle: server.HumanOnly("only a person resolves a comment", h.commentResolveRoute)},
 		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: h.cropRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
-		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(s.shareNewRoute)},
-		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(s.sharesRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.onMember(s.shareRevokeRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(h.shareNewRoute)},
+		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(h.sharesRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.onMember(h.shareRevokeRoute)},
 		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.onMember(s.moveRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
@@ -349,9 +349,9 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/export", s.webExportRoute)
 	mux.HandleFunc("GET /artifacts/{token}/state", h.stateRoute)
 	mux.HandleFunc("GET /artifacts/{token}/events", h.eventsRoute)
-	mux.HandleFunc("GET /artifacts/{token}/shares", s.webSharesRoute)
-	mux.HandleFunc("POST /artifacts/{token}/shares", s.webShareNewRoute)
-	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", s.webShareRevokeRoute)
+	mux.HandleFunc("GET /artifacts/{token}/shares", h.webSharesRoute)
+	mux.HandleFunc("POST /artifacts/{token}/shares", h.webShareNewRoute)
+	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", h.webShareRevokeRoute)
 	mux.HandleFunc("POST /artifacts/{token}/snapshot", s.webSnapshotRoute)
 	mux.HandleFunc("GET /artifacts/{token}/session", s.webSessionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/session/sessions", s.webSessionsRoute)
@@ -366,8 +366,8 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", h.webCommentRoute)
 	mux.HandleFunc("GET /artifacts/{token}/comments/{comment}/crop.png", h.webCropRoute)
 	mux.HandleFunc("GET /artifact-snapshots/{key}", h.domCopyRoute)
-	mux.HandleFunc("GET /share/{token}", s.shareRoute)
-	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
+	mux.HandleFunc("GET /share/{token}", h.shareRoute)
+	mux.HandleFunc("GET /share/{token}/export", h.shareExportRoute)
 	host := s.host.Handler()
 	// The bridge answers JSON to a page of the daemon. No browser may sniff it or run it.
 	for _, path := range []string{"/bridge", "/bridge/confirm"} {

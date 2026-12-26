@@ -1326,3 +1326,6 @@ func (s *Service) ByToken(token string) (Record, bool) { return s.book.ByToken(t
 
 // CommentStore gives the store of the comments of the artifacts.
 func (s *Service) CommentStore() *art.CommentStore { return s.comments }
+
+// ByID gives the record of an id.
+func (s *Service) ByID(id string) (Record, bool) { return s.book.Get(id) }
