@@ -83,9 +83,9 @@ type PlannerSettings struct {
 
 // The states of the ask of an agent to turn autopilot on.
 const (
-	AskWaits     = "waits"
-	AskConfirmed = "confirmed"
-	AskDeclined  = "declined"
+	askWaits     = "waits"
+	askConfirmed = "confirmed"
+	askDeclined  = "declined"
 )
 
 // QueueAutopilot is a record of queue-autopilot: the Autopilot switch of a project. The id is the project.

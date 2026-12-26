@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // The plan changes of the Planner are open suggestions with a plan proposal. The cloud applies an accepted one.
@@ -45,8 +45,8 @@ type planRelation struct {
 }
 
 type planSubject struct {
-	Kind string          `json:"kind"`
-	Ref  wire.ProjectRef `json:"ref"`
+	Kind string             `json:"kind"`
+	Ref  session.ProjectRef `json:"ref"`
 }
 
 // lane is the queue lane of a project subject, or "".
@@ -58,7 +58,7 @@ func (s planSubject) lane() string {
 }
 
 type openPlan struct {
-	wire.Suggestion
+	Suggestion
 	subject planSubject
 	draft   planDraft
 }
@@ -240,7 +240,7 @@ func (q *Queue) decide(ctx context.Context, id, state string, drop []int) (live 
 	now := q.now()
 	s.State, s.DecidedAt, s.DecidedBy = state, &now, device
 	if len(drop) > 0 {
-		s.Edit = &wire.SuggestionEdit{Drop: drop}
+		s.Edit = &SuggestionEdit{Drop: drop}
 	}
 	return live, q.suggestions.Put(id, s)
 }

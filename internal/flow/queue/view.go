@@ -6,15 +6,15 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // View is the data of queue.view: the queue of one project, or of all loaded projects (OVERSIRE-1314). It is on
 // Autopilot because a project of the view has its status.
-func (a *Autopilot) View(ctx context.Context, project string) (wire.QueueView, error) {
+func (a *Autopilot) View(ctx context.Context, project string) (QueueView, error) {
 	q := a.o.Queue
-	out := wire.QueueView{Projects: []wire.QueueProject{}}
+	out := QueueView{Projects: []QueueProject{}}
 	var projects []work.Snap
 	var err error
 	if project == "" {
@@ -56,35 +56,35 @@ func (a *Autopilot) View(ctx context.Context, project string) (wire.QueueView, e
 			return out, err
 		}
 		if !ok {
-			lane = wire.QueueLane{Project: pk, Identifier: p.Summary.Identifier}
+			lane = QueueLane{Project: pk, Identifier: p.Summary.Identifier}
 		}
 		status, err := a.statusOf(ctx, p, v, lane.Pins)
 		if err != nil {
 			return out, err
 		}
-		row := wire.QueueProject{Key: p.Summary.Identifier, Name: p.Summary.Title, Slots: status.Slots, Autopilot: status,
-			Lane: v.viewLane(lane, states[pk]), Order: []wire.QueueOrderRow{}, Needs: v.needs(status),
-			Merged: []wire.QueueMerged{}, Suggestions: []wire.QueuePlanChange{}}
+		row := QueueProject{Key: p.Summary.Identifier, Name: p.Summary.Title, Slots: status.Slots, Autopilot: status,
+			Lane: v.viewLane(lane, states[pk]), Order: []QueueOrderRow{}, Needs: v.needs(status),
+			Merged: []QueueMerged{}, Suggestions: []QueuePlanChange{}}
 		// With no relation read, the map order is not known.
 		switch {
 		case v.plan.Read():
 			for _, r := range v.rows(lane.Pins) {
-				row.Order = append(row.Order, wire.QueueOrderRow{Key: r.Key, Title: v.title(r.Key), Hold: r.Hold, Why: r.Why,
+				row.Order = append(row.Order, QueueOrderRow{Key: r.Key, Title: v.title(r.Key), Hold: r.Hold, Why: r.Why,
 					Slack: r.Slack, Unblocks: r.Unblocks})
 			}
 		case len(v.nodes) > 0:
 			row.PlanError = "The relations did not load."
 		}
 		for _, m := range status.MergedToday {
-			row.Merged = append(row.Merged, wire.QueueMerged{Key: m.Key, Title: v.title(m.Key), What: m.What, At: m.At})
+			row.Merged = append(row.Merged, QueueMerged{Key: m.Key, Title: v.title(m.Key), What: m.What, At: m.At})
 		}
 		for _, s := range plans {
 			if s.subject.lane() != pk {
 				continue
 			}
-			change := wire.QueuePlanChange{ID: s.ID, CreatedAt: s.CreatedAt, Overlaps: s.draft.overlaps(), Lines: []wire.QueuePlanLine{}}
+			change := QueuePlanChange{ID: s.ID, CreatedAt: s.CreatedAt, Overlaps: s.draft.overlaps(), Lines: []QueuePlanLine{}}
 			for _, l := range s.draft.lines() {
-				change.Lines = append(change.Lines, wire.QueuePlanLine{Index: l.Index, Text: l.Text, Reason: l.Reason})
+				change.Lines = append(change.Lines, QueuePlanLine{Index: l.Index, Text: l.Text, Reason: l.Reason})
 			}
 			row.Suggestions = append(row.Suggestions, change)
 		}
@@ -99,35 +99,35 @@ func (v *view) title(key string) string {
 	return i.Title
 }
 
-func (v *view) viewLane(l wire.QueueLane, state wire.QueueLaneState) wire.QueueViewLane {
+func (v *view) viewLane(l QueueLane, state QueueLaneState) QueueViewLane {
 	list, holds := v.listLane(l, state), v.pick(l, state.LastStarted).holds
-	out := wire.QueueViewLane{Running: []wire.QueueItem{}, Pins: list.Pins, StartWhen: list.StartWhen, AfterPlan: list.AfterPlan,
-		Error: list.Error, Entries: []wire.QueueViewEntry{}}
+	out := QueueViewLane{Running: []QueueItem{}, Pins: list.Pins, StartWhen: list.StartWhen, AfterPlan: list.AfterPlan,
+		Error: list.Error, Entries: []QueueViewEntry{}}
 	for _, k := range list.Running {
-		out.Running = append(out.Running, wire.QueueItem{Key: k, Title: v.title(k)})
+		out.Running = append(out.Running, QueueItem{Key: k, Title: v.title(k)})
 	}
 	for _, e := range list.Entries {
 		_, held := holds[e.Key]
-		out.Entries = append(out.Entries, wire.QueueViewEntry{Key: e.Key, Title: e.Title, Pinned: e.Pinned, Why: e.Why,
+		out.Entries = append(out.Entries, QueueViewEntry{Key: e.Key, Title: e.Title, Pinned: e.Pinned, Why: e.Why,
 			Waits: e.Waits, Held: held})
 	}
 	return out
 }
 
 // needs gives the items that wait for the user: those that autopilot stopped, then those with a session that waits.
-func (v *view) needs(status wire.AutopilotStatus) []wire.QueueNeed {
-	out := []wire.QueueNeed{}
+func (v *view) needs(status AutopilotStatus) []QueueNeed {
+	out := []QueueNeed{}
 	for _, n := range status.NeedsYou {
-		out = append(out, wire.QueueNeed{Key: n.Key, Title: v.title(n.Key), Step: n.Step, Reason: n.Reason, Note: n.Note})
+		out = append(out, QueueNeed{Key: n.Key, Title: v.title(n.Key), Step: n.Step, Reason: n.Reason, Note: n.Note})
 	}
 	prefix := strings.ToUpper(v.snap.Summary.Identifier) + "-"
 	for _, s := range v.facts.sessions {
-		if s.State != wire.PhaseWaiting && s.Reason != wire.ReasonQuestion {
+		if s.State != session.PhaseWaiting && s.Reason != session.ReasonQuestion {
 			continue
 		}
 		for _, k := range keysOf(s) {
-			if strings.HasPrefix(k, prefix) && !slices.ContainsFunc(out, func(n wire.QueueNeed) bool { return n.Key == k }) {
-				out = append(out, wire.QueueNeed{Key: k, Title: v.title(k), Reason: "input"})
+			if strings.HasPrefix(k, prefix) && !slices.ContainsFunc(out, func(n QueueNeed) bool { return n.Key == k }) {
+				out = append(out, QueueNeed{Key: k, Title: v.title(k), Reason: "input"})
 			}
 		}
 	}

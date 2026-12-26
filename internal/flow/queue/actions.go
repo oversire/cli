@@ -11,15 +11,16 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // conditions are the start conditions with their labels.
 var conditions = map[string]string{
-	wire.QueueSlot: "When a slot frees", wire.QueueCIPassed: "After the one above passes CI",
-	wire.QueueDone: "After the one above is done", wire.QueueTonight: "Tonight from 22:00",
+	QueueSlot: "When a slot frees", QueueCIPassed: "After the one above passes CI",
+	QueueDone: "After the one above is done", QueueTonight: "Tonight from 22:00",
 }
 
 // Actions gives the entries of the table.
@@ -125,7 +126,7 @@ func (q *Queue) list(ctx context.Context, c app.Call) (app.Answer, error) {
 		} else {
 			// The lane of a project that is not loaded shows with no plan.
 			account, id, _ := strings.Cut(l.Project, "/")
-			snap.Summary.Identifier, snap.Summary.Ref = l.Identifier, wire.ProjectRef{Account: wire.AccountID{ID: account}, ID: id}
+			snap.Summary.Identifier, snap.Summary.Ref = l.Identifier, session.ProjectRef{Account: vendors.AccountID{ID: account}, ID: id}
 		}
 		v, err := q.view(snap, f)
 		if err != nil {
@@ -152,13 +153,13 @@ func (q *Queue) list(ctx context.Context, c app.Call) (app.Answer, error) {
 		Data: map[string]any{"lanes": out, "plans": plans}}, nil
 }
 
-func (v *view) listLane(l wire.QueueLane, state wire.QueueLaneState) listLane {
+func (v *view) listLane(l QueueLane, state QueueLaneState) listLane {
 	rules := v.q.o.Settings.Now().Project(l.Identifier).Queue
 	running := v.running()
 	out := listLane{Project: l.Identifier, Slots: v.slots(), Running: nonNil(running), StartWhen: rules.StartWhen, AfterPlan: rules.AfterPlan,
 		Pins: nonNil(l.Pins), Ready: []string{}, Error: state.Error, Entries: []listEntry{}}
 	if out.StartWhen == "" {
-		out.StartWhen = wire.QueueSlot
+		out.StartWhen = QueueSlot
 	}
 	if out.AfterPlan == "" {
 		out.AfterPlan = "ship"
@@ -401,7 +402,7 @@ func (q *Queue) copySlots(pk string, n int) error {
 		return err
 	}
 	if !ok {
-		s = wire.PlannerSettings{Project: pk, Mode: "hourly", HoldLimit: defaultHoldLimit, SharedFeature: "serial"}
+		s = PlannerSettings{Project: pk, Mode: "hourly", HoldLimit: defaultHoldLimit, SharedFeature: "serial"}
 	}
 	s.Slots, s.UpdatedAt = n, q.now()
 	return q.planner.Put(pk, s)
@@ -423,7 +424,7 @@ func (q *Queue) setRules(ctx context.Context, c app.Call) (app.Answer, error) {
 	old := q.o.Settings.Now().Project(id).Queue
 	rules := settings.QueueRules{StartWhen: old.StartWhen, AfterPlan: old.AfterPlan}
 	if rules.StartWhen == "" {
-		rules.StartWhen = wire.QueueSlot
+		rules.StartWhen = QueueSlot
 	}
 	if rules.AfterPlan == "" {
 		rules.AfterPlan = "ship"

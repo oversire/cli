@@ -9,11 +9,9 @@ type (
 	QueueTrigger         = queue.QueueTrigger
 	PlannerSettings      = queue.PlannerSettings
 	QueueAutopilot       = queue.QueueAutopilot
-	QueueAutopilotAsk    = queue.QueueAutopilotAsk
 	QueueAutopilotItem   = queue.QueueAutopilotItem
 	QueueAutopilotGlobal = queue.QueueAutopilotGlobal
 	Suggestion           = queue.Suggestion
-	SuggestionEdit       = queue.SuggestionEdit
 )
 
 const (
@@ -21,7 +19,4 @@ const (
 	QueueCIPassed = queue.QueueCIPassed
 	QueueDone     = queue.QueueDone
 	QueueTonight  = queue.QueueTonight
-	AskWaits      = queue.AskWaits
-	AskConfirmed  = queue.AskConfirmed
-	AskDeclined   = queue.AskDeclined
 )

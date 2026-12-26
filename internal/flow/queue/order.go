@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // mapOrder is the order of a queue: the pins first, then the map (critical items, least slack, most unblocked work),

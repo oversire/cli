@@ -15,16 +15,5 @@ type (
 	PlanRelations = work.PlanRelations
 )
 
-// The data of queue.view is in internal/flow/queue.
-type (
-	QueueView       = queue.QueueView
-	QueueProject    = queue.QueueProject
-	QueueViewLane   = queue.QueueViewLane
-	QueueItem       = queue.QueueItem
-	QueueViewEntry  = queue.QueueViewEntry
-	QueueOrderRow   = queue.QueueOrderRow
-	QueueNeed       = queue.QueueNeed
-	QueueMerged     = queue.QueueMerged
-	QueuePlanChange = queue.QueuePlanChange
-	QueuePlanLine   = queue.QueuePlanLine
-)
+// QueueView is the data of the action queue.view (plan.json), which internal/flow/queue holds.
+type QueueView = queue.QueueView

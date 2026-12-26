@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/flow/launch"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // The reads of autopilot: the status of a project, the overview and the dry run.
@@ -41,7 +42,7 @@ func (a *Autopilot) view(ctx context.Context, p work.Snap) (*view, []string, err
 }
 
 // candidates gives the open items of the map in queue order that are in the scope. With no relation read there is none.
-func (v *view) candidates(pins []string, scope *wire.AutopilotScope) []Row {
+func (v *view) candidates(pins []string, scope *AutopilotScope) []Row {
 	if !v.plan.Read() {
 		return nil
 	}
@@ -54,7 +55,7 @@ func (v *view) candidates(pins []string, scope *wire.AutopilotScope) []Row {
 }
 
 // ScopeKeys gives the upper case keys of the scope.
-func ScopeKeys(p work.Snap, scope wire.AutopilotScope) map[string]bool {
+func ScopeKeys(p work.Snap, scope AutopilotScope) map[string]bool {
 	out := map[string]bool{}
 	for _, k := range scope.Keys {
 		out[strings.ToUpper(k)] = true
@@ -77,7 +78,7 @@ func ScopeKeys(p work.Snap, scope wire.AutopilotScope) map[string]bool {
 }
 
 // Plans tells what a plan that passes its review does. With no value, the queue rule of the project applies.
-func (a *Autopilot) Plans(r wire.QueueAutopilot) string {
+func (a *Autopilot) Plans(r QueueAutopilot) string {
 	if r.Plans != "" {
 		return r.Plans
 	}
@@ -108,7 +109,7 @@ func (a *Autopilot) history(ctx context.Context, project string) (history, error
 	}
 	rows, err := a.o.Rows(ctx, project)
 	for _, e := range rows {
-		if e.Kind != wire.KindAutopilotItemStarted {
+		if e.Kind != KindAutopilotItemStarted {
 			continue
 		}
 		var p struct{ Step, Runbook string }
@@ -121,11 +122,11 @@ func (a *Autopilot) history(ctx context.Context, project string) (history, error
 }
 
 // mergedToday gives the items that autopilot merged on the day of now.
-func (a *Autopilot) mergedToday(items []wire.QueueAutopilotItem, h history) []wire.AutopilotMerged {
+func (a *Autopilot) mergedToday(items []QueueAutopilotItem, h history) []AutopilotMerged {
 	now := a.o.Now()
 	y, m, d := now.Date()
 	day := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	var out []wire.AutopilotMerged
+	var out []AutopilotMerged
 	for _, i := range items {
 		if i.State != "merged" || i.UpdatedAt.Before(day) || i.Note == doneNote {
 			continue
@@ -134,27 +135,27 @@ func (a *Autopilot) mergedToday(items []wire.QueueAutopilotItem, h history) []wi
 		if h.planned[i.Key] {
 			what = "plan+code"
 		}
-		out = append(out, wire.AutopilotMerged{Key: i.Key, What: what, At: &i.UpdatedAt, Took: int(i.UpdatedAt.Sub(i.StartedAt).Seconds())})
+		out = append(out, AutopilotMerged{Key: i.Key, What: what, At: &i.UpdatedAt, Took: int(i.UpdatedAt.Sub(i.StartedAt).Seconds())})
 	}
 	return out
 }
 
 // running gives the items in the slots, with the step of the open run of each.
-func (a *Autopilot) running(ctx context.Context, items []wire.QueueAutopilotItem, h history) ([]wire.AutopilotRunning, error) {
-	var runs []wire.RunbookRun
+func (a *Autopilot) running(ctx context.Context, items []QueueAutopilotItem, h history) ([]AutopilotRunning, error) {
+	var runs []runbook.RunbookRun
 	if a.o.Runs != nil {
 		var err error
 		if runs, err = a.o.Runs(ctx); err != nil {
 			return nil, err
 		}
 	}
-	var out []wire.AutopilotRunning
+	var out []AutopilotRunning
 	for _, i := range items {
 		if i.State != "running" {
 			continue
 		}
-		r := wire.AutopilotRunning{Key: i.Key, Step: i.Step, Runbook: h.runbook[i.Key], Since: &i.StartedAt}
-		if n := slices.IndexFunc(runs, func(run wire.RunbookRun) bool { return strings.EqualFold(run.Item.Key, i.Key) }); n >= 0 {
+		r := AutopilotRunning{Key: i.Key, Step: i.Step, Runbook: h.runbook[i.Key], Since: &i.StartedAt}
+		if n := slices.IndexFunc(runs, func(run runbook.RunbookRun) bool { return strings.EqualFold(run.Item.Key, i.Key) }); n >= 0 {
 			run := runs[n]
 			r.Runbook, r.Steps, r.Group = run.Runbook.ID, len(run.Runbook.Steps), run.WorkDir
 			if s := run.Runbook.Step(run.Current); s != nil {
@@ -167,7 +168,7 @@ func (a *Autopilot) running(ctx context.Context, items []wire.QueueAutopilotItem
 }
 
 // limits gives the agents that hold the new starts.
-func (a *Autopilot) limits() []wire.AutopilotLimited {
+func (a *Autopilot) limits() []AutopilotLimited {
 	if a.o.Limits == nil {
 		return nil
 	}
@@ -175,18 +176,18 @@ func (a *Autopilot) limits() []wire.AutopilotLimited {
 }
 
 // heldNote tells why steps wait: one sentence for each reason and end time of the agents that hold.
-func (a *Autopilot) heldNote(project string, limits []wire.AutopilotLimited) string {
+func (a *Autopilot) heldNote(project string, limits []AutopilotLimited) string {
 	if a.o.Holds == nil {
 		return ""
 	}
-	holds := slices.SortedFunc(slices.Values(a.o.Holds(project)), func(x, y wire.AutopilotHold) int { return strings.Compare(x.Step, y.Step) })
+	holds := slices.SortedFunc(slices.Values(a.o.Holds(project)), func(x, y AutopilotHold) int { return strings.Compare(x.Step, y.Step) })
 	type group struct{ why, until string }
 	var order []group
 	agents := map[group][]string{}
 	for _, h := range holds {
 		for _, agent := range h.Agents {
-			l := wire.AutopilotLimited{Agent: agent, ResetsAt: h.Until}
-			if i := slices.IndexFunc(limits, func(l wire.AutopilotLimited) bool { return l.Agent == agent }); i >= 0 {
+			l := AutopilotLimited{Agent: agent, ResetsAt: h.Until}
+			if i := slices.IndexFunc(limits, func(l AutopilotLimited) bool { return l.Agent == agent }); i >= 0 {
 				l = limits[i]
 			}
 			g := group{why: l.Why}
@@ -232,7 +233,7 @@ func (a *Autopilot) HoldText(why, agents string, until *time.Time) string {
 }
 
 // line gives the state of the switch and the pause that holds, as a status and an overview show them.
-func (a *Autopilot) line(r wire.QueueAutopilot, g wire.QueueAutopilotGlobal) (state, pausedBy string, until *time.Time) {
+func (a *Autopilot) line(r QueueAutopilot, g QueueAutopilotGlobal) (state, pausedBy string, until *time.Time) {
 	if r.Mode != modeOn {
 		return modeOff, "", nil
 	}
@@ -247,17 +248,17 @@ func (a *Autopilot) line(r wire.QueueAutopilot, g wire.QueueAutopilotGlobal) (st
 }
 
 // status is the data of autopilot.get.
-func (a *Autopilot) status(ctx context.Context, p work.Snap) (wire.AutopilotStatus, error) {
+func (a *Autopilot) status(ctx context.Context, p work.Snap) (AutopilotStatus, error) {
 	v, pins, err := a.view(ctx, p)
 	if err != nil {
-		return wire.AutopilotStatus{}, err
+		return AutopilotStatus{}, err
 	}
 	return a.statusOf(ctx, p, v, pins)
 }
 
 // statusOf is status from a view that the caller has.
-func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []string) (wire.AutopilotStatus, error) {
-	var none wire.AutopilotStatus
+func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []string) (AutopilotStatus, error) {
+	var none AutopilotStatus
 	r, err := a.record(p)
 	if err != nil {
 		return none, err
@@ -275,7 +276,7 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 	if err != nil {
 		return none, err
 	}
-	st := wire.AutopilotStatus{Project: id, Name: p.Summary.Title, Slots: a.o.Queue.Slots(r.Project), Since: r.Since, Plans: a.Plans(r),
+	st := AutopilotStatus{Project: id, Name: p.Summary.Title, Slots: a.o.Queue.Slots(r.Project), Since: r.Since, Plans: a.Plans(r),
 		Scope: r.Scope, AgentsMay: r.AgentsMay, RunsOn: a.o.Machine, AllPausedUntil: a.ahead(g.PausedUntil), ForecastEnd: a.forecast(v)}
 	st.State, st.PausedBy, st.Until = a.line(r, g)
 	switch {
@@ -284,8 +285,8 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 	case st.State == "paused":
 		st.Note = "Paused until " + a.when(*st.Until) + ". The running step finishes. No new item starts."
 	}
-	if ask := r.Ask; ask != nil && (ask.State == wire.AskWaits || a.now().Sub(ask.At) < answerShown) {
-		st.Ask = &wire.AutopilotAsk{State: ask.State, Agent: ask.Agent, At: &ask.At}
+	if ask := r.Ask; ask != nil && (ask.State == askWaits || a.now().Sub(ask.At) < answerShown) {
+		st.Ask = &AutopilotAsk{State: ask.State, Agent: ask.Agent, At: &ask.At}
 	}
 	limits := a.limits()
 	if st.State == modeOn {
@@ -306,7 +307,7 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 	for _, i := range items {
 		taken[i.Key] = true
 		if i.State == "stopped" || i.State == "waits" {
-			st.NeedsYou = append(st.NeedsYou, wire.AutopilotNeedsYou{Key: i.Key, Step: i.Step, Reason: i.Stop, Note: i.Note})
+			st.NeedsYou = append(st.NeedsYou, AutopilotNeedsYou{Key: i.Key, Step: i.Step, Reason: i.Stop, Note: i.Note})
 		}
 	}
 	st.MergedToday = a.mergedToday(items, h)
@@ -317,7 +318,7 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 		case !taken[row.Key]:
 			st.Ready++
 			if len(st.Next) < shown {
-				n := wire.AutopilotNext{Key: row.Key, Why: row.Why, Run: runOf(row)}
+				n := AutopilotNext{Key: row.Key, Why: row.Why, Run: runOf(row)}
 				if row.Slack != nil {
 					n.Slack = *row.Slack
 				}
@@ -340,8 +341,8 @@ func runOf(r Row) string {
 }
 
 // overview is the data of autopilot.list: the global pause and one line for each project with a switch.
-func (a *Autopilot) overview(ctx context.Context) (wire.AutopilotOverview, error) {
-	o := wire.AutopilotOverview{Projects: []wire.AutopilotProjectLine{}}
+func (a *Autopilot) overview(ctx context.Context) (AutopilotOverview, error) {
+	o := AutopilotOverview{Projects: []AutopilotProjectLine{}}
 	records, err := a.o.Records.All()
 	if err != nil {
 		return o, err
@@ -361,10 +362,10 @@ func (a *Autopilot) overview(ctx context.Context) (wire.AutopilotOverview, error
 	if o.AllPausedUntil = a.ahead(g.PausedUntil); o.AllPausedUntil != nil {
 		o.AllPauseSpec, o.AllPausedBy = g.Spec, g.By
 	}
-	byName := func(x, y wire.QueueAutopilot) int { return strings.Compare(x.Identifier, y.Identifier) }
+	byName := func(x, y QueueAutopilot) int { return strings.Compare(x.Identifier, y.Identifier) }
 	for _, r := range slices.SortedFunc(maps.Values(records), byName) {
-		items := slices.DeleteFunc(slices.Clone(all), func(i wire.QueueAutopilotItem) bool { return i.Project != r.Project })
-		line := wire.AutopilotProjectLine{Project: r.Identifier, Slots: a.o.Queue.Slots(r.Project),
+		items := slices.DeleteFunc(slices.Clone(all), func(i QueueAutopilotItem) bool { return i.Project != r.Project })
+		line := AutopilotProjectLine{Project: r.Identifier, Slots: a.o.Queue.Slots(r.Project),
 			MergedToday: len(a.mergedToday(items, history{}))}
 		if i := slices.IndexFunc(projects, func(s work.Snap) bool { return s.Summary.Ref.StoreKey() == r.Project }); i >= 0 {
 			line.Name = projects[i].Summary.Title
@@ -384,8 +385,8 @@ func (a *Autopilot) overview(ctx context.Context) (wire.AutopilotOverview, error
 }
 
 // preview is the data of autopilot.preview: what on does. It writes nothing.
-func (a *Autopilot) preview(ctx context.Context, p work.Snap, s Scope) (wire.AutopilotPreview, error) {
-	var none wire.AutopilotPreview
+func (a *Autopilot) preview(ctx context.Context, p work.Snap, s Scope) (AutopilotPreview, error) {
+	var none AutopilotPreview
 	r, err := a.record(p)
 	if err != nil {
 		return none, err
@@ -403,8 +404,8 @@ func (a *Autopilot) preview(ctx context.Context, p work.Snap, s Scope) (wire.Aut
 		return none, err
 	}
 	id := p.Summary.Identifier
-	pv := wire.AutopilotPreview{Project: id, Name: p.Summary.Title, Slots: cmp.Or(s.Slots, a.o.Queue.Slots(r.Project)),
-		Plans: cmp.Or(s.Plans, a.Plans(r), "auto"), Order: []wire.AutopilotOrderRow{}, AllPausedUntil: a.ahead(g.PausedUntil),
+	pv := AutopilotPreview{Project: id, Name: p.Summary.Title, Slots: cmp.Or(s.Slots, a.o.Queue.Slots(r.Project)),
+		Plans: cmp.Or(s.Plans, a.Plans(r), "auto"), Order: []AutopilotOrderRow{}, AllPausedUntil: a.ahead(g.PausedUntil),
 		ForecastEnd: a.forecast(v), Refusal: a.refusal(p),
 		Stops: []string{"A decision at a gate", "A failed test", "Review gaps after the rounds", "A step that ends with no verdict",
 			"A merge conflict", "An account limit"}}
@@ -424,7 +425,7 @@ func (a *Autopilot) preview(ctx context.Context, p work.Snap, s Scope) (wire.Aut
 		if ready++; ready > shown {
 			continue
 		}
-		o := wire.AutopilotOrderRow{Key: row.Key, Critical: row.Why == "critical", Unblocks: row.Unblocks, Run: runOf(row), Place: a.place(p, row.Key)}
+		o := AutopilotOrderRow{Key: row.Key, Critical: row.Why == "critical", Unblocks: row.Unblocks, Run: runOf(row), Place: a.place(p, row.Key)}
 		if row.Slack != nil {
 			o.Slack = *row.Slack
 		}
@@ -434,17 +435,17 @@ func (a *Autopilot) preview(ctx context.Context, p work.Snap, s Scope) (wire.Aut
 	plan, planned := a.o.Books.Plan(id)
 	ship, ships := a.o.Books.Ship(id)
 	if planned && ships {
-		book := func(b wire.Runbook) *wire.AutopilotRunbook {
-			return &wire.AutopilotRunbook{ID: b.ID, Name: b.Name, Steps: len(b.Steps)}
+		book := func(b settings.Runbook) *AutopilotRunbook {
+			return &AutopilotRunbook{ID: b.ID, Name: b.Name, Steps: len(b.Steps)}
 		}
-		pv.Runbooks = &wire.AutopilotRunbooks{Plan: book(plan), Ship: book(ship)}
+		pv.Runbooks = &AutopilotRunbooks{Plan: book(plan), Ship: book(ship)}
 	}
 	review := a.o.Settings.Now().Project(id).Review
 	base := "main"
 	if bases := slices.Sorted(maps.Values(review.Bases)); len(bases) > 0 {
 		base = bases[0]
 	}
-	pv.Merge = &wire.AutopilotMerge{Mode: "local", Method: string(review.MergeMethod()), Base: base}
+	pv.Merge = &AutopilotMerge{Mode: "local", Method: string(review.MergeMethod()), Base: base}
 	return pv, nil
 }
 
