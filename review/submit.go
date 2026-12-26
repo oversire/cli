@@ -16,7 +16,7 @@ import (
 // now when it is idle, at the end of its turn when it works, or in a new session in the same folder when it ended.
 // Approve sends nothing. A failed delivery is in the round, not in the error.
 func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (wire.ReviewRound, error) {
-	t, err := e.submitTarget(ctx, key, s)
+	t, err := e.checkSubmit(ctx, key, s)
 	if err != nil {
 		return wire.ReviewRound{}, err
 	}
@@ -40,8 +40,8 @@ type submitTarget struct {
 	heads []wire.ReviewHead
 }
 
-// submitTarget checks a submit of key before it changes the record.
-func (e *Engine) submitTarget(ctx context.Context, key string, s wire.SubmitReview) (t submitTarget, err error) {
+// checkSubmit checks a submit of key before it changes the record.
+func (e *Engine) checkSubmit(ctx context.Context, key string, s wire.SubmitReview) (t submitTarget, err error) {
 	if s.Verdict != wire.VerdictRequestChanges && s.Verdict != wire.VerdictApprove {
 		return t, app.Refuse(app.Invalid, "The verdict %q is not requestChanges or approve.", s.Verdict)
 	}
