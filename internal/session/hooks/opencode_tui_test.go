@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/oversire/cli/internal/session"
@@ -238,5 +239,28 @@ func TestInstallerOpenCodeCompanions(t *testing.T) {
 	}
 	if _, ok := jsoncFS[filepath.Join(home, ".config", "opencode", "tui.json")]; ok {
 		t.Fatal("tui.jsonc exists, but tui.json was written")
+	}
+}
+
+// The daemon calls Status from many goroutines. Run it with -race.
+func TestInstallerParallelStatus(t *testing.T) {
+	screenPath := filepath.Join("/h", ".config", "opencode", "tui.json")
+	fs := memFS{filepath.Join("/h", ".config", "opencode", "x"): []byte("{}")}
+	i := NewInstaller("/h", testExe).WithFS(fs)
+	if _, err := i.Install("opencode"); err != nil {
+		t.Fatal(err)
+	}
+	fs[screenPath] = []byte("[]")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			i.Status()
+			i.Warnings()
+		})
+	}
+	wg.Wait()
+	i.Status()
+	if w := i.Warnings(); len(w) != 1 {
+		t.Fatalf("warnings %v", w)
 	}
 }
