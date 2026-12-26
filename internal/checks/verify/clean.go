@@ -100,7 +100,11 @@ func (c *Cleaner) goCache(ctx context.Context) string {
 		return ""
 	}
 	out, err := ExecRunIn(ctx, "", env, exe, "env", "GOCACHE")
-	if dir := strings.TrimSpace(out); err == nil && filepath.IsAbs(dir) {
+	if err != nil {
+		c.log.WarnContext(ctx, "verify: cannot find the Go build cache, so it is not cleaned", "err", err)
+		return ""
+	}
+	if dir := strings.TrimSpace(out); filepath.IsAbs(dir) {
 		return dir
 	}
 	return ""
