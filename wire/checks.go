@@ -25,7 +25,6 @@ type (
 	CIStateDoc       = checks.CIStateDoc
 	CIFreshness      = checks.CIFreshness
 	CIRunView        = checks.CIRunView
-	PullRow          = checks.PullRow
 	CIRollup         = checks.CIRollup
 	CIRunsPage       = checks.CIRunsPage
 	CIRunAnswer      = checks.CIRunAnswer
