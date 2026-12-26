@@ -342,7 +342,7 @@ func NormalName(raw, dir string) (string, error) {
 		return "", err
 	}
 	if reserved(name) {
-		return "", fmt.Errorf("The artifact name %q is reserved.", name)
+		return "", fmt.Errorf("The artifact name %q is reserved.", name) //nolint:staticcheck // a person reads the text
 	}
 	return name, nil
 }
@@ -364,7 +364,7 @@ func normalName(raw, dir string) (string, error) {
 	}
 	name = strings.Trim(b.String(), "-")
 	if name == "" || len(name) > 64 {
-		return "", fmt.Errorf("The artifact name %q is not valid: use 1 to 64 lower-case letters, digits or hyphens.", raw)
+		return "", fmt.Errorf("The artifact name %q is not valid: use 1 to 64 lower-case letters, digits or hyphens.", raw) //nolint:staticcheck // a person reads the text
 	}
 	return name, nil
 }

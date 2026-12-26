@@ -232,7 +232,7 @@ func (s *Service) Settings() ArtifactSettings {
 	if b, err := os.ReadFile(s.settingsPath()); err == nil {
 		_ = json.Unmarshal(b, &f)
 	}
-	return ArtifactSettings{DesignSystem: f.DesignSystem}
+	return ArtifactSettings(f)
 }
 
 // SetSettings keeps the default design system of the daemon in <root>/settings.json and writes
@@ -253,7 +253,7 @@ func (s *Service) SetSettings(ctx context.Context, in ArtifactSettings, agent st
 			return ArtifactSettings{}, app.Refuse(app.Conflict, "Save %s one time before you make it the default.", rec.Name)
 		}
 	}
-	out, err := json.Marshal(settingsFile{DesignSystem: in.DesignSystem})
+	out, err := json.Marshal(settingsFile(in))
 	if err != nil {
 		return ArtifactSettings{}, err
 	}

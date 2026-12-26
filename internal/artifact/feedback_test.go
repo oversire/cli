@@ -681,7 +681,7 @@ func TestDeliverOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// A wait that loses the race ends by its max, so the test does not wait 25 s.
-			e.svc.Feedback().Wait(ctx, "ui-preview", artifact.ArtifactFeedbackWait{Session: "h2", Harness: "claude", Max: "200ms"})
+			_, _ = e.svc.Feedback().Wait(ctx, "ui-preview", artifact.ArtifactFeedbackWait{Session: "h2", Harness: "claude", Max: "200ms"})
 		}()
 		go func() { defer wg.Done(); e.svc.Feedback().SendRuntime(ctx, rec.ID, "b1") }()
 	}

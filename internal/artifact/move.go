@@ -18,8 +18,7 @@ import (
 // name the account); NotFound for an unknown artifact; a store error. A project with no artifacts
 // gives an empty result, not an error.
 func (s *Service) Move(ctx context.Context, in ArtifactMove, agent string) (ArtifactMoveResult, error) {
-	switch {
-	case (in.Project == "") == (in.ID == ""):
+	if (in.Project == "") == (in.ID == "") {
 		return ArtifactMoveResult{}, app.Refuse(app.Invalid, "Give --project <P> or <id>.")
 	}
 	kind, account, err := settings.ParseArtifactTarget(in.To)

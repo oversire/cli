@@ -841,7 +841,7 @@ func (s *Service) Comments(ref string, args artifacts.CommentsListArgs, in int) 
 func (s *Service) Feedback() *Feedback { return s.feedback }
 
 // Crops gives the worker of the crops of the comments. The daemon runs it.
-func (s *Service) Crops() *crops { return s.crops }
+func (s *Service) Crops() *crops { return s.crops } //nolint:revive // a caller only calls the methods of the worker
 
 // isDoc tells if the artifact id is a doc: a comment on a doc gets no crop yet.
 func (s *Service) isDoc(id string) bool {

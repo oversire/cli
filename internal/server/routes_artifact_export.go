@@ -75,25 +75,25 @@ func exportVersion(q url.Values) (artifact.ArtifactExport, error) {
 	in := artifact.ArtifactExport{Format: artifact.ArtifactExportFormat(q.Get("format")), Board: strings.TrimSpace(q.Get("board")), Paper: q.Get("paper")}
 	switch {
 	case in.Format == "":
-		return in, errors.New("Give format: pdf, png, html, md or docx.")
+		return in, errors.New("Give format: pdf, png, html, md or docx.") //nolint:staticcheck // a person reads the text
 	case !slices.Contains(artifact.ExportFormats(), in.Format):
-		return in, fmt.Errorf("The format %q is not one of pdf, png, html, md or docx.", in.Format)
+		return in, fmt.Errorf("The format %q is not one of pdf, png, html, md or docx.", in.Format) //nolint:staticcheck // a person reads the text
 	}
 	if draft := q.Get("draft"); draft != "" {
 		if draft != "1" && draft != "true" {
-			return in, fmt.Errorf("draft is 1, not %q.", draft)
+			return in, fmt.Errorf("draft is 1, not %q.", draft) //nolint:staticcheck // a person reads the text
 		}
 		in.Draft = true
 	}
 	if raw := q.Get("v"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
-			return in, fmt.Errorf("v %q is not a number from 1.", raw)
+			return in, fmt.Errorf("v %q is not a number from 1.", raw) //nolint:staticcheck // a person reads the text
 		}
 		in.Version = n
 	}
 	if in.Version != 0 && in.Draft {
-		return in, errors.New("Give v or draft, not both.")
+		return in, errors.New("Give v or draft, not both.") //nolint:staticcheck // a person reads the text
 	}
 	return in, nil
 }

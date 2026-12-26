@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,23 +36,6 @@ func TestSlug(t *testing.T) {
 	if len(got) > 40 || got != strings.Repeat("a", 39) {
 		t.Fatalf("long gives %q (%d)", got, len(got))
 	}
-}
-
-// fixedReader gives the same bytes on each read, so NewID makes a chosen suffix.
-type fixedReader struct {
-	b    byte
-	left int
-}
-
-func (r *fixedReader) Read(p []byte) (int, error) {
-	if r.left == 0 {
-		return 0, io.EOF
-	}
-	for i := range p {
-		p[i] = r.b
-		r.left--
-	}
-	return len(p), nil
 }
 
 func TestNewIDRetriesOnClash(t *testing.T) {

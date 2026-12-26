@@ -381,7 +381,7 @@ func TestCropRendererRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			e.svc.Export(context.Background(), "one", artifact.ArtifactExport{Format: artifact.ArtifactExportPDF}, human)
+			_, _ = e.svc.Export(context.Background(), "one", artifact.ArtifactExport{Format: artifact.ArtifactExportPDF}, human)
 		}()
 	}
 	wg.Wait()
