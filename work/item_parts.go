@@ -12,14 +12,29 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+// SessionFact is one agent session of an item. Local: it runs on this machine.
+type SessionFact struct {
+	Machine   string `json:"machine"`
+	Local     bool   `json:"local"`
+	Agent     string `json:"agent"`
+	State     string `json:"state"`
+	Since     string `json:"since"`
+	Repo      string `json:"repo,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
 // ItemParts reads and changes the comments, files and links of an item, and archives, deletes and restores an item.
 // A tracker ref is enough for it, so it also acts on an item that is not loaded.
 type ItemParts struct {
-	b *Board
-	x *Context // the sessions of an item
+	b        *Board
+	sessions func(key string) []SessionFact // of an item
 }
 
-func NewItemParts(b *Board, x *Context) *ItemParts { return &ItemParts{b, x} }
+func NewItemParts(b *Board, sessions func(key string) []SessionFact) *ItemParts {
+	return &ItemParts{b, sessions}
+}
 
 // Actions gives the entries of the table.
 func (p *ItemParts) Actions() []action.Spec {
@@ -74,7 +89,7 @@ func (p *ItemParts) at(ctx context.Context, c action.Call, in any, key *string) 
 
 // idle refuses an item with a session that still runs.
 func (p *ItemParts) idle(key string) error {
-	for _, s := range p.x.o.Sessions(key) {
+	for _, s := range p.sessions(key) {
 		if s.State != string(wire.PhaseDone) && s.State != string(wire.PhaseFailed) {
 			return action.NotAllowed("%s has a live %s session on %s. End it first.", key, s.Agent, s.Machine)
 		}

@@ -16,8 +16,7 @@ import (
 func partsRig(t *testing.T) (r *builtinRig, mux *http.ServeMux, live map[string][]work.SessionFact) {
 	r = newBuiltinRig(t, "ABC")
 	live = map[string][]work.SessionFact{}
-	parts := work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board, Docs: r.docs,
-		Sessions: func(key string) []work.SessionFact { return live[key] }}))
+	parts := work.NewItemParts(r.board, func(key string) []work.SessionFact { return live[key] })
 	r.book.Add(parts.Actions()...)
 	mux = http.NewServeMux()
 	for _, route := range work.NewImages(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {

@@ -37,19 +37,6 @@ type QueueFact struct {
 	Waits     string `json:"waits,omitempty"` // why the entry does not start now
 }
 
-// SessionFact is one agent session of an item. Local: it runs on this machine.
-type SessionFact struct {
-	Machine   string `json:"machine"`
-	Local     bool   `json:"local"`
-	Agent     string `json:"agent"`
-	State     string `json:"state"`
-	Since     string `json:"since"`
-	Repo      string `json:"repo,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Workspace string `json:"workspace,omitempty"`
-	Message   string `json:"message,omitempty"`
-}
-
 type progressFact struct {
 	Done  int `json:"done"`
 	Total int `json:"total"`
