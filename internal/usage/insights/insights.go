@@ -1,4 +1,5 @@
-package work
+// Package insights counts the numbers of the work for Home and Insights.
+package insights
 
 import (
 	"cmp"
@@ -7,32 +8,56 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
-// mergedKept is how long one search for merged pull requests holds.
-const mergedKept = 30 * time.Minute
+// Events gives the event rows and the agent spans.
+type Events interface {
+	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]event.Record, error)
+	Usage() *usage.Store
+}
+
+// Docs gives what the daemon holds of the repos and of the activity of the projects.
+type Docs interface {
+	TrackedRepos(s settings.Settings) []string
+	CodeUser() string // the login of the user on the code host
+	Runs(repo string) ([]checks.CIRun, bool)
+	Changes(repo string) ([]code.ChangeRequest, bool)
+	Activity(prefix string, since time.Time) ([]source.ActivityEntry, error)
+}
+
+// Hosts gives the code host of a repo.
+type Hosts interface {
+	Host(repo string) (code.CodeHost, bool)
+}
+
+const (
+	mergedKept = 30 * time.Minute // how long one search for merged pull requests holds
+	mergeRows  = 1000             // the most merge events of one week
+)
 
 // Insights counts the numbers of Home and Insights.
 type Insights struct {
 	b        *twork.Board
-	docs     *docs.Book
-	repos    Repos
-	events   *events.Store
+	docs     Docs
+	hosts    Hosts
+	events   Events
 	sessions *session.Book
 	first    time.Weekday // the first day of a week, from the locale
 
@@ -42,11 +67,11 @@ type Insights struct {
 
 type mergedList struct {
 	since, at time.Time
-	list      []provider.ChangeRequest
+	list      []code.ChangeRequest
 }
 
-func NewInsights(b *twork.Board, d *docs.Book, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
-	return &Insights{b: b, docs: d, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
+func New(b *twork.Board, d Docs, hosts Hosts, ev Events, sessions *session.Book) *Insights {
+	return &Insights{b: b, docs: d, hosts: hosts, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 
 // locale gives the locale of the machine, for example en_US. "" means that the machine gives none.
@@ -58,8 +83,8 @@ func locale() string {
 	if runtime.GOOS == "darwin" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if out, err := exec.CommandContext(ctx, "defaults", "read", "-g", "AppleLocale").Output(); err == nil {
-			return strings.TrimSpace(string(out))
+		if out, err := proc.Output(ctx, "", nil, "defaults", "read", "-g", "AppleLocale"); err == nil {
+			return out
 		}
 	}
 	return os.Getenv("LANG")
@@ -82,8 +107,8 @@ func firstWeekday(locale string) time.Weekday {
 }
 
 // Actions gives the entries of the table.
-func (in *Insights) Actions() []action.Spec {
-	return []action.Spec{{ID: "insights.summary", Title: "Insights", Kind: action.Read, Command: "insights", Run: in.summary,
+func (in *Insights) Actions() []app.Action {
+	return []app.Action{{ID: "insights.summary", Title: "Insights", Kind: app.ActionRead, Command: "insights", Run: in.summary,
 		Help: "Reads the counters of Home and Insights: failing and running runs, the CI pass rate of 7 days, open PRs and reviews, " +
 			"your items, items closed and PRs merged this week, session hours this week."}}
 }
@@ -105,7 +130,7 @@ func midnight(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
-func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, error) {
+func (in *Insights) summary(ctx context.Context, _ app.Call) (app.Answer, error) {
 	now := in.b.Options().Now().Local()
 	var w week
 	start := midnight(now).AddDate(0, 0, -(int(now.Weekday())-int(in.first)+7)%7)
@@ -114,21 +139,21 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	}
 	projects, err := in.b.Projects()
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	repos := in.docs.TrackedRepos(in.b.Options().Settings.Now())
 	runs, failing, err := in.runs(repos, now)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	prs, reviews := in.pulls(repos)
 	items, progress, err := in.items(projects, w)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	sessions, err := in.work(ctx, w)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	merged := map[string]any{"thisWeek": nil, "perDay": nil}
 	if days, ok := in.mergedPerDay(ctx, repos, w); ok {
@@ -142,7 +167,7 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	if reviews == 1 {
 		reviewWord = "review"
 	}
-	return action.Answer{
+	return app.Answer{
 		Summary: fmt.Sprintf("%d failing %s · %d %s wait · %d items in progress.", failing, runWord, reviews, reviewWord, progress),
 		Data: map[string]any{"runs": runs, "prs": prs, "items": items, "merged": merged, "sessions": sessions,
 			// The first day of the week that the counts of each day are of.
@@ -163,63 +188,92 @@ func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, er
 	if err != nil {
 		return nil, 0, err
 	}
-	from := midnight(now).AddDate(0, 0, -6)
-	var failing, running, good, done int
-	var days [7]struct{ good, done int }
+	t := runTally{now: now, from: midnight(now).AddDate(0, 0, -6), ignored: ignored}
 	for _, repo := range repos {
 		list, _ := in.docs.Runs(repo)
-		stuck := provider.StuckRuns(list, now)
-		latest := map[string]bool{}
-		for _, r := range list {
-			completed := r.Status == "completed"
-			if name := cmp.Or(r.WorkflowName, r.Name); !latest[name] {
-				latest[name] = true
-				// The id of an ignored failure is its run and attempt.
-				if _, ok := ignored[fmt.Sprintf("%s#%d", r.URL, max(1, r.Attempt))]; completed && r.Conclusion == "failure" && !ok {
-					failing++
-				}
-			}
-			if !completed && !slices.ContainsFunc(stuck, func(s provider.StuckRun) bool { return s.Run.ID == r.ID && s.Run.Attempt == r.Attempt }) {
-				running++
-			}
-			at, err := time.Parse(time.RFC3339, r.UpdatedAt)
-			if !completed || r.Conclusion != "success" && r.Conclusion != "failure" || err != nil || at.After(now) || at.Before(from) {
-				continue
-			}
-			d := 0
-			for d < 6 && !at.Before(from.AddDate(0, 0, d+1)) {
-				d++
-			}
-			done, days[d].done = done+1, days[d].done+1
-			if r.Conclusion == "success" {
-				good, days[d].good = good+1, days[d].good+1
-			}
-		}
-	}
-	rate := func(good, done int) *float64 {
-		if done == 0 {
-			return nil
-		}
-		r := float64(good) / float64(done)
-		return &r
+		t.add(list)
 	}
 	daily := []*float64{}
-	for _, d := range days {
-		daily = append(daily, rate(d.good, d.done))
+	for _, d := range t.days {
+		daily = append(daily, d.rate())
 	}
-	return map[string]any{"failing": failing, "running": running, "passRate7d": rate(good, done), "passRateDaily": daily}, failing, nil
+	return map[string]any{"failing": t.failing, "running": t.running, "passRate7d": t.all.rate(), "passRateDaily": daily}, t.failing, nil
+}
+
+// runTally counts the CI runs of the tracked repos.
+type runTally struct {
+	from, now        time.Time
+	ignored          map[string]json.RawMessage // the ignored failures
+	failing, running int
+	all              passRate
+	days             [7]passRate
+}
+
+// add counts the runs of one repo. The newest run comes first.
+func (t *runTally) add(list []checks.CIRun) {
+	stuck := checks.StuckRuns(list, t.now)
+	latest := map[string]bool{}
+	for _, r := range list {
+		completed := r.Status == "completed"
+		if name := cmp.Or(r.WorkflowName, r.Name); !latest[name] {
+			latest[name] = true
+			// The id of an ignored failure is its run and attempt.
+			if _, ok := t.ignored[fmt.Sprintf("%s#%d", r.URL, max(1, r.Attempt))]; completed && r.Conclusion == "failure" && !ok {
+				t.failing++
+			}
+		}
+		if !completed && !slices.ContainsFunc(stuck, func(s checks.StuckRun) bool { return s.Run.ID == r.ID && s.Run.Attempt == r.Attempt }) {
+			t.running++
+		}
+		if completed {
+			t.ended(r)
+		}
+	}
+}
+
+// ended counts a completed run that passed or failed in the 7 days.
+func (t *runTally) ended(r checks.CIRun) {
+	at, err := time.Parse(time.RFC3339, r.UpdatedAt)
+	if r.Conclusion != "success" && r.Conclusion != "failure" || err != nil || at.After(t.now) || at.Before(t.from) {
+		return
+	}
+	d := 0
+	for d < 6 && !at.Before(t.from.AddDate(0, 0, d+1)) {
+		d++
+	}
+	t.all.add(r.Conclusion == "success")
+	t.days[d].add(r.Conclusion == "success")
+}
+
+// passRate counts the runs that passed or failed.
+type passRate struct{ good, done int }
+
+func (p *passRate) add(good bool) {
+	p.done++
+	if good {
+		p.good++
+	}
+}
+
+// rate gives nil with no run.
+func (p passRate) rate() *float64 {
+	if p.done == 0 {
+		return nil
+	}
+	r := float64(p.good) / float64(p.done)
+	return &r
 }
 
 // pulls counts the open pull requests and the reviews that wait for the user. It also gives the review count.
 func (in *Insights) pulls(repos []string) (map[string]any, int) {
-	c, _ := in.docs.Catalog()
+	user := in.docs.CodeUser()
 	var open, reviews int
 	var oldest time.Time
 	for _, repo := range repos {
 		list, _ := in.docs.Changes(repo)
 		open += len(list)
 		for _, p := range list {
-			if p.IsDraft || strings.EqualFold(p.Author.Login, c.Repos.User) {
+			if p.IsDraft || strings.EqualFold(p.Author.Login, user) {
 				continue
 			}
 			reviews++
@@ -251,7 +305,7 @@ func (in *Insights) items(projects []twork.Snap, w week) (map[string]any, int, e
 			mine[p.Summary.Ref.StoreKey()+"|"+i.ID] = true
 			switch {
 			case loaded[i.ParentID] || p.Finished(i, below):
-			case p.Group(i.StatusOptionID) == provider.StatusTodo:
+			case p.Group(i.StatusOptionID) == source.StatusTodo:
 				todo++
 			default:
 				progress++
@@ -281,7 +335,7 @@ func (in *Insights) work(ctx context.Context, w week) (map[string]any, error) {
 	all := in.sessions.All()
 	working := 0
 	for _, s := range all {
-		if s.State == wire.PhaseWorking {
+		if s.State == session.PhaseWorking {
 			working++
 		}
 	}
@@ -289,7 +343,7 @@ func (in *Insights) work(ctx context.Context, w week) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	lanes := map[[2]string][]wire.AgentSpan{}
+	lanes := map[[2]string][]usage.AgentSpan{}
 	for _, s := range spans {
 		k := [2]string{s.Session, s.Subagent}
 		lanes[k] = append(lanes[k], s)
@@ -301,7 +355,7 @@ func (in *Insights) work(ctx context.Context, w week) (map[string]any, error) {
 	}
 	for k, lane := range lanes {
 		for _, g := range usage.Flatten(lane) {
-			if g.Kind == wire.SpanYou {
+			if g.Kind == usage.SpanYou {
 				continue
 			}
 			for d := range parts {
@@ -341,9 +395,9 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 		owners[strings.ToLower(owner)] = r
 	}
 	// The search row has no merge time. The event of the merge gives the day when the daemon saw it.
-	merged, err := in.events.Between(ctx, []string{"pr.merged"}, w[0], w[7], events.MaxLimit)
+	merged, err := in.events.Between(ctx, []string{"pr.merged"}, w[0], w[7], mergeRows)
 	if err != nil {
-		in.b.Options().Log.Warn("insights: no merge events", "err", err)
+		in.b.Options().Log.Warn("insights: no merge events", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	seen := map[string]time.Time{}
 	for _, e := range merged {
@@ -378,7 +432,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 }
 
 // search gives the merged pull requests of one owner since the start of the week. It keeps them for 30 minutes.
-func (in *Insights) search(ctx context.Context, owner, repo string, since time.Time) ([]provider.ChangeRequest, bool) {
+func (in *Insights) search(ctx context.Context, owner, repo string, since time.Time) ([]code.ChangeRequest, bool) {
 	now := in.b.Options().Now()
 	in.mu.Lock()
 	kept, ok := in.merged[owner]
@@ -387,15 +441,15 @@ func (in *Insights) search(ctx context.Context, owner, repo string, since time.T
 	if ok && now.Sub(kept.at) < mergedKept {
 		return kept.list, true
 	}
-	h, found := in.repos.Host(repo)
-	searcher, can := h.(provider.ChangeSearcher)
+	h, found := in.hosts.Host(repo)
+	searcher, can := h.(code.ChangeSearcher)
 	if !found || !can {
 		return nil, true
 	}
-	list, err := searcher.SearchChanges(provider.WithUser(ctx), "author:@me is:merged merged:>="+since.Format(time.DateOnly), 100)
+	list, err := searcher.SearchChanges(vendors.WithUser(ctx), "author:@me is:merged merged:>="+since.Format(time.DateOnly), 100)
 	if err != nil {
-		in.b.Options().Log.Warn("insights: no merged pull requests", "owner", owner, "err", err)
-		return kept.list, ok // an old list of this week is better than none
+		in.b.Options().Log.Warn("insights: no merged pull requests", "owner", owner, "err", err) //nolint:sloglint // the line stays as it was
+		return kept.list, ok                                                                     // an old list of this week is better than none
 	}
 	in.mu.Lock()
 	in.merged[owner] = mergedList{since: since, at: now, list: list}
