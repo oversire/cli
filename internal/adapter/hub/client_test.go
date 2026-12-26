@@ -458,6 +458,9 @@ func TestBadOrderFails(t *testing.T) {
 	got := make(chan session.Message, 1)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
+		// An order with no body has no ID for an answer.
+		c.Write(ctx, websocket.MessageText, []byte(`{"type":"order"}`))
+		c.Write(ctx, websocket.MessageText, []byte(`{"type":"order","order":null}`))
 		c.Write(ctx, websocket.MessageText, []byte(`{"type":"order","order":{"id":"o9","op":"shell","payload":{"cmd":"x"}}}`))
 		got <- next(t, ctx, c)
 		<-ctx.Done()
