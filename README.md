@@ -1236,7 +1236,7 @@ The routes need member access. A member that is not home answers 409 `{"error":"
 
 ### Automations
 
-The daemon of the home runs the automatic work while it holds the lease `automations` (package `automation`). Each job looks at the start, after a change of the work and each minute. A job uses only a project that the daemon read after the start of the jobs.
+The daemon of the home runs the automatic work while it holds the lease `automations` (package `internal/flow/automation`). Each job looks at the start, after a change of the work and each minute. A job uses only a project that the daemon read after the start of the jobs.
 
 | Job | What it does | Switch (default) |
 | --- | --- | --- |
@@ -2126,6 +2126,7 @@ The layout:
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
+| `internal/flow/automation` | The automatic jobs of the home daemon, their memory files and the take of the memory files of the app. |
 | `internal/flow/snap` | The screenshot baskets of the home: their types, their folder, the pictures of a send and the send. |
 | `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
 | `internal/flow/views` | The views of the work that also read CI runs and pull requests: the context of an item, the search and the people. |
