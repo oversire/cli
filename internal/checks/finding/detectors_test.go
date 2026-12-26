@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
 )
 
 var t0 = time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)
@@ -51,18 +51,18 @@ func (s spec) run() ci.HistoryRun {
 	if s.tree == "" {
 		s.tree = "tree" + s.sha
 	}
-	h := ci.HistoryRun{Repo: s.repo, Run: wire.CIRun{
+	h := ci.HistoryRun{Repo: s.repo, Run: checks.CIRun{
 		ID: fmt.Sprint(1000 + seq), Number: seq, Name: s.wf, WorkflowName: s.wf, WorkflowPath: ".github/workflows/" + strings.ToLower(s.wf) + ".yml",
 		Status: "completed", Conclusion: s.result, HeadBranch: s.branch, HeadSha: s.sha, HeadTreeID: s.tree, Event: s.event,
 		URL: "https://example.test/run/" + fmt.Sprint(seq), CreatedAt: at(s.at), StartedAt: at(s.at), UpdatedAt: at(s.at + s.minutes), Attempt: s.attempt,
 	}}
 	if len(s.steps) > 0 {
-		j := wire.CIJob{ID: fmt.Sprint("j", seq), Name: "build", Status: "completed", Conclusion: s.result, StartedAt: at(s.at), CompletedAt: at(s.at + s.minutes), Attempt: 1}
+		j := checks.CIJob{ID: fmt.Sprint("j", seq), Name: "build", Status: "completed", Conclusion: s.result, StartedAt: at(s.at), CompletedAt: at(s.at + s.minutes), Attempt: 1}
 		per := s.minutes / float64(len(s.steps))
 		for i, n := range s.steps {
-			j.Steps = append(j.Steps, wire.CIStep{Name: n, StartedAt: at(s.at + float64(i)*per), CompletedAt: at(s.at + float64(i+1)*per)})
+			j.Steps = append(j.Steps, checks.CIStep{Name: n, StartedAt: at(s.at + float64(i)*per), CompletedAt: at(s.at + float64(i+1)*per)})
 		}
-		h.Jobs = []wire.CIJob{j}
+		h.Jobs = []checks.CIJob{j}
 	}
 	return h
 }
@@ -94,7 +94,7 @@ func only(t *testing.T, cs []Candidate) Candidate {
 func TestPassedInputs(t *testing.T) {
 	runs := history(spec{tree: "T", at: 0, minutes: 30}, spec{tree: "T", at: 40, minutes: 30}, spec{tree: "T", at: 80, minutes: 30}, spec{tree: "T", at: 120, minutes: 30})
 	c := only(t, NewPassedInputs().Detect(input(runs)))
-	if c.Subject != ".github/workflows/ci.yml" || c.Evidence.Count != 3 || c.Minutes30d != 90 || c.Severity != wire.SeverityHigh {
+	if c.Subject != ".github/workflows/ci.yml" || c.Evidence.Count != 3 || c.Minutes30d != 90 || c.Severity != checks.SeverityHigh {
 		t.Fatalf("got %+v", c)
 	}
 	other := history(spec{at: 0, minutes: 30}, spec{at: 40, minutes: 30}, spec{at: 80, minutes: 30}, spec{at: 120, minutes: 30})
@@ -168,7 +168,7 @@ func TestNoTimeout(t *testing.T) {
 	runs := history(spec{wf: "Release", at: 0, minutes: 5}, spec{wf: "Release", at: 10, minutes: 5}, spec{wf: "Release", at: 20, minutes: 5}, spec{wf: "Release", at: 30, minutes: 600})
 	in := input(runs)
 	c := only(t, NewNoTimeout().Detect(in))
-	if c.Evidence.Count != 1 || c.Severity != wire.SeverityHigh || !strings.Contains(c.Evidence.Note, "Limit not checked") {
+	if c.Evidence.Count != 1 || c.Severity != checks.SeverityHigh || !strings.Contains(c.Evidence.Note, "Limit not checked") {
 		t.Fatalf("got %+v", c)
 	}
 	in.Workflows = files{".github/workflows/release.yml": "jobs:\n  a:\n    timeout-minutes: 30"}
@@ -193,7 +193,7 @@ func TestColdBuild(t *testing.T) {
 		warm = append(warm, spec{at: float64(i * 30), minutes: 15, steps: []string{"Checkout", "Restore cache", "Build"}})
 	}
 	c := only(t, NewColdBuild().Detect(input(history(cold...))))
-	if c.Subject != ".github/workflows/ci.yml#build" || c.Evidence.Count != 3 || c.Severity != wire.SeverityLow {
+	if c.Subject != ".github/workflows/ci.yml#build" || c.Evidence.Count != 3 || c.Severity != checks.SeverityLow {
 		t.Fatalf("got %+v", c)
 	}
 	if cs := NewColdBuild().Detect(input(history(warm...))); len(cs) != 0 {
@@ -228,7 +228,7 @@ func TestFanOut(t *testing.T) {
 		specs = append(specs, spec{repo: "acme/app", at: base, minutes: 10}, spec{repo: "acme/pro", wf: "Sync", event: "repository_dispatch", at: base + 12, minutes: 5})
 	}
 	c := only(t, NewFanOut().Detect(input(history(specs...))))
-	if c.Repo != "acme/app" || !strings.HasPrefix(c.Subject, "acme/pro / ") || c.Severity != wire.SeverityLow || c.Evidence.Count != 3 {
+	if c.Repo != "acme/app" || !strings.HasPrefix(c.Subject, "acme/pro / ") || c.Severity != checks.SeverityLow || c.Evidence.Count != 3 {
 		t.Fatalf("got %+v", c)
 	}
 	var far []spec
@@ -278,7 +278,7 @@ func TestReruns(t *testing.T) {
 		specs = append(specs, s)
 	}
 	c := only(t, NewReruns().Detect(input(history(specs...))))
-	if c.Evidence.Count != 4 || c.Severity != wire.SeverityLow {
+	if c.Evidence.Count != 4 || c.Severity != checks.SeverityLow {
 		t.Fatalf("got %+v", c)
 	}
 	specs[0].attempt, specs[1].attempt, specs[2].attempt, specs[3].attempt = 0, 0, 0, 2
@@ -357,7 +357,7 @@ func TestMachineSetup(t *testing.T) {
 func TestMapError(t *testing.T) {
 	in := Input{MapErrors: []MapError{{Repo: "acme/app", Test: "TestA", At: t0, Minutes: 2}, {Repo: "acme/app", Test: "TestA", At: t0, Minutes: 3}, {Repo: "acme/app", Test: "TestB", Minutes: 1}}}
 	cs := NewMapError().Detect(in)
-	if len(cs) != 2 || cs[0].Subject != "TestA" || cs[0].Evidence.Count != 2 || cs[0].Minutes30d != 5 || cs[0].Fix != wire.FixMapChange {
+	if len(cs) != 2 || cs[0].Subject != "TestA" || cs[0].Evidence.Count != 2 || cs[0].Minutes30d != 5 || cs[0].Fix != checks.FixMapChange {
 		t.Fatalf("got %+v", cs)
 	}
 	if cs := NewMapError().Detect(Input{}); len(cs) != 0 {

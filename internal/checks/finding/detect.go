@@ -8,18 +8,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
 )
 
 // Candidate is what a detector sees. The store makes a finding of it.
 type Candidate struct {
 	Detector, Repo, Subject, Title string
 	Workflow, Rule                 string
-	Severity                       wire.VerifySeverity
-	Evidence                       wire.VerifyEvidence
+	Severity                       checks.VerifySeverity
+	Evidence                       checks.VerifyEvidence
 	Minutes30d                     float64
-	Fix                            wire.VerifyFixKind
+	Fix                            checks.VerifyFixKind
 }
 
 // Key is the dedupe key of the finding of the candidate.
@@ -124,7 +124,7 @@ func Key(detector, repo, subject string) string { return detector + "|" + repo +
 const maxEvidenceRuns = 10
 
 // evidenceOf builds the evidence of runs. cost gives the minutes of a run. The longest runs come first.
-func evidenceOf(runs []ci.HistoryRun, cost func(ci.HistoryRun) float64, note string) wire.VerifyEvidence {
+func evidenceOf(runs []ci.HistoryRun, cost func(ci.HistoryRun) float64, note string) checks.VerifyEvidence {
 	type item struct {
 		run     ci.HistoryRun
 		minutes float64
@@ -144,9 +144,9 @@ func evidenceOf(runs []ci.HistoryRun, cost func(ci.HistoryRun) float64, note str
 		}
 		return strings.Compare(a.run.Run.ID, b.run.Run.ID)
 	})
-	ev := wire.VerifyEvidence{Minutes: round1(total), Count: len(runs), Note: note}
+	ev := checks.VerifyEvidence{Minutes: round1(total), Count: len(runs), Note: note}
 	for _, it := range items[:min(len(items), maxEvidenceRuns)] {
-		er := wire.VerifyEvidenceRun{URL: it.run.Run.URL, Minutes: round1(it.minutes), ID: it.run.Run.ID, Number: it.run.Run.Number, Attempt: max(it.run.Run.Attempt, 1)}
+		er := checks.VerifyEvidenceRun{URL: it.run.Run.URL, Minutes: round1(it.minutes), ID: it.run.Run.ID, Number: it.run.Run.Number, Attempt: max(it.run.Run.Attempt, 1)}
 		if at := it.run.Created(); !at.IsZero() {
 			er.At = &at
 		}
