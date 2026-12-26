@@ -14,9 +14,11 @@ import (
 	"unicode"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
 const (
@@ -46,6 +48,63 @@ type intakeItem struct {
 // New starts a session with no item. It makes each check before the first change.
 func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Started, error) {
 	var none Started
+	f, err := d.checkNew(n)
+	if err != nil {
+		return none, err
+	}
+	key := f.project.Summary.Identifier
+	project := f.set.Project(key)
+	standard := cmp.Or(project.Agent, f.set.Projects.Runtime.Agent)
+	name := cmp.Or(n.Agent, standard)
+	title, terminal := sessionTitle(f.text), terminalName(strings.TrimPrefix(name, "orca:"), f.text)
+	agent, err := d.agentOn(f.member.Machine, name, f.project.ProjectSnapshot, Vars{Name: terminal, Key: key, Title: title})
+	if err != nil {
+		return none, err
+	}
+	if name == standard && project.AgentModel != "" {
+		agent.Model = project.AgentModel
+	}
+
+	var item intakeItem
+	var note string
+	prompt := f.text
+	switch {
+	case n.Intake:
+		if item, note, err = d.intake(ctx, who, f, cmp.Or(strings.TrimSpace(n.Title), title), n.Files); err != nil {
+			return none, err
+		}
+		prompt = intakePrompt(f, item, n.Files)
+	case len(n.Files) > 0:
+		if prompt, err = d.filesPrompt(ctx, f, n.Files); err != nil {
+			return none, err
+		}
+	}
+
+	req := wire.LaunchRequest{Repo: f.folder, Prompt: prompt, Title: terminal, InPlace: true}
+	agent.Apply(&req)
+	s, err := d.open(ctx, f.member.Machine, "", req)
+	if err != nil {
+		if item.Key != "" {
+			err = fmt.Errorf("%s is in the intake, but the session did not start: %w", item.Key, err)
+		}
+		return none, err
+	}
+	s.Note = strings.TrimSpace(s.Note + " " + note)
+	return s, nil
+}
+
+// freeStart is the checked part of a session with no item. text is the prompt with no outer space.
+type freeStart struct {
+	project work.Snap
+	set     settings.Settings
+	folder  string
+	member  wire.GroupMember
+	text    string
+}
+
+// checkNew makes each check of New that needs no agent.
+func (d *Desk) checkNew(n wire.NewSession) (freeStart, error) {
+	var none freeStart
 	if list, err := d.o.Board.Projects(); err != nil {
 		return none, err
 	} else if len(list) == 0 || strings.TrimSpace(n.Project) == "" {
@@ -78,63 +137,46 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 	if limit := set.Projects.Capture.Session.MaxBytes; !n.Intake && size > int64(limit) {
 		return none, action.NotAllowed("Files are over %d MB. Turn on intake to send them.", limit>>20)
 	}
+	return freeStart{project: p, set: set, folder: folder, member: member, text: text}, nil
+}
 
-	project := set.Project(key)
-	standard := cmp.Or(project.Agent, set.Projects.Runtime.Agent)
-	name := cmp.Or(n.Agent, standard)
-	title, terminal := sessionTitle(text), terminalName(strings.TrimPrefix(name, "orca:"), text)
-	agent, err := d.agentOn(member.Machine, name, p.ProjectSnapshot, Vars{Name: terminal, Key: key, Title: title})
-	if err != nil {
-		return none, err
-	}
-	if name == standard && project.AgentModel != "" {
-		agent.Model = project.AgentModel
-	}
-
+// intake makes the intake item of a new session and adds the files. note names the files that did not upload.
+func (d *Desk) intake(ctx context.Context, who server.Who, f freeStart, title string, files []string) (intakeItem, string, error) {
+	key := f.project.Summary.Identifier
 	var item intakeItem
-	var note string
-	prompt := text
-	switch {
-	case n.Intake:
-		if err := d.o.Acts.Invoke(ctx, who, "intake.create", map[string]any{"project": key, "title": cmp.Or(strings.TrimSpace(n.Title), title),
-			"body": text}, &item); err != nil {
-			return none, err
-		}
-		note = d.attach(ctx, who, key, item, n.Files)
-		template := cmp.Or(set.Projects.Runtime.SessionIntakePrompt, defaultIntakePrompt)
-		if len(n.Files) == 0 { // the lines about the files drop
-			var lines []string
-			for line := range strings.SplitSeq(template, "\n") {
-				if !strings.Contains(line, "{item}") {
-					lines = append(lines, line)
-				}
-			}
-			template = strings.Join(lines, "\n")
-		}
-		prompt = strings.TrimSpace(strings.NewReplacer("{text}", text, "{key}", item.Key, "{item}", item.ID, "{intake}", item.Intake.ID,
-			"{workspace}", p.Summary.Ref.Account.ID, "{project}", key).Replace(template))
-	case len(n.Files) > 0:
-		paths := n.Files
-		if member.Machine != d.o.Group.Self().Machine {
-			if paths, err = d.copyFiles(ctx, member.Machine, n.Files); err != nil {
-				return none, err
-			}
-		}
-		prompt = strings.TrimSpace(strings.NewReplacer("{text}", text, "{paths}", strings.Join(paths, "\n")).
-			Replace(cmp.Or(set.Projects.Runtime.SessionFilesPrompt, defaultFilesPrompt)))
+	if err := d.o.Acts.Invoke(ctx, who, "intake.create", map[string]any{"project": key, "title": title, "body": f.text}, &item); err != nil {
+		return item, "", err
 	}
+	return item, d.attach(ctx, who, key, item, files), nil
+}
 
-	req := wire.LaunchRequest{Repo: folder, Prompt: prompt, Title: terminal, InPlace: true}
-	agent.Apply(&req)
-	s, err := d.open(ctx, member.Machine, "", req)
-	if err != nil {
-		if item.Key != "" {
-			err = fmt.Errorf("%s is in the intake, but the session did not start: %w", item.Key, err)
+// intakePrompt fills the prompt of a session with an intake item. With no file, the lines about the files drop.
+func intakePrompt(f freeStart, item intakeItem, files []string) string {
+	template := cmp.Or(f.set.Projects.Runtime.SessionIntakePrompt, defaultIntakePrompt)
+	if len(files) == 0 {
+		var lines []string
+		for line := range strings.SplitSeq(template, "\n") {
+			if !strings.Contains(line, "{item}") {
+				lines = append(lines, line)
+			}
 		}
-		return none, err
+		template = strings.Join(lines, "\n")
 	}
-	s.Note = strings.TrimSpace(s.Note + " " + note)
-	return s, nil
+	return strings.TrimSpace(strings.NewReplacer("{text}", f.text, "{key}", item.Key, "{item}", item.ID, "{intake}", item.Intake.ID,
+		"{workspace}", f.project.Summary.Ref.Account.ID, "{project}", f.project.Summary.Identifier).Replace(template))
+}
+
+// filesPrompt gives the files to the machine of the session and fills the prompt that names them.
+func (d *Desk) filesPrompt(ctx context.Context, f freeStart, files []string) (string, error) {
+	paths := files
+	if f.member.Machine != d.o.Group.Self().Machine {
+		var err error
+		if paths, err = d.copyFiles(ctx, f.member.Machine, files); err != nil {
+			return "", err
+		}
+	}
+	return strings.TrimSpace(strings.NewReplacer("{text}", f.text, "{paths}", strings.Join(paths, "\n")).
+		Replace(cmp.Or(f.set.Projects.Runtime.SessionFilesPrompt, defaultFilesPrompt))), nil
 }
 
 // InCheckout makes each check of a session in the checkout of p, and gives its start, so that a caller can make the

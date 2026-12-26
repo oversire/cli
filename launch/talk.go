@@ -103,17 +103,40 @@ func (d *Desk) Session(ctx context.Context, key string) (wire.DaemonSession, boo
 	if err != nil {
 		return none, false, err
 	}
+	started, live := d.startedSession(ctx, key, link.Pane, all, list)
+	if live {
+		return started, true, nil
+	}
+	if s, ok := d.folderSession(key, list); ok {
+		return s, true, nil
+	}
+	if started.ID != "" {
+		return started, true, nil
+	}
+	// The session can be on a machine that does not answer.
+	for _, m := range all {
+		if m.Offline && (m.Machine == d.Machine() || m.Machine == link.Workspace.Account.ID) {
+			return none, false, errors.New(d.offline(m.Machine, m.LastSeen))
+		}
+	}
+	return none, false, nil
+}
+
+// startedSession looks at the start keys of the item, then at pane, the pane of its link. It gives the first live
+// session, else the first ended one with live false.
+func (d *Desk) startedSession(ctx context.Context, key, pane string, all []MachineSessions, list []wire.DaemonSession) (
+	s wire.DaemonSession, live bool) {
 	var steps []string
 	var ended wire.DaemonSession
 	for _, match := range []func(wire.DaemonSession) bool{
 		func(s wire.DaemonSession) bool { return s.Key == "work:"+key },
 		func(s wire.DaemonSession) bool { return slices.Contains(steps, s.ID) },
 		func(s wire.DaemonSession) bool { return slices.Contains(ticket.PlanItems(s), key) },
-		func(s wire.DaemonSession) bool { return link.Pane != "" && s.ID == link.Pane },
+		func(s wire.DaemonSession) bool { return pane != "" && s.ID == pane },
 	} {
 		s, ok := newest(list, match)
 		if ok && ticket.Live(s) {
-			return s, true, nil
+			return s, true
 		}
 		if ok && ended.ID == "" {
 			ended = s
@@ -123,27 +146,26 @@ func (d *Desk) Session(ctx context.Context, key string) (wire.DaemonSession, boo
 			steps = d.stepSessions(ctx, key, all)
 		}
 	}
-	if b, ok := d.o.Bindings.Get(key); ok && b.Mode != wire.WorktreeParent {
-		var in []wire.DaemonSession
-		for _, s := range list {
-			if ticket.Live(s) && strings.EqualFold(s.Machine, b.Machine) && inside(s.Cwd, b.Dir()) {
-				in = append(in, s)
-			}
-		}
-		if len(in) == 1 {
-			return in[0], true, nil
-		}
+	return ended, false
+}
+
+// folderSession gives the only live session in the folder that the item is bound to.
+func (d *Desk) folderSession(key string, list []wire.DaemonSession) (wire.DaemonSession, bool) {
+	var none wire.DaemonSession
+	b, ok := d.o.Bindings.Get(key)
+	if !ok || b.Mode == wire.WorktreeParent {
+		return none, false
 	}
-	if ended.ID != "" {
-		return ended, true, nil
-	}
-	// The session can be on a machine that does not answer.
-	for _, m := range all {
-		if m.Offline && (m.Machine == d.Machine() || m.Machine == link.Workspace.Account.ID) {
-			return none, false, errors.New(d.offline(m.Machine, m.LastSeen))
+	var in []wire.DaemonSession
+	for _, s := range list {
+		if ticket.Live(s) && strings.EqualFold(s.Machine, b.Machine) && inside(s.Cwd, b.Dir()) {
+			in = append(in, s)
 		}
 	}
-	return none, false, nil
+	if len(in) != 1 {
+		return none, false
+	}
+	return in[0], true
 }
 
 // newest gives the last updated match. A live session is before an ended one.
@@ -443,51 +465,72 @@ func (d *Desk) reveal(ctx context.Context, c action.Call) (action.Answer, error)
 		return action.Answer{}, err
 	}
 	self := d.o.Group.Self().Machine
-	var ref wire.SessionRef
-	var what, done, at string
+	var t shown
+	var err error
 	if in.Card != "" {
-		what, done, at = "worktree", "Orca shows the worktree.", self
-		var page wire.DaemonWorkspacesPage
-		if err := d.Call(ctx, self, methodGet, "/v1/workspaces", nil, &page); err != nil {
-			return action.Answer{}, err
-		}
-		for _, w := range page.Workspaces {
-			i := slices.IndexFunc(w.Terminals, func(t wire.DaemonTerminal) bool { return !t.Orphaned })
-			if w.ID == in.Card && i >= 0 {
-				ref = wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: w.Terminals[i].ID}
-			}
-		}
-		// A card that is not here is a card of the sessions machine.
-		if ref.ID == "" {
-			at = d.Machine()
-		}
+		t, err = d.cardTerminal(ctx, self, in.Card)
 	} else {
-		s, ok, err := d.Session(ctx, in.Key)
-		if err != nil {
-			return action.Answer{}, err
-		}
-		if !ok {
-			return action.Answer{}, action.NotAllowed("Give the key of an item with a session.")
-		}
-		what, done, at = "terminal", "Orca shows the terminal of "+strings.ToUpper(strings.TrimSpace(in.Key))+".", s.Machine
-		ref = s.Ref()
-		ref.ID = cmp.Or(s.Terminal, ref.ID)
+		t, err = d.itemTerminal(ctx, in.Key)
 	}
-	elsewhere := fmt.Errorf("Orca cannot show the %s: it runs on %s.", what, at)
-	if at != self || c.Who.Machine != self {
+	if err != nil {
+		return action.Answer{}, err
+	}
+	elsewhere := fmt.Errorf("Orca cannot show the %s: it runs on %s.", t.what, t.at)
+	if t.at != self || c.Who.Machine != self {
 		return action.Answer{}, elsewhere
 	}
-	if ref.ID == "" {
+	if t.ref.ID == "" {
 		return action.Answer{}, errors.New("Orca cannot show the worktree: The worktree has no live terminal.")
 	}
-	err := d.reach(ctx, self, sendWait, methodPost, "/v1/reveal", ref, nil)
+	err = d.reach(ctx, self, sendWait, methodPost, "/v1/reveal", t.ref, nil)
 	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && remote.Code == statusNotImplemented {
 		return action.Answer{}, elsewhere // this machine has no screen for the runtime
 	}
 	if err != nil {
-		return action.Answer{}, fmt.Errorf("Orca cannot show the %s: %w", what, err)
+		return action.Answer{}, fmt.Errorf("Orca cannot show the %s: %w", t.what, err)
 	}
-	return action.Answer{Summary: done}, nil
+	return action.Answer{Summary: t.done}, nil
+}
+
+// shown is the terminal that reveal shows: what it is, the answer of a show, and the machine that has it.
+type shown struct {
+	ref            wire.SessionRef
+	what, done, at string
+}
+
+// cardTerminal gives the terminal of the Orca card on self, the machine of the daemon.
+func (d *Desk) cardTerminal(ctx context.Context, self, card string) (shown, error) {
+	t := shown{what: "worktree", done: "Orca shows the worktree.", at: self}
+	var page wire.DaemonWorkspacesPage
+	if err := d.Call(ctx, self, methodGet, "/v1/workspaces", nil, &page); err != nil {
+		return t, err
+	}
+	for _, w := range page.Workspaces {
+		i := slices.IndexFunc(w.Terminals, func(t wire.DaemonTerminal) bool { return !t.Orphaned })
+		if w.ID == card && i >= 0 {
+			t.ref = wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: w.Terminals[i].ID}
+		}
+	}
+	// A card that is not here is a card of the sessions machine.
+	if t.ref.ID == "" {
+		t.at = d.Machine()
+	}
+	return t, nil
+}
+
+// itemTerminal gives the terminal of the session of the item key.
+func (d *Desk) itemTerminal(ctx context.Context, key string) (shown, error) {
+	s, ok, err := d.Session(ctx, key)
+	if err != nil {
+		return shown{}, err
+	}
+	if !ok {
+		return shown{}, action.NotAllowed("Give the key of an item with a session.")
+	}
+	t := shown{what: "terminal", done: "Orca shows the terminal of " + strings.ToUpper(strings.TrimSpace(key)) + ".", at: s.Machine,
+		ref: s.Ref()}
+	t.ref.ID = cmp.Or(s.Terminal, t.ref.ID)
+	return t, nil
 }
 
 // onMachine runs an action on the machine name. A machine that is offline or unknown gives an answer, not an error.

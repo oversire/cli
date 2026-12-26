@@ -37,21 +37,9 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 		return run, err
 	}
 	key = it.Item.Key
-	books, id := s.o.Books, a.Runbook
-	b, ok := books.Ship(it.Project.Summary.Identifier)
-	if id != "" || !ok {
-		if b, err = books.Find(id); err != nil {
-			return run, err
-		}
-	}
-	if a.At != "" && b.Step(a.At) == nil {
-		return run, action.NotAllowed("%s has no step %s.", b.Name, a.At)
-	}
-	in := strings.ToLower(a.In)
-	if in != "" && in != string(wire.PlaceTab) && in != string(wire.PlaceWorkspace) {
-		return run, errors.New("in is tab or workspace.")
-	}
-	if err := books.Runnable(b); err != nil {
+	books := s.o.Books
+	b, in, err := s.definition(it.Project.Summary.Identifier, a)
+	if err != nil {
 		return run, err
 	}
 	if err := s.o.Desk.KeepRoot(ctx, who, it.Project, a.Root); err != nil {
@@ -80,4 +68,28 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 	}
 	err = s.o.Desk.Call(ctx, s.o.Desk.Machine(), methodPost, "/v1/runbook-runs", req, &run)
 	return run, err
+}
+
+// definition gives the runbook of a start and the place in lower case. It checks both.
+func (s *Starter) definition(project string, a RunAsk) (wire.Runbook, string, error) {
+	var none wire.Runbook
+	books, id := s.o.Books, a.Runbook
+	b, ok := books.Ship(project)
+	if id != "" || !ok {
+		var err error
+		if b, err = books.Find(id); err != nil {
+			return none, "", err
+		}
+	}
+	if a.At != "" && b.Step(a.At) == nil {
+		return none, "", action.NotAllowed("%s has no step %s.", b.Name, a.At)
+	}
+	in := strings.ToLower(a.In)
+	if in != "" && in != string(wire.PlaceTab) && in != string(wire.PlaceWorkspace) {
+		return none, "", errors.New("in is tab or workspace.")
+	}
+	if err := books.Runnable(b); err != nil {
+		return none, "", err
+	}
+	return b, in, nil
 }
