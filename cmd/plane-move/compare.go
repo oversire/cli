@@ -49,8 +49,10 @@ var (
 	mdOnlyRE     = regexp.MustCompile("!\\[\\]\\([^)\\s]*\\)|(?m:^[\\s>]*(?:[0-9]+\\.|-)\\s+(?:\\[[ xX]\\])?)")
 	mdTargetRE   = regexp.MustCompile(`\]\([^)]*\)`)
 	// Marks of Markdown that a text of Plane can also have as plain words: a code fence and the number of a list.
-	mdMarkRE  = regexp.MustCompile("```[\\w+#-]*|\\b[0-9]+\\.(?:[^\\p{L}\\p{N}]|$)")
-	urlRE     = regexp.MustCompile(`https?://[^\s)\]<>"']+`)
+	// The first form is the start of an inline code that holds a fence: the word after the fence stays.
+	mdMarkRE  = regexp.MustCompile("`{4,} +`*|```[\\w+#-]*|\\b[0-9]+\\.(?:[^\\p{L}\\p{N}]|$)")
+	urlRE     = regexp.MustCompile("https?://[^\\s)\\]<>\"'`]+")
+	tickRE    = regexp.MustCompile("`+")
 	wordRE    = regexp.MustCompile(`[\p{L}\p{N}]+`)
 	itemKeyRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
 
@@ -161,7 +163,7 @@ func (f facts) htmlForm(entity, source string) {
 		switch name {
 		case "":
 			shut = false
-			if verbatim == 0 && strings.Count(t[0], "```")%2 == 1 {
+			if verbatim == 0 && fences(t[0])%2 == 1 {
 				if fence < 0 {
 					fence, broken = depth, false
 				} else {
@@ -198,6 +200,16 @@ func (f facts) htmlForm(entity, source string) {
 		}
 	}
 	f.form(entity, breaks, items)
+}
+
+// fences counts the runs of three backticks. A longer run starts an inline code.
+func fences(text string) (n int) {
+	for _, run := range tickRE.FindAllString(text, -1) {
+		if len(run) == 3 {
+			n++
+		}
+	}
+	return n
 }
 
 // markdownForm is htmlForm of the Markdown of the store.
@@ -813,9 +825,10 @@ func plainMarkdown(source string) string {
 }
 
 // fingerprint tells the words of a text. Addresses and item keys do not count: load writes them in a new form. Link
-// targets and marks do not count on both sides, because a text of Plane can have Markdown as plain words.
+// targets and marks do not count on both sides, because a text of Plane can have Markdown as plain words. The same
+// rule holds for an entity: in the code of a store text it is a word, in other text it is not.
 func fingerprint(plain string) string {
-	plain = mdMarkRE.ReplaceAllString(mdTargetRE.ReplaceAllString(plain, "]"), " ")
+	plain = mdMarkRE.ReplaceAllString(mdTargetRE.ReplaceAllString(html.UnescapeString(plain), "]"), " ")
 	words := wordRE.FindAllString(strings.ToLower(itemKeyRE.ReplaceAllString(urlRE.ReplaceAllString(plain, " "), " ")), -1)
 	sum := sha256.Sum256([]byte(strings.Join(words, " ")))
 	return fmt.Sprintf("%d words %x", len(words), sum[:4])

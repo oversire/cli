@@ -27,7 +27,10 @@ func comparePulls(t *testing.T) folder {
 		obj{"id": "in7", "issue": fid(7), "status": 0, "issue_detail": v1Item(fid(7), 7, "FRITZ-triage",
 			// Plane can have Markdown as words: a split fence, the number of a list and a picture in code.
 			"description_html", "<p><code></code>`kotlin<br>val x<br>```</p><p><strong>2.</strong> two</p><p>Only 0. zero</p>"+
-				"<p><code>![a label](https://example.com/p.png)</code></p>")},
+				"<p><code>![a label](https://example.com/p.png)</code></p>"+
+				// The fence of an inline code, entities as words and an address with no host.
+				"<p><code></code><code></code> <code></code><code>t-chart </code><code></code></p><ul><li><p>a</p></li></ul>"+
+				"<p><code>&amp;#x20; &amp;amp; &amp;lt;b&amp;gt;</code> ?a=1&amp;note=2 <code>https://</code></p>")},
 	))
 	f.put("FRITZ/item/"+fid(3)+"/relations.json", obj{"duplicate": []any{fid(4)}, "relates_to": []any{tid}})
 	f.project("TREBI", pidX, v1Item(tid, 1, "TREBI-backlog"))
