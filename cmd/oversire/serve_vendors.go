@@ -136,7 +136,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 		return docs.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
 	itemOf := reviewItems(plan, feed.Changes)
-	landing := review.NewLanding(review.LandingOptions{Board: p.board, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
+	landing := review.NewLanding(review.LandingOptions{Board: p.board, Docs: feed, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
 	var keepers *ci.Keepers
 	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,

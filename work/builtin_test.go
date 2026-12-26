@@ -601,7 +601,7 @@ func TestBuiltinSubItems(t *testing.T) {
 func oldRig(t *testing.T) *builtinRig {
 	r := newBuiltinRig(t, "ABC")
 	addContext(r.rig, contextFacts{})
-	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board,
+	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board, Docs: r.docs,
 		Sessions: func(string) []work.SessionFact { return nil }})).Actions()...)
 	for _, args := range []string{`"title":"Old parent"`, `"title":"Old child","parent":"ABC-1"`,
 		`"title":"Old sibling","parent":"ABC-1"`, `"title":"Open one"`} {
@@ -730,7 +730,7 @@ func TestOldBuiltinItem(t *testing.T) {
 func TestOldLinkedItemReads(t *testing.T) {
 	t.Parallel()
 	r := newBuiltinRig(t, "ABC")
-	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board,
+	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board, Docs: r.docs,
 		Sessions: func(string) []work.SessionFact { return nil }})).Actions()...)
 	load := func() { r.loadClosed(time.Now(), 0) } // FAKE-1 is done, so the board does not have it
 	// asked gives the reads of one item since the last call.

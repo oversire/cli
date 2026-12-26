@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -21,6 +22,7 @@ const (
 // People joins the members of the trackers, the collaborators of the repos and the owner of the group machines.
 type People struct {
 	b        *Board
+	docs     *docs.Book
 	repos    Repos
 	machines func() []wire.GroupMember
 
@@ -28,8 +30,8 @@ type People struct {
 	kept map[string]memberList // by store key of the project, or "*" for all
 }
 
-func NewPeople(b *Board, repos Repos, machines func() []wire.GroupMember) *People {
-	return &People{b: b, repos: repos, machines: machines, kept: map[string]memberList{}}
+func NewPeople(b *Board, d *docs.Book, repos Repos, machines func() []wire.GroupMember) *People {
+	return &People{b: b, docs: d, repos: repos, machines: machines, kept: map[string]memberList{}}
 }
 
 // Actions gives the entries of the table.
@@ -135,7 +137,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 			add(m.Person, ref.Account)
 		}
 	}
-	repos := p.b.repos()
+	repos := TrackedRepos(p.b, p.docs)
 	for _, repo := range repos[:min(len(repos), peopleRepos)] {
 		h, ok := p.repos.Host(repo)
 		if !ok {

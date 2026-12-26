@@ -75,14 +75,14 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
 	book, places, rows, oplog, store, device := p.book, p.places, p.rows, p.oplog, p.store, p.device
 	bindings, acts, relations, asked, keyOf, starts := p.bindings, p.acts, p.relations, p.asked, p.keyOf, p.starts
-	itemCtx := itemContext(work.ContextOptions{Board: p.board, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
+	itemCtx := itemContext(work.ContextOptions{Board: p.board, Docs: p.feed, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
 		Orders: fleet.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
 	parts := work.NewItemParts(p.board, itemCtx)
 	acts.Add(itemCtx.Actions()...)
 	acts.Add(parts.Actions()...)
-	acts.Add(work.NewPeople(p.board, p.poller, store.Members).Actions()...)
-	acts.Add(work.NewSearch(p.board, p.poller, book, 0).Actions()...)
-	acts.Add(work.NewInsights(p.board, p.poller, rows, book).Actions()...)
+	acts.Add(work.NewPeople(p.board, p.feed, p.poller, store.Members).Actions()...)
+	acts.Add(work.NewSearch(p.board, p.feed, p.poller, book, 0).Actions()...)
+	acts.Add(work.NewInsights(p.board, p.feed, p.poller, rows, book).Actions()...)
 	return nil
 }
 

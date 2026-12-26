@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
@@ -39,6 +40,7 @@ const (
 // Options holds what a Cleaner reads and calls. Cmds runs git. ItemOf gives the item key of a pull request.
 type Options struct {
 	Board    *work.Board
+	Docs     *docs.Book
 	Settings *settings.Book
 	Scanner  *binding.Scanner
 	Bindings *binding.Index
@@ -606,7 +608,7 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 			}
 		}
 	}
-	_, repos := c.o.Board.Changes("")
+	_, repos := work.Changes(c.o.Board, c.o.Docs, "")
 	for _, r := range repos {
 		for _, p := range r.List {
 			if p.State == "OPEN" && c.o.ItemOf(r.Repo, p) == key {
@@ -666,7 +668,7 @@ func (c *Cleaner) remoteBranch(ctx context.Context, main, repo, name string, fre
 
 func (c *Cleaner) host(ctx context.Context, repo string) (provider.CodeHost, provider.BranchDeleter, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	host, err := c.o.Board.Host(ctx, wire.AccountID{Provider: "github", ID: owner})
+	host, err := work.Host(ctx, c.o.Board, wire.AccountID{Provider: "github", ID: owner})
 	if err != nil {
 		return nil, nil, err
 	}

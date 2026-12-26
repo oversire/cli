@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -27,6 +28,7 @@ import (
 // ChangeOptions are the parts of Changes.
 type ChangeOptions struct {
 	Board    *work.Board
+	Docs     *docs.Book
 	Settings *settings.Book
 	Acts     *action.Book // run.list, item.link and item.setStatus
 	ItemOf   func(repo string, c provider.ChangeRequest) string
@@ -167,7 +169,7 @@ func (c *Changes) list(_ context.Context, call action.Call) (action.Answer, erro
 		pr   provider.ChangeRequest
 	}
 	var all []found
-	user, repos := c.o.Board.Changes(a.Repo)
+	user, repos := work.Changes(c.o.Board, c.o.Docs, a.Repo)
 	for _, r := range repos {
 		for _, p := range r.List {
 			if (a.Mine == nil || mine(user, p) == *a.Mine) && (a.State == "" || strings.EqualFold(p.State, a.State)) {
@@ -196,7 +198,7 @@ func (c *Changes) loaded(repo string, number int) (user, name string, p provider
 	if repo == "" {
 		return "", "", p, false
 	}
-	user, repos := c.o.Board.Changes(repo)
+	user, repos := work.Changes(c.o.Board, c.o.Docs, repo)
 	for _, r := range repos {
 		if i := slices.IndexFunc(r.List, func(p provider.ChangeRequest) bool { return p.Number == number }); i >= 0 {
 			return user, r.Repo, r.List[i], true
@@ -279,7 +281,7 @@ func (c *Changes) ships(projects ...string) bool {
 
 func codeHost(ctx context.Context, b *work.Board, repo string) (provider.CodeHost, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	return b.Host(ctx, wire.AccountID{Provider: "github", ID: owner})
+	return work.Host(ctx, b, wire.AccountID{Provider: "github", ID: owner})
 }
 
 // record adds the row of a write. The ids are those of code.ChangeRows, so the next read gives no second row.

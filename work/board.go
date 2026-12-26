@@ -133,6 +133,11 @@ func (b *Board) Finished(i Item) bool {
 	return s.finished(i.Item, s.OpenBelow())
 }
 
+// Named finds a status of the project of an item by id, by name or by category word.
+func (b *Board) Named(i Item, word string) (provider.StatusOption, bool) {
+	return withCategories(i.Project, b.o.Settings.Now()).named(word)
+}
+
 // Category gives the category of the status of an item, with the categories of the user.
 func (b *Board) Category(i Item) provider.StatusCategory {
 	return withCategories(i.Project, b.o.Settings.Now()).group(i.Item.StatusOptionID)
@@ -299,7 +304,7 @@ func (b *Board) ticketStore() (ticketStore, error) {
 	if b.base != nil { // the adapter of a draft only records writes
 		b = b.base
 	}
-	return adapter[ticketStore](b.o.Base, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	return Adapter[ticketStore](b.o.Base, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
 }
 
 // stored finds a built-in item that the board did not load: an old closed one, an archived one, or one by an old key.
@@ -470,18 +475,8 @@ func (b *Board) deleted(ctx context.Context, key string) (Item, bool) {
 	return it, err == nil
 }
 
-// repos gives the tracked repos by name, with no case.
-func (b *Board) repos() []string {
-	c, _ := b.o.Docs.Catalog()
-	var out []string
-	for _, r := range docs.PlanOf(b.o.Settings.Now(), c, nil, func(string) bool { return false }).Repos {
-		out = append(out, r.Path)
-	}
-	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
-	return out
-}
-
-func adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, error) {
+// Adapter gives the adapter of an account as a T.
+func Adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, error) {
 	var none T
 	p, err := b.o.Vendors.Provider(ctx, account)
 	if err != nil {
@@ -508,17 +503,7 @@ func (b *Board) open(ctx context.Context, c action.Call, in any, key *string) (I
 
 // Tracker gives the tracker adapter of an account.
 func (b *Board) Tracker(ctx context.Context, account wire.AccountID) (provider.Tracker, error) {
-	return adapter[provider.Tracker](ctx, b, account)
-}
-
-// Host gives the code host adapter of an account.
-func (b *Board) Host(ctx context.Context, account wire.AccountID) (provider.CodeHost, error) {
-	return adapter[provider.CodeHost](ctx, b, account)
-}
-
-// CI gives the CI adapter of an account.
-func (b *Board) CI(ctx context.Context, account wire.AccountID) (provider.CIProvider, error) {
-	return adapter[provider.CIProvider](ctx, b, account)
+	return Adapter[provider.Tracker](ctx, b, account)
 }
 
 // Need gives a capability interface of an adapter. what names the feature in the refusal, for example "links".

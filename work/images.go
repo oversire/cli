@@ -45,7 +45,7 @@ func (b *Board) keeper(ctx context.Context) (provider.BytesKeeper, error) {
 	for b.base != nil {
 		b = b.base
 	}
-	return adapter[provider.BytesKeeper](ctx, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	return Adapter[provider.BytesKeeper](ctx, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
 }
 
 // put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.

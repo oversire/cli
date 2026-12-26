@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -186,6 +187,7 @@ func nonNil[T any](s []T) []T { return append([]T{}, s...) }
 // import work.
 type ContextOptions struct {
 	Board     *Board
+	Docs      *docs.Book
 	Relations *Relations
 	Repos     Repos          // the CI of a repo, for the failed jobs
 	Bindings  *binding.Index // the branch of a checkout
@@ -310,7 +312,7 @@ func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
 	if w, ok := x.o.Bindings.Get(f.Key); ok {
 		links.Worktrees = []poll.Worktree{{Branch: w.Branch, Item: f.Key}}
 	}
-	user, repos := b.Changes("")
+	user, repos := Changes(b, x.o.Docs, "")
 	linked := map[string][]wire.CIRun{}
 	for _, r := range repos {
 		links.Changes = map[string][]provider.ChangeRequest{r.Repo: r.List}
@@ -321,7 +323,7 @@ func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
 					Mine: user != "" && strings.EqualFold(p.Author.Login, user), UpdatedAt: p.UpdatedAt})
 			}
 		}
-		runs, _ := b.o.Docs.Runs(r.Repo)
+		runs, _ := x.o.Docs.Runs(r.Repo)
 		for _, run := range runs {
 			if links.OfRun(r.Repo, run) == f.Key {
 				linked[r.Repo] = append(linked[r.Repo], run)
@@ -424,7 +426,7 @@ func (x *Context) activity(ctx context.Context, f *Facts, s Snap, it Item) {
 		}
 	}
 	if len(list) == 0 {
-		all, err := b.o.Docs.Activity("", time.Time{})
+		all, err := x.o.Docs.Activity("", time.Time{})
 		if err != nil {
 			f.Notes = append(f.Notes, "The activity did not load: "+err.Error())
 		}
@@ -479,7 +481,7 @@ func (x *Context) runs(ctx context.Context, f *Facts, linked map[string][]wire.C
 	all := map[string][]wire.CIRun{}
 	of := func(repo string, branch func(string) bool) []wire.CIRun {
 		if all[repo] == nil {
-			all[repo], _ = x.o.Board.o.Docs.Runs(repo)
+			all[repo], _ = x.o.Docs.Runs(repo)
 			newestFirst(all[repo])
 		}
 		var out []wire.CIRun

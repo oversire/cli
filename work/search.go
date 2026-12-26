@@ -12,6 +12,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -19,14 +20,15 @@ import (
 // Search finds one text in the loaded work, then in the trackers and the code hosts.
 type Search struct {
 	b        *Board
+	docs     *docs.Book
 	repos    Repos
 	sessions *session.Book
 	wait     time.Duration
 }
 
 // NewSearch makes the search. wait is the longest wait for one service; 0 is 8 s.
-func NewSearch(b *Board, repos Repos, sessions *session.Book, wait time.Duration) *Search {
-	return &Search{b: b, repos: repos, sessions: sessions, wait: cmp.Or(wait, 8*time.Second)}
+func NewSearch(b *Board, d *docs.Book, repos Repos, sessions *session.Book, wait time.Duration) *Search {
+	return &Search{b: b, docs: d, repos: repos, sessions: sessions, wait: cmp.Or(wait, 8*time.Second)}
 }
 
 // Actions gives the entries of the table.
@@ -96,18 +98,18 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		}
 	}
 	owners, hosts := []string{}, map[string]provider.CodeHost{}
-	for _, repo := range s.b.repos() {
+	for _, repo := range TrackedRepos(s.b, s.docs) {
 		owner, _, _ := strings.Cut(repo, "/")
 		if h, ok := s.repos.Host(repo); ok && hosts[strings.ToLower(owner)] == nil {
 			owners, hosts[strings.ToLower(owner)] = append(owners, owner), h
 		}
-		prs, _ := s.b.o.Docs.Changes(repo)
+		prs, _ := s.docs.Changes(repo)
 		for _, p := range prs {
 			if hit(p.Title, p.HeadRefName, "#"+strconv.Itoa(p.Number)) {
 				add("prs", row{"repo": repo, "number": p.Number, "title": p.Title, "state": p.State, "url": p.URL})
 			}
 		}
-		runs, _ := s.b.o.Docs.Runs(repo)
+		runs, _ := s.docs.Runs(repo)
 		for _, r := range runs {
 			if hit(r.DisplayTitle, r.HeadBranch, r.WorkflowName, r.Name) {
 				add("runs", row{"repo": repo, "id": r.ID, "title": r.DisplayTitle, "branch": r.HeadBranch, "status": cmp.Or(r.Conclusion, r.Status)})

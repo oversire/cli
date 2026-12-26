@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -28,6 +29,7 @@ const mergedKept = 30 * time.Minute
 // Insights counts the numbers of Home and Insights.
 type Insights struct {
 	b        *Board
+	docs     *docs.Book
 	repos    Repos
 	events   *events.Store
 	sessions *session.Book
@@ -42,8 +44,8 @@ type mergedList struct {
 	list      []provider.ChangeRequest
 }
 
-func NewInsights(b *Board, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
-	return &Insights{b: b, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
+func NewInsights(b *Board, d *docs.Book, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
+	return &Insights{b: b, docs: d, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 
 // locale gives the locale of the machine, for example en_US. "" means that the machine gives none.
@@ -113,7 +115,7 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	if err != nil {
 		return action.Answer{}, err
 	}
-	repos := in.b.repos()
+	repos := TrackedRepos(in.b, in.docs)
 	runs, failing, err := in.runs(repos, now)
 	if err != nil {
 		return action.Answer{}, err
@@ -164,7 +166,7 @@ func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, er
 	var failing, running, good, done int
 	var days [7]struct{ good, done int }
 	for _, repo := range repos {
-		list, _ := in.b.o.Docs.Runs(repo)
+		list, _ := in.docs.Runs(repo)
 		stuck := provider.StuckRuns(list, now)
 		latest := map[string]bool{}
 		for _, r := range list {
@@ -209,11 +211,11 @@ func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, er
 
 // pulls counts the open pull requests and the reviews that wait for the user. It also gives the review count.
 func (in *Insights) pulls(repos []string) (map[string]any, int) {
-	c, _ := in.b.o.Docs.Catalog()
+	c, _ := in.docs.Catalog()
 	var open, reviews int
 	var oldest time.Time
 	for _, repo := range repos {
-		list, _ := in.b.o.Docs.Changes(repo)
+		list, _ := in.docs.Changes(repo)
 		open += len(list)
 		for _, p := range list {
 			if p.IsDraft || strings.EqualFold(p.Author.Login, c.Repos.User) {
@@ -255,7 +257,7 @@ func (in *Insights) items(projects []Snap, w week) (map[string]any, int, error) 
 			}
 		}
 	}
-	activity, err := in.b.o.Docs.Activity("", w[0])
+	activity, err := in.docs.Activity("", w[0])
 	if err != nil {
 		return nil, 0, err
 	}

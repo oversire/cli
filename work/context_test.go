@@ -54,6 +54,7 @@ func addContext(r *rig, in contextFacts) (jobCalls *int) {
 	jobCalls = new(int)
 	r.book.Add(work.NewContext(work.ContextOptions{
 		Board:     r.board,
+		Docs:      r.docs,
 		Relations: work.NewRelations(r.board, filepath.Join(r.t.TempDir(), "relations.json")),
 		Repos:     jobRepos{providertest.NewFakeCI(), jobCalls},
 		Bindings:  binding.NewIndex("mbp", nil),
