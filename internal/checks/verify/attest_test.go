@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -10,8 +11,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/server"
 )
 
 type attestGit struct{ remote string }
@@ -63,17 +62,18 @@ func newAttestRig(t *testing.T, remote string) *attestRig {
 	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", home: "mbp"}
-	fwd := webserver.NewForward(g, http.DefaultClient)
 	r := &attestRig{l: l, gh: &fakeGH{}, rows: &statusRows{}, push: Push{Dir: "/w", Remote: "origin", Branch: "main", SHA: "c1"}}
 	r.sets = fixedSettings{"o/r": settings(checks.VerifyJobCover{Job: "test", Commands: []string{"go test ./..."}},
 		checks.VerifyJobCover{Job: "lint", Commands: []string{"cli:make lint"}})}
 	srv := newLateServer(t)
-	settingsRoute := server.Route{Pattern: "GET /v1/verify/settings", Access: server.Member, Handle: func(w http.ResponseWriter, req *http.Request) {
-		s, _ := r.sets.Settings(req.URL.Query().Get("repo"))
-		server.WriteJSON(w, http.StatusOK, s)
-	}}
-	srv.Mount(NewRepoRoutes(l, r.sets, fwd, func() string { return "mbp" }).Routes(), NewLedgerRoutes(l, fwd, func() string { return "mbp" }, nil).Routes(),
-		[]server.Route{settingsRoute})
+	settingsRoute := func(mux *http.ServeMux) {
+		mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, req *http.Request) {
+			s, _ := r.sets.Settings(req.URL.Query().Get("repo"))
+			json.NewEncoder(w).Encode(s)
+		})
+	}
+	self := func() string { return "mbp" }
+	srv.Mount(TestRepo{l, r.sets, g, self}, TestLedger{l, g, self, nil}, settingsRoute)
 	clock, move := fixedClock(t0)
 	r.move = move
 	r.a = NewAttestor(attestGit{remote: remote}, testHome(g, srv.URL), r.gh, r.rows, "mbp", clock, nil)

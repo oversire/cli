@@ -5,16 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
 )
 
 const statsDay = 24 * time.Hour
@@ -246,24 +242,4 @@ func (b *Broker) Stats(ctx context.Context, days int, org string) (checks.Verify
 		}
 	}
 	return s, nil
-}
-
-// stats serves GET /v1/verify/stats?days=7|30&org=.
-func (b *Broker) stats(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	days := 7
-	if v := q.Get("days"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n != 7 && n != 30 {
-			server.Fail(w, app.Refuse(app.Invalid, "Give days as 7 or 30."))
-			return
-		}
-		days = n
-	}
-	s, err := b.Stats(r.Context(), days, strings.TrimSpace(q.Get("org")))
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, s)
 }

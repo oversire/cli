@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -24,7 +23,7 @@ import (
 )
 
 const (
-	maxFilesTar   = 200 << 20        // the tar of the files that are not in a commit
+	MaxFilesTar   = 200 << 20        // the tar of the files that are not in a commit
 	noAnswerFor   = 90 * time.Second // then the run stays here
 	followWait    = 30 * time.Second
 	deletedList   = ".oversire-deleted"
@@ -169,7 +168,7 @@ func (b *Broker) remoteRequest(ctx context.Context, l *liveRun, sent sentCommits
 // postRun asks the target to take the run.
 func (b *Broker) postRun(ctx context.Context, l *liveRun, rem checks.VerifyRemote, to endpoint) error {
 	// The target can install the pins before it answers.
-	post := callTimeout
+	post := CallTimeout
 	if len(l.install) > 0 || slices.ContainsFunc(rem.Run.Toolchains, func(p checks.VerifyToolchain) bool {
 		return p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work")
 	}) {
@@ -177,7 +176,7 @@ func (b *Broker) postRun(ctx context.Context, l *liveRun, rem checks.VerifyRemot
 	}
 	cctx, cancel := context.WithTimeout(ctx, post)
 	var accepted checks.VerifyRun
-	_, err := doJSON(cctx, b.place.peers, http.MethodPost, to.base+"/v1/verify/remote", nil, to.token, rem, &accepted)
+	_, err := doJSON(cctx, b.place.peers, "POST", to.base+"/v1/verify/remote", nil, to.token, rem, &accepted)
 	cancel()
 	if err == nil {
 		return nil
@@ -185,9 +184,9 @@ func (b *Broker) postRun(ctx context.Context, l *liveRun, rem checks.VerifyRemot
 	var se *statusError
 	refused := errors.As(err, &se) && se.Status/100 == 4
 	switch {
-	case refused && se.Status == http.StatusConflict && se.Text == errNoFreeSlot.Error():
+	case refused && se.Status == statusConflict && se.Text == errNoFreeSlot.Error():
 		return ranHere("%s said: %w", to.machine, errNoFreeSlot)
-	case refused && se.Status == http.StatusConflict:
+	case refused && se.Status == statusConflict:
 		return ranHere("%s said: %s", to.machine, se.Text)
 	case !refused:
 		b.cancelRemote(to.base, to.token, l.run.ID) // the target can have the run
@@ -240,7 +239,7 @@ func (b *Broker) prepareCommand(ctx context.Context, repo string) string {
 	if b.o.Prepare == nil {
 		return ""
 	}
-	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	cctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
 	cmd, err := b.o.Prepare(cctx, repo)
 	if err != nil {
@@ -408,7 +407,7 @@ func writeFilesTar(w io.Writer, root string, present, deleted []string, mark map
 		if mark[p] {
 			hdr.PAXRecords = map[string]string{ignoredMark: "1"}
 		}
-		if total += hdr.Size; total > maxFilesTar {
+		if total += hdr.Size; total > MaxFilesTar {
 			return errors.New("The changed files are over 200 MB.")
 		}
 		if err := writeTarFile(tw, hdr, full); err != nil {
@@ -500,8 +499,8 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 	query := url.Values{}
 	for {
 		var r checks.VerifyRun
-		cctx, cancel := context.WithTimeout(ctx, followWait+callTimeout)
-		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id), query, token, nil, &r)
+		cctx, cancel := context.WithTimeout(ctx, followWait+CallTimeout)
+		_, err := doJSON(cctx, b.place.peers, "GET", base+"/v1/verify/runs/"+url.PathEscape(id), query, token, nil, &r)
 		cancel()
 		query.Set("wait", followWait.String())
 		var se *statusError
@@ -525,7 +524,7 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 			}
 			b.mirror(ctx, l, r)
 			continue
-		case errors.As(err, &se) && se.Status == http.StatusNotFound:
+		case errors.As(err, &se) && se.Status == statusNotFound:
 			return fmt.Errorf("Ran here. %s lost the run.", machine)
 		case b.clock().Sub(last) >= noAnswerFor:
 			b.cancelRemote(base, token, id)
@@ -543,9 +542,9 @@ func (b *Broker) remoteTail(ctx context.Context, base, token, id string, lines i
 	var data string
 	var after int64
 	for range handBackPages {
-		cctx, cancel := context.WithTimeout(ctx, callTimeout)
+		cctx, cancel := context.WithTimeout(ctx, CallTimeout)
 		var lg checks.VerifyLog
-		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id)+"/log", url.Values{"after": {fmt.Sprint(after)}}, token, nil, &lg)
+		_, err := doJSON(cctx, b.place.peers, "GET", base+"/v1/verify/runs/"+url.PathEscape(id)+"/log", url.Values{"after": {fmt.Sprint(after)}}, token, nil, &lg)
 		cancel()
 		if err != nil {
 			return ""
@@ -571,9 +570,9 @@ func (b *Broker) remoteTail(ctx context.Context, base, token, id string, lines i
 
 // cancelRemote tells the target to stop a run. It does not wait for the answer.
 func (b *Broker) cancelRemote(base, token, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), CallTimeout)
 	defer cancel()
-	_, _ = doJSON(ctx, b.place.peers, http.MethodPost, base+"/v1/verify/remote/"+url.PathEscape(id)+"/cancel", nil, token, struct{}{}, nil)
+	_, _ = doJSON(ctx, b.place.peers, "POST", base+"/v1/verify/remote/"+url.PathEscape(id)+"/cancel", nil, token, struct{}{}, nil)
 }
 
 // mirror copies the start and the stall mark of a run on the target to the local record and to home. The target
@@ -629,9 +628,9 @@ func (b *Broker) remoteLog(ctx context.Context, run checks.VerifyRun, after, tai
 		if tail > 0 {
 			q.Set("tail", fmt.Sprint(tail))
 		}
-		cctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
+		cctx, cancel := context.WithTimeout(ctx, wait+CallTimeout)
 		var lg checks.VerifyLog
-		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(run.ID)+"/log", q, token, nil, &lg)
+		_, err := doJSON(cctx, b.place.peers, "GET", base+"/v1/verify/runs/"+url.PathEscape(run.ID)+"/log", q, token, nil, &lg)
 		cancel()
 		if err == nil {
 			return lg, nil

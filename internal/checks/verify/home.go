@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"syscall"
 	"time"
@@ -40,7 +39,7 @@ type Peers interface {
 }
 
 const (
-	callTimeout  = 10 * time.Second
+	CallTimeout  = 10 * time.Second
 	maxHomeReply = 8 << 20
 )
 
@@ -50,7 +49,7 @@ type HomeClient struct {
 	local   string
 	peers   Peers         // for the daemon of this machine
 	member  Peers         // for a different home: it marks each call as forwarded
-	Timeout time.Duration // for a call with no wait; 0 is callTimeout
+	Timeout time.Duration // for a call with no wait; 0 is CallTimeout
 }
 
 // NewHomeClient makes the client. local is the loopback base of this daemon, for the case that this machine is home.
@@ -67,18 +66,18 @@ func (h *HomeClient) IsHome() bool {
 
 // Claim calls POST /v1/verify/ledger/claim.
 func (h *HomeClient) Claim(ctx context.Context, c checks.VerifyClaim) (a checks.VerifyClaimAnswer, err error) {
-	err = h.do(ctx, http.MethodPost, "/v1/verify/ledger/claim", nil, 0, c, &a)
+	err = h.do(ctx, "POST", "/v1/verify/ledger/claim", nil, 0, c, &a)
 	return a, err
 }
 
 // Put calls PUT /v1/verify/ledger/runs/{id}. An older home refuses the stall field with 400; then Put sends the run again without it.
 func (h *HomeClient) Put(ctx context.Context, r checks.VerifyRun) error {
 	path := "/v1/verify/ledger/runs/" + url.PathEscape(r.ID)
-	err := h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
+	err := h.do(ctx, "PUT", path, nil, 0, r, nil)
 	var he *HomeError
-	if r.Stall != nil && errors.As(err, &he) && he.Status == http.StatusBadRequest {
+	if r.Stall != nil && errors.As(err, &he) && he.Status == statusBadRequest {
 		r.Stall = nil
-		return h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
+		return h.do(ctx, "PUT", path, nil, 0, r, nil)
 	}
 	return err
 }
@@ -89,7 +88,7 @@ func (h *HomeClient) Get(ctx context.Context, id string, wait time.Duration) (r 
 	if wait > 0 {
 		q = url.Values{"wait": {wait.String()}}
 	}
-	err = h.do(ctx, http.MethodGet, "/v1/verify/ledger/runs/"+url.PathEscape(id), q, wait, nil, &r)
+	err = h.do(ctx, "GET", "/v1/verify/ledger/runs/"+url.PathEscape(id), q, wait, nil, &r)
 	return r, err
 }
 
@@ -104,7 +103,7 @@ func (h *HomeClient) List(ctx context.Context, q ListQuery) (p checks.VerifyRuns
 	if q.Limit > 0 {
 		v.Set("limit", fmt.Sprint(q.Limit))
 	}
-	err = h.do(ctx, http.MethodGet, "/v1/verify/ledger/runs", v, 0, nil, &p)
+	err = h.do(ctx, "GET", "/v1/verify/ledger/runs", v, 0, nil, &p)
 	return p, err
 }
 
@@ -114,7 +113,7 @@ func (h *HomeClient) do(ctx context.Context, method, path string, q url.Values, 
 	if self {
 		base, peers = h.local, h.peers
 	}
-	limit := cmpDuration(h.Timeout, callTimeout)
+	limit := cmpDuration(h.Timeout, CallTimeout)
 	ctx, cancel := context.WithTimeout(ctx, wait+limit)
 	defer cancel()
 	status, err := doJSON(ctx, peers, method, base+path, q, token, body, out)
@@ -139,6 +138,18 @@ func (h *HomeClient) do(ctx context.Context, method, path string, q url.Values, 
 	return &HomeError{Text: home + " (home) is offline."}
 }
 
+// The HTTP statuses of the answers of home and of a member that Verify looks at.
+const (
+	statusOK             = 200
+	statusBadRequest     = 400
+	statusNotFound       = 404
+	statusRequestTimeout = 408
+	statusConflict       = 409
+	statusBadGateway     = 502
+	statusUnavailable    = 503
+	statusGatewayTimeout = 504
+)
+
 // Offline is true when the home gave no answer: status 0, 502, 503 or 504.
 func Offline(err error) bool {
 	var he *HomeError
@@ -146,7 +157,7 @@ func Offline(err error) bool {
 		return false
 	}
 	switch he.Status {
-	case 0, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	case 0, statusBadGateway, statusUnavailable, statusGatewayTimeout:
 		return true
 	}
 	return false
@@ -155,7 +166,7 @@ func Offline(err error) bool {
 // homeGone is true when the ledger of home cannot be used now: no answer, or a home daemon with no ledger routes.
 func homeGone(err error) bool {
 	var he *HomeError
-	return Offline(err) || errors.As(err, &he) && he.Status == http.StatusNotFound
+	return Offline(err) || errors.As(err, &he) && he.Status == statusNotFound
 }
 
 // statusError is a reply with a status that is not 2xx.
@@ -195,12 +206,12 @@ func doJSON(ctx context.Context, p Peers, method, rawURL string, q url.Values, t
 		return 0, cause(err)
 	}
 	if out == nil || len(data) == 0 {
-		return http.StatusOK, nil
+		return statusOK, nil
 	}
 	if err := json.Unmarshal(data[:min(len(data), maxHomeReply)], out); err != nil {
-		return http.StatusOK, &statusError{Status: http.StatusBadGateway, Text: "The answer is not valid."}
+		return statusOK, &statusError{Status: statusBadGateway, Text: "The answer is not valid."}
 	}
-	return http.StatusOK, nil
+	return statusOK, nil
 }
 
 // cause gives the error of the request itself for a call with no answer. A run record shows its text.

@@ -10,8 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net/http"
-	"net/http/cgi"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,19 +21,18 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/server"
 )
 
 const (
-	refKeep     = 24 * time.Hour
-	slotKeep    = 14 * 24 * time.Hour
-	refLockAge  = 10 * time.Minute
-	filesWait   = 2 * time.Minute // how long a run waits for its files
-	maxGitBody  = 4 << 30
-	maxRemoteIn = 1 << 20
-	slotMarker  = ".oversire-slot" // in the slot root of a run with links: one line "<path> <owner>/<name>" for each checkout
+	refKeep    = 24 * time.Hour
+	slotKeep   = 14 * 24 * time.Hour
+	refLockAge = 10 * time.Minute
+	filesWait  = 2 * time.Minute // how long a run waits for its files
+	maxGitBody = 4 << 30
+	slotMarker = ".oversire-slot" // in the slot root of a run with links: one line "<path> <owner>/<name>" for each checkout
 )
 
 var (
@@ -128,102 +125,57 @@ func (t *Target) repoDir(owner, name string) string {
 	return filepath.Join(t.dir, "repos", owner, name+".git")
 }
 
-func (t *Target) takes() bool { return t.b.o.TakeRemote != nil && t.b.o.TakeRemote() }
+// Takes tells if this machine takes runs from other machines.
+func (t *Target) Takes() bool { return t.b.o.TakeRemote != nil && t.b.o.TakeRemote() }
 
-func (t *Target) Routes() []server.Route {
-	daemon := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if c := callerOf(r); !c.IsDaemon() {
-				server.WriteError(w, http.StatusForbidden, "Only a daemon of the group can call this route.")
-				return
-			}
-			next(w, r)
-		}
-	}
-	return []server.Route{
-		{Pattern: "GET /v1/verify/git/{path...}", Access: server.Member, Handle: daemon(t.gitHTTP)},
-		{Pattern: "POST /v1/verify/git/{path...}", Access: server.Member, Handle: daemon(t.gitHTTP)},
-		{Pattern: "POST /v1/verify/remote", Access: server.Member, Handle: daemon(t.remote)},
-		{Pattern: "PUT /v1/verify/remote/{id}/files", Access: server.Member, Handle: daemon(t.putFiles)},
-		{Pattern: "POST /v1/verify/remote/{id}/cancel", Access: server.Member, Handle: daemon(t.cancel)},
-	}
-}
+// Log is the log of the target.
+func (t *Target) Log() *slog.Logger { return t.log }
 
-// gitHTTP serves git smart HTTP for the mirror checkouts. It makes the bare repo at the first call.
-func (t *Target) gitHTTP(w http.ResponseWriter, r *http.Request) {
-	if !t.takes() {
-		server.WriteError(w, http.StatusForbidden, "This machine does not take runs from other machines.")
-		return
-	}
-	parts := strings.SplitN(r.PathValue("path"), "/", 3)
+// MaxPush is the most of a push that the git route takes.
+func (t *Target) MaxPush() int64 { return t.maxGitBody }
+
+// GitRepoPath gives the owner and the name of the path of the git route: <owner>/<name>.git/<file>.
+func GitRepoPath(p string) (owner, name string, ok bool) {
+	parts := strings.SplitN(p, "/", 3)
 	if len(parts) < 3 || !segmentRe.MatchString(parts[0]) || !strings.HasSuffix(parts[1], ".git") || !segmentRe.MatchString(strings.TrimSuffix(parts[1], ".git")) {
-		server.WriteError(w, http.StatusBadRequest, "The repo path is not valid.")
-		return
+		return "", "", false
 	}
-	bin, err := proc.LookPath("git")
-	if err != nil {
-		server.WriteError(w, http.StatusServiceUnavailable, "git is not installed.")
-		return
-	}
-	if err := t.ensureRepo(r.Context(), parts[0], strings.TrimSuffix(parts[1], ".git")); err != nil {
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, t.maxGitBody)
-	if r.ContentLength < 0 || slices.Contains(r.TransferEncoding, "chunked") {
-		cleanup, err := t.spoolBody(r)
-		var tooBig *http.MaxBytesError
-		switch {
-		case errors.As(err, &tooBig):
-			limit := fmt.Sprintf("%d bytes", t.maxGitBody)
-			if t.maxGitBody%(1<<30) == 0 {
-				limit = fmt.Sprintf("%d GB", t.maxGitBody>>30)
-			}
-			server.WriteError(w, http.StatusRequestEntityTooLarge, "The push is over "+limit+".")
-			return
-		case err != nil:
-			server.WriteError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		defer cleanup()
-	}
-	h := &cgi.Handler{
-		Path: bin, Args: []string{"http-backend"}, Root: "/v1/verify/git",
-		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Join(t.dir, "repos"), "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
-			"HOME=" + t.dir, "REMOTE_USER=" + callerOf(r).Machine},
-		Logger: slog.NewLogLogger(t.log.Handler(), slog.LevelDebug),
-	}
-	h.ServeHTTP(w, r)
+	return parts[0], strings.TrimSuffix(parts[1], ".git"), true
 }
 
-// spoolBody copies a chunked body to a temp file, because CGI needs a Content-Length. cleanup deletes the file.
-func (t *Target) spoolBody(r *http.Request) (cleanup func(), err error) {
+// GitEnv is the env of git http-backend for the mirrors. user is the machine of the caller.
+func (t *Target) GitEnv(user string) []string {
+	return []string{"GIT_PROJECT_ROOT=" + filepath.Join(t.dir, "repos"), "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"HOME=" + t.dir, "REMOTE_USER=" + user}
+}
+
+// SpoolPush copies the body of a chunked push to a temp file, because CGI needs a Content-Length. cleanup deletes the file.
+func (t *Target) SpoolPush(body io.Reader) (f *os.File, size int64, cleanup func(), err error) {
 	dir := filepath.Join(t.dir, "uploads")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, 0, nil, err
 	}
-	f, err := os.CreateTemp(dir, "push-*.pack")
+	f, err = os.CreateTemp(dir, "push-*.pack")
 	if err != nil {
-		return nil, err
+		return nil, 0, nil, err
 	}
 	cleanup = func() {
 		f.Close()
 		os.Remove(f.Name())
 	}
-	n, err := io.Copy(f, r.Body)
+	size, err = io.Copy(f, body)
 	if err == nil {
 		_, err = f.Seek(0, io.SeekStart)
 	}
 	if err != nil {
 		cleanup()
-		return nil, err
+		return nil, 0, nil, err
 	}
-	r.Body, r.ContentLength, r.TransferEncoding = f, n, nil
-	return cleanup, nil
+	return f, size, cleanup, nil
 }
 
-// ensureRepo makes the bare repo, with the receive switch and the update hook.
-func (t *Target) ensureRepo(ctx context.Context, owner, name string) error {
+// EnsureRepo makes the bare repo of a mirror at the first call, with the receive switch and the update hook.
+func (t *Target) EnsureRepo(ctx context.Context, owner, name string) error {
 	repo := t.repoDir(owner, name)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -245,32 +197,24 @@ func (t *Target) ensureRepo(ctx context.Context, owner, name string) error {
 	return os.WriteFile(filepath.Join(repo, "hooks", "update"), []byte(updateHook), 0o700)
 }
 
-// remote takes a run that another machine placed here.
-func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
-	var rem checks.VerifyRemote
-	if !server.Decode(w, r, maxRemoteIn, "", &rem) {
-		return
-	}
+// Take takes a run that the machine requester placed here. The text of a refusal goes to that machine.
+func (t *Target) Take(ctx context.Context, rem checks.VerifyRemote, requester string) (checks.VerifyRun, error) {
 	run := rem.Run
 	if !hexRe.MatchString(rem.Head) || !hexRe.MatchString(run.Key) || !idRe.MatchString(run.ID) || len(rem.Argv) == 0 || rem.Argv[0] == "" || run.Repo == "" {
-		server.WriteError(w, http.StatusBadRequest, "The run is not valid.")
-		return
+		return checks.VerifyRun{}, app.Refuse(app.Invalid, "The run is not valid.")
 	}
 	if !validLinks(rem) {
-		server.WriteError(w, http.StatusBadRequest, "The links are not valid.")
-		return
+		return checks.VerifyRun{}, app.Refuse(app.Invalid, "The links are not valid.")
 	}
-	run.Requester = callerOf(r).Machine
+	run.Requester = requester
 	parts := t.checkoutParts(rem)
-	argv, env, note, err := t.admit(r.Context(), rem, run, parts)
+	argv, env, note, err := t.admit(ctx, rem, run, parts)
 	if err != nil {
-		server.WriteError(w, http.StatusConflict, err.Error())
-		return
+		return checks.VerifyRun{}, app.Refuse(app.Conflict, "%s", err.Error())
 	}
 	release, ok := t.b.queue.TryAcquire()
 	if !ok {
-		server.WriteError(w, http.StatusConflict, errNoFreeSlot.Error())
-		return
+		return checks.VerifyRun{}, app.Refuse(app.Conflict, "%s", errNoFreeSlot.Error())
 	}
 	t.expectFiles(rem, run, parts)
 	for i, p := range parts {
@@ -280,13 +224,12 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := subFolder(run.Dir)
 	prep := t.prepare(run, rel, parts, strings.TrimSpace(rem.Prepare), rem.Fresh)
-	if err := t.b.Accept(r.Context(), run, argv, env, rel, note, release, prep); err != nil {
+	if err := t.b.Accept(ctx, run, argv, env, rel, note, release, prep); err != nil {
 		release()
-		server.Fail(w, err)
-		return
+		return checks.VerifyRun{}, err
 	}
-	got, _ := t.b.Get(r.Context(), run.ID)
-	server.WriteJSON(w, http.StatusAccepted, got.Summary())
+	got, _ := t.b.Get(ctx, run.ID)
+	return got.Summary(), nil
 }
 
 // checkoutParts gives the checkouts of a run: the main repo, then each link.
@@ -311,7 +254,7 @@ func partRef(key string, i int) string {
 // admit checks that this machine can take the run, and installs its pins. argv, env and note are those of Accept.
 // The text of an error goes to the asker.
 func (t *Target) admit(ctx context.Context, rem checks.VerifyRemote, run checks.VerifyRun, parts []checkoutPart) (argv, env []string, note string, err error) {
-	if !t.takes() {
+	if !t.Takes() {
 		return nil, nil, "", errNoFreeSlot
 	}
 	if missing, _ := missingToolchains(t.b.Toolchains(ctx), run.Toolchains, t.b.Installs(ctx)); len(missing) > 0 {
@@ -506,48 +449,29 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 	}
 }
 
-func (t *Target) cancel(w http.ResponseWriter, r *http.Request) {
-	if err := t.b.Cancel(r.PathValue("id")); err != nil {
-		server.Fail(w, notFound(err))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// putFiles takes the tar of the files that are not in the commit. The query link=<n> names a linked repo; no link is the main repo.
-func (t *Target) putFiles(w http.ResponseWriter, r *http.Request) {
-	id, link := r.PathValue("id"), 0
-	if q := r.URL.Query().Get("link"); q != "" {
-		n, err := strconv.Atoi(q)
-		if err != nil || n < 1 {
-			server.WriteError(w, http.StatusNotFound, "The run does not wait for files.")
-			return
-		}
-		link = n
-	}
+// PutFiles takes the tar of the files that are not in the commit of a run of requester. link 0 is the main repo,
+// n is the linked repo n.
+func (t *Target) PutFiles(id string, link int, requester string, src io.Reader) error {
 	t.mu.Lock()
 	up := t.uploads[uploadKey(id, link)]
 	t.mu.Unlock()
-	if up == nil || up.path != "" || up.requester != callerOf(r).Machine {
-		server.WriteError(w, http.StatusNotFound, "The run does not wait for files.")
-		return
+	if up == nil || up.path != "" || up.requester != requester {
+		return app.Refuse(app.NotFound, "The run does not wait for files.")
 	}
-	fail := func(code int, err error) {
+	fail := func(err error) {
 		up.err = err
 		close(up.ready)
-		server.WriteError(w, code, err.Error())
 	}
 	if err := os.MkdirAll(filepath.Join(t.dir, "uploads"), 0o700); err != nil {
-		fail(http.StatusInternalServerError, err)
-		return
+		fail(err)
+		return err
 	}
 	f, err := os.CreateTemp(filepath.Join(t.dir, "uploads"), "files-*.tar")
 	if err != nil {
-		fail(http.StatusInternalServerError, err)
-		return
+		fail(err)
+		return err
 	}
-	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, maxFilesTar))
-	_ = n
+	_, err = io.Copy(f, src)
 	if err == nil {
 		_, err = f.Seek(0, io.SeekStart)
 	}
@@ -557,12 +481,12 @@ func (t *Target) putFiles(w http.ResponseWriter, r *http.Request) {
 	f.Close()
 	if err != nil {
 		os.Remove(f.Name())
-		fail(http.StatusBadRequest, err)
-		return
+		fail(err)
+		return app.Refuse(app.Invalid, "%s", err.Error())
 	}
 	up.path = f.Name()
 	close(up.ready)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // tarPath checks a name of the tar: relative, inside the folder, not in .git.

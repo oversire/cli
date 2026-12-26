@@ -1,16 +1,12 @@
 package verify
 
 import (
-	"encoding/json"
-	"errors"
-	"net/http"
 	"sync"
 	"sync/atomic"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
 )
 
 const maxSlots = 32
@@ -65,46 +61,4 @@ func (m *MachineSettings) Set(v checks.VerifyMachineSettings) (checks.VerifyMach
 	m.queue.SetSlots(v.Slots)
 	m.take.Store(v.TakeRemote)
 	return checks.VerifyMachineSettings{Slots: v.Slots, TakeRemote: v.TakeRemote}, nil
-}
-
-// Routes: an app reads and writes the settings of a machine. A daemon can do neither.
-func (m *MachineSettings) Routes() []server.Route {
-	deny := func(w http.ResponseWriter, r *http.Request) bool {
-		if c := callerOf(r); !c.Trusted() {
-			server.WriteError(w, http.StatusForbidden, "Only an app can change this setting.")
-			return true
-		}
-		return false
-	}
-	return []server.Route{
-		{Pattern: "GET /v1/verify/machine", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			if deny(w, r) {
-				return
-			}
-			v, err := m.Get()
-			if err != nil {
-				server.Fail(w, err)
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, v)
-		}},
-		{Pattern: "PUT /v1/verify/machine", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			if deny(w, r) {
-				return
-			}
-			var in checks.VerifyMachineSettings
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&in); err != nil {
-				server.WriteError(w, http.StatusBadRequest, errors.New("The body is not valid: "+err.Error()).Error())
-				return
-			}
-			v, err := m.Set(in)
-			if err != nil {
-				server.Fail(w, err)
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, v)
-		}},
-	}
 }

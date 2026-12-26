@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"slices"
 	"time"
@@ -320,7 +319,7 @@ const takeTimeout = 30 * time.Second
 func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	after := ""
 	for {
-		q := url.Values{"limit": {fmt.Sprint(maxLimit)}}
+		q := url.Values{"limit": {fmt.Sprint(MaxLimit)}}
 		if after != "" {
 			q.Set("after", after)
 		}
@@ -354,7 +353,7 @@ func (l *Ledger) read(ctx context.Context, rawURL, token string) ([]byte, error)
 	ctx, cancel := context.WithTimeout(ctx, takeTimeout)
 	defer cancel()
 	var data []byte
-	err := l.Peers.Do(ctx, http.MethodGet, rawURL, token, nil, &data)
+	err := l.Peers.Do(ctx, "GET", rawURL, token, nil, &data)
 	return data, err
 }
 

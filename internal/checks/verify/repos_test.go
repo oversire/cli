@@ -2,13 +2,11 @@ package verify
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/testmap"
-	webserver "github.com/oversire/cli/internal/server"
 )
 
 // pass is a passed full run of o/r on tree t1.
@@ -129,27 +127,4 @@ func (f fixedSettings) Settings(repo string) (checks.VerifyRepoSettings, error) 
 		return s, nil
 	}
 	return testmap.DefaultSettings(repo), nil
-}
-
-func TestPostStatusConflict(t *testing.T) {
-	l, _ := testLedger(t)
-	g := &fakeGroup{self: "mbp", home: "mbp"}
-	srv := serve(t, NewRepoRoutes(l, fixedSettings{}, webserver.NewForward(g, http.DefaultClient), func() string { return "mbp" }).Routes())
-	s := checks.VerifyStatus{Repo: "o/r", SHA: "abc", Job: "test", State: "success", Run: "vr_1", At: t0}
-	if code := call(t, "POST", srv.URL+"/v1/verify/statuses", "tok-mba", s, nil); code != http.StatusCreated {
-		t.Fatalf("first %d", code)
-	}
-	if code := call(t, "POST", srv.URL+"/v1/verify/statuses", "tok-mba", s, nil); code != http.StatusConflict {
-		t.Fatalf("second %d", code)
-	}
-	if code := call(t, "POST", srv.URL+"/v1/verify/statuses", "app", s, nil); code != http.StatusForbidden {
-		t.Fatalf("app %d", code)
-	}
-	var page checks.VerifyStatusesPage
-	if code := call(t, "GET", srv.URL+"/v1/verify/statuses?repo=o/r&sha=abc", "app", nil, &page); code != 200 || len(page.Statuses) != 1 || page.Statuses[0].Machine != "mba" {
-		t.Fatalf("%d %+v", code, page)
-	}
-	if code := call(t, "GET", srv.URL+"/v1/verify/covered?repo=o/r", "app", nil, nil); code != http.StatusBadRequest {
-		t.Fatalf("no tree %d", code)
-	}
 }

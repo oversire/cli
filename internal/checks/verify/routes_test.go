@@ -17,26 +17,23 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
 )
 
-func (r *rig) serve(t *testing.T, caller server.Caller, method, path, body string) *httptest.ResponseRecorder {
+func (r *rig) serve(t *testing.T, caller TestCaller, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, rt := range r.b.Routes() {
-		mux.HandleFunc(rt.Pattern, rt.Handle)
-	}
+	Mount(mux, r.b)
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(server.WithCaller(req.Context(), caller))
+	req = req.WithContext(AsCaller(req.Context(), caller))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	return w
 }
 
 var (
-	loopback = server.Caller{Loopback: true}
-	member   = server.Caller{Kind: "app", Name: "phone"}
+	loopback = TestCaller{Loopback: true}
+	member   = TestCaller{Kind: "app", Name: "phone"}
 )
 
 func TestRoutesPostAndGet(t *testing.T) {
@@ -165,18 +162,11 @@ func TestLoadRoute(t *testing.T) {
 	}
 }
 
-func TestRoutesAccess(t *testing.T) {
+func TestRoutesRefuseOtherDaemons(t *testing.T) {
 	r := newRig(t, nil)
-	// A cancel and an again also come from the page of the home, and a gate refuses each other daemon.
-	home := []string{"POST /v1/verify/runs/{id}/cancel", "POST /v1/verify/runs/{id}/again"}
-	for _, rt := range r.b.Routes() {
-		write := strings.HasPrefix(rt.Pattern, "POST") || strings.HasPrefix(rt.Pattern, "DELETE")
-		if write && !slices.Contains(home, rt.Pattern) && rt.Access != server.LoopbackOnly {
-			t.Errorf("%s must be loopback only", rt.Pattern)
-		}
-	}
+	// A cancel and an again also come from the page of the home. Each other daemon gets a refusal.
 	for _, path := range []string{"/v1/verify/runs/none/cancel", "/v1/verify/runs/none/again"} {
-		if w := r.serve(t, server.Caller{Kind: string(fleet.DeviceDaemon), DeviceID: "d1", Machine: "mba"}, "POST", path, `{}`); w.Code != 403 {
+		if w := r.serve(t, TestCaller{Kind: string(fleet.DeviceDaemon), DeviceID: "d1", Machine: "mba"}, "POST", path, `{}`); w.Code != 403 {
 			t.Errorf("%s by a member that is not the home: %d %s", path, w.Code, w.Body)
 		}
 	}

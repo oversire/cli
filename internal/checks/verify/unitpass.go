@@ -2,16 +2,11 @@ package verify
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/server"
 )
-
-const maxUnitKeys = 2000
 
 // UnitPasses gives the unit passes of the keys. An unknown key is not in the answer.
 func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]checks.UnitPass, error) {
@@ -75,7 +70,7 @@ func (l *Ledger) PruneUnitPasses(ctx context.Context, before time.Time) (int64, 
 // UnitPasses calls POST /v1/verify/unit-passes/query.
 func (h *HomeClient) UnitPasses(ctx context.Context, keys []string) (map[string]checks.UnitPass, error) {
 	var page checks.UnitPassesPage
-	if err := h.do(ctx, http.MethodPost, "/v1/verify/unit-passes/query", nil, 0, checks.UnitPassQuery{Keys: keys}, &page); err != nil {
+	if err := h.do(ctx, "POST", "/v1/verify/unit-passes/query", nil, 0, checks.UnitPassQuery{Keys: keys}, &page); err != nil {
 		return nil, err
 	}
 	out := map[string]checks.UnitPass{}
@@ -87,7 +82,7 @@ func (h *HomeClient) UnitPasses(ctx context.Context, keys []string) (map[string]
 
 // AddUnitPasses calls POST /v1/verify/unit-passes.
 func (h *HomeClient) AddUnitPasses(ctx context.Context, passes []checks.UnitPass) error {
-	return h.do(ctx, http.MethodPost, "/v1/verify/unit-passes", nil, 0, checks.UnitPassesPage{Passes: passes}, nil)
+	return h.do(ctx, "POST", "/v1/verify/unit-passes", nil, 0, checks.UnitPassesPage{Passes: passes}, nil)
 }
 
 // UnitStore is the unit ledger of the selector (testmap.UnitLedger): the home ledger, else the local ledger.
@@ -124,68 +119,4 @@ func (u *UnitStore) AddUnitPasses(ctx context.Context, passes []checks.UnitPass)
 		}
 	}
 	return u.local.AddUnitPasses(ctx, passes)
-}
-
-// UnitPassRoutes are POST /v1/verify/unit-passes/query and POST /v1/verify/unit-passes, on home. A member forwards them.
-type UnitPassRoutes struct {
-	l   *Ledger
-	fwd *webserver.Forward
-}
-
-func NewUnitPassRoutes(l *Ledger, fwd *webserver.Forward) *UnitPassRoutes {
-	return &UnitPassRoutes{l: l, fwd: fwd}
-}
-
-func (ur *UnitPassRoutes) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "POST /v1/verify/unit-passes/query", Access: server.Member, Handle: ur.fwd.Wrap(ur.query)},
-		{Pattern: "POST /v1/verify/unit-passes", Access: server.Member, Handle: ur.fwd.Wrap(ur.add)},
-	}
-}
-
-func (ur *UnitPassRoutes) query(w http.ResponseWriter, r *http.Request) {
-	var q checks.UnitPassQuery
-	if !server.Decode(w, r, maxRequest, "", &q) {
-		return
-	}
-	if len(q.Keys) > maxUnitKeys {
-		server.WriteError(w, http.StatusBadRequest, "Ask for at most 2000 keys.")
-		return
-	}
-	got, err := ur.l.UnitPasses(r.Context(), q.Keys)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	page := checks.UnitPassesPage{Passes: []checks.UnitPass{}}
-	for _, k := range q.Keys {
-		if p, ok := got[k]; ok {
-			page.Passes = append(page.Passes, p)
-			delete(got, k)
-		}
-	}
-	server.WriteJSON(w, http.StatusOK, page)
-}
-
-func (ur *UnitPassRoutes) add(w http.ResponseWriter, r *http.Request) {
-	c := callerOf(r)
-	if !c.Loopback && !c.IsDaemon() {
-		server.WriteError(w, http.StatusForbidden, "Only a daemon can write unit passes.")
-		return
-	}
-	var page checks.UnitPassesPage
-	if !server.Decode(w, r, 4<<20, "", &page) {
-		return
-	}
-	for _, p := range page.Passes {
-		if p.Key == "" || p.Machine == "" {
-			server.WriteError(w, http.StatusBadRequest, "Each pass needs a key and a machine.")
-			return
-		}
-	}
-	if err := ur.l.AddUnitPasses(r.Context(), page.Passes); err != nil {
-		server.Fail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

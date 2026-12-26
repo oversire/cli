@@ -3,7 +3,6 @@ package verify
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -367,7 +366,7 @@ func (p *Placer) load(ctx context.Context, machine string) (*checks.VerifyLoad, 
 	ctx, cancel := context.WithTimeout(ctx, cmpDuration(p.Timeout, loadTimeout))
 	defer cancel()
 	var l checks.VerifyLoad
-	if _, err := doJSON(ctx, p.peers, http.MethodGet, base+"/v1/verify/load", nil, token, nil, &l); err != nil {
+	if _, err := doJSON(ctx, p.peers, "GET", base+"/v1/verify/load", nil, token, nil, &l); err != nil {
 		return nil, "no answer to the load call"
 	}
 	return &l, ""

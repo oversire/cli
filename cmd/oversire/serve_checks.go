@@ -132,12 +132,12 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 			c.log.Warn("verify: cannot prune the target", "err", err)
 		}
 	}
-	srv.Handle(broker.Routes()...)
-	srv.Handle(verifyTarget.Routes()...)
-	srv.Handle(verifyMachine.Routes()...)
-	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
+	srv.Handle(webserver.NewVerifyRoutes(broker).Routes()...)
+	srv.Handle(webserver.NewVerifyTargetRoutes(verifyTarget, broker).Routes()...)
+	srv.Handle(webserver.NewVerifyMachineRoutes(verifyMachine).Routes()...)
+	srv.Handle(webserver.NewVerifyLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
 	placed := func() { pageSignals.Changed(webserver.SignalVerify) }
-	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
+	srv.Handle(webserver.NewVerifyPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
 	if err != nil {
 		return err
@@ -154,7 +154,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		func() { pageSignals.Changed(webserver.SignalTestMap) }, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
-	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
+	srv.Handle(webserver.NewVerifyUnitPassRoutes(vledger, ciFwd).Routes()...)
 	p.verifyHome, p.verifyOutbox, p.broker, p.testMaps, p.mapRoutes = verifyHome, verifyOutbox, broker, testMaps, mapRoutes
 	return nil
 }
@@ -174,8 +174,8 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 		s, err := verifyHome.RepoSettings(ctx, repo)
 		return s.PushCheck, err
 	}
-	srv.Handle(verify.NewRepoRoutes(vledger, testMaps, ciFwd, cfg.Machine).Routes()...)
-	srv.Handle(hookInstaller.Routes()...)
+	srv.Handle(webserver.NewVerifyRepoRoutes(vledger, testMaps, ciFwd, cfg.Machine).Routes()...)
+	srv.Handle(webserver.VerifyHookRoute(hookInstaller))
 	p.attestor, p.hookInstaller, p.wrapperSync, p.pushModes = attestor, hookInstaller, wrapperSync, pushModes
 	return nil
 }

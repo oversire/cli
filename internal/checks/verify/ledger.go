@@ -42,7 +42,7 @@ type ListQuery struct {
 
 const (
 	defaultLimit = 50
-	maxLimit     = 200
+	MaxLimit     = 200
 )
 
 // OpenLedger opens or makes the ledger at path.
@@ -294,7 +294,7 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (checks.VerifyRunsPage, 
 	if limit <= 0 {
 		limit = defaultLimit
 	}
-	limit = min(limit, maxLimit)
+	limit = min(limit, MaxLimit)
 	where, args := q.filter()
 	if q.After != "" {
 		var queued int64

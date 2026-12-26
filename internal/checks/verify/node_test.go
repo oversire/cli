@@ -1,14 +1,12 @@
 package verify
 
 import (
-	"net/http"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	webserver "github.com/oversire/cli/internal/server"
 )
 
 // node is one test daemon: a broker with its ledger, target and routes behind an httptest server.
@@ -37,7 +35,6 @@ func newNode(t *testing.T, name string, srv *lateServer, g *fakeGroup, runner Ru
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { n.ledger.Close() })
-	client := &http.Client{}
 	home := testHome(g, srv.URL)
 	n.outbox = NewOutbox(n.ledger, home, quiet)
 	o := Options{Machine: name, Slots: 2, Timeout: time.Minute, Background: true, EnvNames: func() []string { return []string{"MODE"} },
@@ -49,7 +46,7 @@ func newNode(t *testing.T, name string, srv *lateServer, g *fakeGroup, runner Ru
 	n.target = NewTarget(filepath.Join(n.dir, "target"), n.b, NewGit(), quiet)
 	o.Warm = n.target.Warm
 	n.b.o.Warm = n.target.Warm
-	srv.Mount(n.b.Routes(), n.target.Routes(), NewLedgerRoutes(n.ledger, webserver.NewForward(g, client), func() string { return name }, clock).Routes())
+	srv.Mount(n.b, TestTarget{n.target, n.b}, TestLedger{n.ledger, g, func() string { return name }, clock})
 	return n
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"time"
 )
 
@@ -56,7 +55,7 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 			var he *HomeError
 			switch {
 			case err == nil:
-			case errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != http.StatusNotFound && he.Status != http.StatusRequestTimeout:
+			case errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != statusNotFound && he.Status != statusRequestTimeout:
 				// Home refuses this record for good: drop it from the outbox.
 				o.log.Warn("verify: home refused a run", "run", r.ID, "err", err)
 			default:

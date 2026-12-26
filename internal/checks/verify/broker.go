@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1194,7 +1193,7 @@ func (b *Broker) Get(ctx context.Context, id string) (checks.VerifyRun, error) {
 		switch {
 		case herr == nil:
 			return hr, nil
-		case errors.As(herr, &he) && he.Status == http.StatusNotFound:
+		case errors.As(herr, &he) && he.Status == statusNotFound:
 		default:
 			return r, herr
 		}
@@ -1381,6 +1380,36 @@ func (b *Broker) Cancel(id string) error {
 		return err
 	}
 	return nil
+}
+
+// Live tells if this machine holds the run in its queue. ended closes when the run is over.
+func (b *Broker) Live(id string) (ended <-chan struct{}, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l := b.live[id]
+	if l == nil {
+		return nil, false
+	}
+	return l.done, true
+}
+
+// HomeMachine is the name of the home machine, or "" with no home.
+func (b *Broker) HomeMachine() string {
+	if b.home == nil {
+		return ""
+	}
+	_, home := b.home.g.Info()
+	return home
+}
+
+// RequesterOf gives the group and the machine of the requester of a run, when that machine is not this one.
+// machine is "" for a run of this machine.
+func (b *Broker) RequesterOf(ctx context.Context, id string) (group Members, machine string, err error) {
+	run, err := b.Get(ctx, id)
+	if err != nil || b.place == nil || run.Requester == "" || run.Requester == b.o.Machine {
+		return nil, "", err
+	}
+	return b.place.g, run.Requester, nil
 }
 
 // usual gives the median time of the last passes of the same command, or 0 with too few passes.

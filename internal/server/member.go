@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // Members gives the members of the group (group.Store).
 type Members interface {
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 	// MemberEndpoint gives the address of a member from the roster, and the credential of this daemon.
 	MemberEndpoint(machine string) (base, token string, ok bool)
 }
@@ -32,7 +32,7 @@ func OnMember(m Members, limit time.Duration, next http.HandlerFunc) http.Handle
 			return
 		}
 		switch {
-		case writes(r.Method) && r.Header.Get(AgentHeader) != "":
+		case Writes(r.Method) && r.Header.Get(AgentHeader) != "":
 			WriteError(w, http.StatusForbidden, "An agent cannot write on another machine.")
 			return
 		case r.Header.Get("Upgrade") != "": // the member cannot apply the rights of the browser to a socket
@@ -85,6 +85,11 @@ func OnMember(m Members, limit time.Duration, next http.HandlerFunc) http.Handle
 		}
 		proxy.ServeHTTP(w, r.WithContext(ctx))
 	}
+}
+
+// Writes tells if a request of the method changes something.
+func Writes(method string) bool {
+	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
 }
 
 var errOldMember = errors.New("server: the member has no such route")

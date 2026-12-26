@@ -496,10 +496,6 @@ func nullOriginRead(r *http.Request) bool {
 	return strings.HasPrefix(r.URL.Path, "/a/") || strings.HasPrefix(r.URL.Path, "/_t/")
 }
 
-func writes(method string) bool {
-	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
-}
-
 func (s *Server) onLoopback(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		obs.Current(req.Context()).Rename("request", route.Pattern)

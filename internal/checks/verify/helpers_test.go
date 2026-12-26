@@ -15,7 +15,6 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
 )
 
 // fakeGroup is the group of one machine: HomeFinder and Members.
@@ -83,6 +82,43 @@ func (g *fakeGroup) addMember(name, base string) {
 	g.eps[name] = [2]string{base, "tok-" + g.self}
 }
 
+// The tests of this package serve the routes of internal/server. A test here cannot import internal/server, which
+// imports this package: main_test.go is an external test, and it sets the two functions.
+var (
+	// Mount adds the routes of the parts to mux. A part is a *Broker, a TestTarget, a TestLedger or a TestRepo.
+	Mount func(mux *http.ServeMux, parts ...any)
+	// AsCaller gives ctx the caller of a request.
+	AsCaller func(ctx context.Context, c TestCaller) context.Context
+)
+
+// TestCaller is a server.Caller.
+type TestCaller struct {
+	Loopback                      bool
+	Kind, Name, Machine, DeviceID string
+}
+
+// TestTarget is what the routes of a Target need.
+type TestTarget struct {
+	Target *Target
+	Broker *Broker
+}
+
+// TestLedger is what the ledger routes need.
+type TestLedger struct {
+	Ledger *Ledger
+	Group  HomeFinder
+	Self   func() string
+	Clock  func() time.Time
+}
+
+// TestRepo is what the CI attestation routes need.
+type TestRepo struct {
+	Ledger   *Ledger
+	Settings fixedSettings
+	Group    HomeFinder
+	Self     func() string
+}
+
 // lateServer is a test daemon. It gets its routes after it has an address.
 type lateServer struct {
 	*httptest.Server
@@ -94,34 +130,59 @@ func newLateServer(t *testing.T) *lateServer {
 	t.Helper()
 	s := &lateServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := server.Caller{Loopback: true}
+		c := TestCaller{Loopback: true}
 		a := r.Header.Get("Authorization")
 		if a == "Bearer app" {
-			c = server.Caller{Kind: string(fleet.DeviceApp), DeviceID: "app1"}
+			c = TestCaller{Kind: string(fleet.DeviceApp), DeviceID: "app1"}
 		} else if len(a) > len("Bearer tok-") {
-			c = server.Caller{Kind: string(fleet.DeviceDaemon), Machine: a[len("Bearer tok-"):], DeviceID: "d-" + a}
+			c = TestCaller{Kind: string(fleet.DeviceDaemon), Machine: a[len("Bearer tok-"):], DeviceID: "d-" + a}
 		}
-		s.mux.Load().ServeHTTP(w, r.WithContext(server.WithCaller(r.Context(), c)))
+		s.mux.Load().ServeHTTP(w, r.WithContext(AsCaller(r.Context(), c)))
 	}))
 	t.Cleanup(s.Close)
 	return s
 }
 
-func (s *lateServer) Mount(routes ...[]server.Route) {
+func (s *lateServer) Mount(parts ...any) {
 	mux := http.NewServeMux()
-	for _, rs := range routes {
-		for _, r := range rs {
-			mux.HandleFunc(r.Pattern, r.Handle)
-		}
-	}
+	Mount(mux, parts...)
 	s.mux.Store(mux)
 }
 
-func serve(t *testing.T, routes []server.Route) *httptest.Server {
+func serve(t *testing.T, parts ...any) *httptest.Server {
 	t.Helper()
 	s := newLateServer(t)
-	s.Mount(routes)
+	s.Mount(parts...)
 	return s.Server
+}
+
+// call sends one call, and reads a 2xx answer into out.
+func call(t *testing.T, method, url, token string, body any, out any, header ...string) int {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, url, rd)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if out != nil && resp.StatusCode/100 == 2 {
+		if err := json.Unmarshal(data, out); err != nil {
+			t.Fatalf("%s: %v", data, err)
+		}
+	}
+	return resp.StatusCode
 }
 
 // fixedClock gives a time that the test moves.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/gitremote"
-	"github.com/oversire/cli/server"
 )
 
 // PrePushMarker marks the pre-push hook of OverSire. The daemon changes or removes only a hook with this line.
@@ -200,11 +198,4 @@ func (h *HookInstaller) Status() []HookStatus {
 	}
 	slices.SortFunc(out, func(a, b HookStatus) int { return strings.Compare(a.Repo+a.GitDir, b.Repo+b.GitDir) })
 	return out
-}
-
-// Routes is GET /v1/verify/push-check, on the loopback only: it shows local folders.
-func (h *HookInstaller) Routes() []server.Route {
-	return []server.Route{{Pattern: "GET /v1/verify/push-check", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-		server.WriteJSON(w, http.StatusOK, HookStatusPage{Repos: h.Status()})
-	}}}
 }
