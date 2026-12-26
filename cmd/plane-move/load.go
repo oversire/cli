@@ -263,6 +263,9 @@ func count(used map[string]int, key string) {
 	}
 }
 
+// moveProjects are the six projects that move from Plane.
+var moveProjects = []string{"CAR", "FRITZ", "OVERSIRE", "SLING", "TOWERTAIL", "TREBI"}
+
 // Load puts pulled projects into the ticket store of a home. It never calls Plane.
 type Load struct {
 	Projects        []string // identifiers
@@ -488,6 +491,7 @@ func (l *Load) confirm(projects []*rawProject) error {
 func (l *Load) converter(ctx context.Context, home homeFolder, data *ticketData, workspace string, raw []*rawProject,
 	old tables) (*converter, error) {
 	c := &converter{workspace: workspace, projects: raw, elsewhere: map[string]foreignItem{}, people: map[string]string{},
+		complete: map[string]bool{}, named: map[string]string{},
 		moved: movedItems{workspace: workspace, web: home.web(), keys: map[string]string{}, ids: map[string]string{}}}
 	var err error
 	if c.agents, c.used, err = data.eventFacts(ctx); err != nil {
@@ -532,6 +536,7 @@ func (l *Load) converter(ctx context.Context, home homeFolder, data *ticketData,
 		}
 	}
 	if err := l.pulled(raw, func(p *rawProject) {
+		c.complete[p.identifier] = p.complete
 		for id, i := range p.items {
 			c.elsewhere[id] = foreignItem{p.id, p.key(i)}
 		}
@@ -539,6 +544,7 @@ func (l *Load) converter(ctx context.Context, home homeFolder, data *ticketData,
 		return nil, err
 	}
 	for _, p := range raw {
+		c.complete[p.identifier] = true // read takes no other pull
 		for id, i := range p.items {
 			c.moved.add(id, p.key(i))
 		}
@@ -565,7 +571,7 @@ func (l *Load) pulled(loaded []*rawProject, keep func(*rawProject)) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		p := &rawProject{dir: dir, identifier: mark.Project, id: mark.ProjectID}
+		p := &rawProject{dir: dir, identifier: mark.Project, id: mark.ProjectID, complete: mark.Complete}
 		if err := p.readItems(); err != nil {
 			return err
 		}

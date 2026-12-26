@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -417,6 +418,79 @@ func TestLoadCrossProject(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A target that no pull has stays while it can be in a project that a later load brings, or has a key elsewhere.
+func TestLoadUnpulledTarget(t *testing.T) {
+	const unknown, elsewhere, deleted, later = "91000000-0000-4000-8000-000000000001", "92000000-0000-4000-8000-000000000002",
+		"93000000-0000-4000-8000-000000000003", "94000000-0000-4000-8000-000000000004"
+	for _, tc := range []struct {
+		name  string
+		pulls []string          // beside FRITZ, SLING and TREBI
+		rows  map[string]string // the key of each linked row of FRITZ-1, by target
+		notes []string
+	}{
+		{"not each pull is complete", nil,
+			map[string]string{sid(1): "SLING-1", unknown: "", elsewhere: "ZZZ-3", later: "CAR-9"},
+			[]string{
+				"FRITZ-1: the blocks relation to 91000000 stays with no key: not each project that moves has a complete pull",
+				"FRITZ-1: the duplicate relation to SLING-9 does not move: no pull has the item",
+			}},
+		{"each pull is complete", []string{"CAR", "OVERSIRE", "TOWERTAIL"},
+			map[string]string{sid(1): "SLING-1", elsewhere: "ZZZ-3"},
+			[]string{
+				"FRITZ-1: the blocks relation to 91000000 does not move: no pull has the item",
+				"FRITZ-1: the duplicate relation to SLING-9 does not move: no pull has the item",
+				"FRITZ-1: the relatesTo relation to CAR-9 does not move: no pull has the item",
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := testHome(t)
+			f := fullPulls(t)
+			f.project("TREBI", pidX)
+			for n, project := range tc.pulls {
+				f.project(project, fmt.Sprintf("a0000000-0000-4000-8000-%012d", n))
+			}
+			one := "FRITZ/item/" + fid(1) + "/"
+			f.put(one+"relations.json", obj{"blocking": []any{fid(2), unknown}, "duplicate": []any{deleted},
+				"relates_to": []any{sid(1), elsewhere, later}})
+			named := func(id, key string) obj {
+				return obj{"verb": "updated", "field": "relates_to", "old_identifier": id, "new_value": key, "created_at": t1}
+			}
+			f.put(one+"activities.2.json", v1List(named(elsewhere, "ZZZ-3"), named(deleted, "SLING-9"), named(later, "CAR-9")))
+
+			report := f.mustLoad(home, "FRITZ")
+			linked := map[string]string{}
+			for _, r := range rows(t, home, "relations") {
+				if r["other_id"] == "" {
+					linked[r["other_item"].(string)] = r["other_key"].(string)
+				}
+			}
+			if !maps.Equal(linked, tc.rows) {
+				t.Errorf("linked rows = %v, want %v", linked, tc.rows)
+			}
+			var notes []string
+			for _, n := range report.Notes {
+				if strings.Contains(n, " relation to ") {
+					notes = append(notes, n)
+				}
+			}
+			slices.Sort(notes)
+			slices.Sort(tc.notes)
+			if !slices.Equal(notes, tc.notes) {
+				t.Errorf("notes = %q, want %q", notes, tc.notes)
+			}
+			out, err := (&Compare{Projects: []string{"FRITZ"}, Dir: f.dir, Home: home}).Run(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range out.Lines {
+				if len(l.Differences) > 0 {
+					t.Errorf("after a load, %s: %q", l.Kind, l.Differences)
+				}
+			}
+		})
+	}
 }
 
 func TestLoadParentOtherProject(t *testing.T) {

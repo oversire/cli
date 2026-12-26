@@ -136,6 +136,8 @@ type converter struct {
 	agents    map[string]string // the event id of an item or a comment, to the agent name
 	used      map[string]int    // by identifier, the highest number of the events and the read marks
 	elsewhere map[string]foreignItem
+	complete  map[string]bool   // the identifiers of the projects with a complete pull
+	named     map[string]string // an item id to its key, as the history of an item tells it
 	people    map[string]string // id to name
 	user      string            // the id of the person that is the user of the store
 	projects  []*rawProject
@@ -561,6 +563,9 @@ func (c *converter) history(p *rawProject, id string) error {
 		return cmp.Or(text, states[string(of)], c.people[string(of)])
 	}
 	for _, a := range activities {
+		if key := cmp.Or(a.NewValue, a.OldValue); key != "" && itemKeyRE.FindString(key) == key {
+			c.named[string(cmp.Or(a.NewIdentifier, a.OldIdentifier))] = key
+		}
 		kind, body := "created", ""
 		if a.Field != nil {
 			if *a.Field == "comment" {
@@ -608,7 +613,11 @@ func (c *converter) relations() {
 		}
 		other := c.elsewhere[r.other]
 		if other.key == "" {
-			c.note("%s: the related item %s is not in a pull, so it has no key", c.moved.keys[r.item], short(r.other))
+			key, stays := c.unpulled(r)
+			if !stays {
+				continue
+			}
+			other.key = key
 		}
 		url := ""
 		if other.key != "" {
@@ -618,6 +627,24 @@ func (c *converter) relations() {
 			"other_account": planeVendor + ":" + c.workspace, "other_project": other.project, "other_item": r.other,
 			"other_key": other.key, "other_url": url, "created_at": r.at})
 	}
+}
+
+// unpulled tells the key of a target that no pull has, and if its row stays. A row goes when the target can be only
+// in a project with a complete pull, so Plane deleted it, or when it is in no project that moves and has no key.
+func (c *converter) unpulled(r relation) (key string, stays bool) {
+	key, source := c.named[r.other], c.moved.keys[r.item]
+	identifier, _, _ := strings.Cut(key, "-")
+	all := !slices.ContainsFunc(moveProjects, func(p string) bool { return !c.complete[p] })
+	switch {
+	case key != "" && (!slices.Contains(moveProjects, identifier) || !c.complete[identifier]):
+		return key, true
+	case key != "" || all:
+		c.note("%s: the %s relation to %s does not move: no pull has the item", source, r.kind, cmp.Or(key, short(r.other)))
+		return "", false
+	}
+	c.note("%s: the %s relation to %s stays with no key: not each project that moves has a complete pull", source, r.kind,
+		short(r.other))
+	return "", true
 }
 
 // pairRow is the one row of a relation of two built-in items, as the store keeps it: "A blockedBy B" is
@@ -695,6 +722,7 @@ func (c *converter) epics(p *rawProject) {
 // rawProject is what the pull has of one project.
 type rawProject struct {
 	dir, identifier, id string
+	complete            bool
 	workspace           string
 	info                projectInfo
 	states              []stateRow

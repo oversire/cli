@@ -363,6 +363,10 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 		}
 		relations = append(relations, more...)
 	}
+	gone, err := noTargets(all, relations, others, inside)
+	if err != nil {
+		return out, err
+	}
 	for _, p := range pulls {
 		plane, err := p.facts(others)
 		if err != nil {
@@ -370,7 +374,7 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 		}
 		for _, r := range relations {
 			if p.items[r[0]] != nil || p.items[r[2]] != nil {
-				p.relation(plane, r, others, inside)
+				p.relation(plane, r, others, inside, gone)
 			}
 		}
 		plane.set("next number", p.key, strconv.Itoa(max(p.highest, store.used[p.key])+1))
@@ -405,7 +409,7 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 		return out, nil
 	}
 	for _, p := range pulls {
-		if err := c.show(ctx, p, &out); err != nil {
+		if err := c.show(ctx, p, gone, &out); err != nil {
 			return out, err
 		}
 	}
@@ -413,7 +417,7 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 }
 
 // show reads each item and epic through the daemon, as a user does. OverSire shows no declined and no duplicate item.
-func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error {
+func (c *Compare) show(ctx context.Context, p *planePull, gone map[string]bool, out *Comparison) error {
 	read := func(into any, args ...string) error {
 		data, err := c.Show(ctx, args...)
 		if err == nil {
@@ -516,6 +520,7 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 		if err != nil {
 			return err
 		}
+		relations = slices.DeleteFunc(relations, func(r [3]string) bool { return gone[r[0]] || gone[r[2]] })
 		if len(relations) > 0 && len(view.Relations) == 0 {
 			line.Differences = append(line.Differences, key+": oversire shows no relation")
 		}
@@ -564,6 +569,7 @@ type planePull struct {
 	highest                 int               // the highest number of all rows, also of a deleted item
 	own                     map[string]string // the asset of each id that a second file row of an item can have
 	backlog                 string            // the first backlog state
+	complete                bool
 	labels                  map[string]string
 	members                 map[string]map[string]any
 	modules                 []map[string]any
@@ -649,7 +655,7 @@ func readPlane(dir string) (*planePull, error) {
 		return nil, errors.Join(err, fmt.Errorf("%s has no marker", dir))
 	}
 	p.id, p.workspace = text(mark[0]["projectId"]), text(mark[0]["workspace"])
-	p.key = text(mark[0]["project"])
+	p.key, p.complete = text(mark[0]["project"]), mark[0]["complete"] == true
 	all := map[string][]map[string]any{}
 	for _, pattern := range []string{"projects/*.json", "states/*.json", "labels/*.json", "members/*.json",
 		"modules/*.json", "archived-modules/*.json", "items/*.json", "archived/*/*.json", "intake-v1/*.json",
@@ -964,13 +970,62 @@ func (p *planePull) facts(others map[string]string) (facts, error) {
 	return f, nil
 }
 
+// noTargets gives the ids of relation targets that load does not keep: no pull has them, and Plane deleted them or
+// they have no key in a project that does not move. It adds to others each key that only the history tells.
+func noTargets(all []*planePull, relations [][3]string, others map[string]string,
+	inside map[string]bool) (map[string]bool, error) {
+	complete := map[string]bool{}
+	for _, p := range all {
+		complete[p.key] = p.complete
+	}
+	each := !slices.ContainsFunc(moveProjects, func(key string) bool { return !complete[key] })
+	gone := map[string]bool{}
+	for _, r := range relations {
+		for _, end := range [][2]string{{r[0], r[2]}, {r[2], r[0]}} {
+			target, source := end[0], end[1]
+			if others[target] != "" || inside[target] {
+				continue
+			}
+			key := ""
+			for _, p := range all {
+				if p.items[source] == nil {
+					continue
+				}
+				activities, err := p.rows("item/" + source + "/activities*.json")
+				if err != nil {
+					return nil, err
+				}
+				for _, a := range activities {
+					value := cmp.Or(text(a["new_value"]), text(a["old_value"]))
+					if cmp.Or(text(a["new_identifier"]), text(a["old_identifier"])) == target && itemKeyRE.MatchString(value) {
+						key = value
+					}
+				}
+			}
+			identifier, _, _ := strings.Cut(key, "-")
+			switch {
+			case key == "" && each, key != "" && slices.Contains(moveProjects, identifier) && complete[identifier]:
+				gone[target] = true
+			case key != "":
+				others[target] = key // the store has the row with this key
+			}
+		}
+	}
+	return gone, nil
+}
+
 // relation adds one relation. inside has the ids of the items that are in the store.
-func (p *planePull) relation(f facts, r [3]string, others map[string]string, inside map[string]bool) {
+func (p *planePull) relation(f facts, r [3]string, others map[string]string, inside, gone map[string]bool) {
 	name := func(id string) string { return cmp.Or(others[id], "?"+id) }
 	entity := name(r[0]) + " " + r[1] + " " + name(r[2])
+	stored := r[1] == "blocks" || r[1] == "duplicate" || r[1] == "relatesTo"
+	if stored && (gone[r[0]] || gone[r[2]]) {
+		f.set("relations with no target", entity, "")
+		return
+	}
 	f.set("relations "+r[1], entity, "")
 	switch {
-	case r[1] != "blocks" && r[1] != "duplicate" && r[1] != "relatesTo":
+	case !stored:
 	case !inside[r[0]] || !inside[r[2]]:
 		f.set("relations to a linked item", entity, "")
 	case strings.Split(name(r[0]), "-")[0] != strings.Split(name(r[2]), "-")[0]:
