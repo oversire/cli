@@ -29,7 +29,6 @@ const (
 	heavySample   = 10
 	seenWithin    = 5 * time.Minute
 	loadTimeout   = time.Second
-	loadMaxReply  = 1 << 20
 )
 
 // handBackWait is how long a member that gave a run back gets no run of the same repo.

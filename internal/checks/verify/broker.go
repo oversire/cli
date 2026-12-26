@@ -344,7 +344,12 @@ func (b *Broker) claimHome(ctx context.Context, r *runRequest) (a checks.VerifyR
 	}
 	ans, err := b.claim(ctx, checks.VerifyClaim{Key: r.run.Key, Repo: r.run.Repo, Machine: b.o.Machine, Tree: r.run.Tree, Full: r.req.Full, Fresh: r.noCache()})
 	switch {
-	case err == nil:
+	case homeGone(err) || err == nil && ans.Run == nil: // an empty answer has no run
+		b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
+		r.viaHome = false
+	case err != nil:
+		return a, false, err
+	default:
 		if a, done = b.answerClaim(ans); done {
 			return a, true, nil
 		}
@@ -352,11 +357,6 @@ func (b *Broker) claimHome(ctx context.Context, r *runRequest) (a checks.VerifyR
 		if ans.Placement != nil {
 			r.placement = *ans.Placement
 		}
-	case homeGone(err):
-		b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
-		r.viaHome = false
-	default:
-		return a, false, err
 	}
 	return a, false, nil
 }
@@ -561,9 +561,6 @@ func (b *Broker) claim(ctx context.Context, c checks.VerifyClaim) (checks.Verify
 // answerClaim makes the answer of a claim that no run of this machine needs: a pass, or a run that is on its way.
 // done is false for a claim that gives this machine the run.
 func (b *Broker) answerClaim(ans checks.VerifyClaimAnswer) (a checks.VerifyRunAnswer, done bool) {
-	if ans.Run == nil {
-		return a, false
-	}
 	switch ans.State {
 	case checks.VerifyClaimCached:
 		return checks.VerifyRunAnswer{Run: *ans.Run, Answer: checks.VerifyCached}, true

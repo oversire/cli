@@ -850,18 +850,27 @@ func TestHomeOfflineRunsLocally(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	base := dead.URL
 	dead.Close()
-	ms := newLateServer(t)
-	g := &fakeGroup{self: "B", home: "A", homeBase: base, homeToken: "tok-B"}
-	runner := newFakeRunner()
-	n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
-	a := n.request(t, t.TempDir(), false, "go", "test", "./...")
-	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
-	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
-		t.Fatalf("%v %+v", err, r)
-	}
-	pending, _ := n.ledger.Pending(context.Background(), 10)
-	if len(pending) != 1 || pending[0].ID != a.Run.ID {
-		t.Fatalf("%+v", pending)
+	empty := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(empty.Close)
+	for _, c := range []struct {
+		name, home string
+		pending    int // the records that wait for home
+	}{{"no connection", base, 1}, {"claim answer with no body", empty.URL, 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			ms := newLateServer(t)
+			g := &fakeGroup{self: "B", home: "A", homeBase: c.home, homeToken: "tok-B"}
+			runner := newFakeRunner()
+			n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
+			a := n.request(t, t.TempDir(), false, "go", "test", "./...")
+			r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
+			if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
+				t.Fatalf("%v %+v", err, r)
+			}
+			pending, _ := n.ledger.Pending(context.Background(), 10)
+			if len(pending) != c.pending || c.pending == 1 && pending[0].ID != a.Run.ID {
+				t.Fatalf("%+v", pending)
+			}
+		})
 	}
 }
 

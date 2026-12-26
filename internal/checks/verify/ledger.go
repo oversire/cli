@@ -364,6 +364,9 @@ func (l *Ledger) FailOpen(ctx context.Context, cutoff time.Time, reason string) 
 		bodies = append(bodies, b)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	var out []checks.VerifyRun
 	now := l.now()
 	for _, b := range bodies {
