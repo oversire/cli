@@ -6,7 +6,7 @@ A provider is an adapter for one vendor in one layer of the daemon. A new vendor
 |---|---|---|---|
 | Tracker | `provider.Tracker` | `providertest.NewFakeTracker` | `TrackerReads`, `Tracker` |
 | Code host | `provider.CodeHost` | `providertest.NewFakeCodeHost` | `CodeHost` |
-| CI | `provider.CIProvider` | `providertest.NewFakeCI` | `CI` |
+| CI | `checks.CIProvider` (alias `provider.CIProvider`) | `providertest.NewFakeCI` | `CI` |
 
 The agent runtimes are not providers. See `adding-a-runtime.md`.
 
