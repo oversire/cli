@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 var t0 = time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
@@ -18,27 +20,27 @@ var t0 = time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 // book is a fake session book. Live sessions have a key.
 type book struct {
 	mu    sync.Mutex
-	byID  map[string]wire.DaemonSession
+	byID  map[string]session.DaemonSession
 	tools map[string][2]string
 	feed  chan string // the ids that Watch gives
 }
 
-func newBook(ss ...wire.DaemonSession) *book {
-	b := &book{byID: map[string]wire.DaemonSession{}, tools: map[string][2]string{}, feed: make(chan string, 16)}
+func newBook(ss ...session.DaemonSession) *book {
+	b := &book{byID: map[string]session.DaemonSession{}, tools: map[string][2]string{}, feed: make(chan string, 16)}
 	for _, s := range ss {
 		b.byID[s.ID] = s
 	}
 	return b
 }
 
-func (b *book) Get(id string) (wire.DaemonSession, bool) {
+func (b *book) Get(id string) (session.DaemonSession, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s, ok := b.byID[id]
 	return s, ok
 }
 
-func (b *book) ByKey(rt, key string) (wire.DaemonSession, bool) {
+func (b *book) ByKey(rt, key string) (session.DaemonSession, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, s := range b.byID {
@@ -46,7 +48,7 @@ func (b *book) ByKey(rt, key string) (wire.DaemonSession, bool) {
 			return s, true
 		}
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
 func (b *book) Watch() (<-chan string, func()) { return b.feed, func() {} }
@@ -62,18 +64,18 @@ func (b *book) unkey(id string) {
 
 // fakeTurns is a runtime.TurnSource with a fixed history. ints counts the interrupts.
 type fakeTurns struct {
-	history []wire.SessionTurn
+	history []session.SessionTurn
 	ints    *atomic.Int32
 }
 
-func (f fakeTurns) Turns(_ context.Context, after int) ([]wire.SessionTurn, <-chan wire.SessionTurn, error) {
-	var out []wire.SessionTurn
+func (f fakeTurns) Turns(_ context.Context, after int) ([]session.SessionTurn, <-chan session.SessionTurn, error) {
+	var out []session.SessionTurn
 	for _, t := range f.history {
 		if t.Seq > after {
 			out = append(out, t)
 		}
 	}
-	live := make(chan wire.SessionTurn)
+	live := make(chan session.SessionTurn)
 	close(live)
 	return out, live, nil
 }
@@ -91,40 +93,40 @@ type chats struct {
 	err   error
 }
 
-func (c chats) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
+func (c chats) Chat(context.Context, session.DaemonSession) (runtime.TurnSource, error) {
 	return c.turns, c.err
 }
 
 type differ struct {
 	mu    sync.Mutex
 	calls [][2]string
-	repos []wire.ReviewRepo
+	repos []review.ReviewRepo
 }
 
-func (d *differ) GroupRepos(_ context.Context, root, key string) ([]wire.ReviewRepo, bool, error) {
+func (d *differ) GroupRepos(_ context.Context, root, key string) ([]review.ReviewRepo, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, [2]string{root, key})
 	return d.repos, true, nil
 }
 
-func assistant(seq int) wire.SessionTurn {
-	return wire.SessionTurn{Seq: seq, Role: wire.RoleAssistant, At: t0, Text: "text"}
+func assistant(seq int) session.SessionTurn {
+	return session.SessionTurn{Seq: seq, Role: session.RoleAssistant, At: t0, Text: "text"}
 }
 
-func toolTurn(seq int, status wire.ToolStatus) wire.SessionTurn {
-	return wire.SessionTurn{Seq: seq, Role: wire.RoleTool, At: t0, Tool: &wire.TurnTool{Name: "Bash", Status: status, Input: "go test"}}
+func toolTurn(seq int, status session.ToolStatus) session.SessionTurn {
+	return session.SessionTurn{Seq: seq, Role: session.RoleTool, At: t0, Tool: &session.TurnTool{Name: "Bash", Status: status, Input: "go test"}}
 }
 
-func turnsTo(n int) []wire.SessionTurn {
-	var out []wire.SessionTurn
+func turnsTo(n int) []session.SessionTurn {
+	var out []session.SessionTurn
 	for i := 1; i <= n; i++ {
 		out = append(out, assistant(i))
 	}
 	return out
 }
 
-func seqs(ts []wire.SessionTurn) []int {
+func seqs(ts []session.SessionTurn) []int {
 	out := make([]int, len(ts))
 	for i, t := range ts {
 		out[i] = t.Seq
@@ -165,35 +167,35 @@ func (c *clock) Advance(d time.Duration) {
 type sendCall struct {
 	Order string
 	Rt    string
-	P     wire.SendPayload
+	P     session.SendPayload
 }
 
 // fakeOrders records the orders of the engine.
 type fakeOrders struct {
 	mu       sync.Mutex
-	launches []wire.LaunchRequest
+	launches []session.LaunchRequest
 	orders   []runtime.Order // the order of each call
 	sends    []sendCall
-	stops    []wire.SessionRef
+	stops    []session.SessionRef
 	started  runtime.Started
 	err      error
 }
 
-func (o *fakeOrders) Launch(_ context.Context, _ string, ord runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+func (o *fakeOrders) Launch(_ context.Context, _ string, ord runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.launches, o.orders = append(o.launches, r), append(o.orders, ord)
 	return o.started, o.err
 }
 
-func (o *fakeOrders) Send(_ context.Context, rt string, ord runtime.Order, p wire.SendPayload) error {
+func (o *fakeOrders) Send(_ context.Context, rt string, ord runtime.Order, p session.SendPayload) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.sends, o.orders = append(o.sends, sendCall{ord.ID, rt, p}), append(o.orders, ord)
 	return o.err
 }
 
-func (o *fakeOrders) Stop(_ context.Context, _ string, ord runtime.Order, s wire.SessionRef) error {
+func (o *fakeOrders) Stop(_ context.Context, _ string, ord runtime.Order, s session.SessionRef) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.stops, o.orders = append(o.stops, s), append(o.orders, ord)
@@ -202,7 +204,7 @@ func (o *fakeOrders) Stop(_ context.Context, _ string, ord runtime.Order, s wire
 
 type escCall struct {
 	Session string
-	Q       *wire.RunnerQuestion
+	Q       *session.RunnerQuestion
 }
 
 // fakeWatch is the Oversight of a runtime: it gives a fixed Inspection for each session.
@@ -214,13 +216,13 @@ type fakeWatch struct {
 	escEr error // the error of Escalate
 }
 
-func (w *fakeWatch) Inspect(_ context.Context, s wire.DaemonSession) (runtime.Inspection, error) {
+func (w *fakeWatch) Inspect(_ context.Context, s session.DaemonSession) (runtime.Inspection, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.insp[s.ID], w.err
 }
 
-func (w *fakeWatch) Escalate(_ context.Context, s wire.DaemonSession, q *wire.RunnerQuestion) error {
+func (w *fakeWatch) Escalate(_ context.Context, s session.DaemonSession, q *session.RunnerQuestion) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.esc = append(w.esc, escCall{s.ID, q})
@@ -259,11 +261,11 @@ func (r *rig) got() []Change {
 	return append([]Change(nil), r.changes...)
 }
 
-func newRig(t *testing.T, history []wire.SessionTurn, ss ...wire.DaemonSession) *rig {
+func newRig(t *testing.T, history []session.SessionTurn, ss ...session.DaemonSession) *rig {
 	t.Helper()
 	dir := t.TempDir()
 	r := &rig{dir: dir, book: newBook(ss...), diff: &differ{}, store: NewStore(dir), clock: &clock{t: t0}, ints: &atomic.Int32{},
-		orders: &fakeOrders{started: runtime.Started{Session: wire.SessionRef{ID: "s1"}}}, watch: &fakeWatch{insp: map[string]runtime.Inspection{}}}
+		orders: &fakeOrders{started: runtime.Started{Session: session.SessionRef{ID: "s1"}}}, watch: &fakeWatch{insp: map[string]runtime.Inspection{}}}
 	r.e = NewEngine(r.store, r.book, chats{turns: fakeTurns{history: history, ints: r.ints}}, r.diff, r.orders, r.watch, func(c Change) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -272,14 +274,14 @@ func newRig(t *testing.T, history []wire.SessionTurn, ss ...wire.DaemonSession) 
 	return r
 }
 
-func live(id, key string) wire.DaemonSession {
-	return wire.DaemonSession{ID: id, Runtime: wire.RuntimeOversire, Harness: "codex", Key: key, State: wire.PhaseWorking, StateSince: t0}
+func live(id, key string) session.DaemonSession {
+	return session.DaemonSession{ID: id, Runtime: agent.RuntimeOversire, Harness: "codex", Key: key, State: session.PhaseWorking, StateSince: t0}
 }
 
 func TestLimitedWakesNobody(t *testing.T) {
-	for _, s := range []wire.DaemonSession{
-		{State: wire.PhaseLimited},
-		{State: wire.PhaseLimited, Limit: &wire.SessionLimit{Resume: wire.LimitPlanned}},
+	for _, s := range []session.DaemonSession{
+		{State: session.PhaseLimited},
+		{State: session.PhaseLimited, Limit: &session.SessionLimit{Resume: session.LimitPlanned}},
 	} {
 		if got := wakeFor(s); got != WakeNone {
 			t.Errorf("%+v: %s", s, got)
@@ -331,13 +333,13 @@ func TestReadKeepsOneCursorForEachReader(t *testing.T) {
 
 func TestReadStopsTheCursorBeforeARunningTool(t *testing.T) {
 	h := turnsTo(6)
-	h[3] = toolTurn(4, wire.ToolRunning)
+	h[3] = toolTurn(4, session.ToolRunning)
 	r := newRig(t, h, live("s1", "work:OVERSIRE-12"))
 	got, err := r.e.Read(context.Background(), "s1", "overseer", 0)
 	if err != nil || got.Next != 3 || len(got.Turns) != 6 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	h[3] = toolTurn(4, wire.ToolDone)
+	h[3] = toolTurn(4, session.ToolDone)
 	if got, _ = r.e.Read(context.Background(), "s1", "overseer", 0); got.Next != 6 {
 		t.Fatalf("after the tool ends: %d", got.Next)
 	}
@@ -369,8 +371,8 @@ func TestResolveFindsTheSessionByKey(t *testing.T) {
 			t.Fatalf("%s: %+v %v", ref, s, err)
 		}
 	}
-	var e *server.Refusal
-	if _, err := r.e.Resolve("OVERSIRE-99"); !errors.As(err, &e) || e.Kind != server.NotFound {
+	var e *app.Refusal
+	if _, err := r.e.Resolve("OVERSIRE-99"); !errors.As(err, &e) || e.Kind != app.NotFound {
 		t.Fatalf("unknown: %v", err)
 	}
 }
@@ -395,31 +397,31 @@ func TestResolveFindsAStoppedSessionInTheStore(t *testing.T) {
 }
 
 func TestReadRefusesAnotherRuntime(t *testing.T) {
-	orca := wire.DaemonSession{ID: "o1", Runtime: "orca", Key: "work:OVERSIRE-12"}
+	orca := session.DaemonSession{ID: "o1", Runtime: "orca", Key: "work:OVERSIRE-12"}
 	r := newRig(t, turnsTo(2), orca)
-	var e *server.Refusal
-	if _, err := r.e.Read(context.Background(), "o1", "overseer", 0); !errors.As(err, &e) || e.Kind != server.Conflict {
+	var e *app.Refusal
+	if _, err := r.e.Read(context.Background(), "o1", "overseer", 0); !errors.As(err, &e) || e.Kind != app.Conflict {
 		t.Fatalf("read: %v", err)
 	}
-	if err := r.e.Commit("o1", "overseer", 1); !errors.As(err, &e) || e.Kind != server.Conflict {
+	if err := r.e.Commit("o1", "overseer", 1); !errors.As(err, &e) || e.Kind != app.Conflict {
 		t.Fatalf("commit: %v", err)
 	}
 }
 
 func TestReadRefusesBadInput(t *testing.T) {
 	r := newRig(t, turnsTo(2), live("s1", ""))
-	var e *server.Refusal
-	if _, err := r.e.Read(context.Background(), "s1", "", 0); !errors.As(err, &e) || e.Kind != server.Invalid {
+	var e *app.Refusal
+	if _, err := r.e.Read(context.Background(), "s1", "", 0); !errors.As(err, &e) || e.Kind != app.Invalid {
 		t.Fatalf("no reader: %v", err)
 	}
-	if err := r.e.Commit("s1", "x", -1); !errors.As(err, &e) || e.Kind != server.Invalid {
+	if err := r.e.Commit("s1", "x", -1); !errors.As(err, &e) || e.Kind != app.Invalid {
 		t.Fatalf("negative seq: %v", err)
 	}
-	if _, err := r.e.Read(context.Background(), "nope", "x", 0); !errors.As(err, &e) || e.Kind != server.NotFound {
+	if _, err := r.e.Read(context.Background(), "nope", "x", 0); !errors.As(err, &e) || e.Kind != app.NotFound {
 		t.Fatalf("unknown: %v", err)
 	}
 	r.e.chats = chats{err: runtime.ErrNoView}
-	if _, err := r.e.Read(context.Background(), "s1", "x", 0); !errors.As(err, &e) || e.Kind != server.Conflict {
+	if _, err := r.e.Read(context.Background(), "s1", "x", 0); !errors.As(err, &e) || e.Kind != app.Conflict {
 		t.Fatalf("no view: %v", err)
 	}
 }
@@ -428,10 +430,10 @@ func TestHeaderTakesTheGroupFromTheRepo(t *testing.T) {
 	s := live("s1", "work:OVERSIRE-12")
 	s.Repo = groupDir
 	s.Model = "gpt-5"
-	s.Reason = wire.ReasonPermission
+	s.Reason = session.ReasonPermission
 	r := newRig(t, turnsTo(2), s)
 	r.book.tools["s1"] = [2]string{"Bash", "npm test"}
-	r.diff.repos = []wire.ReviewRepo{{Name: "cli", Added: 10, Removed: 2, Files: 3}}
+	r.diff.repos = []review.ReviewRepo{{Name: "cli", Added: 10, Removed: 2, Files: 3}}
 	got, err := r.e.Read(context.Background(), "s1", "overseer", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +455,7 @@ func TestHeaderTakesTheGroupFromTheRepo(t *testing.T) {
 
 func TestHeaderGivesTheQuestionId(t *testing.T) {
 	s := live("s1", "")
-	s.Reason, s.Question = wire.ReasonQuestion, "q-7"
+	s.Reason, s.Question = session.ReasonQuestion, "q-7"
 	r := newRig(t, nil, s)
 	got, err := r.e.Read(context.Background(), "s1", "overseer", 0)
 	if err != nil || got.Header.Request != "question q-7" {

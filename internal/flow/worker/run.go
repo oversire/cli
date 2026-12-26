@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // The limits that Run checks.
@@ -46,7 +46,7 @@ func (e *Engine) tick(ctx context.Context) {
 			continue
 		}
 		ses, ok := e.sessions.Get(rec.Session)
-		if !ok || ses.State == wire.PhaseDone || ses.State == wire.PhaseFailed {
+		if !ok || ses.State == session.PhaseDone || ses.State == session.PhaseFailed {
 			continue
 		}
 		if err := e.check(ctx, ses, rec); err != nil {
@@ -57,7 +57,7 @@ func (e *Engine) tick(ctx context.Context) {
 
 // check posts an open escalation again after a restart, closes an answered escalation, and
 // opens the fallback or the budget escalation.
-func (e *Engine) check(ctx context.Context, ses wire.DaemonSession, rec Record) error {
+func (e *Engine) check(ctx context.Context, ses session.DaemonSession, rec Record) error {
 	if rec.Escalation != nil {
 		if posted, err := e.repost(ctx, ses, *rec.Escalation); posted || err != nil {
 			return err
@@ -75,7 +75,7 @@ func (e *Engine) check(ctx context.Context, ses wire.DaemonSession, rec Record) 
 
 // repost posts an open escalation that this process did not post, because the runtime keeps it only
 // in memory. It is true when this call posted it.
-func (e *Engine) repost(ctx context.Context, ses wire.DaemonSession, esc Escalation) (bool, error) {
+func (e *Engine) repost(ctx context.Context, ses session.DaemonSession, esc Escalation) (bool, error) {
 	e.mu.Lock()
 	posted := e.posted[ses.ID]
 	e.mu.Unlock()
@@ -92,7 +92,7 @@ func (e *Engine) repost(ctx context.Context, ses wire.DaemonSession, esc Escalat
 }
 
 // closeAnswered removes an escalation that the runtime does not show as open. A budget answer adds time.
-func (e *Engine) closeAnswered(ses wire.DaemonSession, esc Escalation, s wire.RunnerSession) error {
+func (e *Engine) closeAnswered(ses session.DaemonSession, esc Escalation, s session.RunnerSession) error {
 	open := s.Permission != nil || s.Question != nil
 	if esc.ID != "" {
 		open = s.Question != nil && s.Question.ID == esc.ID
@@ -113,7 +113,7 @@ func (e *Engine) closeAnswered(ses wire.DaemonSession, esc Escalation, s wire.Ru
 }
 
 // checkLimits escalates an ask with no action of the overseer, or a used time budget.
-func (e *Engine) checkLimits(ctx context.Context, ses wire.DaemonSession, rec Record, insp runtime.Inspection) error {
+func (e *Engine) checkLimits(ctx context.Context, ses session.DaemonSession, rec Record, insp runtime.Inspection) error {
 	now := e.now()
 	q := insp.Session.Question
 	if asked := insp.Session.Permission != nil || q != nil && !strings.HasPrefix(q.ID, escalationPrefix); asked {

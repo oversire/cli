@@ -110,7 +110,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
-	srv.Handle(worker.NewRoutes(workers).Routes()...)
+	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
 	paceReg := pace.NewRegistry(paceBook, data, book, workerFolder(filepath.Join(data, "worker-sessions")), p.runbooks, time.Now)
 	paceReg.Log = c.log

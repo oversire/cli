@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // startedRig starts a worker on s1 at t0 with an overseer.
@@ -20,8 +20,8 @@ func startedRig(t *testing.T) *rig {
 }
 
 func asking(at time.Time) runtime.Inspection {
-	return runtime.Inspection{AskedAt: at, Session: wire.RunnerSession{State: wire.SessionWaitingPermission,
-		Permission: &wire.PermissionPrompt{ID: "p-1", Tool: "Bash", Text: "rm x"}}}
+	return runtime.Inspection{AskedAt: at, Session: session.RunnerSession{State: session.SessionWaitingPermission,
+		Permission: &session.PermissionPrompt{ID: "p-1", Tool: "Bash", Text: "rm x"}}}
 }
 
 func TestFallbackEscalatesAfter10Minutes(t *testing.T) {
@@ -42,15 +42,15 @@ func TestFallbackEscalatesAfter10Minutes(t *testing.T) {
 	}
 	got := r.got()
 	last := got[len(got)-1]
-	if len(got) != 2 || last.Kind != wire.KindWorkerEscalated || last.Actor != ActorSystem || last.Session != "ov1" || last.Payload["reason"] != "fallback" {
+	if len(got) != 2 || last.Kind != KindWorkerEscalated || last.Actor != ActorSystem || last.Session != "ov1" || last.Payload["reason"] != "fallback" {
 		t.Fatalf("changes %+v", got)
 	}
 }
 
 func TestFallbackSkipsAnEscalationQuestion(t *testing.T) {
 	r := startedRig(t)
-	r.watch.set("s1", runtime.Inspection{Session: wire.RunnerSession{State: wire.SessionWaitingInput,
-		Question: &wire.RunnerQuestion{ID: "esc-1"}}})
+	r.watch.set("s1", runtime.Inspection{Session: session.RunnerSession{State: session.SessionWaitingInput,
+		Question: &session.RunnerQuestion{ID: "esc-1"}}})
 	r.clock.Advance(20 * time.Minute)
 	r.e.tick(context.Background())
 	if len(r.watch.calls()) != 0 {
@@ -97,7 +97,7 @@ func TestBudgetPausesAndEscalates(t *testing.T) {
 	}
 	got := r.got()
 	last := got[len(got)-1]
-	if last.Kind != wire.KindWorkerEscalated || last.Actor != ActorSystem || last.Payload["reason"] != "budget" || last.Payload["question"] != budgetAsk {
+	if last.Kind != KindWorkerEscalated || last.Actor != ActorSystem || last.Payload["reason"] != "budget" || last.Payload["question"] != budgetAsk {
 		t.Fatalf("changes %+v", got)
 	}
 }
@@ -108,13 +108,13 @@ func TestBudgetAnswerAddsThreeHours(t *testing.T) {
 	r.clock.Advance(DefaultBudget)
 	r.e.tick(ctx)
 	id := r.watch.calls()[0].Q.ID
-	open := runtime.Inspection{Session: wire.RunnerSession{State: wire.SessionWaitingInput, Question: &wire.RunnerQuestion{ID: id}}}
+	open := runtime.Inspection{Session: session.RunnerSession{State: session.SessionWaitingInput, Question: &session.RunnerQuestion{ID: id}}}
 	r.watch.set("s1", open)
 	r.e.tick(ctx)
 	if rec, _ := r.store.Load("s1"); rec.Escalation == nil || rec.Budget != DefaultBudget {
 		t.Fatalf("open question: %+v", rec)
 	}
-	r.watch.set("s1", runtime.Inspection{Session: wire.RunnerSession{State: wire.SessionWorking}})
+	r.watch.set("s1", runtime.Inspection{Session: session.RunnerSession{State: session.SessionWorking}})
 	r.e.tick(ctx)
 	rec, _ := r.store.Load("s1")
 	if rec.Escalation != nil || rec.Budget != 2*DefaultBudget {
@@ -161,7 +161,7 @@ func TestRunPostsOpenEscalationsAgain(t *testing.T) {
 	if len(calls) != 2 {
 		t.Fatalf("calls %+v", calls)
 	}
-	byID := map[string]*wire.RunnerQuestion{}
+	byID := map[string]*session.RunnerQuestion{}
 	for _, c := range calls {
 		byID[c.Session] = c.Q
 	}
@@ -172,7 +172,7 @@ func TestRunPostsOpenEscalationsAgain(t *testing.T) {
 		t.Fatalf("s2 %+v", byID)
 	}
 	// The question is open now. Ticks keep the escalation and post nothing.
-	r.watch.set("s1", runtime.Inspection{Session: wire.RunnerSession{State: wire.SessionWaitingInput, Question: &wire.RunnerQuestion{ID: "esc-77"}}})
+	r.watch.set("s1", runtime.Inspection{Session: session.RunnerSession{State: session.SessionWaitingInput, Question: &session.RunnerQuestion{ID: "esc-77"}}})
 	r.e.tick(ctx)
 	r.e.tick(ctx)
 	if rec, _ := r.store.Load("s1"); rec.Escalation == nil || len(r.watch.calls()) != 2 {

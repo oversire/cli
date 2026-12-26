@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 )
 
 // OVERSIRE-1147: the worker asks the pace at each safe point, and parks when the gate says so.
@@ -14,7 +14,7 @@ func TestPromptHasThePaceRule(t *testing.T) {
 		"When it says park, end your turn with the result PARKED.\n- When the work is finished"; !strings.Contains(p, want) {
 		t.Fatalf("prompt %q", p)
 	}
-	if !strings.Contains(p, "- "+ticket.ImpactedTests+"\n") || !strings.Contains(p, "Do not end your turn to wait for a command.") {
+	if !strings.Contains(p, "- "+session.ImpactedTests+"\n") || !strings.Contains(p, "Do not end your turn to wait for a command.") {
 		t.Fatalf("prompt %q", p)
 	}
 }

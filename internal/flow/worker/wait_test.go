@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 )
 
 // setPhase changes the state of a session of the book, as the runtime does.
-func (b *book) setPhase(id string, state wire.SessionPhase, reason wire.SessionReason) {
+func (b *book) setPhase(id string, state session.SessionPhase, reason session.SessionReason) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.byID[id]
@@ -20,14 +20,14 @@ func (b *book) setPhase(id string, state wire.SessionPhase, reason wire.SessionR
 	b.byID[id] = s
 }
 
-func waitRig(t *testing.T, history []wire.SessionTurn) *rig {
+func waitRig(t *testing.T, history []session.SessionTurn) *rig {
 	t.Helper()
 	r := newRig(t, history, live("s1", "work:OVERSIRE-12"))
 	r.e.Poll = 5 * time.Millisecond
 	return r
 }
 
-func ago(t wire.SessionTurn, d time.Duration) wire.SessionTurn {
+func ago(t session.SessionTurn, d time.Duration) session.SessionTurn {
 	t.At = t0.Add(-d)
 	return t
 }
@@ -36,11 +36,11 @@ func TestWaitWakesOnTurnEnd(t *testing.T) {
 	r := waitRig(t, turnsTo(3))
 	go func() {
 		time.Sleep(30 * time.Millisecond)
-		r.book.setPhase("s1", wire.PhaseWaiting, wire.ReasonTurnEnd)
+		r.book.setPhase("s1", session.PhaseWaiting, session.ReasonTurnEnd)
 	}()
 	start := time.Now()
 	got, err := r.e.Wait(context.Background(), "OVERSIRE-12", MaxWait)
-	if err != nil || got.Reason != WakeInput || got.Header.Session != "s1" || got.Header.State != wire.PhaseWaiting || got.Header.Reason != wire.ReasonTurnEnd {
+	if err != nil || got.Reason != WakeInput || got.Header.Session != "s1" || got.Header.State != session.PhaseWaiting || got.Header.Reason != session.ReasonTurnEnd {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if time.Since(start) > 5*time.Second {
@@ -51,7 +51,7 @@ func TestWaitWakesOnTurnEnd(t *testing.T) {
 func TestWaitWakesOnPermission(t *testing.T) {
 	r := waitRig(t, turnsTo(3))
 	r.book.tools["s1"] = [2]string{"Bash", "rm -rf x"}
-	r.book.setPhase("s1", wire.PhaseWaiting, wire.ReasonPermission)
+	r.book.setPhase("s1", session.PhaseWaiting, session.ReasonPermission)
 	got, err := r.e.Wait(context.Background(), "s1", time.Second)
 	if err != nil || got.Reason != WakePermission || got.Header.Request != "permission Bash rm -rf x" {
 		t.Fatalf("%+v %v", got, err)
@@ -63,7 +63,7 @@ func TestWaitWakesOnQuestion(t *testing.T) {
 	s := r.book.byID["s1"]
 	s.Question = "q-7"
 	r.book.byID["s1"] = s
-	r.book.setPhase("s1", wire.PhaseWaiting, wire.ReasonQuestion)
+	r.book.setPhase("s1", session.PhaseWaiting, session.ReasonQuestion)
 	got, err := r.e.Wait(context.Background(), "s1", time.Second)
 	if err != nil || got.Reason != WakeQuestion || got.Header.Request != "question q-7" {
 		t.Fatalf("%+v %v", got, err)
@@ -72,9 +72,9 @@ func TestWaitWakesOnQuestion(t *testing.T) {
 
 func TestWaitWakesOnDoneAndFailed(t *testing.T) {
 	for _, c := range []struct {
-		phase wire.SessionPhase
+		phase session.SessionPhase
 		want  WakeReason
-	}{{wire.PhaseDone, WakeDone}, {wire.PhaseFailed, WakeFailed}} {
+	}{{session.PhaseDone, WakeDone}, {session.PhaseFailed, WakeFailed}} {
 		r := waitRig(t, turnsTo(3))
 		r.book.setPhase("s1", c.phase, "")
 		if got, err := r.e.Wait(context.Background(), "s1", time.Second); err != nil || got.Reason != c.want {
@@ -88,7 +88,7 @@ func TestWaitWakesOnStall(t *testing.T) {
 	h[2] = ago(h[2], 11*time.Minute)
 	r := waitRig(t, h)
 	got, err := r.e.Wait(context.Background(), "s1", time.Second)
-	if err != nil || got.Reason != WakeStall || got.Header.State != wire.PhaseWorking {
+	if err != nil || got.Reason != WakeStall || got.Header.State != session.PhaseWorking {
 		t.Fatalf("%+v %v", got, err)
 	}
 	// A turn of 9 min is no stall.
@@ -100,7 +100,7 @@ func TestWaitWakesOnStall(t *testing.T) {
 
 func TestWaitSkipsAStallDuringATool(t *testing.T) {
 	h := turnsTo(3)
-	h[2] = ago(toolTurn(3, wire.ToolRunning), 12*time.Minute)
+	h[2] = ago(toolTurn(3, session.ToolRunning), 12*time.Minute)
 	r := waitRig(t, h)
 	got, err := r.e.Wait(context.Background(), "s1", 50*time.Millisecond)
 	if err != nil || got.Reason != WakeNone {
@@ -110,7 +110,7 @@ func TestWaitSkipsAStallDuringATool(t *testing.T) {
 
 func TestWaitWakesOnALongTool(t *testing.T) {
 	h := turnsTo(3)
-	h[2] = ago(toolTurn(3, wire.ToolRunning), 31*time.Minute)
+	h[2] = ago(toolTurn(3, session.ToolRunning), 31*time.Minute)
 	r := waitRig(t, h)
 	got, err := r.e.Wait(context.Background(), "s1", time.Second)
 	if err != nil || got.Reason != WakeStall {
@@ -148,34 +148,34 @@ func TestWaitStopsWithTheContext(t *testing.T) {
 
 func TestWaitRefusesBadInput(t *testing.T) {
 	r := waitRig(t, turnsTo(3))
-	var e *server.Refusal
+	var e *app.Refusal
 	for _, max := range []time.Duration{60 * time.Second, 0, -time.Second} {
-		if _, err := r.e.Wait(context.Background(), "s1", max); !errors.As(err, &e) || e.Kind != server.Invalid {
+		if _, err := r.e.Wait(context.Background(), "s1", max); !errors.As(err, &e) || e.Kind != app.Invalid {
 			t.Fatalf("max %s: %v", max, err)
 		}
 	}
-	if _, err := r.e.Wait(context.Background(), "nope", time.Second); !errors.As(err, &e) || e.Kind != server.NotFound {
+	if _, err := r.e.Wait(context.Background(), "nope", time.Second); !errors.As(err, &e) || e.Kind != app.NotFound {
 		t.Fatalf("unknown: %v", err)
 	}
 }
 
-func userTurn(seq int, o wire.TurnOrigin, text string) wire.SessionTurn {
-	return wire.SessionTurn{Seq: seq, Role: wire.RoleUser, At: t0, Text: text, Origin: o}
+func userTurn(seq int, o session.TurnOrigin, text string) session.SessionTurn {
+	return session.SessionTurn{Seq: seq, Role: session.RoleUser, At: t0, Text: text, Origin: o}
 }
 
 func TestBriefGivesThePlanAndTheDecisions(t *testing.T) {
-	h := []wire.SessionTurn{
+	h := []session.SessionTurn{
 		userTurn(1, "", "Build the thing."),
 		assistant(2),
-		userTurn(3, wire.OriginOverseer, "Use sqlite."),
-		userTurn(4, wire.OriginSystem, "daemon note"),
+		userTurn(3, session.OriginOverseer, "Use sqlite."),
+		userTurn(4, session.OriginSystem, "daemon note"),
 		userTurn(5, "", strings.Repeat("x", 2*maxNote)),
-		{Seq: 6, Role: wire.RoleAssistant, At: t0, Text: "Done with the first part."},
-		toolTurn(7, wire.ToolDone),
+		{Seq: 6, Role: session.RoleAssistant, At: t0, Text: "Done with the first part."},
+		toolTurn(7, session.ToolDone),
 	}
 	r := waitRig(t, h)
 	r.book.tools["s1"] = [2]string{"Bash", "go test"}
-	r.book.setPhase("s1", wire.PhaseWaiting, wire.ReasonPermission)
+	r.book.setPhase("s1", session.PhaseWaiting, session.ReasonPermission)
 	b, err := r.e.Brief(context.Background(), "OVERSIRE-12")
 	if err != nil {
 		t.Fatal(err)
@@ -189,9 +189,9 @@ func TestBriefGivesThePlanAndTheDecisions(t *testing.T) {
 }
 
 func TestBriefGivesTheLastFailedTools(t *testing.T) {
-	var h []wire.SessionTurn
+	var h []session.SessionTurn
 	for i := 1; i <= 7; i++ {
-		h = append(h, toolTurn(i, wire.ToolFailed))
+		h = append(h, toolTurn(i, session.ToolFailed))
 	}
 	b, err := waitRig(t, h).e.Brief(context.Background(), "s1")
 	if err != nil || len(b.Failed) != 5 || b.Failed[0].Seq != 3 || b.Failed[4].Seq != 7 || b.Plan != "" || b.Notes == nil {
@@ -205,7 +205,7 @@ func TestWaitWakesOnBookChange(t *testing.T) {
 	go func() {
 		time.Sleep(20 * time.Millisecond)
 		r.book.feed <- "other"
-		r.book.setPhase("s1", wire.PhaseWaiting, wire.ReasonTurnEnd)
+		r.book.setPhase("s1", session.PhaseWaiting, session.ReasonTurnEnd)
 		r.book.feed <- "s1"
 	}()
 	start := time.Now()

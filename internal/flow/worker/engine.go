@@ -8,10 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
 )
 
 // The page size of a read.
@@ -38,63 +40,63 @@ const (
 
 // Sessions is the session book (session.Book).
 type Sessions interface {
-	Get(id string) (wire.DaemonSession, bool)
-	ByKey(runtime, key string) (wire.DaemonSession, bool)
+	Get(id string) (session.DaemonSession, bool)
+	ByKey(runtime, key string) (session.DaemonSession, bool)
 	Tool(id string) (tool, input string)
 	Watch() (<-chan string, func()) // the id of each changed session
 }
 
 // Chats opens the turns of a session (runtime.Registry).
 type Chats interface {
-	Chat(ctx context.Context, s wire.DaemonSession) (runtime.TurnSource, error)
+	Chat(ctx context.Context, s session.DaemonSession) (runtime.TurnSource, error)
 }
 
 // Differ reads the repos of a worktree group (review.Git).
 type Differ interface {
-	GroupRepos(ctx context.Context, root, key string) ([]wire.ReviewRepo, bool, error)
+	GroupRepos(ctx context.Context, root, key string) ([]review.ReviewRepo, bool, error)
 }
 
 // Orders runs the start, send and stop orders of a runtime (orders.Runner).
 type Orders interface {
-	Launch(ctx context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error)
-	Send(ctx context.Context, rt string, o runtime.Order, p wire.SendPayload) error
-	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
+	Launch(ctx context.Context, rt string, o runtime.Order, r session.LaunchRequest) (runtime.Started, error)
+	Send(ctx context.Context, rt string, o runtime.Order, p session.SendPayload) error
+	Stop(ctx context.Context, rt string, o runtime.Order, s session.SessionRef) error
 }
 
 // Oversight reads and escalates the asks of an overseen session (runtime.Registry).
 type Oversight interface {
-	Inspect(ctx context.Context, s wire.DaemonSession) (runtime.Inspection, error)
-	Escalate(ctx context.Context, s wire.DaemonSession, q *wire.RunnerQuestion) error
+	Inspect(ctx context.Context, s session.DaemonSession) (runtime.Inspection, error)
+	Escalate(ctx context.Context, s session.DaemonSession, q *session.RunnerQuestion) error
 }
 
 // Pacer asks the pace of the account of a new start (pace.Starts). A hold stops the start.
 type Pacer interface {
-	Hold(ctx context.Context, item, harness, defined string, work wire.PaceWork) (wire.PaceHold, bool)
+	Hold(ctx context.Context, item, harness, defined string, work pace.PaceWork) (pace.PaceHold, bool)
 }
 
 // Header is the state of a worker at one read.
 type Header struct {
-	Session string             `json:"session"`
-	Key     string             `json:"key,omitempty"`
-	Harness string             `json:"harness,omitempty"`
-	Model   string             `json:"model,omitempty"`
-	State   wire.SessionPhase  `json:"state"`
-	Reason  wire.SessionReason `json:"reason,omitempty"`
-	Since   time.Time          `json:"since"`
-	First   int                `json:"first"` // the first and the last seq of the turns of the read; 0 with no turns
-	Last    int                `json:"last"`
-	Tokens  int64              `json:"tokens,omitempty"`
-	Request string             `json:"request,omitempty"` // the open permission or question
-	Verdict string             `json:"verdict,omitempty"` // the done or blocked report of the worker
-	Note    string             `json:"note,omitempty"`
-	Repos   []wire.ReviewRepo  `json:"repos,omitempty"`
+	Session string                `json:"session"`
+	Key     string                `json:"key,omitempty"`
+	Harness string                `json:"harness,omitempty"`
+	Model   string                `json:"model,omitempty"`
+	State   session.SessionPhase  `json:"state"`
+	Reason  session.SessionReason `json:"reason,omitempty"`
+	Since   time.Time             `json:"since"`
+	First   int                   `json:"first"` // the first and the last seq of the turns of the read; 0 with no turns
+	Last    int                   `json:"last"`
+	Tokens  int64                 `json:"tokens,omitempty"`
+	Request string                `json:"request,omitempty"` // the open permission or question
+	Verdict string                `json:"verdict,omitempty"` // the done or blocked report of the worker
+	Note    string                `json:"note,omitempty"`
+	Repos   []review.ReviewRepo   `json:"repos,omitempty"`
 }
 
 // Read is the answer of GET /v1/workers/{id}/read. Next is the cursor to commit after the reader shows the turns.
 type Read struct {
-	Header Header             `json:"header"`
-	Turns  []wire.SessionTurn `json:"turns"`
-	Next   int                `json:"next"`
+	Header Header                `json:"header"`
+	Turns  []session.SessionTurn `json:"turns"`
+	Next   int                   `json:"next"`
 }
 
 // Cursor is the body of PUT /v1/workers/{id}/cursors/{reader}.
@@ -143,36 +145,36 @@ func (e *Engine) WithPace(p Pacer) *Engine {
 
 // Resolve finds the session of a ref: a session id, or an item key. A stopped session is found
 // through the store, because a stop clears its key in the book.
-func (e *Engine) Resolve(ref string) (wire.DaemonSession, error) {
+func (e *Engine) Resolve(ref string) (session.DaemonSession, error) {
 	if s, ok := e.sessions.Get(ref); ok {
 		return s, nil
 	}
 	key := "work:" + strings.ToUpper(ref)
-	if s, ok := e.sessions.ByKey(wire.RuntimeOversire, key); ok {
+	if s, ok := e.sessions.ByKey(agent.RuntimeOversire, key); ok {
 		return s, nil
 	}
 	e.mu.Lock()
 	rec, ok, err := e.store.ByKey(key)
 	e.mu.Unlock()
 	if err != nil {
-		return wire.DaemonSession{}, err
+		return session.DaemonSession{}, err
 	}
 	if ok {
 		if s, ok := e.sessions.Get(rec.Session); ok {
 			return s, nil
 		}
 	}
-	return wire.DaemonSession{}, server.Refuse(server.NotFound, "There is no worker session %s.", ref)
+	return session.DaemonSession{}, app.Refuse(app.NotFound, "There is no worker session %s.", ref)
 }
 
 // session resolves ref and checks that the session is on the oversire runtime.
-func (e *Engine) session(ref string) (wire.DaemonSession, error) {
+func (e *Engine) session(ref string) (session.DaemonSession, error) {
 	s, err := e.Resolve(ref)
 	if err != nil {
 		return s, err
 	}
-	if s.Runtime != wire.RuntimeOversire {
-		return s, server.Refuse(server.Conflict, "The session %s runs on the %s runtime. A worker runs on the oversire runtime.", s.ID, s.Runtime)
+	if s.Runtime != agent.RuntimeOversire {
+		return s, app.Refuse(app.Conflict, "The session %s runs on the %s runtime. A worker runs on the oversire runtime.", s.ID, s.Runtime)
 	}
 	return s, nil
 }
@@ -180,10 +182,10 @@ func (e *Engine) session(ref string) (wire.DaemonSession, error) {
 // Read gives the turns of the session after the cursor of the reader, at most limit. 0 is the default limit.
 func (e *Engine) Read(ctx context.Context, ref, reader string, limit int) (Read, error) {
 	if reader == "" {
-		return Read{}, server.Refuse(server.Invalid, "Give the reader.")
+		return Read{}, app.Refuse(app.Invalid, "Give the reader.")
 	}
 	if limit < 0 || limit > MaxLimit {
-		return Read{}, server.Refuse(server.Invalid, "The limit is 1 to %d.", MaxLimit)
+		return Read{}, app.Refuse(app.Invalid, "The limit is 1 to %d.", MaxLimit)
 	}
 	if limit == 0 {
 		limit = DefaultLimit
@@ -210,26 +212,26 @@ func (e *Engine) Read(ctx context.Context, ref, reader string, limit int) (Read,
 	turns := history[:min(limit, len(history))]
 	out := Read{Header: e.header(ctx, ses, rec, turns), Turns: turns, Next: next(turns, cursor)}
 	if out.Turns == nil {
-		out.Turns = []wire.SessionTurn{}
+		out.Turns = []session.SessionTurn{}
 	}
 	return out, nil
 }
 
 // openTurns opens the turns of a session.
-func openTurns(ctx context.Context, chats Chats, ses wire.DaemonSession) (runtime.TurnSource, error) {
+func openTurns(ctx context.Context, chats Chats, ses session.DaemonSession) (runtime.TurnSource, error) {
 	src, err := chats.Chat(ctx, ses)
 	if errors.Is(err, runtime.ErrNoView) {
-		return nil, server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
+		return nil, app.Refuse(app.Conflict, "The session %s has no turns.", ses.ID)
 	}
 	return src, err
 }
 
 // next is the cursor after the turns. It stops before the first running tool, because a tool turn
 // changes in place with the same seq.
-func next(turns []wire.SessionTurn, cursor int) int {
+func next(turns []session.SessionTurn, cursor int) int {
 	n := cursor
 	for _, t := range turns {
-		if t.Tool != nil && t.Tool.Status == wire.ToolRunning {
+		if t.Tool != nil && t.Tool.Status == session.ToolRunning {
 			return max(n, t.Seq-1)
 		}
 		n = max(n, t.Seq)
@@ -238,7 +240,7 @@ func next(turns []wire.SessionTurn, cursor int) int {
 }
 
 // remember loads the record of the session and keeps its start key.
-func (e *Engine) remember(ses wire.DaemonSession) (Record, error) {
+func (e *Engine) remember(ses session.DaemonSession) (Record, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	rec, err := e.store.Load(ses.ID)
@@ -257,10 +259,10 @@ func (e *Engine) remember(ses wire.DaemonSession) (Record, error) {
 // Commit sets the cursor of the reader. The reader runs it after it shows the turns.
 func (e *Engine) Commit(ref, reader string, seq int) error {
 	if reader == "" {
-		return server.Refuse(server.Invalid, "Give the reader.")
+		return app.Refuse(app.Invalid, "Give the reader.")
 	}
 	if seq < 0 {
-		return server.Refuse(server.Invalid, "The seq is 0 or more.")
+		return app.Refuse(app.Invalid, "The seq is 0 or more.")
 	}
 	ses, err := e.session(ref)
 	if err != nil {
@@ -284,7 +286,7 @@ func (e *Engine) Commit(ref, reader string, seq int) error {
 	return e.store.Save(rec)
 }
 
-func (e *Engine) header(ctx context.Context, ses wire.DaemonSession, rec Record, turns []wire.SessionTurn) Header {
+func (e *Engine) header(ctx context.Context, ses session.DaemonSession, rec Record, turns []session.SessionTurn) Header {
 	h := Header{Session: ses.ID, Key: ses.Key, Harness: ses.Harness, Model: ses.Model, State: ses.State, Reason: ses.Reason, Since: ses.StateSince}
 	if h.Key == "" {
 		h.Key = rec.Key
@@ -302,14 +304,14 @@ func (e *Engine) header(ctx context.Context, ses wire.DaemonSession, rec Record,
 	}
 	if h.Request == "" {
 		switch ses.Reason {
-		case wire.ReasonPermission:
+		case session.ReasonPermission:
 			tool, input := e.sessions.Tool(ses.ID)
-			h.Request = wire.Clip(strings.TrimSpace("permission "+tool+" "+input), maxRequest)
-		case wire.ReasonQuestion:
+			h.Request = app.Clip(strings.TrimSpace("permission "+tool+" "+input), maxRequest)
+		case session.ReasonQuestion:
 			h.Request = strings.TrimSpace("question " + ses.Question)
 		}
 	}
-	if root, name, ok := ticket.GroupOf(ses.Repo); ok {
+	if root, name, ok := session.GroupOf(ses.Repo); ok {
 		repos, found, err := e.diff.GroupRepos(ctx, root, name)
 		if err != nil {
 			e.Log.WarnContext(ctx, "worker group repos", "session", ses.ID, "err", err)
@@ -322,7 +324,7 @@ func (e *Engine) header(ctx context.Context, ses wire.DaemonSession, rec Record,
 }
 
 // inspect reads the session from its runtime. It is false when the runtime cannot say.
-func (e *Engine) inspect(ctx context.Context, ses wire.DaemonSession) (runtime.Inspection, bool) {
+func (e *Engine) inspect(ctx context.Context, ses session.DaemonSession) (runtime.Inspection, bool) {
 	if e.watch == nil {
 		return runtime.Inspection{}, false
 	}
@@ -337,12 +339,12 @@ func (e *Engine) inspect(ctx context.Context, ses wire.DaemonSession) (runtime.I
 }
 
 // requestOf names the open permission or question of a runner session. The id is the argument of worker answer.
-func requestOf(s wire.RunnerSession) string {
+func requestOf(s session.RunnerSession) string {
 	switch {
 	case s.Permission != nil:
-		return strings.TrimSpace("permission " + s.Permission.ID + " " + wire.Clip(strings.TrimSpace(s.Permission.Tool+" "+s.Permission.Text), maxRequest))
+		return strings.TrimSpace("permission " + s.Permission.ID + " " + app.Clip(strings.TrimSpace(s.Permission.Tool+" "+s.Permission.Text), maxRequest))
 	case s.Question != nil && len(s.Question.Items) > 0:
-		return strings.TrimSpace("question " + s.Question.ID + " " + wire.Clip(s.Question.Items[0].Text, maxRequest))
+		return strings.TrimSpace("question " + s.Question.ID + " " + app.Clip(s.Question.Items[0].Text, maxRequest))
 	case s.Question != nil:
 		return "question " + s.Question.ID
 	}
@@ -369,21 +371,21 @@ type Wake struct {
 }
 
 // wakeFor maps the state of a session to a wake reason. WakeNone means the worker needs no action.
-func wakeFor(s wire.DaemonSession) WakeReason {
+func wakeFor(s session.DaemonSession) WakeReason {
 	switch s.State {
-	case wire.PhaseDone:
+	case session.PhaseDone:
 		return WakeDone
-	case wire.PhaseFailed:
+	case session.PhaseFailed:
 		return WakeFailed
-	case wire.PhaseLimited:
+	case session.PhaseLimited:
 		return WakeNone
-	case wire.PhaseWaiting:
+	case session.PhaseWaiting:
 		switch s.Reason {
-		case wire.ReasonTurnEnd, wire.ReasonInterrupted:
+		case session.ReasonTurnEnd, session.ReasonInterrupted:
 			return WakeInput
-		case wire.ReasonPermission:
+		case session.ReasonPermission:
 			return WakePermission
-		case wire.ReasonQuestion:
+		case session.ReasonQuestion:
 			return WakeQuestion
 		}
 	}
@@ -393,7 +395,7 @@ func wakeFor(s wire.DaemonSession) WakeReason {
 // Wait blocks until the worker needs an action, or until max. It checks at each change of the session and every Poll.
 func (e *Engine) Wait(ctx context.Context, ref string, max time.Duration) (Wake, error) {
 	if max <= 0 || max > MaxWait {
-		return Wake{}, server.Refuse(server.Invalid, "The max is above 0 and at most %s.", MaxWait)
+		return Wake{}, app.Refuse(app.Invalid, "The max is above 0 and at most %s.", MaxWait)
 	}
 	changes, stopWatch := e.sessions.Watch()
 	defer stopWatch()
@@ -430,9 +432,9 @@ func (e *Engine) Wait(ctx context.Context, ref string, max time.Duration) (Wake,
 }
 
 // reasonNow is wakeOf, and also WakeStall for a working session with no turn for too long.
-func (e *Engine) reasonNow(ctx context.Context, ses wire.DaemonSession, tail *lastTurn) (WakeReason, error) {
+func (e *Engine) reasonNow(ctx context.Context, ses session.DaemonSession, tail *lastTurn) (WakeReason, error) {
 	reason, err := e.wakeOf(ctx, ses)
-	if err != nil || reason != WakeNone || ses.State != wire.PhaseWorking {
+	if err != nil || reason != WakeNone || ses.State != session.PhaseWorking {
 		return reason, err
 	}
 	if err := tail.update(ctx, e.chats, ses); err != nil {
@@ -464,7 +466,7 @@ func pause(ctx context.Context, id string, changes <-chan string, tick, end <-ch
 
 // wakeOf tells what the worker needs now. A worker that reported done or blocked needs a check.
 // An overseen session takes its state from the runtime, because the book does not show the hidden asks.
-func (e *Engine) wakeOf(ctx context.Context, ses wire.DaemonSession) (WakeReason, error) {
+func (e *Engine) wakeOf(ctx context.Context, ses session.DaemonSession) (WakeReason, error) {
 	e.mu.Lock()
 	rec, err := e.store.Load(ses.ID)
 	e.mu.Unlock()
@@ -483,25 +485,25 @@ func (e *Engine) wakeOf(ctx context.Context, ses wire.DaemonSession) (WakeReason
 }
 
 // wakeOverseen maps a runner session to a wake reason. An open escalation waits for the user, so it gives no wake.
-func wakeOverseen(s wire.RunnerSession) WakeReason {
+func wakeOverseen(s session.RunnerSession) WakeReason {
 	switch {
-	case s.State == wire.SessionDone:
+	case s.State == session.SessionDone:
 		return WakeDone
-	case s.State == wire.SessionFailed:
+	case s.State == session.SessionFailed:
 		return WakeFailed
-	case s.Permission != nil || s.State == wire.SessionWaitingPermission:
+	case s.Permission != nil || s.State == session.SessionWaitingPermission:
 		return WakePermission
 	case s.Question != nil && strings.HasPrefix(s.Question.ID, escalationPrefix):
 		return WakeNone
 	case s.Question != nil:
 		return WakeQuestion
-	case s.State == wire.SessionWaitingInput:
+	case s.State == session.SessionWaitingInput:
 		return WakeInput
 	}
 	return WakeNone
 }
 
-func (e *Engine) wake(ctx context.Context, ses wire.DaemonSession, r WakeReason) (Wake, error) {
+func (e *Engine) wake(ctx context.Context, ses session.DaemonSession, r WakeReason) (Wake, error) {
 	rec, err := e.remember(ses)
 	if err != nil {
 		return Wake{}, err
@@ -511,11 +513,11 @@ func (e *Engine) wake(ctx context.Context, ses wire.DaemonSession, r WakeReason)
 
 // stalled tells if a working session has had no turn for Stall. A running tool counts as
 // activity for StallTool. A session with no turn counts from the start of its state.
-func (e *Engine) stalled(ses wire.DaemonSession, t lastTurn) bool {
+func (e *Engine) stalled(ses session.DaemonSession, t lastTurn) bool {
 	at, limit := ses.StateSince, e.Stall
 	if t.ok {
 		at = t.turn.At
-		if t.turn.Tool != nil && t.turn.Tool.Status == wire.ToolRunning {
+		if t.turn.Tool != nil && t.turn.Tool.Status == session.ToolRunning {
 			limit = e.StallTool
 		}
 	}
@@ -527,11 +529,11 @@ func (e *Engine) stalled(ses wire.DaemonSession, t lastTurn) bool {
 type lastTurn struct {
 	src   runtime.TurnSource
 	after int
-	turn  wire.SessionTurn
+	turn  session.SessionTurn
 	ok    bool
 }
 
-func (l *lastTurn) update(ctx context.Context, chats Chats, ses wire.DaemonSession) error {
+func (l *lastTurn) update(ctx context.Context, chats Chats, ses session.DaemonSession) error {
 	if l.src == nil {
 		src, err := openTurns(ctx, chats, ses)
 		if err != nil {
@@ -554,11 +556,11 @@ func (l *lastTurn) update(ctx context.Context, chats Chats, ses wire.DaemonSessi
 
 // Brief is a short summary of a run for a new overseer.
 type Brief struct {
-	Header Header             `json:"header"`
-	Plan   string             `json:"plan"`   // the first user turn
-	Notes  []wire.SessionTurn `json:"notes"`  // the later user turns of the overseer and the user, clipped
-	Last   string             `json:"last"`   // the last agent text
-	Failed []wire.SessionTurn `json:"failed"` // the last failed tools
+	Header Header                `json:"header"`
+	Plan   string                `json:"plan"`   // the first user turn
+	Notes  []session.SessionTurn `json:"notes"`  // the later user turns of the overseer and the user, clipped
+	Last   string                `json:"last"`   // the last agent text
+	Failed []session.SessionTurn `json:"failed"` // the last failed tools
 }
 
 // Brief builds the brief of a worker from all its turns.
@@ -581,18 +583,18 @@ func (e *Engine) Brief(ctx context.Context, ref string) (Brief, error) {
 	if err != nil {
 		return Brief{}, err
 	}
-	b := Brief{Header: e.header(ctx, ses, rec, turns), Notes: []wire.SessionTurn{}, Failed: []wire.SessionTurn{}}
+	b := Brief{Header: e.header(ctx, ses, rec, turns), Notes: []session.SessionTurn{}, Failed: []session.SessionTurn{}}
 	planned := false
 	for _, t := range turns {
 		switch {
-		case t.Role == wire.RoleUser && !planned:
+		case t.Role == session.RoleUser && !planned:
 			b.Plan, planned = t.Text, true
-		case t.Role == wire.RoleUser && t.Origin != wire.OriginSystem:
-			t.Text = wire.Clip(t.Text, maxNote)
+		case t.Role == session.RoleUser && t.Origin != session.OriginSystem:
+			t.Text = app.Clip(t.Text, maxNote)
 			b.Notes = append(b.Notes, t)
-		case t.Role == wire.RoleAssistant && t.Tool == nil && strings.TrimSpace(t.Text) != "":
+		case t.Role == session.RoleAssistant && t.Tool == nil && strings.TrimSpace(t.Text) != "":
 			b.Last = t.Text
-		case t.Tool != nil && t.Tool.Status == wire.ToolFailed:
+		case t.Tool != nil && t.Tool.Status == session.ToolFailed:
 			b.Failed = append(b.Failed, t)
 		}
 	}
