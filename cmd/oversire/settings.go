@@ -46,17 +46,7 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 	case sub == "show" && len(pos) <= 1 && *file == "":
 		return c.runAction(ctx, f, "settings.show", map[string]any{"section": section}, c.printSections)
 	case sub == "set" && len(pos) > 1 && *file == "":
-		values := map[string]any{}
-		for _, kv := range pos[1:] {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return f.usage(usage, errors.New("give each change as KEY=VALUE"))
-			}
-			if values[k] = any(v); json.Valid([]byte(v)) {
-				values[k] = json.RawMessage(v)
-			}
-		}
-		return c.runAction(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
+		return c.settingsSet(ctx, f, section, pos[1:])
 	case sub == "patch" && len(pos) == 1 && *file != "":
 		value, err := c.readBody(*file)
 		if err != nil {
@@ -68,6 +58,20 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 		return c.settingsPatch(ctx, f, section, json.RawMessage(value))
 	}
 	return f.usage(usage, nil)
+}
+
+func (c *cli) settingsSet(ctx context.Context, f *appFlags, section string, pairs []string) error {
+	values := map[string]any{}
+	for _, kv := range pairs {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return f.usage(settingsUsage+"\n"+settingsHelp, errors.New("give each change as KEY=VALUE"))
+		}
+		if values[k] = any(v); json.Valid([]byte(v)) {
+			values[k] = json.RawMessage(v)
+		}
+	}
+	return c.runAction(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
 }
 
 // settingsPatch replaces a section with value. It gives the hash that it reads, so the daemon refuses a change in between.
