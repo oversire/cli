@@ -23,8 +23,6 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/ai"
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
@@ -105,6 +103,14 @@ func (s *fakeSession) Close(context.Context) error {
 	return nil
 }
 
+// spends keeps the costs of the calls with the key.
+type spends []ai.Spend
+
+func (s *spends) AddSpend(_ context.Context, in ai.Spend) error {
+	*s = append(*s, in)
+	return nil
+}
+
 type limits wire.AgentAccountsPage
 
 func (l *limits) Page() wire.AgentAccountsPage { return wire.AgentAccountsPage(*l) }
@@ -120,7 +126,7 @@ type env struct {
 	c     *ai.Client
 	book  *settings.Book
 	cli   *fakeCLI
-	rows  *events.Store
+	spend *spends
 	log   *bytes.Buffer
 	url   string
 	clock time.Time
@@ -148,7 +154,7 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 		defer e.mu.Unlock()
 		e.calls = append(e.calls, call{r.URL.Path, r.Header.Get("Authorization") + r.Header.Get("x-api-key"), string(b)})
 		w.WriteHeader(e.status)
-		io.WriteString(w, e.reply)
+		_, _ = io.WriteString(w, e.reply)
 	}))
 	t.Cleanup(hs.Close)
 	e.url = hs.URL + "/v1"
@@ -160,9 +166,9 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 	values := map[string]any{"enabled": true, "engine": "apiKey", "format": "openai", "baseURL": e.url, "model": "m"}
 	maps.Copy(values, engine)
 	e.set(person, values)
-	e.rows = eventstest.Open(t, time.Now)
+	e.spend = &spends{}
 	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
-		HTTP: hs.Client(), Start: e.cli, Limits: &limits{}, Usage: e.rows, Machine: func() string { return "mbp" },
+		Key: ai.NewKeyEngine(hs.Client()), Start: e.cli, Limits: &limits{}, Usage: e.spend, Machine: func() string { return "mbp" },
 		Now:   func() time.Time { return e.clock },
 		Sleep: func(_ context.Context, d time.Duration) error { e.slept = append(e.slept, d); return nil },
 		Log:   slog.New(slog.NewTextHandler(e.log, nil))}
@@ -401,7 +407,7 @@ func TestAddress(t *testing.T) {
 			var sent int
 			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				sent++
-				io.WriteString(w, openAIReply)
+				_, _ = io.WriteString(w, openAIReply)
 			}))
 			defer other.Close()
 			e := newEnv(t, nil)
@@ -482,8 +488,8 @@ func TestRunHidesSecrets(t *testing.T) {
 	}
 }
 
-// A call with the key gives one usage row for a reply. A call of a CLI gives none.
-func TestKeyUsageRow(t *testing.T) {
+// A call with the key gives the cost of its reply. The id of the reply makes the row. A call of a CLI gives none.
+func TestKeySpend(t *testing.T) {
 	e := newEnv(t, nil)
 	if _, err := e.c.Test(context.Background(), ""); err != nil {
 		t.Fatal(err)
@@ -500,15 +506,17 @@ func TestKeyUsageRow(t *testing.T) {
 	if _, err := e.run(false); err != nil {
 		t.Fatal(err)
 	}
-	page, err := e.rows.UsageTail(context.Background(), 0, 10)
-	// One row for the Test and one for the two calls with the same reply id.
-	if err != nil || len(page.Rows) != 2 {
-		t.Fatalf("%+v %v", page, err)
+	var ids []string
+	for _, s := range *e.spend {
+		ids = append(ids, s.ID)
 	}
-	r := page.Rows[1]
-	if r.ID != "api-key:r9" || r.Harness != "api-key" || r.Session != "ai-jobs" || r.Phase != wire.UsageOther || r.Model != "m-1" || r.Item != "ACME-1" ||
-		r.Machine != "mbp" || r.Tokens != (wire.TokenCounts{Input: 6, Output: 3, CacheRead: 4}) {
-		t.Fatalf("%+v", r)
+	if !slices.Equal(ids, []string{"api-key:r1", "api-key:r9", "api-key:r9"}) {
+		t.Fatal(ids)
+	}
+	want := ai.Spend{ID: "api-key:r9", Harness: "api-key", Session: "ai-jobs", Model: "m-1", Item: "ACME-1", At: e.clock,
+		Input: 6, Output: 3, CacheRead: 4}
+	if got := (*e.spend)[1]; got != want {
+		t.Fatalf("%+v", got)
 	}
 }
 

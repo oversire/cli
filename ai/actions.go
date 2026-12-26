@@ -6,30 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
-
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 const maxKeyBody = 16 << 10
-
-// CLI is one agent CLI of the machine. Jobs tells if it can do a short job.
-type CLI struct {
-	Harness   string `json:"harness"`
-	Name      string `json:"name"`
-	Version   string `json:"version,omitempty"`
-	Supported bool   `json:"supported"`
-	Ready     bool   `json:"ready"`
-	Login     string `json:"login,omitempty"`
-	Detail    string `json:"detail,omitempty"`
-	Jobs      bool   `json:"jobs"`
-}
 
 // Routes gives the route of the key. A key is not an action argument: action calls go to other machines.
 func (c *Client) Routes() []server.Route {
@@ -70,7 +54,7 @@ func (c *Client) Actions() []action.Spec {
 			Args: []action.Arg{{Name: "refresh", Type: action.Bool, Help: "Read the login of each CLI again."}}},
 		{ID: "ai.test", Title: "Test AI", Kind: action.Settings, Command: "ai test", HumanOnly: true, Run: c.testAction,
 			Help: "Sends a short call to an AI engine. A pass turns the engine on and tells the daemon to trust the address of the AI service.",
-			Args: []action.Arg{{Name: "engine", Type: action.String, Enum: []string{engineKey, engineCLI}, Help: "The engine. Default the first one of the settings."}}},
+			Args: []action.Arg{{Name: "engine", Type: action.String, Enum: []string{EngineKey, EngineCLI}, Help: "The engine. Default the first one of the settings."}}},
 	}
 }
 
@@ -93,37 +77,8 @@ func (c *Client) clisAction(ctx context.Context, call action.Call) (action.Answe
 	if err := call.Decode(&args); err != nil {
 		return action.Answer{}, err
 	}
-	var harnesses []agentwire.Harness
-	for _, h := range agentwire.Harnesses() {
-		if h != agentwire.Fake && h != agentwire.Native {
-			harnesses = append(harnesses, h)
-		}
-	}
-	list := make([]CLI, len(harnesses))
-	var wg sync.WaitGroup
-	for i, h := range harnesses {
-		wg.Go(func() { list[i] = c.cli(ctx, h, args.Refresh) })
-	}
-	wg.Wait()
+	list := c.CLIs(ctx, args.Refresh)
 	return action.Answer{Summary: fmt.Sprintf("%d agent CLIs.", len(list)), Data: list}, nil
-}
-
-func (c *Client) cli(ctx context.Context, h agentwire.Harness, refresh bool) CLI {
-	if refresh {
-		c.o.Start.InvalidateDetect(h)
-	}
-	out := CLI{Harness: string(h), Name: agentaccount.Title(string(h))}
-	_, out.Jobs = noTools(out.Harness)
-	d, err := c.o.Start.Detect(ctx, h)
-	if err != nil {
-		out.Detail = err.Error()
-	} else {
-		out.Version, out.Supported, out.Ready, out.Login, out.Detail = d.Version, d.Supported, d.Ready, string(d.Auth), d.Detail
-	}
-	if !out.Jobs {
-		out.Detail = notPermitted(out.Harness)
-	}
-	return out
 }
 
 func (c *Client) testAction(ctx context.Context, call action.Call) (action.Answer, error) {

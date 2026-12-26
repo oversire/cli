@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -23,26 +24,18 @@ const (
 	maxReply        = 4 << 20
 )
 
-// engine runs one prompt. Its implementations are the two I/O seams: HTTP and an agent CLI.
-type engine interface {
-	run(ctx context.Context, p Prompt) (reply, error)
-}
-
-type reply struct {
-	text, model, id string
-	usage           wire.AIUsage
-}
-
-// badReply holds a part of the body, so the log does not get its text.
-type badReply string
-
-func (e badReply) Error() string { return "Unexpected reply: " + string(e) }
-
 // keyEngine calls the AI service of the user with the key of the user. Two formats: OpenAI compatible and Anthropic.
 type keyEngine struct {
 	http *http.Client
 	cfg  settings.EngineSettings
 	key  string
+}
+
+// NewKeyEngine gives the engine of the API key on client, for Options.Key.
+func NewKeyEngine(client *http.Client) func(cfg settings.EngineSettings, key string) Engine {
+	return func(cfg settings.EngineSettings, key string) Engine {
+		return keyEngine{http: client, cfg: cfg, key: key}
+	}
 }
 
 // endpoint gives the URL of the call for the base URL of the settings.
@@ -97,12 +90,12 @@ func (e keyEngine) request(ctx context.Context, p Prompt) (*http.Request, error)
 	return req, nil
 }
 
-func (e keyEngine) run(ctx context.Context, p Prompt) (reply, error) {
+func (e keyEngine) Run(ctx context.Context, p Prompt) (Reply, error) {
 	ctx, cancel := context.WithTimeout(ctx, keyTimeout)
 	defer cancel()
 	req, err := e.request(ctx, p)
 	if err != nil {
-		return reply{}, err
+		return Reply{}, err
 	}
 	var data []byte
 	resp, err := e.http.Do(req)
@@ -112,17 +105,17 @@ func (e keyEngine) run(ctx context.Context, p Prompt) (reply, error) {
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return reply{}, errors.New("The AI endpoint did not reply in 30 s.")
+		return Reply{}, errors.New("The AI endpoint did not reply in 30 s.") //nolint:staticcheck // a person reads the text
 	case err != nil:
-		return reply{}, err
+		return Reply{}, err
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return reply{}, httpError(data, resp.StatusCode)
+		return Reply{}, httpError(data, resp.StatusCode)
 	}
 	return e.read(data)
 }
 
 // read gives the text, the usage and the id of a reply.
-func (e keyEngine) read(data []byte) (reply, error) {
+func (e keyEngine) read(data []byte) (Reply, error) {
 	var in struct {
 		ID      string `json:"id"`
 		Model   string `json:"model"`
@@ -146,34 +139,34 @@ func (e keyEngine) read(data []byte) (reply, error) {
 			CacheWrite int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
-	bad := badReply(data[:min(len(data), 120)])
+	bad := BadReply(data[:min(len(data), 120)])
 	if json.Unmarshal(data, &in) != nil {
-		return reply{}, bad
+		return Reply{}, bad
 	}
-	out := reply{id: in.ID, model: cmp.Or(in.Model, e.cfg.Model)}
+	out := Reply{ID: in.ID, Model: cmp.Or(in.Model, e.cfg.Model)}
 	u := in.Usage
 	cached := u.Details.Cached
 	if e.cfg.Format == formatAnthropic {
 		if in.Content == nil {
-			return reply{}, bad
+			return Reply{}, bad
 		}
-		out.text = text(in.Content, "text")
+		out.Text = text(in.Content, "text")
 		cached = u.CacheRead
-		out.usage = wire.AIUsage{Input: u.Input + u.CacheRead + u.CacheWrite, Output: u.Output}
+		out.Usage = wire.AIUsage{Input: u.Input + u.CacheRead + u.CacheWrite, Output: u.Output}
 	} else {
 		if len(in.Choices) == 0 || in.Choices[0].Message == nil {
-			return reply{}, bad
+			return Reply{}, bad
 		}
 		content := in.Choices[0].Message.Content
 		// Some servers send content parts.
 		var parts []part
-		if json.Unmarshal(content, &out.text) != nil && json.Unmarshal(content, &parts) == nil {
-			out.text = text(parts, "")
+		if json.Unmarshal(content, &out.Text) != nil && json.Unmarshal(content, &parts) == nil {
+			out.Text = text(parts, "")
 		}
-		out.usage = wire.AIUsage{Input: u.Prompt, Output: u.Completion}
+		out.Usage = wire.AIUsage{Input: u.Prompt, Output: u.Completion}
 	}
 	if cached > 0 {
-		out.usage.Cached = &cached
+		out.Usage.Cached = &cached
 	}
 	return out, nil
 }
@@ -213,5 +206,5 @@ func httpError(data []byte, status int) error {
 	if msg == "" {
 		return fmt.Errorf("HTTP %d", status)
 	}
-	return fmt.Errorf("HTTP %d: %s", status, wire.ClipWithEllipsis(msg, 160))
+	return fmt.Errorf("HTTP %d: %s", status, app.ClipWithEllipsis(msg, 160))
 }

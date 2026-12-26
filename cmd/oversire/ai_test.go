@@ -7,7 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -78,5 +81,27 @@ func TestAICommand(t *testing.T) {
 				t.Fatal("the key is in the output")
 			}
 		})
+	}
+}
+
+// The cost of a call with the AI key makes one usage row for each reply.
+func TestAISpendRow(t *testing.T) {
+	rows := eventstest.Open(t, time.Now)
+	spend := aiSpend{rows: rows, machine: func() string { return "mbp" }}
+	in := ai.Spend{ID: "api-key:r9", Harness: "api-key", Session: "ai-jobs", Model: "m-1", Item: "ACME-1", At: time.Now(),
+		Input: 6, Output: 3, CacheRead: 4}
+	for range 2 {
+		if err := spend.AddSpend(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := rows.UsageTail(context.Background(), 0, 10)
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("%+v %v", page, err)
+	}
+	r := page.Rows[0]
+	if r.ID != "api-key:r9" || r.Harness != "api-key" || r.Session != "ai-jobs" || r.Phase != wire.UsageOther || r.Model != "m-1" || r.Item != "ACME-1" ||
+		r.Machine != "mbp" || r.Tokens != (wire.TokenCounts{Input: 6, Output: 3, CacheRead: 4}) {
+		t.Fatalf("%+v", r)
 	}
 }

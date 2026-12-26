@@ -21,7 +21,7 @@ type Prompt struct {
 func Render(kind string, in wire.AIInput) (Prompt, error) {
 	f, ok := promptFile(kind)
 	if !ok {
-		return Prompt{}, fmt.Errorf("No prompt for the AI task %s.", kind)
+		return Prompt{}, fmt.Errorf("No prompt for the AI task %s.", kind) //nolint:staticcheck // a person reads the text
 	}
 	return Prompt{System: fill(f.system, in), User: Fill(kind, "", in), MaxTokens: f.maxTokens}, nil
 }

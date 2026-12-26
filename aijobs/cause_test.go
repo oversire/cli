@@ -32,9 +32,7 @@ func (noRows) Add(context.Context, wire.EventDraft) {}
 
 type noUsage struct{}
 
-func (noUsage) AppendUsage(context.Context, []wire.TokenUsage) ([]wire.TokenUsage, error) {
-	return nil, nil
-}
+func (noUsage) AddSpend(context.Context, ai.Spend) error { return nil }
 
 // repo is the CI data of one failed run: the index, the jobs, the logs and the files of the commit.
 type repo struct{}
@@ -100,7 +98,7 @@ func TestExplainRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := ai.New(ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: book,
-				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: hs.Client(),
+				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: ai.NewKeyEngine(hs.Client()),
 				Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: time.Now})
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
