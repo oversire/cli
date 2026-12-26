@@ -11,10 +11,7 @@ import (
 // Contract: notice.json, status-light.json, popover.json and open-in.json.
 
 type (
-	NoticeLevel        = notices.NoticeLevel
-	NoticeCall         = notices.NoticeCall
 	NoticePress        = notices.NoticePress
-	NoticeInput        = notices.NoticeInput
 	NoticeButton       = notices.NoticeButton
 	Notice             = notices.Notice
 	NoticesPage        = notices.NoticesPage
@@ -24,15 +21,9 @@ type (
 
 const (
 	NoticePassive       = notices.NoticePassive
-	NoticeActive        = notices.NoticeActive
 	NoticeTimeSensitive = notices.NoticeTimeSensitive
-)
-
-const (
-	FrameNotice        = notices.FrameNotice
-	FrameNoticeRemoved = notices.FrameNoticeRemoved
-	FrameClient        = "client"
-	FrameStatusLight   = light.FrameStatusLight
+	FrameNoticeRemoved  = notices.FrameNoticeRemoved
+	FrameClient         = "client"
 )
 
 // ClientState is the message of a client on /v1/connect. Idle is the seconds since the last input of the user.
@@ -57,7 +48,6 @@ type (
 	CINotices      = settings.CINotices
 	NotifyScope    = settings.NotifyScope
 	ItemNotices    = settings.ItemNotices
-	NoticeSounds   = settings.NoticeSounds
 	QuietHours     = settings.QuietHours
 )
 
