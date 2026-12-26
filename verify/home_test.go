@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -46,7 +46,7 @@ func TestHomeClientSelfUsesLocal(t *testing.T) {
 		t.Fatalf("%v %+v", err, a)
 	}
 	r := s.reqs[0]
-	if r.Header.Get("Authorization") != "" || r.Header.Get(ci.ForwardedHeader) != "" || r.URL.Path != "/v1/verify/ledger/claim" {
+	if r.Header.Get("Authorization") != "" || r.Header.Get(app.ForwardedHeader) != "" || r.URL.Path != "/v1/verify/ledger/claim" {
 		t.Fatalf("%s %v", r.URL, r.Header)
 	}
 }
@@ -59,7 +59,7 @@ func TestHomeClientMemberSendsTokenAndForwarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := s.reqs[0]
-	if r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get(ci.ForwardedHeader) != "1" {
+	if r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get(app.ForwardedHeader) != "1" {
 		t.Fatalf("%v", r.Header)
 	}
 }

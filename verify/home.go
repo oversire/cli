@@ -12,17 +12,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
-// HomeFinder is the group (group.Store). It is the same as ci.HomeFinder.
+// HomeFinder is the group (group.Store).
 type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
 	Info() (id, home string)
 	Self() wire.GroupMember
 }
+
+// HomeError is a refusal or a failure of the home daemon. Status is 0 when home gave no answer.
+type HomeError struct {
+	Status int
+	Text   string
+}
+
+func (e *HomeError) Error() string { return e.Text }
 
 // Peers calls the /v1 API of a daemon (internal/adapter/peer). A *[]byte out of Do gets the bytes of the answer as
 // they came, also of a cut one.
@@ -67,7 +74,7 @@ func (h *HomeClient) Claim(ctx context.Context, c wire.VerifyClaim) (a wire.Veri
 func (h *HomeClient) Put(ctx context.Context, r wire.VerifyRun) error {
 	path := "/v1/verify/ledger/runs/" + url.PathEscape(r.ID)
 	err := h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
-	var he *ci.HomeError
+	var he *HomeError
 	if r.Stall != nil && errors.As(err, &he) && he.Status == http.StatusBadRequest {
 		r.Stall = nil
 		return h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
@@ -120,20 +127,20 @@ func (h *HomeClient) do(ctx context.Context, method, path string, q url.Values, 
 		if text == "" {
 			text = fmt.Sprintf("%s (home) answered %d.", home, status)
 		}
-		return &ci.HomeError{Status: status, Text: text}
+		return &HomeError{Status: status, Text: text}
 	}
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return err
 	}
 	if unreachable(err) {
-		return &ci.HomeError{Text: fmt.Sprintf("%s cannot reach %s (home).", h.g.Self().Machine, home)}
+		return &HomeError{Text: fmt.Sprintf("%s cannot reach %s (home).", h.g.Self().Machine, home)}
 	}
-	return &ci.HomeError{Text: home + " (home) is offline."}
+	return &HomeError{Text: home + " (home) is offline."}
 }
 
 // Offline is true when the home gave no answer: status 0, 502, 503 or 504.
 func Offline(err error) bool {
-	var he *ci.HomeError
+	var he *HomeError
 	if !errors.As(err, &he) {
 		return false
 	}
@@ -146,7 +153,7 @@ func Offline(err error) bool {
 
 // homeGone is true when the ledger of home cannot be used now: no answer, or a home daemon with no ledger routes.
 func homeGone(err error) bool {
-	var he *ci.HomeError
+	var he *HomeError
 	return Offline(err) || errors.As(err, &he) && he.Status == http.StatusNotFound
 }
 

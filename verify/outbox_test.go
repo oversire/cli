@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -18,7 +18,7 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 func TestOutboxSendsPendingWhenHomeIsBack(t *testing.T) {
 	ctx := context.Background()
 	home, _ := testLedger(t)
-	srv := serve(t, NewLedgerRoutes(home, ci.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient), func() string { return "mbp" }, nil).Routes())
+	srv := serve(t, NewLedgerRoutes(home, webserver.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient), func() string { return "mbp" }, nil).Routes())
 	member, _ := testLedger(t)
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: srv.URL, homeToken: "tok-mba"}
 	for _, id := range []string{"a", "b"} {

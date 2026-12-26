@@ -20,7 +20,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/shellcmd"
@@ -1072,7 +1071,7 @@ func (b *Broker) session(l *liveRun) wire.DaemonSession {
 func (b *Broker) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
 	r, err := b.ledger.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) && b.home != nil && !b.home.IsHome() {
-		var he *ci.HomeError
+		var he *HomeError
 		hr, herr := b.home.Get(ctx, id, 0)
 		switch {
 		case herr == nil:

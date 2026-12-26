@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -49,7 +49,7 @@ func newNode(t *testing.T, name string, srv *lateServer, g *fakeGroup, runner Ru
 	n.target = NewTarget(filepath.Join(n.dir, "target"), n.b, NewGit(), quiet)
 	o.Warm = n.target.Warm
 	n.b.o.Warm = n.target.Warm
-	srv.Mount(n.b.Routes(), n.target.Routes(), NewLedgerRoutes(n.ledger, ci.NewForward(g, client), func() string { return name }, clock).Routes())
+	srv.Mount(n.b.Routes(), n.target.Routes(), NewLedgerRoutes(n.ledger, webserver.NewForward(g, client), func() string { return name }, clock).Routes())
 	return n
 }
 

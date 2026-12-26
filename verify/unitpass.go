@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -129,10 +129,10 @@ func (u *UnitStore) AddUnitPasses(ctx context.Context, passes []wire.UnitPass) e
 // UnitPassRoutes are POST /v1/verify/unit-passes/query and POST /v1/verify/unit-passes, on home. A member forwards them.
 type UnitPassRoutes struct {
 	l   *Ledger
-	fwd *ci.Forward
+	fwd *webserver.Forward
 }
 
-func NewUnitPassRoutes(l *Ledger, fwd *ci.Forward) *UnitPassRoutes {
+func NewUnitPassRoutes(l *Ledger, fwd *webserver.Forward) *UnitPassRoutes {
 	return &UnitPassRoutes{l: l, fwd: fwd}
 }
 

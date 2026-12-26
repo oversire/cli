@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/gitwatch"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -64,7 +64,7 @@ func newAttestRig(t *testing.T, remote string) *attestRig {
 	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", home: "mbp"}
-	fwd := ci.NewForward(g, http.DefaultClient)
+	fwd := webserver.NewForward(g, http.DefaultClient)
 	r := &attestRig{l: l, gh: &fakeGH{}, rows: &statusRows{}, push: gitwatch.Push{Dir: "/w", Remote: "origin", Branch: "main", SHA: "c1"}}
 	r.sets = fixedSettings{"o/r": settings(wire.VerifyJobCover{Job: "test", Commands: []string{"go test ./..."}},
 		wire.VerifyJobCover{Job: "lint", Commands: []string{"cli:make lint"}})}
