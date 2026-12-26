@@ -52,7 +52,7 @@ func artifactDaemon(t *testing.T, c *cli, answer string, got any) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/artifacts/put":
 			// A decode into a used struct keeps the fields that the body does not hold.
-			if v := reflect.ValueOf(got); v.Kind() == reflect.Ptr {
+			if v := reflect.ValueOf(got); v.Kind() == reflect.Pointer {
 				v.Elem().Set(reflect.Zero(v.Elem().Type()))
 			}
 			_ = json.NewDecoder(r.Body).Decode(got)
@@ -1240,7 +1240,7 @@ func TestArtifactSharedCommand(t *testing.T) {
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		agent = r.Header.Get("X-OverSire-Agent")
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte(`{"error":"A person confirms the share in claude.ai."}`))
+		_, _ = w.Write([]byte(`{"error":"A person confirms the share in claude.ai."}`))
 	}))
 	if err := c.artifact(context.Background(), []string{"shared", "ui-preview", "--session", "s1", "--harness", "claude"}); err == nil || err.Error() != "A person confirms the share in claude.ai." || agent != "claude s1" {
 		t.Fatalf("%v agent %q", err, agent)

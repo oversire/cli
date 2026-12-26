@@ -23,9 +23,9 @@ func TestTestmapExplainJSON(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewDecoder(r.Body).Decode(&got)
 		at := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-		json.NewEncoder(w).Encode(checks.VerifySelection{Mode: checks.SelectSome, Suite: "go:.", Revision: 3, Argv: []string{"go", "test", "./b"},
+		_ = json.NewEncoder(w).Encode(checks.VerifySelection{Mode: checks.SelectSome, Suite: "go:.", Revision: 3, Argv: []string{"go", "test", "./b"},
 			Units: []checks.UnitState{{Name: "a", State: checks.UnitCached, PassAt: &at, PassMachine: "mini"}, {Name: "b", State: checks.UnitRun}}})
 	}))
 	if err := c.testmap(context.Background(), []string{"explain", "--json", "--", "go", "test", "./..."}); err != nil {
@@ -54,7 +54,7 @@ func TestTestmapShow(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{
+		_ = json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{
 			TestMap: checks.TestMap{Repo: "o/m", Revision: 2, State: checks.TestMapActive, Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: ".",
 				Rules: []checks.TestMapRule{{Glob: "docs/**", Target: checks.TargetNone, Source: checks.SourceDefault}}}}},
 			Graphs:   []checks.TestGraph{{Suite: "go:.", Units: []checks.TestGraphUnit{{Name: "a"}, {Name: "b"}}}},
@@ -87,20 +87,20 @@ func (d *mapDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m := checks.TestMap{Repo: "o/m", Revision: 3, State: d.state, Pending: d.pending, Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: "."}}}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps":
-		json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{TestMap: m}}})
+		_ = json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{TestMap: m}}})
 		return
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps/history":
 		at := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-		json.NewEncoder(w).Encode(checks.TestMapHistory{Revisions: []checks.TestMapRevision{{Repo: "o/m", Revision: 3, At: at, Actor: "flarco", Action: checks.MapEdited, Summary: "added a rule"}}})
+		_ = json.NewEncoder(w).Encode(checks.TestMapHistory{Revisions: []checks.TestMapRevision{{Repo: "o/m", Revision: 3, At: at, Actor: "flarco", Action: checks.MapEdited, Summary: "added a rule"}}})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps/revision":
-		json.NewEncoder(w).Encode(checks.TestMapRevision{Repo: "o/m", Revision: 2, Action: checks.MapCreated, Actor: "oversire", Map: m})
+		_ = json.NewEncoder(w).Encode(checks.TestMapRevision{Repo: "o/m", Revision: 2, Action: checks.MapCreated, Actor: "oversire", Map: m})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/test-maps/outline":
-		json.NewEncoder(w).Encode(checks.TestMapOutline{Repo: "o/m", Paths: []string{"a.go", "b/c.go"}, Dirs: []checks.TestDirCount{{Dir: "b/", Files: 1}}, Manifests: []string{"go.mod"}})
+		_ = json.NewEncoder(w).Encode(checks.TestMapOutline{Repo: "o/m", Paths: []string{"a.go", "b/c.go"}, Dirs: []checks.TestDirCount{{Dir: "b/", Files: 1}}, Manifests: []string{"go.mod"}})
 	default:
 		d.method, d.path, d.query = r.Method, r.URL.Path, r.URL.RawQuery
 		d.body, _ = io.ReadAll(r.Body)
 		m.Revision = 4
-		json.NewEncoder(w).Encode(m)
+		_ = json.NewEncoder(w).Encode(m)
 	}
 }
 
@@ -136,7 +136,7 @@ func TestTestmapHistoryRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got checks.TestMapRestore
-	json.Unmarshal(d.body, &got)
+	_ = json.Unmarshal(d.body, &got)
 	if d.method != "POST" || d.path != "/v1/test-maps/restore" || d.query != "repo=o%2Fm" || got != (checks.TestMapRestore{Revision: 2, Base: 3, Project: "OVERSIRE"}) {
 		t.Errorf("restore %s %s %s %+v", d.method, d.path, d.query, got)
 	}
@@ -146,7 +146,7 @@ func TestTestmapHistoryRestore(t *testing.T) {
 	if err := c.testmap(ctx, []string{"restore", "--repo", "o/m", "--base", "1", "5"}); err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(d.body, &got)
+	_ = json.Unmarshal(d.body, &got)
 	if got.Base != 1 || got.Revision != 5 {
 		t.Errorf("--base %+v", got)
 	}
@@ -166,7 +166,7 @@ func TestTestmapDecide(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got checks.TestMapDecide
-	json.Unmarshal(d.body, &got)
+	_ = json.Unmarshal(d.body, &got)
 	if d.path != "/v1/test-maps/decide" || !got.Approve || got.Base != 3 || len(got.Suites) != 1 {
 		t.Errorf("accept %s %+v", d.path, got)
 	}
@@ -177,7 +177,7 @@ func TestTestmapDecide(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = checks.TestMapDecide{}
-	json.Unmarshal(d.body, &got)
+	_ = json.Unmarshal(d.body, &got)
 	if got.Approve || got.Suites != nil {
 		t.Errorf("reject %+v", got)
 	}
@@ -211,7 +211,7 @@ func TestTestmapSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	var put checks.TestMapPut
-	json.Unmarshal(d.body, &put)
+	_ = json.Unmarshal(d.body, &put)
 	if d.method != "PUT" || d.path != "/v1/test-maps" || put.Base != 3 || put.State != checks.TestMapOff || len(put.Suites) != 1 {
 		t.Errorf("set %s %s %+v", d.method, d.path, put)
 	}
@@ -222,7 +222,7 @@ func TestTestmapSet(t *testing.T) {
 	if err := c.testmap(ctx, []string{"set", "--repo", "o/m", "--base", "0", "--file", writeTempFile(t, `{"state":"active","suites":[]}`)}); err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(d.body, &put)
+	_ = json.Unmarshal(d.body, &put)
 	if put.Base != 0 || put.State != checks.TestMapActive {
 		t.Errorf("--base %+v", put)
 	}
@@ -237,7 +237,7 @@ func TestTestmapSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	var p checks.TestMapProposal
-	json.Unmarshal(d.body, &p)
+	_ = json.Unmarshal(d.body, &p)
 	if d.path != "/v1/test-maps/proposal" || d.query != "project=OVERSIRE&repo=o%2Fm" || p.Mode != "draft" || p.Base != 3 || p.Engine != "m1" || len(p.Notes) != 1 {
 		t.Errorf("propose %s %s %+v", d.path, d.query, p)
 	}

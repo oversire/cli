@@ -132,22 +132,9 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	n := 0
-	for _, a := range targets {
-		r := req
-		r.Account = a.ID
-		if w, ok := windowOf(a, *window); ok && !*undo {
-			// Acknowledge only the level that the user saw, not a higher level that comes later.
-			if w.Level.Rank() < agent.AgentLevelWarn.Rank() {
-				continue
-			}
-			r.Level = w.Level
-		}
-		var res agent.AgentAccountAckResult
-		if err := d.call(ctx, http.MethodPost, "/v1/agent-accounts/ack", r, &res); err != nil {
-			return limitsErr(err)
-		}
-		n += len(res.Acks)
+	n, err := d.acknowledge(ctx, req, targets)
+	if err != nil {
+		return limitsErr(err)
 	}
 	switch {
 	case *undo:
@@ -158,6 +145,28 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Acknowledged %d window%s.\n", n, plural(n))
 	}
 	return nil
+}
+
+// acknowledge sends the acknowledge of each account and gives the count of the windows.
+func (d daemonClient) acknowledge(ctx context.Context, req agent.AgentAccountAckRequest, targets []agent.AgentAccount) (int, error) {
+	n := 0
+	for _, a := range targets {
+		r := req
+		r.Account = a.ID
+		if w, ok := windowOf(a, req.Window); ok && !req.Undo {
+			// Acknowledge only the level that the user saw, not a higher level that comes later.
+			if w.Level.Rank() < agent.AgentLevelWarn.Rank() {
+				continue
+			}
+			r.Level = w.Level
+		}
+		var res agent.AgentAccountAckResult
+		if err := d.call(ctx, http.MethodPost, "/v1/agent-accounts/ack", r, &res); err != nil {
+			return 0, err
+		}
+		n += len(res.Acks)
+	}
+	return n, nil
 }
 
 func (c *cli) limitsLevels(ctx context.Context, args []string) error {
@@ -314,7 +323,7 @@ func (c *cli) limitsPrinter() limitsPrinter {
 	return p
 }
 
-var levelMarks = map[agent.AgentLimitLevel]string{
+var levelMarks = map[agent.AgentLimitLevel]string{ //nolint:gochecknoglobals // a constant table
 	agent.AgentLevelWarn: "▲ Warn", agent.AgentLevelHigh: "◆ High", agent.AgentLevelReached: "■ Reached", agent.AgentLevelOK: "ok",
 }
 

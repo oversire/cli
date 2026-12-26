@@ -47,7 +47,7 @@ func (f fieldFlag) put(k, v string) error {
 }
 
 // secretFields are the field names that must not carry a token in the command line.
-var secretFields = []string{"token", "api-key", "api_key", "apikey", "secret", "password"}
+var secretFields = []string{"token", "api-key", "api_key", "apikey", "secret", "password"} //nolint:gochecknoglobals // a constant table
 
 const msgTokenOnStdin = "Do not put the token in the command line. Give it on stdin."
 

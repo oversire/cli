@@ -34,15 +34,7 @@ func (c *cli) help(ctx context.Context, args []string) error {
 		fmt.Fprint(c.out, usage)
 		return nil
 	}
-	d, err := c.daemonClient()
-	if err != nil {
-		return err
-	}
-	var page app.ActionsPage
-	err = d.call(ctx, http.MethodGet, "/v1/actions", nil, &page)
-	// No daemon, or a daemon with no table.
-	de, ok := errors.AsType[*daemonError](err)
-	old := ok && (de.Status == 0 || de.Status == http.StatusNotFound)
+	page, old, err := c.daemonActions(ctx)
 	if err != nil && (*asJSON || !old) {
 		return err
 	}
@@ -61,6 +53,17 @@ func (c *cli) help(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "\n%s\n", op.Text())
 	}
 	return nil
+}
+
+// daemonActions reads the table of the operations. old tells that no daemon answers, or that it has no table.
+func (c *cli) daemonActions(ctx context.Context) (page app.ActionsPage, old bool, err error) {
+	d, err := c.daemonClient()
+	if err != nil {
+		return page, false, err
+	}
+	err = d.call(ctx, http.MethodGet, "/v1/actions", nil, &page)
+	de, ok := errors.AsType[*daemonError](err)
+	return page, ok && (de.Status == 0 || de.Status == http.StatusNotFound), err
 }
 
 // operationsOf gives the operations whose command starts with the words. No word gives all.

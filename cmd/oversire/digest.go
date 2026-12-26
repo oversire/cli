@@ -53,7 +53,7 @@ func (c *cli) digest(args []string) error {
 	}
 	var z bytes.Buffer
 	w := gzip.NewWriter(&z)
-	w.Write(body)
+	_, _ = w.Write(body)
 	w.Close()
 	b := base64.StdEncoding.EncodeToString(z.Bytes())
 	fmt.Fprintln(c.out, "OVERSIRE-DIGEST-BEGIN")

@@ -44,8 +44,8 @@ func TestDigestMarkers(t *testing.T) {
 	}
 	body, _ := io.ReadAll(r)
 	var a, b any
-	json.Unmarshal(want, &a)
-	json.Unmarshal(body, &b)
+	_ = json.Unmarshal(want, &a)
+	_ = json.Unmarshal(body, &b)
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("got %s", body)
 	}

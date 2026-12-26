@@ -171,18 +171,48 @@ func (c *cli) printArbor(f *appFlags, s arbor.ArborState) error {
 
 // arborLink runs `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--machine M] [--json]`.
 func (c *cli) arborLink(ctx context.Context, args []string) error {
-	fail := func(msg string) error { return &exitError{2, errors.New(msg + "\n" + arborUsage)} }
+	a, err := parseArborLink(args)
+	if err != nil {
+		return &exitError{2, errors.New(err.Error() + "\n" + arborUsage)}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var links review.ReviewLinks
+	if err := a.get(ctx, d, "/links", &links); err != nil {
+		return err
+	}
+	if links.Refusal != "" {
+		return &exitError{1, errors.New(links.Refusal)}
+	}
+	if a.repo == "" {
+		return c.printArborChanges(a, links)
+	}
+	return c.printArborFile(ctx, d, a, links)
+}
+
+// arborLinkArgs is what `oversire arbor link` asks for. repo is empty with no file.
+type arborLinkArgs struct {
+	key, item, machine, repo, path string
+	line                           int
+	old, asJSON                    bool
+}
+
+// parseArborLink reads the words of `oversire arbor link`.
+func parseArborLink(args []string) (arborLinkArgs, error) {
+	var a arborLinkArgs
 	fs := flag.NewFlagSet("arbor link", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	item := fs.String("item", "", "the sub-item for a file that is in two parts")
-	old := fs.Bool("old", false, "the old side of the diff for the line")
-	machine := fs.String("machine", "", "the machine of the group that has the review")
-	asJSON := fs.Bool("json", false, "print JSON")
+	fs.StringVar(&a.item, "item", "", "the sub-item for a file that is in two parts")
+	fs.BoolVar(&a.old, "old", false, "the old side of the diff for the line")
+	fs.StringVar(&a.machine, "machine", "", "the machine of the group that has the review")
+	fs.BoolVar(&a.asJSON, "json", false, "print JSON")
 	var pos []string
 	rest := args
 	for {
 		if err := fs.Parse(rest); err != nil {
-			return fail(err.Error())
+			return a, err
 		}
 		rest = fs.Args()
 		if len(rest) == 0 {
@@ -192,104 +222,105 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		rest = rest[1:]
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return fail("Give a review key, and at most one REPO/PATH[:LINE].")
+		return a, errors.New("Give a review key, and at most one REPO/PATH[:LINE].")
 	}
-	key, err := session.NormalKey(pos[0])
-	if err != nil {
-		return fail(err.Error())
+	var err error
+	if a.key, err = session.NormalKey(pos[0]); err != nil {
+		return a, err
 	}
-	var repo, path string
-	var line int
 	if len(pos) == 2 {
-		repo, path, line, err = parseArborFileArg(pos[1])
-		if err != nil {
-			return fail(err.Error())
-		}
-	} else if *old {
-		return fail("--old needs a file.")
+		a.repo, a.path, a.line, err = parseArborFileArg(pos[1])
+		return a, err
 	}
-	d, err := c.daemonClient()
-	if err != nil {
-		return err
+	if a.old {
+		return a, errors.New("--old needs a file.")
 	}
+	return a, nil
+}
+
+// get reads one route of the review.
+func (a arborLinkArgs) get(ctx context.Context, d daemonClient, more string, out any) error {
 	q := url.Values{"kind": {"code"}, "fold": {"1"}}
-	if *machine != "" {
-		q.Set("machine", *machine)
+	if a.machine != "" {
+		q.Set("machine", a.machine)
 	}
-	get := func(more string, out any) error {
-		err := d.call(ctx, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+more+"?"+q.Encode(), nil, out)
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, session.ErrNoDaemon) {
-			return &exitError{3, err}
-		}
-		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {
-			return arborErr(err)
-		}
-		return &exitError{1, err}
-	}
-	var links review.ReviewLinks
-	if err := get("/links", &links); err != nil {
-		return err
-	}
-	if links.Refusal != "" {
-		return &exitError{1, errors.New(links.Refusal)}
-	}
-	part := strings.ToUpper(*item)
-	if len(pos) == 1 {
-		if part == key && !slices.ContainsFunc(links.Changes, func(l review.ReviewChangesLink) bool { return l.Part == part }) {
-			part = "" // not a folded review: the item is the whole review
-		}
-		var out []review.ArborLink
-		for _, l := range links.Changes {
-			if l.Part == part {
-				out = append(out, review.ArborLink{Title: l.Title, URL: l.URL})
-			}
-		}
-		if len(out) == 0 {
-			return &exitError{1, fmt.Errorf("%s has no changes in Arbor.", key)}
-		}
-		if *asJSON {
-			return c.printJSON(out)
-		}
-		for _, l := range out {
-			fmt.Fprintln(c.out, l.URL)
-		}
+	err := d.call(ctx, http.MethodGet, "/v1/reviews/"+url.PathEscape(a.key)+more+"?"+q.Encode(), nil, out)
+	if err == nil {
 		return nil
 	}
+	if errors.Is(err, session.ErrNoDaemon) {
+		return &exitError{3, err}
+	}
+	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {
+		return arborErr(err)
+	}
+	return &exitError{1, err}
+}
+
+// printArborChanges prints the addresses of the changes of a review, or of one part.
+func (c *cli) printArborChanges(a arborLinkArgs, links review.ReviewLinks) error {
+	part := strings.ToUpper(a.item)
+	if part == a.key && !slices.ContainsFunc(links.Changes, func(l review.ReviewChangesLink) bool { return l.Part == part }) {
+		part = "" // not a folded review: the item is the whole review
+	}
+	var out []review.ArborLink
+	for _, l := range links.Changes {
+		if l.Part == part {
+			out = append(out, review.ArborLink{Title: l.Title, URL: l.URL})
+		}
+	}
+	if len(out) == 0 {
+		return &exitError{1, fmt.Errorf("%s has no changes in Arbor.", a.key)}
+	}
+	if a.asJSON {
+		return c.printJSON(out)
+	}
+	for _, l := range out {
+		fmt.Fprintln(c.out, l.URL)
+	}
+	return nil
+}
+
+// printArborFile prints the address of one file, at a line when the diff of the file has lines.
+func (c *cli) printArborFile(ctx context.Context, d daemonClient, a arborLinkArgs, links review.ReviewLinks) error {
+	part := strings.ToUpper(a.item)
 	var matches []review.ReviewFileLink
 	for _, f := range links.Files {
-		if f.Repo == repo && f.Path == path && (part == "" || f.Item == part) {
+		if f.Repo == a.repo && f.Path == a.path && (part == "" || f.Item == part) {
 			matches = append(matches, f)
 		}
 	}
 	if len(matches) == 0 {
-		return &exitError{1, fmt.Errorf("%s has no Arbor link for %s/%s.", key, repo, path)}
+		return &exitError{1, fmt.Errorf("%s has no Arbor link for %s/%s.", a.key, a.repo, a.path)}
 	}
 	if len(matches) > 1 {
-		return &exitError{1, fmt.Errorf("%s/%s is in more than one part of %s. Give --item SUB.", repo, path, key)}
+		return &exitError{1, fmt.Errorf("%s/%s is in more than one part of %s. Give --item SUB.", a.repo, a.path, a.key)}
 	}
 	// The line mark needs the state of the file.
 	var det review.ReviewDetail
-	if err := get("", &det); err != nil {
+	if err := a.get(ctx, d, "", &det); err != nil {
 		return err
 	}
-	link := matches[0].URL
-	i := slices.IndexFunc(det.Files, func(f review.ReviewFile) bool { return f.Repo == repo && f.Path == path && f.Item == matches[0].Item })
-	// The view of a merged range has no lines.
-	if line > 0 && i >= 0 && !det.Files[i].Binary && strings.Contains(link, "/-/diff/") {
-		side := "#L"
-		if *old || det.Files[i].Status == code.FileDeleted {
-			side = "#O"
-		}
-		link += side + strconv.Itoa(line)
-	}
-	if *asJSON {
-		return c.printJSON(review.ArborLink{Title: path + " on " + det.Summary.Machine, URL: link})
+	link := a.atLine(matches[0], det)
+	if a.asJSON {
+		return c.printJSON(review.ArborLink{Title: a.path + " on " + det.Summary.Machine, URL: link})
 	}
 	fmt.Fprintln(c.out, link)
 	return nil
+}
+
+// atLine adds the line mark to the address of a file. The view of a merged range has no lines.
+func (a arborLinkArgs) atLine(match review.ReviewFileLink, det review.ReviewDetail) string {
+	link := match.URL
+	i := slices.IndexFunc(det.Files, func(f review.ReviewFile) bool { return f.Repo == a.repo && f.Path == a.path && f.Item == match.Item })
+	if a.line <= 0 || i < 0 || det.Files[i].Binary || !strings.Contains(link, "/-/diff/") {
+		return link
+	}
+	side := "#L"
+	if a.old || det.Files[i].Status == code.FileDeleted {
+		side = "#O"
+	}
+	return link + side + strconv.Itoa(a.line)
 }
 
 // parseArborFileArg reads REPO/PATH[:LINE].

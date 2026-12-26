@@ -489,7 +489,7 @@ func TestVerifyStats(t *testing.T) {
 			return
 		}
 		query = r.URL.RawQuery
-		json.NewEncoder(w).Encode(checks.VerifyStats{Days: 30, VerifyCounts: checks.VerifyCounts{Requests: 50, Ran: 20, Cached: 25, Shared: 5, SavedSeconds: 600},
+		_ = json.NewEncoder(w).Encode(checks.VerifyStats{Days: 30, VerifyCounts: checks.VerifyCounts{Requests: 50, Ran: 20, Cached: 25, Shared: 5, SavedSeconds: 600},
 			Waits: checks.VerifyWaits{MedianSeconds: 2, P90Seconds: 30, PeakQueue: 4},
 			Slots: []checks.VerifySlots{{Machine: "mbp", Used: 1.5, Total: 4}},
 			Repos: []checks.VerifyRepoStats{{Repo: "o/r", Requests: 50, CachedRate: 0.5, MapKind: "go"}}, Bypass: bypass})
