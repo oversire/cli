@@ -17,20 +17,20 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/plane"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var ctx = context.Background()
 
-var account = wire.AccountID{Provider: "plane", ID: "acme"}
+var account = vendors.AccountID{Provider: "plane", ID: "acme"}
 
-var project = wire.ProjectRef{Account: account, ID: "P1", Key: "ENG"}
+var project = vendors.ProjectRef{Account: account, ID: "P1", Key: "ENG"}
 
-func ref(id string) wire.ItemRef {
-	return wire.ItemRef{Project: project, ID: id, Key: "ENG-1", URL: "https://app.plane.so/acme/browse/ENG-1/"}
+func ref(id string) vendors.ItemRef {
+	return vendors.ItemRef{Project: project, ID: id, Key: "ENG-1", URL: "https://app.plane.so/acme/browse/ENG-1/"}
 }
 
 type clock struct {
@@ -55,36 +55,36 @@ func (c *clock) add(d time.Duration) {
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // env has a gate with its own clock, so that a test does not wait for a token.
-func env(h provider.HTTP, c *clock) provider.Env {
+func env(h plane.HTTP, c *clock) plane.Env {
 	gate := newClock()
-	gates := provider.NewGates(provider.GatesOptions{Now: gate.now, Sleep: func(_ context.Context, d time.Duration) error {
+	gates := vendors.NewGates(vendors.GatesOptions{Now: gate.now, Sleep: func(_ context.Context, d time.Duration) error {
 		gate.add(d)
 		return nil
 	}})
-	return provider.Env{HTTP: h, Gates: gates, Now: c.now, Log: slog.New(slog.DiscardHandler)}
+	return plane.Env{HTTP: h, Gates: gates, Now: c.now, Log: slog.New(slog.DiscardHandler)}
 }
 
 type tracker interface {
-	provider.Tracker
-	provider.MemberLister
-	provider.IntakeTriager
-	provider.AttachmentReader
-	provider.AssetResolver
-	provider.TimelineReader
-	provider.LabelManager
-	provider.LinkManager
-	provider.RelationManager
-	provider.ItemSearcher
-	provider.ItemKeyResolver
-	provider.EpicTracker
-	provider.SettingsEditor
-	provider.IntakeCreator
-	provider.AttachmentUploader
-	provider.WebhookManager
-	provider.BlockWriter
+	source.Tracker
+	source.MemberLister
+	source.IntakeTriager
+	source.AttachmentReader
+	source.AssetResolver
+	source.TimelineReader
+	source.LabelManager
+	source.LinkManager
+	source.RelationManager
+	source.ItemSearcher
+	source.ItemKeyResolver
+	source.EpicTracker
+	source.SettingsEditor
+	source.IntakeCreator
+	source.AttachmentUploader
+	vendors.WebhookManager
+	source.BlockWriter
 }
 
-func build(t *testing.T, a provider.Account, e provider.Env) tracker {
+func build(t *testing.T, a vendors.Account, e plane.Env) tracker {
 	t.Helper()
 	p, err := plane.Descriptor(e).Make(a)
 	if err != nil {
@@ -93,8 +93,8 @@ func build(t *testing.T, a provider.Account, e provider.Env) tracker {
 	return p.(tracker)
 }
 
-func acct(host string) provider.Account {
-	return provider.Account{ID: account, Token: token, Values: map[string]string{"host": host}}
+func acct(host string) vendors.Account {
+	return vendors.Account{ID: account, Token: token, Values: map[string]string{"host": host}}
 }
 
 func start(t *testing.T) (*server, *clock, tracker) {
@@ -127,8 +127,8 @@ func pick[T any](list []T, f func(T) string) []string {
 	return out
 }
 
-func keys(list []provider.Item) []string {
-	return pick(list, func(i provider.Item) string { return i.Key })
+func keys(list []source.Item) []string {
+	return pick(list, func(i source.Item) string { return i.Key })
 }
 
 func count(calls []string, part string) int {
@@ -149,8 +149,8 @@ func TestMake(t *testing.T) {
 		{"bad host", "acme", map[string]string{"host": "ftp://x.dev"}, ""},
 		{"no scheme", "acme", map[string]string{"host": "x.dev"}, ""},
 	} {
-		a := provider.Account{ID: wire.AccountID{Provider: "plane", ID: c.id}, Values: c.values}
-		answers := providertest.NewAnswers()
+		a := vendors.Account{ID: vendors.AccountID{Provider: "plane", ID: c.id}, Values: c.values}
+		answers := adaptertest.NewAnswers()
 		p, err := plane.Descriptor(env(answers, newClock())).Make(a)
 		if c.workspace == "" {
 			if err == nil {
@@ -159,7 +159,7 @@ func TestMake(t *testing.T) {
 			continue
 		}
 		check(t, err)
-		_, _ = p.(provider.Tracker).Projects(ctx)
+		_, _ = p.(source.Tracker).Projects(ctx)
 		path := answers.Requests()[0].URL.String()
 		if p.Account().ID != c.workspace || path != "https://api.plane.so/api/v1/workspaces/"+c.workspace+"/projects/?per_page=100" {
 			t.Errorf("%s: account %v, path %s", c.name, p.Account(), path)
@@ -169,17 +169,17 @@ func TestMake(t *testing.T) {
 
 func TestConformance(t *testing.T) {
 	s := newServer(t)
-	mk := func(sc providertest.Scenario) (provider.Provider, error) {
+	mk := func(sc adaptertest.Scenario) (vendors.Adapter, error) {
 		a := acct(s.url)
-		if sc == providertest.Unauthorized {
+		if sc == adaptertest.Unauthorized {
 			a.Token = "wrong"
 		}
 		return plane.Descriptor(env(client, newClock())).Make(a)
 	}
-	check(t, providertest.Provider(ctx, mk))
-	p, err := mk(providertest.Normal)
+	check(t, adaptertest.Provider(ctx, mk))
+	p, err := mk(adaptertest.Normal)
 	check(t, err)
-	check(t, providertest.Tracker(ctx, p.(provider.Tracker)))
+	check(t, adaptertest.Tracker(ctx, p.(source.Tracker)))
 }
 
 const host = "https://api.plane.so/api/v1/workspaces/ocral"
@@ -187,12 +187,12 @@ const host2 = "https://api.plane.so/api/v2/workspaces/ocral"
 const pid = "9ba476d7-ad30-44cf-b9ef-3fa1e42ed926"
 const sling = "cc2b9146-9b9c-4323-91ca-7829436687dc"
 
-var ocral = wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: pid, Key: "OVERSIRE"}
+var ocral = vendors.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ocral"}, ID: pid, Key: "OVERSIRE"}
 
 // fixtures answers each URL with a file of testdata, or with the text itself.
-func fixtures(t *testing.T, files map[string]string) (*providertest.Answers, tracker) {
+func fixtures(t *testing.T, files map[string]string) (*adaptertest.Answers, tracker) {
 	t.Helper()
-	answers := providertest.NewAnswers()
+	answers := adaptertest.NewAnswers()
 	for url, name := range files {
 		body := name
 		if !strings.ContainsAny(name, "{[") {
@@ -200,15 +200,15 @@ func fixtures(t *testing.T, files map[string]string) (*providertest.Answers, tra
 			check(t, err)
 			body = string(data)
 		}
-		answers.On("GET", url, providertest.Answer{Body: body})
+		answers.On("GET", url, adaptertest.Answer{Body: body})
 	}
-	a := provider.Account{ID: ocral.Account, Token: token}
+	a := vendors.Account{ID: ocral.Account, Token: token}
 	return answers, build(t, a, env(answers, newClock()))
 }
 
 func TestFixtures(t *testing.T) {
 	base := host + "/projects/" + pid + "/"
-	work := wire.ItemRef{Project: ocral, ID: "d8138b63", Key: "OVERSIRE-308"}
+	work := vendors.ItemRef{Project: ocral, ID: "d8138b63", Key: "OVERSIRE-308"}
 	members := host + "/members/"
 	for _, c := range []struct {
 		name  string
@@ -218,7 +218,7 @@ func TestFixtures(t *testing.T) {
 	}{
 		{"projects", map[string]string{host + "/projects/?per_page=100": "projects"}, func(p tracker) (any, error) {
 			list, err := p.Projects(ctx)
-			return pick(list, func(p provider.Project) string { return p.Identifier }), err
+			return pick(list, func(p source.Project) string { return p.Identifier }), err
 		}, `["OVERSIRE","SLING","TREBI"]`},
 		{"item", map[string]string{members: `[]`, base + "issues/d8138b63/?expand=assignees%2Clabels": `{"id":"d8138b63","name":"Fix",` +
 			`"priority":"urgent","start_date":"2026-10-01","created_at":"2026-09-30T08:00:00Z",` +
@@ -228,11 +228,11 @@ func TestFixtures(t *testing.T) {
 		}, `[["Ada"],["bug"],{"Priority":"Urgent","Start":"2026-10-01"},"2026-09-30T08:00:00Z"]`},
 		{"states", map[string]string{base + "states/?per_page=100": "states"}, func(p tracker) (any, error) {
 			list, err := p.Statuses(ctx, ocral)
-			return pick(list, func(s provider.StatusOption) string { return s.Name }), err
+			return pick(list, func(s source.StatusOption) string { return s.Name }), err
 		}, `["Backlog","Todo","In Progress","Done","Cancelled"]`},
 		{"labels", map[string]string{base + "labels/?per_page=100": "labels"}, func(p tracker) (any, error) {
 			list, err := p.Labels(ctx, ocral)
-			return pick(list, func(s provider.StatusOption) string { return s.Name }), err
+			return pick(list, func(s source.StatusOption) string { return s.Name }), err
 		}, `["session:done","session:needs-input","session:working"]`},
 		{"attachments", map[string]string{
 			host2 + "/projects/" + pid + "/work-items/d8138b63/attachments/?per_page=100": "attachments",
@@ -246,7 +246,7 @@ func TestFixtures(t *testing.T) {
 		{"search", map[string]string{
 			host + "/work-items/search/?limit=3&project_id=" + pid + "&search=contract&workspace_search=false": "search",
 		}, func(p tracker) (any, error) {
-			list, err := p.SearchItems(ctx, " contract ", []wire.ProjectRef{ocral}, 3)
+			list, err := p.SearchItems(ctx, " contract ", []vendors.ProjectRef{ocral}, 3)
 			if err != nil {
 				return nil, err
 			}
@@ -261,7 +261,7 @@ func TestFixtures(t *testing.T) {
 		}, func(p tracker) (any, error) {
 			s, err := p.Settings(ctx, ocral)
 			return []any{s.Name, s.Key, s.Description, s.Logo, s.Lead, s.DefaultAssignee.ID, s.Visibility,
-				len(s.Statuses), len(s.Labels), s.Priorities, pick(s.Members, func(m provider.ProjectMember) string { return m.Person.Name + " " + m.Role }),
+				len(s.Statuses), len(s.Labels), s.Priorities, pick(s.Members, func(m source.ProjectMember) string { return m.Person.Name + " " + m.Role }),
 				s.Features, s.ReadOnlyFeatures}, err
 		}, `["oversire","OVERSIRE","",{"kind":"icon","value":"check_circle","color":"#02b5ed"},` +
 			`{"id":"6008c025-3b03-4263-89fc-62f1153bfa27","name":"flarco","login":"flarco"},"6008c025-3b03-4263-89fc-62f1153bfa27","public",5,3,` +
@@ -274,7 +274,7 @@ func TestFixtures(t *testing.T) {
 					return nil, err
 				}
 				a := list[0]
-				return []any{pick(list, func(e provider.Epic) string { return e.ID + " " + string(e.State) + " " + e.NativeState }),
+				return []any{pick(list, func(e source.Epic) string { return e.ID + " " + string(e.State) + " " + e.NativeState }),
 					a.Title, a.Goal, a.Lead, a.StartDate.Format("2006-01-02 15:04"), a.TargetDate.Format(time.DateOnly), a.URL}, nil
 			}, `[["m1 planned backlog","m2 planned planned","m3 active in-progress","m4 paused paused","m5 done completed","m6 canceled cancelled"],` +
 				`"Alpha","Ship **alpha**","u1","2026-10-01 00:00","2026-12-01","https://app.plane.so/ocral/projects/` + pid + `/modules/m1/"]`},
@@ -284,15 +284,15 @@ func TestFixtures(t *testing.T) {
 			host2 + "/projects/" + pid + "/modules/?offset=0&per_page=100":                                                   "modules",
 		}, func(p tracker) (any, error) {
 			list, err := p.Index(ctx, ocral)
-			return pick(list, func(s provider.ItemStub) string { return s.Key + " " + s.ParentID + " " + s.EpicID }), err
+			return pick(list, func(s source.ItemStub) string { return s.Key + " " + s.ParentID + " " + s.EpicID }), err
 		}, `["OVERSIRE-1  m1","OVERSIRE-2 i1 m3","OVERSIRE-3  "]`},
 		{"relations", map[string]string{
 			base + "work-items/a/relations/": "relations",
 			base + "work-items/2a8bef3d-61fd-48c6-93e0-5df1836b50d5/?fields=id%2Csequence_id": "item-80",
 			base + "work-items/dacfb6d2-fbf5-469a-adc1-aabe33eacb73/?fields=id%2Csequence_id": "item-88",
 		}, func(p tracker) (any, error) {
-			list, err := p.Relations(ctx, wire.ItemRef{Project: ocral, ID: "a"})
-			return pick(list, func(r wire.ItemRelation) string { return string(r.Kind) + " " + r.Item.Key + " " + r.Item.URL }), err
+			list, err := p.Relations(ctx, vendors.ItemRef{Project: ocral, ID: "a"})
+			return pick(list, func(r source.ItemRelation) string { return string(r.Kind) + " " + r.Item.Key + " " + r.Item.URL }), err
 		}, `["blockedBy OVERSIRE-80 https://app.plane.so/ocral/browse/OVERSIRE-80/","blocks OVERSIRE-88 https://app.plane.so/ocral/browse/OVERSIRE-88/"]`},
 		{"a relation in another project", map[string]string{
 			base + "work-items/a/relations/": "relations-cross",
@@ -301,8 +301,8 @@ func TestFixtures(t *testing.T) {
 			base + "work-items/c8a0c7f9-83ef-4d78-bf2b-7ba13911695c/?fields=id%2Csequence_id":                         `{}`,
 			host + "/projects/" + sling + "/work-items/c8a0c7f9-83ef-4d78-bf2b-7ba13911695c/?fields=id%2Csequence_id": "item-cross",
 		}, func(p tracker) (any, error) {
-			list, err := p.Relations(ctx, wire.ItemRef{Project: ocral, ID: "a"})
-			return pick(list, func(r wire.ItemRelation) string { return r.Item.Key + " " + r.Item.Project.ID }), err
+			list, err := p.Relations(ctx, vendors.ItemRef{Project: ocral, ID: "a"})
+			return pick(list, func(r source.ItemRelation) string { return r.Item.Key + " " + r.Item.Project.ID }), err
 		}, `["OVERSIRE-1037 ` + pid + `","SLING-924 ` + sling + `"]`},
 		{"work item by key", map[string]string{host2 + "/work-items/SLING-924/": "work-item-by-key"}, func(p tracker) (any, error) {
 			return p.ItemByKey(ctx, "sling-924")
@@ -327,31 +327,31 @@ func TestErrors(t *testing.T) {
 		body, want string
 		kind       error
 	}{
-		{"401", 401, `{}`, "The token is not valid", provider.ErrUnauthorized},
-		{"403", 403, `{}`, "No access", provider.ErrForbidden},
-		{"404", 404, `{"detail":"Not found"}`, "Not found", provider.ErrNotFound},
-		{"pending", 404, `{"error":"Work item is pending intake","error_code":"WORK_ITEM_PENDING_INTAKE"}`, "Work item is pending intake", provider.ErrVendor},
-		{"429", 429, `{}`, "Rate limit hit", provider.ErrRateLimited},
-		{"500 with detail", 500, `{"detail":"boom ` + token + `"}`, "Plane: boom ***", provider.ErrVendor},
-		{"long text", 400, `{"message":"` + strings.Repeat("x", 200) + `"}`, "Plane: " + strings.Repeat("x", 160), provider.ErrVendor},
-		{"500 with HTML", 500, `<html>` + token, "Plane gave HTTP 500", provider.ErrVendor},
-		{"200 with HTML", 200, `<html>`, "Bad answer: the answer of Plane has a wrong form", provider.ErrDecoding},
-		{"200 with no list", 200, `{"ok":true}`, "Bad answer: the answer of Plane has no list", provider.ErrDecoding},
-		{"a wrong type", 200, `[{"id":"l1","name":7}]`, "Bad answer: a row of a Plane list has a wrong type", provider.ErrDecoding},
+		{"401", 401, `{}`, "The token is not valid", vendors.ErrUnauthorized},
+		{"403", 403, `{}`, "No access", vendors.ErrForbidden},
+		{"404", 404, `{"detail":"Not found"}`, "Not found", vendors.ErrNotFound},
+		{"pending", 404, `{"error":"Work item is pending intake","error_code":"WORK_ITEM_PENDING_INTAKE"}`, "Work item is pending intake", vendors.ErrVendor},
+		{"429", 429, `{}`, "Rate limit hit", vendors.ErrRateLimited},
+		{"500 with detail", 500, `{"detail":"boom ` + token + `"}`, "Plane: boom ***", vendors.ErrVendor},
+		{"long text", 400, `{"message":"` + strings.Repeat("x", 200) + `"}`, "Plane: " + strings.Repeat("x", 160), vendors.ErrVendor},
+		{"500 with HTML", 500, `<html>` + token, "Plane gave HTTP 500", vendors.ErrVendor},
+		{"200 with HTML", 200, `<html>`, "Bad answer: the answer of Plane has a wrong form", vendors.ErrDecoding},
+		{"200 with no list", 200, `{"ok":true}`, "Bad answer: the answer of Plane has no list", vendors.ErrDecoding},
+		{"a wrong type", 200, `[{"id":"l1","name":7}]`, "Bad answer: a row of a Plane list has a wrong type", vendors.ErrDecoding},
 	} {
-		answers := providertest.NewAnswers()
-		answers.On("GET", url, providertest.Answer{Status: c.status, Body: c.body, Header: http.Header{"Retry-After": {"120"}}})
-		p := build(t, provider.Account{ID: account, Token: token}, env(answers, newClock()))
+		answers := adaptertest.NewAnswers()
+		answers.On("GET", url, adaptertest.Answer{Status: c.status, Body: c.body, Header: http.Header{"Retry-After": {"120"}}})
+		p := build(t, vendors.Account{ID: account, Token: token}, env(answers, newClock()))
 		_, err := p.Labels(ctx, project)
-		var e *provider.Error
+		var e *vendors.Error
 		if !errors.Is(err, c.kind) || !errors.As(err, &e) || err.Error() != c.want {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
-		if c.kind == provider.ErrRateLimited && e.RetryAfter != 2*time.Minute {
+		if c.kind == vendors.ErrRateLimited && e.RetryAfter != 2*time.Minute {
 			t.Errorf("%s: retry after %s", c.name, e.RetryAfter)
 		}
-		if c.name == "pending" && e.Code != provider.CodePendingIntake {
+		if c.name == "pending" && e.Code != vendors.CodePendingIntake {
 			t.Errorf("%s: code %q", c.name, e.Code)
 		}
 	}
@@ -378,17 +378,17 @@ func (hang) Do(r *http.Request) (*http.Response, error) {
 
 func TestTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		gates := provider.NewGates(provider.GatesOptions{})
-		p := build(t, provider.Account{ID: account}, provider.Env{HTTP: hang{}, Gates: gates, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
+		gates := vendors.NewGates(vendors.GatesOptions{})
+		p := build(t, vendors.Account{ID: account}, plane.Env{HTTP: hang{}, Gates: gates, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
 		for _, c := range []struct {
 			block, want time.Duration
 		}{{0, 30 * time.Second}, {40 * time.Second, 72500 * time.Millisecond}} {
 			if c.block > 0 {
-				gates.Get("plane:acme", provider.Limits{}).Block(provider.BlockSecondary, c.block, time.Time{})
+				gates.Get("plane:acme", vendors.Limits{}).Block(vendors.BlockSecondary, c.block, time.Time{})
 			}
 			from := time.Now()
 			_, err := p.Probe(ctx)
-			if took := time.Since(from); !errors.Is(err, provider.ErrTransport) || took.Round(100*time.Millisecond) != c.want {
+			if took := time.Since(from); !errors.Is(err, vendors.ErrTransport) || took.Round(100*time.Millisecond) != c.want {
 				t.Errorf("block %s: %v after %s", c.block, err, took)
 			}
 		}
@@ -511,7 +511,7 @@ func TestItems(t *testing.T) {
 		{name: "a known pending parent", first: []obj{done(1, 9, "parent", "w9")}, rows: []obj{done(1, 9, "parent", "w9")},
 			keys: `["ENG-1"]`, loads: `[]`},
 		{name: "a rate limit", first: five, rows: []obj{open(1, 5), open(2, 9), open(3, 3), open(4, 2), open(5, 1)},
-			change: func(s *server, _ *clock) { s.fail("issues/i2/", 429, `{}`) }, loads: `["i2"]`, err: provider.ErrRateLimited},
+			change: func(s *server, _ *clock) { s.fail("issues/i2/", 429, `{}`) }, loads: `["i2"]`, err: vendors.ErrRateLimited},
 		{name: "an unknown state is open", rows: []obj{done(1, 9), item("i2", 2, "gone", 1)}, limit: 1,
 			keys: `["ENG-1","ENG-2"]`, loads: `["list"]`},
 		{name: "only the limit when the states fail", rows: []obj{done(1, 9), open(2, 1)}, limit: 1,
@@ -571,11 +571,11 @@ func TestItemsStale(t *testing.T) {
 		want  string // author of the newest item, epic of i1
 	}{
 		{name: "a failed first index", fail: index, code: 500, want: `["Ada",""]`},
-		{name: "a failed index after a good one", first: true, fail: index, code: 500, err: provider.ErrVendor},
+		{name: "a failed index after a good one", first: true, fail: index, code: 500, err: vendors.ErrVendor},
 		{name: "a failed first members of epics", fail: epics, code: 400, want: `["Ada",""]`},
-		{name: "failed members of epics after a good read", first: true, fail: epics, code: 500, err: provider.ErrVendor},
+		{name: "failed members of epics after a good read", first: true, fail: epics, code: 500, err: vendors.ErrVendor},
 		{name: "no access to the members", fail: members, code: 403, want: `["u1","m1"]`},
-		{name: "failed members", fail: members, code: 500, err: provider.ErrVendor},
+		{name: "failed members", fail: members, code: 500, err: vendors.ErrVendor},
 		{name: "failed members after a good read", first: true, fail: members, code: 500, want: `["Ada","m1"]`},
 		{name: "a new item comes at once", first: true, want: `["Ada","m1"]`},
 	} {
@@ -599,7 +599,7 @@ func TestItemsStale(t *testing.T) {
 		if c.err != nil {
 			continue
 		}
-		i := slices.IndexFunc(list, func(i provider.Item) bool { return i.ID == "i1" })
+		i := slices.IndexFunc(list, func(i source.Item) bool { return i.ID == "i1" })
 		equal(t, c.name, []string{list[0].Author, list[i].EpicID}, c.want)
 		if c.fail == "" && len(list) != 2 {
 			t.Errorf("%s: %v", c.name, keys(list))
@@ -616,12 +616,12 @@ func TestIntake(t *testing.T) {
 		obj{"id": "n4", "name": "no work item", "status": -2})
 	list, err := p.Intake(ctx, project)
 	check(t, err)
-	equal(t, "pending", pick(list, func(i provider.IntakeItem) string {
+	equal(t, "pending", pick(list, func(i source.IntakeItem) string {
 		return i.Name + " " + i.Priority + " " + i.Author + " " + string(i.Status)
 	}), `["Untitled   ","Ask High Ada "]`)
-	both, err := p.Intake(ctx, project, provider.IntakeSnoozed, provider.IntakePending)
+	both, err := p.Intake(ctx, project, source.IntakeSnoozed, source.IntakePending)
 	check(t, err)
-	equal(t, "both", pick(both, func(i provider.IntakeItem) string {
+	equal(t, "both", pick(both, func(i source.IntakeItem) string {
 		return i.ID + " " + string(i.Status) + " " + i.SnoozedUntil.Format(time.RFC3339)
 	}), `["n1  0001-01-01T00:00:00Z","n2  0001-01-01T00:00:00Z","n3 snoozed 2026-10-16T20:00:00Z"]`)
 
@@ -661,9 +661,9 @@ func TestEpics(t *testing.T) {
 		err    error
 	}{
 		{name: "on", status: 200, body: `{"id":"P1","module_view":true}`, want: `["second","first","last"]`},
-		{name: "off", status: 200, body: `{"id":"P1","module_view":false}`, err: provider.ErrUnsupported},
+		{name: "off", status: 200, body: `{"id":"P1","module_view":false}`, err: vendors.ErrUnsupported},
 		{name: "a failed switch counts as on", status: 500, body: `{}`, want: `["second","first","last"]`},
-		{name: "a rate limit", status: 429, body: `{}`, err: provider.ErrRateLimited},
+		{name: "a rate limit", status: 429, body: `{}`, err: vendors.ErrRateLimited},
 	} {
 		s, _, p := start(t)
 		s.set(p1v2+"modules/",
@@ -674,7 +674,7 @@ func TestEpics(t *testing.T) {
 		if !errors.Is(err, c.err) {
 			t.Errorf("%s: %v", c.name, err)
 		} else if err == nil {
-			equal(t, c.name, pick(list, func(e provider.Epic) string { return e.Title }), c.want)
+			equal(t, c.name, pick(list, func(e source.Epic) string { return e.Title }), c.want)
 		}
 		s.taken()
 		_, err = p.Index(ctx, project)
@@ -699,7 +699,7 @@ func TestRelations(t *testing.T) {
 	s.taken()
 	rels, err := p.Relations(ctx, ref("a"))
 	check(t, err)
-	equal(t, "from the index", pick(rels, func(r wire.ItemRelation) string { return string(r.Kind) + " " + r.Item.Key }),
+	equal(t, "from the index", pick(rels, func(r source.ItemRelation) string { return string(r.Kind) + " " + r.Item.Key }),
 		`["duplicate ENG-1","relatesTo ENG-2"]`)
 	for _, c := range []struct {
 		name string
@@ -731,7 +731,7 @@ func TestRelations(t *testing.T) {
 		}
 	}
 	s.fail("projects/Qa/work-items/", 429, `{}`)
-	if _, err = p.Relations(ctx, ref("a")); !errors.Is(err, provider.ErrRateLimited) {
+	if _, err = p.Relations(ctx, ref("a")); !errors.Is(err, vendors.ErrRateLimited) {
 		t.Error("rate limit:", err)
 	}
 }
@@ -749,9 +749,9 @@ func TestTimeline(t *testing.T) {
 		obj{"id": "8", "verb": "updated", "field": "archived_at", "new_value": "2026-10-16", "created_at": at(8)},
 		obj{"id": "9", "verb": "updated", "field": "archived_at", "created_at": at(9)},
 		obj{"id": "10", "verb": "updated", "field": "target_date", "new_value": "2026-11-01", "created_at": at(10)})
-	list, err := p.Timeline(ctx, ref("i1"), []provider.StatusOption{{ID: "s2", Name: "Done"}}, "Done")
+	list, err := p.Timeline(ctx, ref("i1"), []source.StatusOption{{ID: "s2", Name: "Done"}}, "Done")
 	check(t, err)
-	equal(t, "timeline", pick(list, func(e provider.ActivityEntry) string { return e.Text }),
+	equal(t, "timeline", pick(list, func(e source.ActivityEntry) string { return e.Text }),
 		`["Added","Status: Todo → Doing","Status: Doing → Done","Assigned Ada","Unassigned Bot","Priority: Low → Urgent",`+
 			`"Closed","Reopened","Due: none → 2026-11-01","New comment by Bot"]`)
 	if e := list[0]; e.Actor != "Ada" || e.ID != "|i1|Added|"+"1792112400" || e.URL != ref("i1").URL {
@@ -775,7 +775,7 @@ func TestSearch(t *testing.T) {
 		{"foo bar", "", 0}, {"ENG-1 ", "", 0}, {"eng-7", "i7", 2}, {"ENG-7", "i7", 0}, {"ENG-8", "", 1}, {"ENG-9", "", 1},
 	} {
 		got, err := p.ItemByKey(ctx, c.key)
-		if n := len(s.taken()); got.ID != c.want || n != c.calls || (c.want == "") != errors.Is(err, provider.ErrNotFound) {
+		if n := len(s.taken()); got.ID != c.want || n != c.calls || (c.want == "") != errors.Is(err, vendors.ErrNotFound) {
 			t.Errorf("%q: %q in %d calls, %v", c.key, got.ID, n, err)
 		}
 	}
@@ -786,17 +786,17 @@ func TestSearch(t *testing.T) {
 		{"id": "z", "project_id": "P3", "project__identifier": "ZED", "sequence_id": 3},
 		{"id": "y", "project_id": "P9", "sequence_id": 4},
 	}})
-	other := []wire.ProjectRef{{ID: "P1"}, {ID: "P3"}}
+	other := []vendors.ProjectRef{{ID: "P1"}, {ID: "P3"}}
 	for _, c := range []struct {
 		name     string
 		query    string
-		projects []wire.ProjectRef
+		projects []vendors.ProjectRef
 		limit    int
 		want     string
 		sent     string
 	}{
 		{"empty", "  ", nil, 5, `[]`, ""},
-		{"no projects", "x", []wire.ProjectRef{}, 5, `[]`, ""},
+		{"no projects", "x", []vendors.ProjectRef{}, 5, `[]`, ""},
 		{"no limit", "x", nil, 0, `[]`, ""},
 		{"the workspace", "x", nil, 2, `["Item i1","ZED-3"]`, "limit=2&search=x&workspace_search=true"},
 		{"two projects", "x", other, 5, `["Item i1","ZED-3"]`, "limit=50&search=x&workspace_search=true"},
@@ -804,7 +804,7 @@ func TestSearch(t *testing.T) {
 		s.taken()
 		list, err := p.SearchItems(ctx, c.query, c.projects, c.limit)
 		check(t, err)
-		equal(t, c.name, pick(list, func(i provider.Item) string { return i.Title }), c.want)
+		equal(t, c.name, pick(list, func(i source.Item) string { return i.Title }), c.want)
 		if calls := s.taken(); c.sent == "" && len(calls) != 0 || c.sent != "" && (len(calls) != 1 || !strings.HasSuffix(calls[0], c.sent)) {
 			t.Errorf("%s: %v", c.name, calls)
 		}
@@ -825,7 +825,7 @@ func TestSettings(t *testing.T) {
 		obj{"id": "u5", "is_bot": true})
 	got, err = p.Settings(ctx, project)
 	check(t, err)
-	equal(t, "roles", pick(got.Members, func(m provider.ProjectMember) string { return m.Person.Name + " " + m.Role }),
+	equal(t, "roles", pick(got.Members, func(m source.ProjectMember) string { return m.Person.Name + " " + m.Role }),
 		`["c@x.dev member","Di guest"]`)
 }
 
@@ -843,25 +843,25 @@ func TestMembers(t *testing.T) {
 		}
 		people, err := p.Members(ctx)
 		check(t, err)
-		equal(t, c.name, pick(people, func(p wire.PersonDetail) string { return p.Name }), `["Ada"]`)
+		equal(t, c.name, pick(people, func(p vendors.PersonDetail) string { return p.Name }), `["Ada"]`)
 		if n := count(s.taken(), "/members/"); n != c.calls {
 			t.Errorf("%s: %d calls", c.name, n)
 		}
 	}
 	comments, err := p.Comments(ctx, ref("i1"))
 	check(t, err)
-	equal(t, "a bot is an author", pick(comments, func(c provider.Comment) string { return c.Author + " " + c.Body + " " + c.URL }),
+	equal(t, "a bot is an author", pick(comments, func(c source.Comment) string { return c.Author + " " + c.Body + " " + c.URL }),
 		`["Bot Hi `+ref("i1").URL+`"]`)
 	links, err := p.Links(ctx, ref("i1"))
 	check(t, err)
 	labels, err := p.ItemLabelIDs(ctx, ref("i1"))
 	check(t, err)
-	url, err := p.AttachmentURL(ctx, ref("i1"), provider.Attachment{ID: "f1"})
+	url, err := p.AttachmentURL(ctx, ref("i1"), source.Attachment{ID: "f1"})
 	check(t, err)
 	equal(t, "small reads", []any{links, labels, url, p.AssetIDs("a ![x](0b9f7c1e-1d2a-4c3b-8e4f-5a6b7c8d9e0f) ![y](https://x.dev/a.png)")},
 		`[["https://x.dev"],[],"https://files.x.dev/f1",["0b9f7c1e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"]]`)
 	s.object(v1+"/assets/none/", obj{})
-	if _, err := p.AssetURL(ctx, "none"); !errors.Is(err, provider.ErrNotFound) {
+	if _, err := p.AssetURL(ctx, "none"); !errors.Is(err, vendors.ErrNotFound) {
 		t.Error("no address:", err)
 	}
 }
@@ -913,7 +913,7 @@ func TestPoll(t *testing.T) {
 	check(t, err)
 	equal(t, "baselines", []any{first.Baseline, len(first.Events), second.Baseline, len(third.Events), bad.Baseline, len(bad.Events)},
 		`[true,0,false,0,true,0]`)
-	equal(t, "events", pick(second.Events, func(e wire.ProviderEvent) string {
+	equal(t, "events", pick(second.Events, func(e vendors.ProviderEvent) string {
 		return e.ID + " " + e.Subject.Kind + " " + string(e.Subject.Ref) + " " + e.Summary.Title
 	}), `["plane-i3-created-1792148400 project {\"account\":{\"provider\":\"plane\",\"id\":\"acme\"},\"id\":\"P1\",\"key\":\"ENG\"} Item i3",`+
 		`"plane-i1-updated-1792152000 project {\"account\":{\"provider\":\"plane\",\"id\":\"acme\"},\"id\":\"P1\",\"key\":\"ENG\"} Item i1"]`)
@@ -937,9 +937,9 @@ func TestLive(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" || key == "" {
 		t.Skip("set OVERSIRE_LIVE=1 and PLANE_TOKEN_ocral")
 	}
-	e := provider.Env{HTTP: getOnly{}, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: slog.Default()}
-	p := build(t, provider.Account{ID: ocral.Account, Token: key}, e)
-	check(t, providertest.TrackerReads(ctx, p))
+	e := plane.Env{HTTP: getOnly{}, Gates: vendors.NewGates(vendors.GatesOptions{}), Now: time.Now, Log: slog.Default()}
+	p := build(t, vendors.Account{ID: ocral.Account, Token: key}, e)
+	check(t, adaptertest.TrackerReads(ctx, p))
 	list, err := p.Items(ctx, ocral, time.Time{}, 20)
 	check(t, err)
 	states, err := p.Statuses(ctx, ocral)
@@ -948,8 +948,8 @@ func TestLive(t *testing.T) {
 	check(t, err)
 	for _, s := range states {
 		for _, stub := range index {
-			if stub.StateID == s.ID && s.Category() != provider.StatusDone &&
-				!slices.ContainsFunc(list, func(i provider.Item) bool { return i.ID == stub.ID }) {
+			if stub.StateID == s.ID && s.Category() != source.StatusDone &&
+				!slices.ContainsFunc(list, func(i source.Item) bool { return i.ID == stub.ID }) {
 				t.Errorf("the open item %s did not load", stub.Key)
 			}
 		}
@@ -958,7 +958,7 @@ func TestLive(t *testing.T) {
 	check(t, err)
 	rels, err := p.Relations(ctx, holder)
 	check(t, err)
-	if !slices.ContainsFunc(rels, func(r wire.ItemRelation) bool { return r.Item.Key == "SLING-924" }) {
+	if !slices.ContainsFunc(rels, func(r source.ItemRelation) bool { return r.Item.Key == "SLING-924" }) {
 		t.Error("no relation to SLING-924:", len(rels))
 	}
 	found, err := p.ItemByKey(ctx, "SLING-924")

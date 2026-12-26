@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -48,7 +49,7 @@ func rpc[T any](ctx context.Context, t rpcTracker, method string, args rpcArgs) 
 		return out, err
 	}
 	defer resp.Body.Close()
-	if err := provider.StatusError(resp.StatusCode, resp.Header, ""); err != nil {
+	if err := vendors.StatusError(resp.StatusCode, vendors.RetryAfter(resp.Header.Get("Retry-After")), ""); err != nil {
 		return out, err
 	}
 	return out, json.NewDecoder(resp.Body).Decode(&out)

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -18,23 +18,23 @@ const (
 	untitledName = "Untitled"
 )
 
-var intakeCodes = map[provider.IntakeStatus]int{
-	provider.IntakePending: pendingCode, provider.IntakeDeclined: -1, provider.IntakeSnoozed: 0,
-	provider.IntakeAccepted: 1, provider.IntakeDuplicate: 2,
+var intakeCodes = map[source.IntakeStatus]int{ //nolint:gochecknoglobals // a fixed table that no code changes
+	source.IntakePending: pendingCode, source.IntakeDeclined: -1, source.IntakeSnoozed: 0,
+	source.IntakeAccepted: 1, source.IntakeDuplicate: 2,
 }
 
 // Intake reads each status, sorted by name. No statuses means pending.
-func (t *tracker) Intake(ctx context.Context, p wire.ProjectRef, statuses ...provider.IntakeStatus) ([]provider.IntakeItem, error) {
+func (t *tracker) Intake(ctx context.Context, p vendors.ProjectRef, statuses ...source.IntakeStatus) ([]source.IntakeItem, error) {
 	d, err := t.directory(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(statuses) == 0 {
-		statuses = []provider.IntakeStatus{provider.IntakePending}
+		statuses = []source.IntakeStatus{source.IntakePending}
 	}
 	statuses = slices.Clone(statuses)
 	slices.Sort(statuses)
-	out := []provider.IntakeItem{}
+	out := []source.IntakeItem{}
 	for _, status := range slices.Compact(statuses) {
 		code, ok := intakeCodes[status]
 		if !ok {
@@ -65,22 +65,22 @@ func (t *tracker) Intake(ctx context.Context, p wire.ProjectRef, statuses ...pro
 				continue
 			}
 			author := string(r.CreatedByID)
-			item := provider.IntakeItem{ID: string(r.ID), WorkItemID: string(r.WorkItemID), Name: cmp.Or(r.Name, untitledName),
+			item := source.IntakeItem{ID: string(r.ID), WorkItemID: string(r.WorkItemID), Name: cmp.Or(r.Name, untitledName),
 				Priority: priority(r.Priority), CreatedAt: parseTime(r.CreatedAt), Author: cmp.Or(d.names[author], author),
 				Source: r.Source, Status: status}
 			if item.CreatedAt.IsZero() {
 				item.CreatedAt = t.env.Now()
 			}
 			switch status {
-			case provider.IntakePending:
+			case source.IntakePending:
 				item.Status = ""
 				pending[item.WorkItemID] = true
-			case provider.IntakeSnoozed:
+			case source.IntakeSnoozed:
 				item.SnoozedUntil = parseTime(r.SnoozedTill)
 			}
 			out = append(out, item)
 		}
-		if status == provider.IntakePending {
+		if status == source.IntakePending {
 			t.with(p.ID, func(s *project) { s.pending = pending })
 		}
 	}
@@ -93,10 +93,10 @@ type intakeDetail struct {
 }
 
 // IntakeDetail uses the work item id. The work item routes do not give pending items.
-func (t *tracker) IntakeDetail(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem) (provider.IntakeDetail, error) {
+func (t *tracker) IntakeDetail(ctx context.Context, p vendors.ProjectRef, i source.IntakeItem) (source.IntakeDetail, error) {
 	d, err := t.directory(ctx)
 	if err != nil {
-		return provider.IntakeDetail{}, err
+		return source.IntakeDetail{}, err
 	}
 	var r struct {
 		Detail *struct {
@@ -105,21 +105,21 @@ func (t *tracker) IntakeDetail(ctx context.Context, p wire.ProjectRef, i provide
 		} `json:"issue_detail"`
 	}
 	if err := t.get(ctx, t.projectPath(p)+"intake-issues/"+i.WorkItemID+"/", nil, &r); err != nil {
-		return provider.IntakeDetail{}, err
+		return source.IntakeDetail{}, err
 	}
 	if r.Detail == nil {
-		return provider.IntakeDetail{}, provider.Decoding("Plane gave no intake item")
+		return source.IntakeDetail{}, vendors.Decoding("Plane gave no intake item")
 	}
 	html := ""
 	if r.Detail.HTML != nil {
 		html = *r.Detail.HTML
 	}
-	return provider.IntakeDetail{Sequence: r.Detail.Sequence, Labels: labelNames(r.Detail.Labels),
+	return source.IntakeDetail{Sequence: r.Detail.Sequence, Labels: labelNames(r.Detail.Labels),
 		Body: markdown(html, func(id string) string { return d.names[id] })}, nil
 }
 
 // IntakeDetails leaves out a row with no description_html: the caller reads it alone.
-func (t *tracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[string]provider.IntakeDetail, error) {
+func (t *tracker) IntakeDetails(ctx context.Context, p vendors.ProjectRef) (map[string]source.IntakeDetail, error) {
 	d, err := t.directory(ctx)
 	if err != nil {
 		return nil, err
@@ -140,7 +140,7 @@ func (t *tracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[str
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]provider.IntakeDetail{}
+	out := map[string]source.IntakeDetail{}
 	var names map[ref]string // the listing gives label ids
 	for _, r := range found {
 		if r.Issue == "" || r.Status == nil || *r.Status != pendingCode || r.Detail.HTML == nil {
@@ -162,14 +162,14 @@ func (t *tracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[str
 				labels = append(labels, name)
 			}
 		}
-		out[string(r.Issue)] = provider.IntakeDetail{Sequence: r.Detail.Sequence, Labels: labels,
+		out[string(r.Issue)] = source.IntakeDetail{Sequence: r.Detail.Sequence, Labels: labels,
 			Body: markdown(*r.Detail.HTML, func(id string) string { return d.names[id] })}
 	}
 	return out, nil
 }
 
 // IntakeNumbers reads at most maxDetails rows, as IntakeDetails.
-func (t *tracker) IntakeNumbers(ctx context.Context, p wire.ProjectRef) (map[string]int, error) {
+func (t *tracker) IntakeNumbers(ctx context.Context, p vendors.ProjectRef) (map[string]int, error) {
 	query := url.Values{"fields": {"issue,issue_detail"}}
 	list, err := t.api.list(ctx, t.projectPath(p)+"intake-issues/", query, maxDetails, nil)
 	if err != nil {
@@ -192,10 +192,10 @@ func (t *tracker) IntakeNumbers(ctx context.Context, p wire.ProjectRef) (map[str
 }
 
 // CreateIntake uses v1: only v1 gives the number of the new item.
-func (t *tracker) CreateIntake(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, provider.IntakeItem, error) {
-	var none provider.IntakeItem
+func (t *tracker) CreateIntake(ctx context.Context, p vendors.ProjectRef, d source.ItemDraft) (vendors.ItemRef, source.IntakeItem, error) {
+	var none source.IntakeItem
 	if d.Estimate != "" {
-		return wire.ItemRef{}, none, provider.Unsupported(provider.CapEstimate)
+		return vendors.ItemRef{}, none, vendors.Unsupported(source.CapEstimate)
 	}
 	defer t.dropIndex(p.ID)
 	var r struct {
@@ -210,17 +210,17 @@ func (t *tracker) CreateIntake(ctx context.Context, p wire.ProjectRef, d provide
 		} `json:"issue_detail"`
 	}
 	if err := t.post(ctx, t.projectPath(p)+"intake-issues/", map[string]any{"issue": itemBody(d)}, &r); err != nil {
-		return wire.ItemRef{}, none, t.intakeError(ctx, p, err)
+		return vendors.ItemRef{}, none, t.intakeError(ctx, p, err)
 	}
 	work := string(cmp.Or(r.Issue, r.Detail.ID))
 	if r.ID == "" || work == "" {
-		return wire.ItemRef{}, none, provider.Decoding("Plane gave no id for the new intake item")
+		return vendors.ItemRef{}, none, vendors.Decoding("Plane gave no id for the new intake item")
 	}
 	item, err := t.madeRef(ctx, p, work, r.Detail.Sequence)
 	if err != nil {
-		return wire.ItemRef{}, none, err
+		return vendors.ItemRef{}, none, err
 	}
-	made := provider.IntakeItem{ID: string(r.ID), WorkItemID: work, Name: cmp.Or(r.Detail.Name, d.Title),
+	made := source.IntakeItem{ID: string(r.ID), WorkItemID: work, Name: cmp.Or(r.Detail.Name, d.Title),
 		CreatedAt: parseTime(r.CreatedAt), Source: r.Source}
 	if made.CreatedAt.IsZero() {
 		made.CreatedAt = t.env.Now()
@@ -229,7 +229,7 @@ func (t *tracker) CreateIntake(ctx context.Context, p wire.ProjectRef, d provide
 }
 
 // intakeError names an intake that is off. Plane gives no clear error for it, so the project tells.
-func (t *tracker) intakeError(ctx context.Context, p wire.ProjectRef, cause error) error {
+func (t *tracker) intakeError(ctx context.Context, p vendors.ProjectRef, cause error) error {
 	var r struct {
 		Identifier string `json:"identifier"`
 		IntakeView *bool  `json:"intake_view"`
@@ -237,35 +237,35 @@ func (t *tracker) intakeError(ctx context.Context, p wire.ProjectRef, cause erro
 	if t.get(ctx, t.projectPath(p), nil, &r) != nil || r.IntakeView == nil || *r.IntakeView {
 		return cause
 	}
-	return provider.Vendor(provider.CodeIntakeOff, "Intake is off for "+cmp.Or(r.Identifier, p.Key, "the project")+" in Plane.")
+	return vendors.Vendor(vendors.CodeIntakeOff, "Intake is off for "+cmp.Or(r.Identifier, p.Key, "the project")+" in Plane.")
 }
 
 // Triage has the work item id in its path. The plain intake route refuses a status, so a status goes to /status/.
-func (t *tracker) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem, a provider.IntakeAction) error {
-	status := func(s provider.IntakeStatus) map[string]any { return map[string]any{"status": intakeCodes[s]} }
+func (t *tracker) Triage(ctx context.Context, p vendors.ProjectRef, i source.IntakeItem, a source.IntakeAction) error {
+	status := func(s source.IntakeStatus) map[string]any { return map[string]any{"status": intakeCodes[s]} }
 	var body map[string]any // nil: delete
 	switch a.Kind {
 	case "update":
-		item := wire.ItemRef{Project: p, ID: i.WorkItemID}
+		item := vendors.ItemRef{Project: p, ID: i.WorkItemID}
 		if err := t.Update(ctx, item, a.Patch); err != nil {
 			return err
 		}
-		return t.Relate(ctx, item, wire.RelationPatch{Add: a.Relations})
+		return t.Relate(ctx, item, source.RelationPatch{Add: a.Relations})
 	case "delete":
 	case "accept":
-		body = status(provider.IntakeAccepted)
+		body = status(source.IntakeAccepted)
 	case "decline":
-		body = status(provider.IntakeDeclined)
+		body = status(source.IntakeDeclined)
 	case "pending":
-		body = status(provider.IntakePending)
+		body = status(source.IntakePending)
 	case "snooze":
-		body = status(provider.IntakeSnoozed)
+		body = status(source.IntakeSnoozed)
 		body["snoozed_till"] = a.Until.UTC().Format("2006-01-02T15:04:05Z")
 	case "duplicate":
-		body = status(provider.IntakeDuplicate)
+		body = status(source.IntakeDuplicate)
 		body["duplicate_to"] = a.DuplicateOf
 	default:
-		return provider.Unsupported(provider.CapIntake)
+		return vendors.Unsupported(source.CapIntake)
 	}
 	defer t.dropIndex(p.ID)
 	path := t.projectPath(p) + "intake-issues/" + i.WorkItemID + "/"
@@ -281,4 +281,4 @@ func (t *tracker) Triage(ctx context.Context, p wire.ProjectRef, i provider.Inta
 	return err
 }
 
-func (t *tracker) IntakeURL(p wire.ProjectRef) string { return t.api.projectWeb(p.ID) + "/intake" }
+func (t *tracker) IntakeURL(p vendors.ProjectRef) string { return t.api.projectWeb(p.ID) + "/intake" }

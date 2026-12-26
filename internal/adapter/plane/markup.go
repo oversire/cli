@@ -55,7 +55,7 @@ func (w *writer) read(html string, name func(id string) string) string {
 }
 
 // entities is the list of the Swift code, with amp last. html.UnescapeString decodes more.
-var entities = [][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", `"`}, {"&#39;", "'"}, {"&#x27;", "'"},
+var entities = [][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", `"`}, {"&#39;", "'"}, {"&#x27;", "'"}, //nolint:gochecknoglobals // a fixed table that no code changes
 	{"&nbsp;", " "}, {"&#160;", " "}, {"&amp;", "&"}}
 
 func decodeEntities(s string) string {
@@ -122,7 +122,7 @@ func (w *writer) add(s ...string) {
 // ends: as in Swift, "\r\n" is one character, so it does not end with "\n".
 func (w *writer) ends(s string) bool {
 	tail := string(w.out[max(0, len(w.out)-len(s)-1):])
-	return strings.HasSuffix(tail, s) && !(strings.HasPrefix(s, "\n") && tail == "\r"+s)
+	return strings.HasSuffix(tail, s) && (!strings.HasPrefix(s, "\n") || tail != "\r"+s)
 }
 
 func (w *writer) newLine() {
@@ -186,54 +186,27 @@ func (w *writer) block() {
 	}
 }
 
-var inCell = []string{"p", "div", "br", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+var inCell = []string{"p", "div", "br", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"} //nolint:gochecknoglobals // a fixed table that no code changes
 
-var marks = map[string]string{"strong": "**", "b": "**", "em": "_", "i": "_", "s": "~~", "del": "~~", "strike": "~~"}
+var marks = map[string]string{"strong": "**", "b": "**", "em": "_", "i": "_", "s": "~~", "del": "~~", "strike": "~~"} //nolint:gochecknoglobals // a fixed table that no code changes
 
 func (w *writer) tag(t tag) {
-	open := !t.closing
 	// A table cell holds one line. Its paragraphs and breaks become spaces.
 	if w.table != nil && slices.Contains(inCell, t.name) {
-		if (t.name == "br" || !open) && !w.ends(" ") {
+		if (t.name == "br" || t.closing) && !w.ends(" ") {
 			w.add(" ")
 		}
 		return
 	}
+	if !w.inlineTag(t) {
+		w.blockTag(t)
+	}
+}
+
+// inlineTag writes a tag of the text of a line. It gives false for another tag.
+func (w *writer) inlineTag(t tag) bool {
+	open := !t.closing
 	switch t.name {
-	case "table":
-		if open {
-			w.block()
-			// The table of a list item needs a blank line and the indent of the item.
-			if w.move && !w.itemOpen && len(w.lists) > 0 {
-				w.add("\n")
-			}
-			w.table, w.itemOpen = &table{}, false
-		} else {
-			w.table = nil
-			w.add("\n")
-		}
-	case "p", "div":
-		switch {
-		case open && w.itemOpen:
-		case open && len(w.lists) > 0:
-			w.newLine()
-			if w.move {
-				w.add("\n")
-			}
-			w.add(w.column(len(w.lists)))
-		case open:
-			w.block()
-		case len(w.lists) == 0:
-			w.add("\n\n")
-		}
-	case "h1", "h2", "h3", "h4", "h5", "h6":
-		if open {
-			w.block()
-			level, _ := strconv.Atoi(t.name[1:])
-			w.add(strings.Repeat("#", level), " ")
-		} else {
-			w.add("\n\n")
-		}
 	case "br":
 		if w.move && !w.pre && !w.span {
 			w.add(hardBreak)
@@ -252,61 +225,47 @@ func (w *writer) tag(t tag) {
 			w.add("`")
 			w.span = open
 		}
-	case "pre":
-		if open {
-			// The fence of an item with no text yet goes after its marker. After a check box it is no fence.
-			if !w.itemOpen || len(w.lists) == 0 || w.ends("] ") {
-				w.block()
-				w.add(w.column(len(w.lists)))
-			}
-			lang, ok := strings.CutPrefix(t.attrs["class"], "language-")
-			if !ok {
-				lang = ""
-			}
-			w.add("```", lang, "\n", w.column(len(w.lists)))
-			w.pre, w.itemOpen = true, false
-			return
-		}
-		w.pre = false
-		w.out = bytes.TrimRight(w.out, " ")
-		w.newLine()
-		w.add(w.column(len(w.lists)), "```\n")
-		// In a list, a blank line ends the list for html.
-		if len(w.lists) == 0 {
-			w.add("\n")
-		}
 	case "a":
-		if open {
-			w.resume()
-			w.links = append(w.links, t.attrs["href"])
-			w.add("[")
-			return
-		}
-		href := ""
-		if n := len(w.links); n > 0 {
-			href, w.links = w.links[n-1], w.links[:n-1]
-		}
-		w.add("](", href, ")")
+		w.link(t)
 	case "img", "image-component":
 		// Plane keeps the asset id in src.
 		if src := t.attrs["src"]; open && src != "" {
 			w.resume()
 			w.add("![](", src, ")")
 		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (w *writer) link(t tag) {
+	if !t.closing {
+		w.resume()
+		w.links = append(w.links, t.attrs["href"])
+		w.add("[")
+		return
+	}
+	href := ""
+	if n := len(w.links); n > 0 {
+		href, w.links = w.links[n-1], w.links[:n-1]
+	}
+	w.add("](", href, ")")
+}
+
+func (w *writer) blockTag(t tag) {
+	open := !t.closing
+	switch t.name {
+	case "table":
+		w.tableTag(open)
+	case "p", "div":
+		w.paragraph(open)
+	case "h1", "h2", "h3", "h4", "h5", "h6":
+		w.headingTag(t)
+	case "pre":
+		w.fence(t)
 	case "ul", "ol":
-		if open {
-			if len(w.lists) == 0 {
-				w.block()
-			}
-			w.lists = append(w.lists, listLevel{ordered: t.name == "ol"})
-			return
-		}
-		if len(w.lists) > 0 {
-			w.lists = w.lists[:len(w.lists)-1]
-		}
-		if len(w.lists) == 0 {
-			w.add("\n\n")
-		}
+		w.list(t)
 	case "li":
 		if open && len(w.lists) > 0 {
 			w.listItem(t)
@@ -326,14 +285,105 @@ func (w *writer) tag(t tag) {
 	case "tr":
 		w.tableRow(open)
 	case "td", "th":
-		if !open && w.table != nil {
-			for w.ends(" ") && !w.ends("| ") {
-				w.out = w.out[:len(w.out)-1]
-			}
-			w.add(" | ")
-			w.table.cells++
-		}
+		w.cell(t)
 	}
+}
+
+func (w *writer) tableTag(open bool) {
+	if !open {
+		w.table = nil
+		w.add("\n")
+		return
+	}
+	w.block()
+	// The table of a list item needs a blank line and the indent of the item.
+	if w.move && !w.itemOpen && len(w.lists) > 0 {
+		w.add("\n")
+	}
+	w.table, w.itemOpen = &table{}, false
+}
+
+func (w *writer) paragraph(open bool) {
+	switch {
+	case open && w.itemOpen:
+	case open && len(w.lists) > 0:
+		w.newLine()
+		if w.move {
+			w.add("\n")
+		}
+		w.add(w.column(len(w.lists)))
+	case open:
+		w.block()
+	case len(w.lists) == 0:
+		w.add("\n\n")
+	}
+}
+
+func (w *writer) headingTag(t tag) {
+	if t.closing {
+		w.add("\n\n")
+		return
+	}
+	w.block()
+	level, _ := strconv.Atoi(t.name[1:])
+	w.add(strings.Repeat("#", level), " ")
+}
+
+func (w *writer) fence(t tag) {
+	if t.closing {
+		w.closeFence()
+		return
+	}
+	// The fence of an item with no text yet goes after its marker. After a check box it is no fence.
+	if !w.itemOpen || len(w.lists) == 0 || w.ends("] ") {
+		w.block()
+		w.add(w.column(len(w.lists)))
+	}
+	lang, ok := strings.CutPrefix(t.attrs["class"], "language-")
+	if !ok {
+		lang = ""
+	}
+	w.add("```", lang, "\n", w.column(len(w.lists)))
+	w.pre, w.itemOpen = true, false
+}
+
+func (w *writer) closeFence() {
+	w.pre = false
+	w.out = bytes.TrimRight(w.out, " ")
+	w.newLine()
+	w.add(w.column(len(w.lists)), "```\n")
+	// In a list, a blank line ends the list for html.
+	if len(w.lists) == 0 {
+		w.add("\n")
+	}
+}
+
+func (w *writer) list(t tag) {
+	if !t.closing {
+		if len(w.lists) == 0 {
+			w.block()
+		}
+		w.lists = append(w.lists, listLevel{ordered: t.name == "ol"})
+		return
+	}
+	if len(w.lists) > 0 {
+		w.lists = w.lists[:len(w.lists)-1]
+	}
+	if len(w.lists) == 0 {
+		w.add("\n\n")
+	}
+}
+
+// cell ends a table cell. Its start writes nothing.
+func (w *writer) cell(t tag) {
+	if !t.closing || w.table == nil {
+		return
+	}
+	for w.ends(" ") && !w.ends("| ") {
+		w.out = w.out[:len(w.out)-1]
+	}
+	w.add(" | ")
+	w.table.cells++
 }
 
 func (w *writer) listItem(t tag) {
@@ -410,26 +460,14 @@ var (
 
 func (w *writer) finish() string {
 	lines := strings.Split(string(w.out), "\n")
-	blank := func(line string) bool { return strings.Trim(line, " >"+hardBreak) == "" }
 	fence := -1 // the column of an open fence. Plane can have a fence as words, and Markdown reads it as code.
 	for i, l := range lines {
 		l, broken := strings.CutSuffix(strings.TrimRight(l, " "), hardBreak)
 		l = strings.TrimRight(l, " ")
-		// A fence of a list item ends with the item.
-		if !blank(l) && len(l)-len(strings.TrimLeft(l, " ")) < fence {
-			fence = -1
-		}
-		code := fence >= 0
-		if m := fenceRE.FindStringSubmatch(l); m != nil {
-			switch {
-			case fence >= 0 && strings.TrimLeft(m[2], "` ") == "":
-				fence = -1
-			case fence < 0 && !strings.Contains(strings.TrimLeft(m[2], "`"), "`"):
-				fence, code = len(m[1]), true
-			}
-		}
+		var code bool
+		fence, code = codeLine(l, fence)
 		// A break at the end of a block shows nothing. A fence starts a block too.
-		if broken && !code && !blank(l) && i+1 < len(lines) && !blank(lines[i+1]) && !fenceRE.MatchString(lines[i+1]) {
+		if broken && !code && !blankLine(l) && i+1 < len(lines) && !blankLine(lines[i+1]) && !fenceRE.MatchString(lines[i+1]) {
 			l += "  "
 		}
 		lines[i] = l
@@ -439,6 +477,26 @@ func (w *writer) finish() string {
 		out = blankLines.ReplaceAllString(out, "\n\n")
 	}
 	return trimAll(out)
+}
+
+func blankLine(line string) bool { return strings.Trim(line, " >"+hardBreak) == "" }
+
+// codeLine tells if l is code, and gives the column of the fence that is open after l. -1: none.
+func codeLine(l string, fence int) (int, bool) {
+	// A fence of a list item ends with the item.
+	if !blankLine(l) && len(l)-len(strings.TrimLeft(l, " ")) < fence {
+		fence = -1
+	}
+	code := fence >= 0
+	if m := fenceRE.FindStringSubmatch(l); m != nil {
+		switch {
+		case fence >= 0 && strings.TrimLeft(m[2], "` ") == "":
+			fence = -1
+		case fence < 0 && !strings.Contains(strings.TrimLeft(m[2], "`"), "`"):
+			fence, code = len(m[1]), true
+		}
+	}
+	return fence, code
 }
 
 // html turns Markdown into the editor HTML of Plane.
@@ -453,87 +511,104 @@ var separatorRE = regexp.MustCompile(`^:?-+:?$`)
 func blocks(lines []string) string {
 	var out strings.Builder
 	for i := 0; i < len(lines); {
-		line := lines[i]
-		trimmed := trim(line)
-		if trimmed == "" {
+		if trim(lines[i]) == "" {
 			i++
 			continue
 		}
-		if info, ok := strings.CutPrefix(trimmed, "```"); ok {
-			code, end := codeBlock(lines, i, info, 0)
-			out.WriteString(code)
-			i = end + 1
-			continue
-		}
-		if level, text, ok := heading(trimmed); ok {
-			h := "h" + strconv.Itoa(level)
-			out.WriteString("<" + h + ">" + inline(text) + "</" + h + ">")
-			i++
-			continue
-		}
-		if len(trimmed) >= 3 && (strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "*") == "") {
-			out.WriteString("<hr>")
-			i++
-			continue
-		}
-		if strings.HasPrefix(trimmed, ">") {
-			var quoted []string
-			for ; i < len(lines) && strings.HasPrefix(trim(lines[i]), ">"); i++ {
-				quoted = append(quoted, strings.TrimPrefix(trim(lines[i])[1:], " "))
-			}
-			out.WriteString("<blockquote>" + blocks(quoted) + "</blockquote>")
-			continue
-		}
-		if head := cells(line); head != nil && i+1 < len(lines) && separates(cells(lines[i+1]), len(head)) {
-			rows := [][]string{head}
-			for i += 2; i < len(lines) && cells(lines[i]) != nil; i++ {
-				rows = append(rows, cells(lines[i]))
-			}
-			writeTable(&out, rows)
-			continue
-		}
-		if _, ok := parseListLine(line); ok {
-			var items []listLine
-			for ; i < len(lines); i++ {
-				if item, ok := parseListLine(lines[i]); ok {
-					if info, fenced := strings.CutPrefix(item.text, "```"); fenced {
-						item.after, i = codeBlock(lines, i, info, len(lines[i])-len(item.text))
-						item.text = ""
-					}
-					items = append(items, item)
-					continue
-				}
-				t := trim(lines[i])
-				if t == "" || !strings.HasPrefix(lines[i], " ") {
-					break
-				}
-				last := &items[len(items)-1]
-				if info, fenced := strings.CutPrefix(t, "```"); fenced {
-					var code string
-					code, i = codeBlock(lines, i, info, strings.Index(lines[i], "```"))
-					last.after += code
-				} else if last.after != "" {
-					last.after += "<p>" + inline(t) + "</p>"
-				} else {
-					last.text += "\n" + t
-				}
-			}
-			writeList(&out, items)
-			continue
-		}
-		var para []string
-		for ; i < len(lines); i++ {
-			t := trim(lines[i])
-			_, _, isHeading := heading(t)
-			_, isItem := parseListLine(lines[i])
-			if t == "" || strings.HasPrefix(t, "```") || strings.HasPrefix(t, ">") || isHeading || isItem {
-				break
-			}
-			para = append(para, inline(t))
-		}
-		out.WriteString("<p>" + strings.Join(para, "<br>") + "</p>")
+		i = writeBlock(&out, lines, i)
 	}
 	return out.String()
+}
+
+// writeBlock writes the block that starts on lines[i], and gives the line after it.
+func writeBlock(out *strings.Builder, lines []string, i int) int {
+	line := lines[i]
+	trimmed := trim(line)
+	if info, ok := strings.CutPrefix(trimmed, "```"); ok {
+		code, end := codeBlock(lines, i, info, 0)
+		out.WriteString(code)
+		return end + 1
+	}
+	if level, text, ok := heading(trimmed); ok {
+		h := "h" + strconv.Itoa(level)
+		out.WriteString("<" + h + ">" + inline(text) + "</" + h + ">")
+		return i + 1
+	}
+	if len(trimmed) >= 3 && (strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "*") == "") {
+		out.WriteString("<hr>")
+		return i + 1
+	}
+	if strings.HasPrefix(trimmed, ">") {
+		return writeQuoted(out, lines, i)
+	}
+	if head := cells(line); head != nil && i+1 < len(lines) && separates(cells(lines[i+1]), len(head)) {
+		rows := [][]string{head}
+		for i += 2; i < len(lines) && cells(lines[i]) != nil; i++ {
+			rows = append(rows, cells(lines[i]))
+		}
+		writeTable(out, rows)
+		return i
+	}
+	if _, ok := parseListLine(line); ok {
+		items, end := listLines(lines, i)
+		writeList(out, items)
+		return end
+	}
+	return writeParagraph(out, lines, i)
+}
+
+func writeQuoted(out *strings.Builder, lines []string, i int) int {
+	var quoted []string
+	for ; i < len(lines) && strings.HasPrefix(trim(lines[i]), ">"); i++ {
+		quoted = append(quoted, strings.TrimPrefix(trim(lines[i])[1:], " "))
+	}
+	out.WriteString("<blockquote>" + blocks(quoted) + "</blockquote>")
+	return i
+}
+
+// listLines reads the list that starts on lines[i], with the lines that are deeper. It gives the line after it.
+func listLines(lines []string, i int) ([]listLine, int) {
+	var items []listLine
+	for ; i < len(lines); i++ {
+		if item, ok := parseListLine(lines[i]); ok {
+			if info, fenced := strings.CutPrefix(item.text, "```"); fenced {
+				item.after, i = codeBlock(lines, i, info, len(lines[i])-len(item.text))
+				item.text = ""
+			}
+			items = append(items, item)
+			continue
+		}
+		t := trim(lines[i])
+		if t == "" || !strings.HasPrefix(lines[i], " ") {
+			break
+		}
+		last := &items[len(items)-1]
+		if info, fenced := strings.CutPrefix(t, "```"); fenced {
+			var code string
+			code, i = codeBlock(lines, i, info, strings.Index(lines[i], "```"))
+			last.after += code
+		} else if last.after != "" {
+			last.after += "<p>" + inline(t) + "</p>"
+		} else {
+			last.text += "\n" + t
+		}
+	}
+	return items, i
+}
+
+func writeParagraph(out *strings.Builder, lines []string, i int) int {
+	var para []string
+	for ; i < len(lines); i++ {
+		t := trim(lines[i])
+		_, _, isHeading := heading(t)
+		_, isItem := parseListLine(lines[i])
+		if t == "" || strings.HasPrefix(t, "```") || strings.HasPrefix(t, ">") || isHeading || isItem {
+			break
+		}
+		para = append(para, inline(t))
+	}
+	out.WriteString("<p>" + strings.Join(para, "<br>") + "</p>")
+	return i
 }
 
 // codeBlock reads the fenced code whose fence is on lines[i], at the column of a list item. It gives the HTML and the
@@ -672,7 +747,7 @@ const (
 	wrapped  = `(` + solid + `|` + solid + `[^` + lineEnds + `]*?` + solid + `)`
 )
 
-var inlineRules = []struct {
+var inlineRules = []struct { //nolint:gochecknoglobals // a fixed table that no code changes
 	re *regexp.Regexp
 	to string
 }{
@@ -683,7 +758,7 @@ var inlineRules = []struct {
 	{regexp.MustCompile(`~~` + wrapped + `~~`), `<s>${1}</s>`},
 }
 
-var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;") //nolint:gochecknoglobals // a fixed table that no code changes
 
 func escape(s string) string { return escaper.Replace(s) }
 
