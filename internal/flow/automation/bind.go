@@ -4,21 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/code/binding"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // machines are the daemons of the group (*group.Store).
 type machines interface {
-	Self() wire.GroupMember
-	Members() []wire.GroupMember
+	Self() fleet.GroupMember
+	Members() []fleet.GroupMember
 	Call(ctx context.Context, machine, method, path string, body, out any) error
 }
 
@@ -51,16 +51,16 @@ func (b *Binds) Look(ctx context.Context) error {
 	var reviews []binding.Review
 	for _, machine := range names {
 		// A machine that does not answer gives no guess and no review.
-		var trees wire.WorktreesPage
+		var trees binding.WorktreesPage
 		if err := b.call(ctx, machine, "/v1/worktrees", &trees); err != nil {
 			b.d.Log.Debug("automations: binds: no worktrees", "machine", machine, "err", err)
 		}
-		var page wire.ReviewsPage
+		var page review.ReviewsPage
 		if err := b.call(ctx, machine, "/v1/reviews?kind=code", &page); err != nil {
 			b.d.Log.Debug("automations: binds: no reviews", "machine", machine, "err", err)
 		}
 		for _, r := range page.Reviews {
-			if r.Kind != wire.ReviewCode || r.Parts != nil {
+			if r.Kind != review.ReviewCode || r.Parts != nil {
 				continue
 			}
 			review := binding.Review{Key: r.Key, Group: r.Group, Machine: r.Machine, Root: r.Root}
@@ -79,7 +79,7 @@ func (b *Binds) Look(ctx context.Context) error {
 			if _, bound := b.bindings.Get(g.Key); bound || !ok || !b.d.Owns() {
 				continue
 			}
-			who := server.Who{Type: wire.ActorSystem, Name: "binder", Via: "daemon"}
+			who := event.Actor{Type: event.ActorSystem, Name: "binder", Via: "daemon"}
 			req := binding.Request{Group: groupDir(w, trees.Worktrees), Machine: machine, Branch: w.Branch}
 			if _, err := b.binder.Bind(ctx, who, it.Subject(), req, "auto"); err != nil {
 				errs = append(errs, fmt.Errorf("Binder: %s: %w", g.Key, err))
@@ -102,13 +102,13 @@ func (b *Binds) Look(ctx context.Context) error {
 func (b *Binds) call(ctx context.Context, machine, route string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return b.group.Call(ctx, machine, http.MethodGet, route, nil, out)
+	return b.group.Call(ctx, machine, methodGet, route, nil, out)
 }
 
 // owned tells if the folder of a binding of the machine holds dir.
 func (b *Binds) owned(machine, dir string) bool {
-	return slices.ContainsFunc(b.bindings.All(), func(have wire.WorktreeBinding) bool {
-		return have.Mode == wire.WorktreeOwn && have.Machine == machine && within(dir, path.Clean(have.Dir()))
+	return slices.ContainsFunc(b.bindings.All(), func(have binding.WorktreeBinding) bool {
+		return have.Mode == binding.WorktreeOwn && have.Machine == machine && within(dir, path.Clean(have.Dir()))
 	})
 }
 
@@ -118,9 +118,9 @@ func within(dir, root string) bool {
 }
 
 // groupDir is the folder to bind: the parent folder when a worktree of another repo is in it (a group), else the worktree.
-func groupDir(w wire.WorktreeInfo, all []wire.WorktreeInfo) string {
+func groupDir(w binding.WorktreeInfo, all []binding.WorktreeInfo) string {
 	parent := path.Dir(w.Path)
-	if slices.ContainsFunc(all, func(o wire.WorktreeInfo) bool { return o.Repo != w.Repo && path.Dir(o.Path) == parent }) {
+	if slices.ContainsFunc(all, func(o binding.WorktreeInfo) bool { return o.Repo != w.Repo && path.Dir(o.Path) == parent }) {
 		return parent
 	}
 	return w.Path

@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/session/ask"
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
@@ -315,7 +315,7 @@ type parts struct {
 
 	// buildAutomations
 	repoRuns func() map[string][]wire.CIRun
-	memory   *automation.Memory
+	memory   *webserver.AutomationMemory
 	flaky    *automation.Flaky
 	auto     *automation.Runner
 	watched  func(repo string, run wire.CIRun) bool

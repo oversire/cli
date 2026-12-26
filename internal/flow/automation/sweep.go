@@ -8,9 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/cleanup"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/cleanup"
 )
 
 // sweepRetry is the time between two tries for one item.
@@ -60,15 +59,15 @@ func (s *Sweep) Look(ctx context.Context) error {
 		if set.OnlyOurs && !ours {
 			continue
 		}
-		lines := slices.DeleteFunc(pending[key], func(l wire.CleanupLine) bool {
-			card := l.Kind == wire.CleanupWorktree || l.Kind == wire.CleanupCard
+		lines := slices.DeleteFunc(pending[key], func(l cleanup.CleanupLine) bool {
+			card := l.Kind == cleanup.CleanupWorktree || l.Kind == cleanup.CleanupCard
 			return !l.Safe || !l.Removable || l.Machine != self || set.OnlyOurs && card && l.Workspace != workspace
 		})
 		if len(lines) == 0 || !s.d.Owns() {
 			continue
 		}
 		s.tried[key] = now
-		_, failed := s.c.Run(ctx, server.Who{Type: wire.ActorSystem, Name: "cleanup", Via: "daemon"}, key, lines, false)
+		_, failed := s.c.Run(ctx, event.Actor{Type: event.ActorSystem, Name: "cleanup", Via: "daemon"}, key, lines, false)
 		errs = append(errs, failed...)
 	}
 	return errors.Join(errs...)

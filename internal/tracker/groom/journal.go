@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 )
 
-// Adopter gives the journal of the app to take when the app changed it (store.Adopter).
+// Adopter gives the journal of the app to take when the app changed it (automation.Adopter).
 type Adopter interface {
 	Take(file string, take func(data []byte) error) error
 }

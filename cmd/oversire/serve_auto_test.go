@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
@@ -27,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 
+	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"

@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // Deps are the parts of the daemon that the jobs use.
@@ -38,12 +38,12 @@ func (d Deps) projects() ([]work.Snap, error) {
 
 // refused tells that the vendor did not do the write. With a time-out or a stop, the answer is not known.
 func refused(err error) bool {
-	for _, kind := range []error{provider.ErrUnauthorized, provider.ErrForbidden, provider.ErrNotFound, provider.ErrRateLimited, provider.ErrUnsupported} {
+	for _, kind := range []error{vendors.ErrUnauthorized, vendors.ErrForbidden, vendors.ErrNotFound, vendors.ErrRateLimited, vendors.ErrUnsupported} {
 		if errors.Is(err, kind) {
 			return true
 		}
 	}
-	return errors.Is(err, provider.ErrVendor) && !strings.HasPrefix(provider.Code(err), "5")
+	return errors.Is(err, vendors.ErrVendor) && !strings.HasPrefix(vendors.Code(err), "5")
 }
 
 const (
@@ -122,7 +122,7 @@ func (g *ParentGuard) Look(ctx context.Context) error {
 }
 
 // reopen keeps the order of each write: mark, write, row. Then it adds the comment.
-func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i provider.Item, m guardMemory) error {
+func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i source.Item, m guardMemory) error {
 	it := work.Item{Project: s.ProjectSnapshot, Item: i}
 	to, ok := g.d.Board.Named(it, m.LastOpen[i.ID])
 	if !ok || s.Closed(to.ID) {
@@ -147,8 +147,8 @@ func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i provider.Item, 
 	if n == 1 {
 		are, them = "sub-item is", "it"
 	}
-	who := server.Who{Type: wire.ActorSystem, Name: "parent-guard", Via: "daemon"}
-	why := provider.Cause{Reason: "open-sub-items", Text: fmt.Sprintf("%d %s open", n, are)}
+	who := event.Actor{Type: event.ActorSystem, Name: "parent-guard", Via: "daemon"}
+	why := source.Cause{Reason: "open-sub-items", Text: fmt.Sprintf("%d %s open", n, are)}
 	if err := g.d.Board.SetStatusFor(ctx, who, it, to, false, why); err != nil {
 		if refused(err) {
 			delete(m.Reopened, i.ID)
@@ -158,7 +158,7 @@ func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i provider.Item, 
 	}
 	var keys []string
 	for _, id := range open {
-		if n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return i.ID == id }); n >= 0 {
+		if n := slices.IndexFunc(s.Items, func(i source.Item) bool { return i.ID == id }); n >= 0 {
 			keys = append(keys, s.Items[n].Key)
 		}
 	}
@@ -219,7 +219,7 @@ func (c *EpicClose) Look(ctx context.Context) error {
 		return err
 	}
 	now := c.d.Now()
-	key := func(s work.Snap, e provider.Epic) string { return s.Summary.Ref.StoreKey() + "/" + e.ID }
+	key := func(s work.Snap, e source.Epic) string { return s.Summary.Ref.StoreKey() + "/" + e.ID }
 	for _, s := range snaps {
 		for _, e := range s.Epics {
 			if open, _ := s.Progress(e); open > 0 {
@@ -247,15 +247,15 @@ func (c *EpicClose) Look(ctx context.Context) error {
 				errs = append(errs, err)
 				break
 			}
-			epics, ok := t.(provider.EpicTracker)
-			if !ok || !provider.Has(t, provider.CapEpics) {
+			epics, ok := t.(source.EpicTracker)
+			if !ok || !source.Has(t, source.CapEpics) {
 				break
 			}
 			m.Closed[k] = now
 			if err := c.d.Memory.Save("epics", m); err != nil {
 				return err
 			}
-			who := server.Who{Type: wire.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
+			who := event.Actor{Type: event.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
 			if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, epics, e); err != nil {
 				errs = append(errs, fmt.Errorf("Epic auto-close: could not close %s: %w", e.Title, err))
 				if refused(err) {

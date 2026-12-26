@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/queue"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/runbook"
 )
 
 // The states of an item record of autopilot.
@@ -63,7 +64,7 @@ type Signal struct {
 
 // SignalOf gives the signal of an item from its run and its reviews. limited: its agent session is at a usage limit.
 // done: the tracker shows Done. known: each machine that can have the run and the reviews answered.
-func SignalOf(run *wire.RunbookRun, plan, code *wire.ReviewSummary, limited, done, known bool) Signal {
+func SignalOf(run *runbook.RunbookRun, plan, code *review.ReviewSummary, limited, done, known bool) Signal {
 	switch {
 	case done:
 		return Signal{Kind: SignalDone}
@@ -80,7 +81,7 @@ func SignalOf(run *wire.RunbookRun, plan, code *wire.ReviewSummary, limited, don
 	return reviewSignal(plan, code)
 }
 
-func limitedSignal(run *wire.RunbookRun) Signal {
+func limitedSignal(run *runbook.RunbookRun) Signal {
 	s := Signal{Kind: SignalLimited}
 	if run != nil {
 		if def := run.Runbook.Step(run.Current); def != nil {
@@ -91,32 +92,32 @@ func limitedSignal(run *wire.RunbookRun) Signal {
 }
 
 // runSignal gives the signal of the run. It gives false when the run says nothing.
-func runSignal(run *wire.RunbookRun) (Signal, bool) {
+func runSignal(run *runbook.RunbookRun) (Signal, bool) {
 	step := run.Current
-	var last wire.StepRun // the last round of the current step
+	var last runbook.StepRun // the last round of the current step
 	for _, r := range run.Steps {
 		if r.Step == step {
 			last = r
 		}
 	}
 	switch run.State {
-	case wire.RunRunning:
-		if last.State == wire.StepAsks {
+	case runbook.RunRunning:
+		if last.State == runbook.StepAsks {
 			return Signal{Kind: SignalAsks}, true
 		}
 		return Signal{Kind: SignalRunning}, true
-	case wire.RunGate:
+	case runbook.RunGate:
 		if step == "" && len(run.Runbook.Steps) > 0 {
 			step = run.Runbook.Steps[0].ID
 		}
 		return Signal{Kind: SignalGate, Step: step}, true
-	case wire.RunPaused:
+	case runbook.RunPaused:
 		switch last.State {
-		case wire.StepGaps:
+		case runbook.StepGaps:
 			return Signal{Kind: SignalGaps, Step: step}, true
-		case wire.StepBlocked:
+		case runbook.StepBlocked:
 			return Signal{Kind: SignalBlocked, Step: step, Note: cmp.Or(last.Note, run.Reason)}, true
-		case wire.StepEnded, wire.StepFailed:
+		case runbook.StepEnded, runbook.StepFailed:
 			return Signal{Kind: SignalEnded, Step: step, Note: cmp.Or(last.Note, run.Reason)}, true
 		}
 		return Signal{Kind: SignalRunning}, true
@@ -124,20 +125,20 @@ func runSignal(run *wire.RunbookRun) (Signal, bool) {
 	return Signal{}, false
 }
 
-func reviewSignal(plan, code *wire.ReviewSummary) Signal {
-	for _, r := range []*wire.ReviewSummary{plan, code} {
+func reviewSignal(plan, code *review.ReviewSummary) Signal {
+	for _, r := range []*review.ReviewSummary{plan, code} {
 		if r == nil {
 			continue
 		}
 		switch r.State {
-		case wire.ReviewReadyState:
-			if r.Kind == wire.ReviewPlan {
+		case review.ReviewReadyState:
+			if r.Kind == review.ReviewPlan {
 				return Signal{Kind: SignalPlanReady}
 			}
 			return Signal{Kind: SignalCodeReady}
-		case wire.ReviewConflict:
+		case review.ReviewConflict:
 			return Signal{Kind: SignalConflict}
-		case wire.ReviewMerged:
+		case review.ReviewMerged:
 			return Signal{Kind: SignalMerged}
 		}
 	}
@@ -146,15 +147,15 @@ func reviewSignal(plan, code *wire.ReviewSummary) Signal {
 
 // Input is the state of one project, as Decide reads it.
 type Input struct {
-	Setting    *wire.QueueAutopilot
-	Global     *wire.QueueAutopilotGlobal
+	Setting    *queue.QueueAutopilot
+	Global     *queue.QueueAutopilotGlobal
 	Now        time.Time
 	Slots      int
 	MayStart   bool            // the start rule of the project holds
 	HoldNoSpec bool            // noSpec is "hold", not "plan"
 	Order      []queue.Row     // the open items of the map, in queue order
 	Scope      map[string]bool // the keys of the scope; nil is the whole project
-	Items      []wire.QueueAutopilotItem
+	Items      []queue.QueueAutopilotItem
 	Signals    map[string]Signal // by item key
 	Limited    []Limit
 	Agents     map[queue.Step][]string // the agents of the plan and the ship runbook
@@ -265,7 +266,7 @@ func (r *ruling) hold(step queue.Step, key string) bool {
 }
 
 // active decides for an item that runs or waits.
-func (r *ruling) active(item wire.QueueAutopilotItem) {
+func (r *ruling) active(item queue.QueueAutopilotItem) {
 	k, s := item.Key, r.signal(item.Key)
 	switch s.Kind {
 	case SignalRunning:
@@ -297,7 +298,7 @@ func (r *ruling) active(item wire.QueueAutopilotItem) {
 }
 
 // stopFor gives the stop that the signal of an item needs.
-func stopFor(item wire.QueueAutopilotItem, s Signal) (Action, bool) {
+func stopFor(item queue.QueueAutopilotItem, s Signal) (Action, bool) {
 	stop := func(step queue.Step, reason, note string) (Action, bool) {
 		return Action{Kind: ActStop, Key: item.Key, Step: step, Reason: reason, Note: note}, true
 	}
@@ -327,7 +328,7 @@ func stopFor(item wire.QueueAutopilotItem, s Signal) (Action, bool) {
 	return Action{}, false
 }
 
-func (r *ruling) stopped(item wire.QueueAutopilotItem) {
+func (r *ruling) stopped(item queue.QueueAutopilotItem) {
 	switch r.signal(item.Key).Kind {
 	case SignalRunning:
 		r.add(Action{Kind: ActBack, Key: item.Key})

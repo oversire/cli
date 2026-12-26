@@ -12,29 +12,28 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/flow/aijobs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const noteTitle = "**Session summary** (OverSire)"
 
 // engine runs an AI task of a job (*ai.Client).
 type engine interface {
-	RunAuto(context.Context, wire.AITask) (wire.AIResult, error)
+	RunAuto(context.Context, ai.AITask) (ai.AIResult, error)
 }
 
 // SessionNote writes one summary comment on an item when its session ends the work.
 type SessionNote struct {
 	d        Deps
-	sessions func() []wire.DaemonSession
+	sessions func() []session.DaemonSession
 	ai       engine
-	history  func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error)
+	history  func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error)
 }
 
-func NewSessionNote(d Deps, sessions func() []wire.DaemonSession, ai engine,
-	history func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error)) *SessionNote {
+func NewSessionNote(d Deps, sessions func() []session.DaemonSession, ai engine,
+	history func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error)) *SessionNote {
 	return &SessionNote{d: d, sessions: sessions, ai: ai, history: history}
 }
 
@@ -42,24 +41,24 @@ func (n *SessionNote) Look(ctx context.Context) error {
 	set := n.d.Settings.Now()
 	on := set.AIJobs.SessionSummary && set.Agents.WriteBack.Enabled && set.Agents.WriteBack.SessionComment
 	list := n.sessions()
-	var ended []wire.DaemonSession
+	var ended []session.DaemonSession
 	// The memory keeps the sessions at work, so a session that ends while the daemon is stopped gets its comment.
 	mem, err := n.d.Memory.writeBack(n.d.Now(), func(m *writeBackMemory) {
 		for _, s := range list {
-			key, ok := ticket.ItemOf(s)
+			key, ok := session.ItemOf(s)
 			switch {
-			case !ok || isAside(s) || s.State == wire.PhaseFailed || s.State == wire.PhaseDone && !on:
+			case !ok || isAside(s) || s.State == session.PhaseFailed || s.State == session.PhaseDone && !on:
 				delete(m.Active, s.ID)
-			case s.State == wire.PhaseWorking || s.State == wire.PhaseWaiting:
+			case s.State == session.PhaseWorking || s.State == session.PhaseWaiting:
 				m.Active[s.ID] = key
-			case s.State == wire.PhaseDone && m.Active[s.ID] != "":
+			case s.State == session.PhaseDone && m.Active[s.ID] != "":
 				ended = append(ended, s)
 			}
 		}
 		// An empty list can be a machine that does not answer.
 		if len(list) > 0 {
 			maps.DeleteFunc(m.Active, func(id, _ string) bool {
-				return !slices.ContainsFunc(list, func(s wire.DaemonSession) bool { return s.ID == id })
+				return !slices.ContainsFunc(list, func(s session.DaemonSession) bool { return s.ID == id })
 			})
 		}
 	})
@@ -96,7 +95,7 @@ func find(snaps []work.Snap, key string) (work.Item, bool) {
 }
 
 // note makes one AI call for the session and writes its comment.
-func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.Item, mem writeBackMemory) error {
+func (n *SessionNote) note(ctx context.Context, s session.DaemonSession, it work.Item, mem writeBackMemory) error {
 	key, ref := it.Item.Key, it.Ref()
 	change := func(f func(*writeBackMemory)) error {
 		_, err := n.d.Memory.writeBack(n.d.Now(), f)
@@ -116,7 +115,7 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 	}
 	// Plane gives the Markdown without the bold marks in some comments.
 	plain := strings.ReplaceAll(noteTitle, "**", "")
-	if slices.ContainsFunc(comments, func(c provider.Comment) bool {
+	if slices.ContainsFunc(comments, func(c source.Comment) bool {
 		return strings.Contains(strings.ReplaceAll(c.Body, "**", ""), plain)
 	}) {
 		return errors.Join(change(func(m *writeBackMemory) { m.item(key, n.d.Now()).Commented = true }), finish())
@@ -136,9 +135,9 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 	if err != nil {
 		return err
 	}
-	subject := wire.ItemSubject(ref)
-	res, err := n.ai.RunAuto(ctx, wire.AITask{Schema: 1, ID: "sessionSummary:" + key, Kind: "sessionSummary", Subject: &subject,
-		Input: wire.AIInput{Text: text, Context: map[string]string{"key": key, "title": it.Item.Title}}})
+	subject := session.ItemSubject(ref)
+	res, err := n.ai.RunAuto(ctx, ai.AITask{Schema: 1, ID: "sessionSummary:" + key, Kind: "sessionSummary", Subject: &subject,
+		Input: ai.AIInput{Text: text, Context: map[string]string{"key": key, "title": it.Item.Title}}})
 	if err != nil {
 		var unavailable ai.UnavailableError
 		if errors.Is(err, ai.ErrNotConfigured) || errors.As(err, &unavailable) {

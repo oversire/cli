@@ -10,10 +10,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -26,15 +27,15 @@ const (
 // the app shows the mark.
 type Flaky struct {
 	d       Deps
-	runs    func() map[string][]wire.CIRun // the runs of each repository of the poll
-	marks   fleet.Collection[wire.AIOutput]
-	watched func(repo string, r wire.CIRun) bool
-	rerun   func(context.Context, server.Who, ci.RunAsk) (wire.CIActionResult, error)
+	runs    func() map[string][]checks.CIRun // the runs of each repository of the poll
+	marks   fleet.Collection[ai.AIOutput]
+	watched func(repo string, r checks.CIRun) bool
+	rerun   func(context.Context, event.Actor, ci.RunAsk) (checks.CIActionResult, error)
 }
 
-func NewFlaky(d Deps, runs func() map[string][]wire.CIRun, marks fleet.Collection[wire.AIOutput],
-	watched func(repo string, r wire.CIRun) bool,
-	rerun func(context.Context, server.Who, ci.RunAsk) (wire.CIActionResult, error)) *Flaky {
+func NewFlaky(d Deps, runs func() map[string][]checks.CIRun, marks fleet.Collection[ai.AIOutput],
+	watched func(repo string, r checks.CIRun) bool,
+	rerun func(context.Context, event.Actor, ci.RunAsk) (checks.CIActionResult, error)) *Flaky {
 	return &Flaky{d: d, runs: runs, marks: marks, watched: watched, rerun: rerun}
 }
 
@@ -109,7 +110,7 @@ func (f *Flaky) Look(ctx context.Context) error {
 				return err
 			}
 			// A refused re-run has no second try: a run gets one.
-			who := server.Who{Type: wire.ActorSystem, Name: "flaky", Via: "daemon"}
+			who := event.Actor{Type: event.ActorSystem, Name: "flaky", Via: "daemon"}
 			if _, err := f.rerun(ctx, who, ci.RunAsk{Repo: repo, Run: r.ID, Failed: true}); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", r.URL, err))
 			}
@@ -119,7 +120,7 @@ func (f *Flaky) Look(ctx context.Context) error {
 }
 
 // Takes tells that the re-run of a failed run comes or came. Thus no AI reason is paid for this failure.
-func (f *Flaky) Takes(repo string, r wire.CIRun) bool {
+func (f *Flaky) Takes(repo string, r checks.CIRun) bool {
 	var mem flakyMemory
 	if !f.on() || f.d.Memory.Load("flaky", &mem) != nil {
 		return false
@@ -130,7 +131,7 @@ func (f *Flaky) Takes(repo string, r wire.CIRun) bool {
 func (f *Flaky) on() bool { return f.d.Settings.Now().AIJobs.Flaky && f.d.Owns() }
 
 // due tells that r is a new failure of a flaky workflow, with no re-run and no agent.
-func (f *Flaky) due(repo string, r wire.CIRun, mem flakyMemory) bool {
+func (f *Flaky) due(repo string, r checks.CIRun, mem flakyMemory) bool {
 	if r.Status != "completed" || r.Conclusion != "failure" || r.Attempt > 1 || slices.Contains(mem.Retried, r.URL) {
 		return false
 	}
@@ -144,9 +145,9 @@ func (f *Flaky) due(repo string, r wire.CIRun, mem flakyMemory) bool {
 }
 
 // learn marks each workflow that failed and then passed on one commit, or passed on a later attempt.
-func (f *Flaky) learn(repo string, runs []wire.CIRun, mem *flakyMemory, passed map[string]bool) error {
-	done := slices.DeleteFunc(slices.Clone(runs), func(r wire.CIRun) bool { return r.Status != "completed" })
-	slices.SortStableFunc(done, func(a, b wire.CIRun) int { return cmp.Compare(a.CreatedAt, b.CreatedAt) })
+func (f *Flaky) learn(repo string, runs []checks.CIRun, mem *flakyMemory, passed map[string]bool) error {
+	done := slices.DeleteFunc(slices.Clone(runs), func(r checks.CIRun) bool { return r.Status != "completed" })
+	slices.SortStableFunc(done, func(a, b checks.CIRun) int { return cmp.Compare(a.CreatedAt, b.CreatedAt) })
 	failed := map[string][]string{} // the addresses, by workflow and commit
 	for _, r := range done {
 		subject := flakySubject(repo, r)
@@ -171,7 +172,7 @@ func (f *Flaky) learn(repo string, runs []wire.CIRun, mem *flakyMemory, passed m
 	return nil
 }
 
-func flakySubject(repo string, r wire.CIRun) string {
+func flakySubject(repo string, r checks.CIRun) string {
 	return repo + "|" + cmp.Or(r.WorkflowName, r.Name)
 }
 
@@ -185,7 +186,7 @@ func (f *Flaky) mark(subject string, at time.Time) error {
 	if !f.d.Owns() || f.d.Now().Sub(at) >= flakyLife || ok && !at.After(old.At) {
 		return nil
 	}
-	return f.marks.Put(id, wire.AIOutput{ID: id, Kind: flakyKind, Subject: subject, Body: json.RawMessage("{}"),
+	return f.marks.Put(id, ai.AIOutput{ID: id, Kind: flakyKind, Subject: subject, Body: json.RawMessage("{}"),
 		At: at.UTC().Truncate(time.Second)})
 }
 

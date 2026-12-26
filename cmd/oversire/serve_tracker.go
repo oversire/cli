@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
@@ -38,7 +39,6 @@ import (
 
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/vendors"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -260,7 +260,7 @@ func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() 
 	if config.Home() == "" {
 		app = filepath.Dir(c.paths.Dir)
 	}
-	journal := groom.NewJournal(filepath.Join(data, "groom"), homestore.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
+	journal := groom.NewJournal(filepath.Join(data, "groom"), automation.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
 	o.Reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Files, o.Now = filepath.Join(data, "files"), time.Now
 	o.Writes = groom.New(o.Board, journal, o.Reviews)

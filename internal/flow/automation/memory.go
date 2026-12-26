@@ -2,13 +2,10 @@ package automation
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,19 +13,17 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 )
 
 // Memory keeps what each job did, one file for each job.
 type Memory struct {
 	mu  sync.Mutex // for a file of two jobs
 	dir string
-	old *store.Adopter // the files of the app
+	old *Adopter // the files of the app
 }
 
 // NewMemory keeps the files in dir, <data>/automation.
-func NewMemory(dir string, old *store.Adopter) *Memory { return &Memory{dir: dir, old: old} }
+func NewMemory(dir string, old *Adopter) *Memory { return &Memory{dir: dir, old: old} }
 
 func (m *Memory) path(name string) string { return filepath.Join(m.dir, name+".json") }
 
@@ -71,23 +66,8 @@ func (m *Memory) adopt(name, file string, v any, add func(data []byte) error) er
 	})
 }
 
-// Routes gives the memory to the daemon of a new home.
-func (m *Memory) Routes() []server.Route {
-	return []server.Route{{Pattern: "GET /v1/automations/memory", Access: server.Member, Handle: func(w http.ResponseWriter, req *http.Request) {
-		if c, ok := server.CallerFrom(req.Context()); !ok || !c.IsDaemon() {
-			server.WriteError(w, http.StatusForbidden, "Only a daemon of the group reads the memory of the automations.")
-			return
-		}
-		files, err := m.files()
-		if err != nil {
-			server.Fail(w, err)
-			return
-		}
-		server.WriteJSON(w, http.StatusOK, files)
-	}}}
-}
-
-func (m *Memory) files() (map[string]json.RawMessage, error) {
+// Files gives the memory of each job, by job name, for the daemon of a new home.
+func (m *Memory) Files() (map[string]json.RawMessage, error) {
 	paths, err := filepath.Glob(m.path("*"))
 	if err != nil {
 		return nil, err
@@ -106,40 +86,12 @@ func (m *Memory) files() (map[string]json.RawMessage, error) {
 	return out, nil
 }
 
-// TakeHome copies the memory of the old home (group.HomeTaker). An old daemon has no route.
-func (m *Memory) TakeHome(ctx context.Context, base, token string) (int, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/automations/memory", nil)
-	if err != nil {
-		return 0, false, err
+// Put writes the memory of a job as the old home sent it. A name with a path is refused.
+func (m *Memory) Put(name string, data []byte) error {
+	if name != filepath.Base(name) {
+		return fmt.Errorf("automations: the old home sent the bad name %q", name)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return 0, true, nil
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return 0, false, nil
-	default:
-		return 0, false, fmt.Errorf("automations: the old home answered %s", resp.Status)
-	}
-	var files map[string]json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<24)).Decode(&files); err != nil {
-		return 0, false, fmt.Errorf("automations: the answer of the old home: %w", err)
-	}
-	for name, data := range files {
-		if name != filepath.Base(name) {
-			return 0, false, fmt.Errorf("automations: the old home sent the bad name %q", name)
-		}
-		if err := config.WriteFile(m.path(name), data, 0o600); err != nil {
-			return 0, false, err
-		}
-	}
-	return len(files), false, nil
+	return config.WriteFile(m.path(name), data, 0o600)
 }
 
 // appleTime is a date of the JSON files of the app: the seconds since 2001.

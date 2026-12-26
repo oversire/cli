@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -27,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/notify/alerts"
@@ -52,7 +52,6 @@ import (
 	"github.com/oversire/cli/snap"
 
 	"github.com/oversire/cli/internal/checks/verify"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -205,11 +204,12 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 				}},
 		})
 	oplog.OnApply(func([]wire.StoreOp, int) { p.auto.Wake() })
-	srv.Handle(memory.Routes()...)
+	memoryHome := webserver.NewAutomationMemory(memory)
+	srv.Handle(memoryHome.Routes()...)
 	// A failure that gets a re-run has no AI reason yet.
 	p.watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
 	acts.Add(webserver.NewCleanupActions(cleaner).Actions()...)
-	p.repoRuns, p.memory, p.flaky = repoRuns, memory, flaky
+	p.repoRuns, p.memory, p.flaky = repoRuns, memoryHome, flaky
 	return nil
 }
 
@@ -296,7 +296,7 @@ func openAutomations(d automation.Deps, data, appHome string, p automationParts)
 	if config.Home() != "" {
 		appDir = "" // a test daemon takes no file of the app
 	}
-	d.Memory = automation.NewMemory(filepath.Join(data, "automation"), homestore.NewAdopter(appDir, filepath.Join(data, "adopted.json")))
+	d.Memory = automation.NewMemory(filepath.Join(data, "automation"), automation.NewAdopter(appDir, filepath.Join(data, "adopted.json")))
 	var runner *automation.Runner
 	d.Since = func() time.Time { return runner.Since() }
 	d.Now = time.Now

@@ -11,13 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -28,15 +30,15 @@ const (
 
 // WorkState is what the daemon knows about the work on an item with a session.
 type WorkState struct {
-	Session *wire.DaemonSession
-	Runs    []wire.CIRun // the newest of each workflow, newest first
+	Session *session.DaemonSession
+	Runs    []checks.CIRun // the newest of each workflow, newest first
 	PRs     []PullRequest
 }
 
 // PullRequest is a pull request with its repo.
 type PullRequest struct {
 	Repo string
-	provider.ChangeRequest
+	code.ChangeRequest
 }
 
 // written is what OverSire wrote to one item. The fields are those of writeback.json of the app.
@@ -92,24 +94,24 @@ func (m *Memory) writeBack(now time.Time, change func(*writeBackMemory)) (writeB
 }
 
 // SessionsByItem gives for each item key the session that works on it: a session at work, else the latest one.
-func SessionsByItem(list []wire.DaemonSession) map[string]wire.DaemonSession {
-	rank := func(s wire.DaemonSession) int {
+func SessionsByItem(list []session.DaemonSession) map[string]session.DaemonSession {
+	rank := func(s session.DaemonSession) int {
 		switch s.State {
-		case wire.PhaseStarting, wire.PhaseWorking, wire.PhaseWaiting:
+		case session.PhaseStarting, session.PhaseWorking, session.PhaseWaiting:
 			return 2
-		case wire.PhaseLimited:
+		case session.PhaseLimited:
 			return 1
 		}
 		return 0
 	}
-	out := map[string]wire.DaemonSession{}
+	out := map[string]session.DaemonSession{}
 	for _, s := range list {
 		if isAside(s) {
 			continue
 		}
-		keys := ticket.PlanItems(s)
+		keys := session.PlanItems(s)
 		if len(keys) == 0 {
-			if k, ok := ticket.ItemOf(s); ok {
+			if k, ok := session.ItemOf(s); ok {
 				keys = []string{k}
 			}
 		}
@@ -124,7 +126,7 @@ func SessionsByItem(list []wire.DaemonSession) map[string]wire.DaemonSession {
 }
 
 // isAside tells if the session is not the agent that works on its item.
-func isAside(s wire.DaemonSession) bool {
+func isAside(s session.DaemonSession) bool {
 	return strings.HasPrefix(s.Key, "enhance:") || strings.HasPrefix(s.Key, "refine:")
 }
 
@@ -167,7 +169,7 @@ func (w *WriteBack) Look(ctx context.Context) error {
 			}
 			open = append(open, i.Key)
 			st := states[i.Key]
-			var bound *wire.WorktreeBinding
+			var bound *binding.WorktreeBinding
 			if b, ok := w.bindings.Get(i.Key); ok {
 				bound = &b
 			}
@@ -195,10 +197,10 @@ type want struct {
 	links  [][2]string // url and title
 	label  string
 	block  string
-	review *provider.StatusOption
+	review *source.StatusOption
 }
 
-func (w *WriteBack) want(cfg settings.WriteBackSettings, it work.Item, st WorkState, bound *wire.WorktreeBinding, e *written, since time.Time) want {
+func (w *WriteBack) want(cfg settings.WriteBackSettings, it work.Item, st WorkState, bound *binding.WorktreeBinding, e *written, since time.Time) want {
 	var out want
 	key, last := it.Item.Key, written{}
 	if e != nil {
@@ -228,8 +230,8 @@ func (w *WriteBack) want(cfg settings.WriteBackSettings, it work.Item, st WorkSt
 	if text := blockText(key, st, bound, w.web()); cfg.Block && waited && text != last.Block {
 		out.block = text
 	}
-	if c := w.d.Board.Category(it); cfg.MoveToReview && waited && len(st.PRs) > 0 && (c == provider.StatusTodo || c == provider.StatusProgress) {
-		if to, ok := w.d.Board.Named(it, string(provider.StatusReview)); ok {
+	if c := w.d.Board.Category(it); cfg.MoveToReview && waited && len(st.PRs) > 0 && (c == source.StatusTodo || c == source.StatusProgress) {
+		if to, ok := w.d.Board.Named(it, string(source.StatusReview)); ok {
 			out.review = &to
 		}
 	}
@@ -240,7 +242,7 @@ func (x want) none() bool {
 	return len(x.links) == 0 && x.label == "" && x.block == "" && x.review == nil
 }
 
-func (w *WriteBack) item(ctx context.Context, cfg settings.WriteBackSettings, s work.Snap, it work.Item, st WorkState, bound *wire.WorktreeBinding, mem writeBackMemory) error {
+func (w *WriteBack) item(ctx context.Context, cfg settings.WriteBackSettings, s work.Snap, it work.Item, st WorkState, bound *binding.WorktreeBinding, mem writeBackMemory) error {
 	key, ref := it.Item.Key, it.Ref()
 	need := w.want(cfg, it, st, bound, mem.Items[key], mem.Since)
 	if need.none() || !w.d.Owns() {
@@ -250,9 +252,9 @@ func (w *WriteBack) item(ctx context.Context, cfg settings.WriteBackSettings, s 
 	if err != nil {
 		return err
 	}
-	links, hasLinks := t.(provider.LinkManager)
-	labels, hasLabels := t.(provider.LabelManager)
-	blocks, hasBlock := t.(provider.BlockWriter)
+	links, hasLinks := t.(source.LinkManager)
+	labels, hasLabels := t.(source.LabelManager)
+	blocks, hasBlock := t.(source.BlockWriter)
 	// remember changes the entry of the item. A mark goes to the disk before the vendor call.
 	remember := func(change func(*written)) error {
 		_, err := w.d.Memory.writeBack(w.d.Now(), func(m *writeBackMemory) { change(m.item(key, w.d.Now())) })
@@ -289,7 +291,7 @@ func (w *WriteBack) item(ctx context.Context, cfg settings.WriteBackSettings, s 
 		}
 		if err := write(); err != nil {
 			errs = append(errs, err)
-			if refused(err) || errors.Is(err, provider.ErrDecoding) {
+			if refused(err) || errors.Is(err, vendors.ErrDecoding) {
 				errs = append(errs, remember(unset))
 			}
 		}
@@ -328,32 +330,32 @@ func (w *WriteBack) item(ctx context.Context, cfg settings.WriteBackSettings, s 
 		case err != nil:
 			errs = append(errs, err)
 		case live.StatusOptionID == it.Item.StatusOptionID: // else the feed is old: the next poll tells the state
-			who := server.Who{Type: wire.ActorSystem, Name: "write-back", Via: "daemon"}
-			why := provider.Cause{Reason: "pull-request", Text: "a pull request is open"}
+			who := event.Actor{Type: event.ActorSystem, Name: "write-back", Via: "daemon"}
+			why := source.Cause{Reason: "pull-request", Text: "a pull request is open"}
 			errs = append(errs, w.d.Board.SetStatusFor(ctx, who, it, *need.review, false, why))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-var sessionLabels = map[wire.SessionPhase]struct{ name, color string }{
-	wire.PhaseStarting: {"session:working", "#56B4E9"},
-	wire.PhaseWorking:  {"session:working", "#56B4E9"},
-	wire.PhaseWaiting:  {"session:needs-input", "#E69F00"},
-	wire.PhaseDone:     {"session:done", "#009E73"},
-	wire.PhaseLimited:  {"session:limited", "#CC79A7"},
+var sessionLabels = map[session.SessionPhase]struct{ name, color string }{
+	session.PhaseStarting: {"session:working", "#56B4E9"},
+	session.PhaseWorking:  {"session:working", "#56B4E9"},
+	session.PhaseWaiting:  {"session:needs-input", "#E69F00"},
+	session.PhaseDone:     {"session:done", "#009E73"},
+	session.PhaseLimited:  {"session:limited", "#CC79A7"},
 }
 
 // phase is the state of a session. A question in a turn is a wait.
-func phase(s wire.DaemonSession) wire.SessionPhase {
-	if s.State == wire.PhaseWorking && s.Reason == wire.ReasonQuestion {
-		return wire.PhaseWaiting
+func phase(s session.DaemonSession) session.SessionPhase {
+	if s.State == session.PhaseWorking && s.Reason == session.ReasonQuestion {
+		return session.PhaseWaiting
 	}
 	return s.State
 }
 
 // sessionLabel is "" for a failed session.
-func sessionLabel(s wire.DaemonSession) string { return sessionLabels[phase(s)].name }
+func sessionLabel(s session.DaemonSession) string { return sessionLabels[phase(s)].name }
 
 // ownLabel tells if OverSire made a label of this name.
 func ownLabel(name string) bool {
@@ -361,7 +363,7 @@ func ownLabel(name string) bool {
 }
 
 // sessionLabelOf gives the session label that the item has now, or "".
-func sessionLabelOf(ctx context.Context, lm provider.LabelManager, it work.Item) (string, error) {
+func sessionLabelOf(ctx context.Context, lm source.LabelManager, it work.Item) (string, error) {
 	all, err := lm.Labels(ctx, it.Project.Summary.Ref)
 	if err != nil {
 		return "", err
@@ -376,7 +378,7 @@ func sessionLabelOf(ctx context.Context, lm provider.LabelManager, it work.Item)
 }
 
 // setSessionLabel keeps the labels of other people. It removes only the other labels of OverSire.
-func setSessionLabel(ctx context.Context, t provider.Tracker, lm provider.LabelManager, it work.Item, name string) error {
+func setSessionLabel(ctx context.Context, t source.Tracker, lm source.LabelManager, it work.Item, name string) error {
 	all, err := lm.Labels(ctx, it.Project.Summary.Ref)
 	if err != nil {
 		return err
@@ -407,11 +409,11 @@ func setSessionLabel(ctx context.Context, t provider.Tracker, lm provider.LabelM
 	if slices.Equal(slices.Sorted(slices.Values(now)), slices.Sorted(slices.Values(next))) {
 		return nil
 	}
-	return t.Update(ctx, it.Ref(), wire.ItemPatch{Labels: next})
+	return t.Update(ctx, it.Ref(), source.ItemPatch{Labels: next})
 }
 
 // blockText is the Markdown of the block of an item.
-func blockText(key string, st WorkState, bound *wire.WorktreeBinding, web string) string {
+func blockText(key string, st WorkState, bound *binding.WorktreeBinding, web string) string {
 	var lines []string
 	if s := st.Session; s != nil {
 		lines = append(lines, "- Session: "+sessionWords(*s))
@@ -438,7 +440,7 @@ func blockText(key string, st WorkState, bound *wire.WorktreeBinding, web string
 	return strings.Join(lines, "\n")
 }
 
-func bindingLines(b wire.WorktreeBinding) []string {
+func bindingLines(b binding.WorktreeBinding) []string {
 	lines := []string{fmt.Sprintf("- Worktree: `%s` on %s", b.Group, b.Machine)}
 	if b.Branch != "" {
 		lines = append(lines, "- Branch: `"+b.Branch+"`")
@@ -465,23 +467,23 @@ func bindingPart(block string) string {
 	return strings.Join(lines, "\n")
 }
 
-func sessionWords(s wire.DaemonSession) string {
+func sessionWords(s session.DaemonSession) string {
 	switch phase(s) {
-	case wire.PhaseStarting:
+	case session.PhaseStarting:
 		return "Starting…"
-	case wire.PhaseWorking:
+	case session.PhaseWorking:
 		return "Working since " + s.StateSince.Local().Format("2006-01-02 15:04")
-	case wire.PhaseWaiting:
+	case session.PhaseWaiting:
 		return "Needs input"
-	case wire.PhaseDone:
+	case session.PhaseDone:
 		return "Session done"
-	case wire.PhaseLimited:
+	case session.PhaseLimited:
 		l := s.Limit
 		if l == nil || l.ResetsAt == nil {
 			return "Limited · reset time unknown"
 		}
 		text := "Limited · resets " + l.ResetsAt.Local().Format("15:04")
-		if l.Resume == wire.LimitPlanned && l.ResumeAt != nil {
+		if l.Resume == session.LimitPlanned && l.ResumeAt != nil {
 			text += " · resumes " + l.ResumeAt.Local().Format("15:04")
 		}
 		return text
@@ -489,7 +491,7 @@ func sessionWords(s wire.DaemonSession) string {
 	return "Not started"
 }
 
-func runWord(r wire.CIRun) string {
+func runWord(r checks.CIRun) string {
 	switch r.Status {
 	case "in_progress":
 		return "running"
