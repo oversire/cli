@@ -36,6 +36,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
+	"github.com/oversire/cli/internal/adapter/orca"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/questions"
@@ -45,7 +46,6 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/needs"
-	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/planner"
@@ -59,7 +59,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/testmap"
@@ -129,7 +128,7 @@ type parts struct {
 
 	// buildSession
 	orcaCLI   *orca.Orca
-	watcher   *orcawatch.Watcher
+	watcher   *orca.Watcher
 	screen    *orca.Screen
 	apStore   *approve.Store
 	asks      *questions.Channel

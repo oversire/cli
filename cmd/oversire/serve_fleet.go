@@ -23,9 +23,9 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/vendors"
 
+	"github.com/oversire/cli/internal/adapter/orca"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
 
 	homestore "github.com/oversire/cli/store"
