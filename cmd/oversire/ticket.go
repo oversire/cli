@@ -78,80 +78,106 @@ func (c *cli) machine() string {
 	return config.ShortHost()
 }
 
+// ticketCall is the flags and the words of one `oversire ticket` command.
+type ticketCall struct {
+	sub                                        string
+	fs                                         *flag.FlagSet
+	session, harness, out, file, project, root string
+	install, refresh, asJSON, force            bool
+	stale                                      int
+}
+
+// ticketArgs parses the flags of each ticket command. With no --harness, only --install takes no harness.
+func (c *cli) ticketArgs(args []string) (*ticketCall, error) {
+	t := &ticketCall{sub: args[0], fs: flag.NewFlagSet("ticket "+args[0], flag.ContinueOnError)}
+	t.fs.SetOutput(io.Discard)
+	t.fs.StringVar(&t.session, "session", c.agentSession().id, "the harness session id")
+	t.fs.StringVar(&t.harness, "harness", "", "the harness, or a comma-separated list for --install")
+	t.fs.BoolVar(&t.install, "install", false, "install the skill file")
+	t.fs.BoolVar(&t.refresh, "refresh", false, "update the installed skill files")
+	t.fs.StringVar(&t.out, "out", "", "the folder for the transcript files")
+	t.fs.StringVar(&t.file, "file", "", "the JSON file of the applied lines")
+	t.fs.StringVar(&t.project, "project", "", "the project identifier")
+	t.fs.StringVar(&t.root, "root", "", "the workspace root")
+	t.fs.IntVar(&t.stale, "stale", 7, "the days with no work before a ticket is stalled")
+	t.fs.BoolVar(&t.asJSON, "json", false, "print JSON")
+	t.fs.BoolVar(&t.force, "force", false, "stop the session even when it is the session of the caller")
+	if err := t.fs.Parse(interleave(args[1:])); err != nil {
+		return nil, &exitError{2, fmt.Errorf("%w\n\n%s", err, ticketUsage)}
+	}
+	if t.harness == "" && !t.install {
+		t.harness = cmp.Or(c.agentSession().harness, digest.Claude)
+	}
+	return t, nil
+}
+
 // ticket runs `oversire ticket <skill|new|plan|work|done>`.
 func (c *cli) ticket(args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, fmt.Errorf("a ticket command is missing\n\n%s", ticketUsage)}
 	}
-	sub := args[0]
-	fs := flag.NewFlagSet("ticket "+sub, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	session := fs.String("session", c.agentSession().id, "the harness session id")
-	harness := fs.String("harness", "", "the harness, or a comma-separated list for --install")
-	install := fs.Bool("install", false, "install the skill file")
-	refresh := fs.Bool("refresh", false, "update the installed skill files")
-	out := fs.String("out", "", "the folder for the transcript files")
-	file := fs.String("file", "", "the JSON file of the applied lines")
-	project := fs.String("project", "", "the project identifier")
-	root := fs.String("root", "", "the workspace root")
-	stale := fs.Int("stale", 7, "the days with no work before a ticket is stalled")
-	asJSON := fs.Bool("json", false, "print JSON")
-	force := fs.Bool("force", false, "stop the session even when it is the session of the caller")
-	if err := fs.Parse(interleave(args[1:])); err != nil {
-		return &exitError{2, fmt.Errorf("%w\n\n%s", err, ticketUsage)}
+	t, err := c.ticketArgs(args)
+	if err != nil {
+		return err
 	}
-	h := *harness
-	if h == "" && !*install {
-		h = cmp.Or(c.agentSession().harness, digest.Claude)
-	}
-	switch sub {
+	switch t.sub {
 	case "skill":
-		switch {
-		case *install:
-			return c.ticketInstall(h)
-		case *refresh:
-			return c.ticketRefresh(false)
-		}
-		if fs.NArg() > 1 {
-			return &exitError{2, errors.New(ticketUsage)}
-		}
-		verb := fs.Arg(0)
-		if verb == "" {
-			_ = c.ticketRefresh(true)
-		}
-		return c.ticketSkill(context.Background(), verb, h, *session)
+		return c.ticketSkillCommand(t)
 	case "new", "plan", "work":
-		if fs.NArg() == 0 {
-			return &exitError{2, fmt.Errorf("a ticket key is missing\n\n%s", ticketUsage)}
-		}
-		if sub != "plan" && fs.NArg() != 1 {
-			return &exitError{2, fmt.Errorf("%s takes exactly one ticket key\n\n%s", sub, ticketUsage)}
-		}
-		return c.ticketBind(context.Background(), sub, fs.Args(), h, *session)
+		return c.ticketKeys(t)
 	case "groom":
-		if fs.NArg() != 1 {
+		if t.fs.NArg() != 1 {
 			return &exitError{2, fmt.Errorf("a project identifier is missing\n\n%s", ticketUsage)}
 		}
-		return c.ticketGroom(context.Background(), fs.Arg(0), *session)
+		return c.ticketGroom(context.Background(), t.fs.Arg(0), t.session)
 	case "applied":
-		if fs.NArg() != 1 || *file == "" {
+		if t.fs.NArg() != 1 || t.file == "" {
 			return &exitError{2, fmt.Errorf("give groom or sweep, and --file\n\n%s", ticketUsage)}
 		}
-		return c.ticketApplied(context.Background(), fs.Arg(0), *file, *project, h, *session)
+		return c.ticketApplied(context.Background(), t.fs.Arg(0), t.file, t.project, t.harness, t.session)
 	case "sweep":
-		return c.ticketSweep(context.Background(), fs.Args(), *project, *root, *stale, *asJSON, *session)
+		return c.ticketSweep(context.Background(), t.fs.Args(), t.project, t.root, t.stale, t.asJSON, t.session)
 	case "stop":
-		if fs.NArg() != 1 {
+		if t.fs.NArg() != 1 {
 			return &exitError{2, fmt.Errorf("a session id is missing\n\n%s", ticketUsage)}
 		}
-		return c.ticketStop(context.Background(), fs.Arg(0), *session, *force)
+		return c.ticketStop(context.Background(), t.fs.Arg(0), t.session, t.force)
 	case "done":
-		if fs.NArg() > 1 {
+		if t.fs.NArg() > 1 {
 			return &exitError{2, errors.New(ticketUsage)}
 		}
-		return c.ticketDone(fs.Arg(0), h, *session, *out)
+		return c.ticketDone(t.fs.Arg(0), t.harness, t.session, t.out)
 	}
-	return &exitError{2, fmt.Errorf("unknown ticket command %q\n\n%s", sub, ticketUsage)}
+	return &exitError{2, fmt.Errorf("unknown ticket command %q\n\n%s", t.sub, ticketUsage)}
+}
+
+// ticketSkillCommand runs `oversire ticket skill`.
+func (c *cli) ticketSkillCommand(t *ticketCall) error {
+	switch {
+	case t.install:
+		return c.ticketInstall(t.harness)
+	case t.refresh:
+		return c.ticketRefresh(false)
+	}
+	if t.fs.NArg() > 1 {
+		return &exitError{2, errors.New(ticketUsage)}
+	}
+	verb := t.fs.Arg(0)
+	if verb == "" {
+		_ = c.ticketRefresh(true)
+	}
+	return c.ticketSkill(context.Background(), verb, t.harness, t.session)
+}
+
+// ticketKeys runs `oversire ticket new|plan|work`.
+func (c *cli) ticketKeys(t *ticketCall) error {
+	if t.fs.NArg() == 0 {
+		return &exitError{2, fmt.Errorf("a ticket key is missing\n\n%s", ticketUsage)}
+	}
+	if t.sub != "plan" && t.fs.NArg() != 1 {
+		return &exitError{2, fmt.Errorf("%s takes exactly one ticket key\n\n%s", t.sub, ticketUsage)}
+	}
+	return c.ticketBind(context.Background(), t.sub, t.fs.Args(), t.harness, t.session)
 }
 
 // interleave moves the flags before the arguments, so that `work KEY --session X` parses.
@@ -293,12 +319,17 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 	if startKey, ok := sessionbook.StartKeyFor(role, norm); ok {
 		c.claimSession(ctx, norm[0], startKey, role, session)
 	}
-	if role == "new" {
-		return nil
+	if role != "new" {
+		c.printEarlier(norm, earlier, session)
 	}
-	if len(norm) > 1 {
+	return nil
+}
+
+// printEarlier prints the earlier sessions of the keys: one line for each key of a batch, else the list and a digest.
+func (c *cli) printEarlier(keys []string, earlier [][]sessionbook.TicketSession, session string) {
+	if len(keys) > 1 {
 		fmt.Fprintln(c.out)
-		for i, key := range norm {
+		for i, key := range keys {
 			others := otherSessions(earlier[i], session)
 			if len(others) == 0 {
 				fmt.Fprintf(c.out, "%s: no earlier sessions on this machine\n", key)
@@ -308,12 +339,12 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 			fmt.Fprintf(c.out, "%s: %d earlier sessions, last %s %s %s on %s %s\n", key, len(others), s.Role, s.Harness,
 				s.Session, s.Machine, s.At.Local().Format("2006-01-02 15:04"))
 		}
-		return nil
+		return
 	}
 	others := otherSessions(earlier[0], session)
 	if len(others) == 0 {
 		fmt.Fprintln(c.out, "No earlier sessions on this machine.")
-		return nil
+		return
 	}
 	fmt.Fprintln(c.out, "\nEarlier sessions:")
 	for _, s := range others {
@@ -321,7 +352,6 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 			s.Harness, s.Session, s.Machine, s.Cwd)
 	}
 	c.printDigest(others[len(others)-1])
-	return nil
 }
 
 // claimSession gives the start key to the Orca or OverSire session of this terminal, so that Work in OverSire reuses it.
@@ -348,6 +378,11 @@ func (c *cli) claimSession(ctx context.Context, item, startKey, role, session st
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	claim, err := d.Claim(ctx, orders.ClaimRequest{Key: startKey, PaneKey: pane, Session: visor, HarnessSession: session, Role: role})
+	c.printClaim(item, startKey, claim, err)
+}
+
+// printClaim prints the result of the claim of the start key.
+func (c *cli) printClaim(item, startKey string, claim sessionbook.Claim, err error) {
 	var de *daemonError
 	switch {
 	case err == nil:
