@@ -88,7 +88,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 // buildRoutes builds the routes of the parts that come before the server.
 func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	pageSignals, capt, rows, usageCapture, apStore, asks := p.pageSignals, p.capt, p.rows, p.usageCapture, p.apStore, p.asks
-	kg, res, ciFwd, store, accDefs, accRoutes := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accRoutes
+	kg, res, ciFwd, store, accDefs, accDesk := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accDesk
 	agentCatalog, paceBook, paceSettings, secretHome, selfMachine, eventRoutes := p.agentCatalog, p.paceBook, p.paceSettings, p.secretHome, p.selfMachine, p.eventRoutes
 	pricesBook, bindings, keeper, leases, oplog, tickets := p.pricesBook, p.bindings, p.keeper, p.leases, p.oplog, p.tickets
 	alertReporter, srv := p.alertReporter, p.srv
@@ -98,9 +98,8 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	}
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(webserver.AgentSecretRoutes(secretHome, store, ciFwd)...)
-	srv.Handle(accRoutes.Routes()...)
+	srv.Handle(webserver.AgentAccountRoutes(accDesk, p.accLedger, accDefs, store, ciFwd)...)
 	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)
-	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
 	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
 	importRoutes := accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback }))
@@ -126,7 +125,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 
 // buildActions builds the table of actions.
 func (c *cli) buildActions(ctx context.Context, p *parts) error {
-	cfg, capt, noHome, store, accDefs, accRoutes := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accRoutes
+	cfg, capt, noHome, store, accDefs, accDesk := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accDesk
 	agentCatalog, selfMachine, eventRoutes, pricesBook, keeper, prefs := p.agentCatalog, p.selfMachine, p.eventRoutes, p.pricesBook, p.keeper, p.prefs
 	backups, srv, importRoutes := p.backups, p.srv, p.importRoutes
 	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client
@@ -136,7 +135,7 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
-	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
+	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importRoutes, pricesBook, eventRoutes)
 	acts.Add(webserver.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)

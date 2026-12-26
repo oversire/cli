@@ -2119,6 +2119,7 @@ The layout:
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
 | `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
+| `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
@@ -2127,7 +2128,7 @@ The layout:
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets` routes, and the settings and project actions. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets` and `/v1/agent-accounts` routes, and the settings, project and account actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

@@ -11,25 +11,25 @@ import (
 
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/wire"
 )
 
 // addAgentActions adds the actions of the agents, the accounts, the limits, the prices and the time ties.
-func addAgentActions(acts *action.Book, self func() string, catalog *agents.Catalog, defs *agentaccount.Defs, limits *agentaccount.Routes,
-	imports *accountimport.Routes, book *prices.Book, ties *events.Routes) {
+func addAgentActions(acts *action.Book, self func() string, catalog *agents.Catalog, defs *agentaccount.Defs, desk *agentaccount.Desk,
+	ledger *agentaccount.Ledger, imports *accountimport.Routes, book *prices.Book, ties *events.Routes) {
 	acts.Add(catalog.Actions(self)...)
-	acts.Add(defs.Actions()...)
-	acts.Add(limits.Actions()...)
+	acts.Add(webserver.AgentAccountActions(defs, desk, ledger)...)
 	acts.Add(imports.Actions()...)
 	acts.Add(book.Actions()...)
 	acts.Add(ties.Actions()...)
@@ -59,10 +59,10 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// buildAgents builds the agent secrets, the account ledger and routes, the pace book and the agent catalog.
+// buildAgents builds the agent secrets, the account ledger and desk, the pace book and the agent catalog.
 func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	cfg, data, probe, runner, book, capt := p.cfg, p.data, p.probe, p.runner, p.book, p.capt
-	accBook, linker, logins, zai, ciFwd, goos := p.accBook, p.linker, p.logins, p.zai, p.ciFwd, p.goos
+	accBook, linker, logins, zai, goos := p.accBook, p.linker, p.logins, p.zai, p.goos
 	oplog, store := p.oplog, p.store
 	// The agent secrets live on home. A daemon that is not home forwards the key routes and resolves through home.
 	secretValues, err := agentsecret.NewStore(secret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
@@ -112,8 +112,6 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	human := strings.TrimSpace(string(userName))
 	accDesk := agentaccount.NewDesk(accBook, accLedger, accSecrets, store, accPeer, func() string { return human })
 	accDesk.Log = c.log
-	accRoutes := agentaccount.NewRoutes(accDesk, accLedger, store)
-	accRoutes.WithForward(ciFwd)
 	// The writer of the store ops of this daemon is its own device.
 	device := func() string { return cmp.Or(store.SelfDevice(), store.Self().Machine) }
 	selfMachine := func() string { return store.Self().Machine }
@@ -126,6 +124,6 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	secretEnv.Log = c.log
 	runner.WithEnv(launchEnv{secretEnv})
 	p.secretHome, p.accLedger, p.paceSettings, p.paceBook, p.accSecrets, p.accOutbox = secretHome, accLedger, paceSettings, paceBook, accSecrets, accOutbox
-	p.accDesk, p.accRoutes, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accDesk, accRoutes, device, selfMachine, accDefs, agentCatalog
+	p.accDesk, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accDesk, device, selfMachine, accDefs, agentCatalog
 	return nil
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,7 +67,6 @@ func (tl *testLedger) open() {
 		Machine: func() string { return self },
 		Members: func() []string { return tl.members },
 		Events:  tl.ev,
-		Remote:  httpRemote{http.DefaultClient},
 		Clock:   func() time.Time { return tl.now },
 		Log:     slog.New(slog.NewTextHandler(tl.logs, nil)),
 	})
@@ -125,7 +123,7 @@ func kinds(rows []event.Draft) []string {
 // checkPayload checks the payload of d with the properties and the required fields of its kind in the catalog.
 func checkPayload(t *testing.T, d event.Draft) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "contract", "schema", "event-kinds.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "schema", "event-kinds.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

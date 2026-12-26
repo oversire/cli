@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/agentaccount"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/wire"
 )

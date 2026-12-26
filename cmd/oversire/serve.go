@@ -11,7 +11,6 @@ import (
 
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
@@ -33,6 +32,7 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
@@ -161,7 +161,6 @@ type parts struct {
 	accSecrets   *agentaccount.SecretReader
 	accOutbox    *agentaccount.Outbox
 	accDesk      *agentaccount.Desk
-	accRoutes    *agentaccount.Routes
 	device       func() string
 	selfMachine  func() string
 	accDefs      *agentaccount.Defs

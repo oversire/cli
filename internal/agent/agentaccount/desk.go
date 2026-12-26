@@ -18,11 +18,10 @@ import (
 
 const (
 	// MaxActorLen is the most characters of the agent and the via text of a caller.
-	MaxActorLen   = 200
-	maxReportBody = 1 << 20
-	readLimit     = 20 * time.Second // a read on a member
-	refreshLimit  = 25 * time.Second // the whole refresh
-	readPath      = "/v1/agent-accounts/read"
+	MaxActorLen  = 200
+	readLimit    = 20 * time.Second // a read on a member
+	refreshLimit = 25 * time.Second // the whole refresh
+	readPath     = "/v1/agent-accounts/read"
 )
 
 // AccountIDRE matches an agent account id (agent-account.json AgentAccountID).

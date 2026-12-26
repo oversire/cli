@@ -18,7 +18,6 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/store"
 )
 
 type fakeKeys []agent.AgentSecretKey
@@ -39,7 +38,7 @@ var person = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mini"}
 func newDefs(t *testing.T) *defsFixture {
 	t.Helper()
 	f := &defsFixture{t: t, now: t0, ledger: newTestLedger(t)}
-	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
+	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), nil, func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}
