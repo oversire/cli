@@ -198,6 +198,7 @@ A write from an `oversire` command names the agent as the actor. This holds for 
 4. **The spool.** When the daemon does not answer a writer, the writer keeps the rows in `<data>/events.spool`. `oversire ticket applied` is such a writer. A refusal or a server error is not spooled. The daemon reads the spool at the start and each 10 s.
 5. **The readers.** `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` gives the rows of an item and its sub-items. A new row also goes out as an `event` frame on `GET /v1/stream` to each client that watches a topic of the row. The frame has no summary and no payload. The web UI then reads the data again. `oversire events tail` prints each new row.
 6. **The notices.** The notice desk of the home reads the rows after its cursor `notify.notices` in `core.db`. It moves the cursor after it makes the notices. After a restart, it takes each row that it did not take and that is not older than 10 minutes. A new cursor starts at the last row. A daemon that is not home moves the cursor and makes no notice.
+7. **The automations.** The daemon reads the rows after its cursor `flow.automation` and wakes the automation jobs. It reads `settings.changed` and `project.settings_changed` of all machines, and `review.*` and `runbook.*` of the other machines. A row is only a hint: each job reads the state itself. A job also looks at its start and each minute. A row that is older than 10 minutes wakes no job.
 
 When the home moves to another daemon, the new home copies all rows of the old home (`GET /v1/events/rows`).
 

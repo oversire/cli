@@ -478,7 +478,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"capture", p.capt.Run},
 		{"git watch", p.gitRows.Run},
 		{"web base", p.web.Run},
-		{"data files", p.dbs.run},
+		{"data files", func(ctx context.Context) error { return p.dbs.run(ctx, p.auto.Module(p.cfg.Machine())) }},
 		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), c.log).Run},
 		{"account book", p.accBook.Run},
 		{"account outbox", p.accOutbox.Run},
