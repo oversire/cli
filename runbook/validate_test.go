@@ -160,7 +160,7 @@ func TestStartRefusesABadTab(t *testing.T) {
 	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "place tab needs a tab." {
 		t.Fatalf("start: %v %+v", err, e)
 	}
-	if g.l.count() != 0 {
+	if g.l.Count() != 0 {
 		t.Fatal("a refused start launched a step")
 	}
 }
@@ -219,7 +219,7 @@ func TestStartRefusesRuntimeAgentWithCommand(t *testing.T) {
 	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "The agent claude-max: an agent kind of the runtime takes no command." {
 		t.Fatalf("start: %v %+v", err, e)
 	}
-	if g.l.count() != 0 {
+	if g.l.Count() != 0 {
 		t.Fatal("a refused start launched a step")
 	}
 }

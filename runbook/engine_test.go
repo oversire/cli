@@ -11,151 +11,19 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 var t0 = time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
 
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-func (c *clock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-
-// launcher starts one fake session for each launch. fail makes the launch of a step fail.
-type launcher struct {
-	mu    sync.Mutex
-	reqs  []wire.LaunchRequest
-	rts   []string
-	stops []wire.SessionRef
-	fail  map[string]error
-	turn  bool
-	// book gets the session of an oversire launch, as the oversire runtime reports it at its start.
-	book *book
-}
-
-func (l *launcher) Launch(_ context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !strings.HasPrefix(o.ID, "runbook-") || o.ExpiresAt.IsZero() {
-		return runtime.Started{}, fmt.Errorf("bad order %+v", o)
-	}
-	l.reqs = append(l.reqs, r)
-	l.rts = append(l.rts, rt)
-	step := strings.Split(r.Key, ".")[1]
-	if err := l.fail[step]; err != nil {
-		return runtime.Started{}, err
-	}
-	n := len(l.reqs)
-	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: rt, ID: "local"}, ID: "ws-" + r.Item.Key}, ID: fmt.Sprintf("term-%d", n)}
-	pane := fmt.Sprintf("pane-%d", n)
-	if rt == wire.RuntimeOversire && l.book != nil {
-		l.book.set(wire.DaemonSession{ID: pane, Runtime: rt, Key: r.Key, State: wire.PhaseStarting})
-	}
-	return runtime.Started{Session: s, PaneKey: pane, TurnStarted: l.turn}, nil
-}
-
-func (l *launcher) Stop(_ context.Context, _ string, _ runtime.Order, s wire.SessionRef) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.stops = append(l.stops, s)
-	return nil
-}
-
-func (l *launcher) last() wire.LaunchRequest {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.reqs[len(l.reqs)-1]
-}
-
-func (l *launcher) count() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.reqs)
-}
-
-type picker string
-
-func (p picker) Pick(_ context.Context, id string) (string, error) {
-	if id == "" {
-		return string(p), nil
-	}
-	if id != "orca" && id != "oversire" {
-		return "", errors.New("no such runtime: " + id)
-	}
-	return id, nil
-}
-
-// book is a fake session book. set sends the id to the watchers.
-type book struct {
-	mu   sync.Mutex
-	byID map[string]wire.DaemonSession
-	subs []chan string
-}
-
-func newFakeBook() *book { return &book{byID: map[string]wire.DaemonSession{}} }
-
-func (b *book) Get(id string) (wire.DaemonSession, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s, ok := b.byID[id]
-	return s, ok
-}
-
-func (b *book) ByKey(rt, key string) (wire.DaemonSession, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, s := range b.byID {
-		if s.Key == key && s.Runtime == rt {
-			return s, true
-		}
-	}
-	return wire.DaemonSession{}, false
-}
-
-func (b *book) Watch() (<-chan string, func()) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	c := make(chan string, 16)
-	b.subs = append(b.subs, c)
-	return c, func() {}
-}
-
-func (b *book) set(s wire.DaemonSession) {
-	b.mu.Lock()
-	b.byID[s.ID] = s
-	subs := b.subs
-	b.mu.Unlock()
-	for _, c := range subs {
-		c <- s.ID
-	}
-}
-
-func (b *book) drop(id string) {
-	b.mu.Lock()
-	delete(b.byID, id)
-	b.mu.Unlock()
-}
-
 type rig struct {
 	e      *Engine
-	l      *launcher
-	b      *book
-	c      *clock
+	l      *runbooktest.Launcher
+	b      *runbooktest.Book
+	c      *runbooktest.Clock
 	dir    string
 	mu     sync.Mutex
 	frames []wire.RunbookRun
@@ -166,19 +34,19 @@ func newRig(t *testing.T, dir string) *rig {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	b := newFakeBook()
-	g := &rig{l: &launcher{fail: map[string]error{}, turn: true, book: b}, b: b, c: &clock{t: t0}, dir: dir}
+	b := runbooktest.NewBook()
+	g := &rig{l: runbooktest.NewLauncher(b), b: b, c: runbooktest.NewClock(t0), dir: dir}
 	g.e = g.reopen()
 	return g
 }
 
 // reopen makes a new engine on the same folder, as a daemon restart does.
 func (g *rig) reopen() *Engine {
-	e := NewEngine(NewStore(g.dir), g.l, picker("orca"), g.b, "mbp", func(_ context.Context, r wire.RunbookRun) {
+	e := NewEngine(NewStore(g.dir), g.l, runbooktest.Picker("orca"), g.b, "mbp", func(_ context.Context, r wire.RunbookRun) {
 		g.mu.Lock()
 		g.frames = append(g.frames, r)
 		g.mu.Unlock()
-	}, g.c.now)
+	}, g.c.Now)
 	e.grace = 0
 	g.e = e
 	return e
@@ -303,8 +171,8 @@ func TestLinearRunToDone(t *testing.T) {
 	if _, ok := g.e.RunEnd("rb_none"); ok {
 		t.Fatal("an unknown run has an end")
 	}
-	if g.l.count() != 2 || g.frameCount() < 3 {
-		t.Fatalf("%d launches, %d frames", g.l.count(), g.frameCount())
+	if g.l.Count() != 2 || g.frameCount() < 3 {
+		t.Fatalf("%d launches, %d frames", g.l.Count(), g.frameCount())
 	}
 	if _, err := g.e.Done(context.Background(), r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
 		t.Fatalf("done on a done run: %v", err)
@@ -314,7 +182,7 @@ func TestLinearRunToDone(t *testing.T) {
 func TestLaunchRequest(t *testing.T) {
 	g := newRig(t, "")
 	r := g.start(t, small(1))
-	req := g.l.last()
+	req := g.l.Last()
 	want := wire.LaunchRequest{Repo: "/r/app", Item: &item, Agent: "claude", Command: "claude -n OVERSIRE-341", Profile: "claude",
 		Title: "OVERSIRE-341 · 1 Implement", Key: "runbook:" + r.ID + ".implement.1",
 		Prompt: "Implement OVERSIRE-341. Then run oversire step done --run " + r.ID + " --step implement --verdict done."}
@@ -329,7 +197,7 @@ func TestLaunchRequest(t *testing.T) {
 		t.Fatalf("request\n%+v\nwant\n%+v", req, want)
 	}
 	g.done(t, r.ID, "implement", wire.VerdictDone, "Store first.")
-	req = g.l.last()
+	req = g.l.Last()
 	if req.Agent != "claude" || req.Model != "claude-opus-5-5" || req.Effort != "max" || req.Profile != "claude-max" || req.Command != "" {
 		t.Fatalf("agent fields %+v", req)
 	}
@@ -338,7 +206,7 @@ func TestLaunchRequest(t *testing.T) {
 	}
 	g.done(t, r.ID, "review", wire.VerdictGaps, "No test.")
 	g.done(t, r.ID, "fixes", wire.VerdictDone, "Added the test.")
-	req = g.l.last()
+	req = g.l.Last()
 	if req.Title != "OVERSIRE-341 · 2 Review Implementation · r2" || req.Key != "runbook:"+r.ID+".review.2" ||
 		!strings.Contains(req.Prompt, "round 2. Notes: Implement: Store first.; Review Implementation: No test.; Implement Fixes: Added the test..") {
 		t.Fatalf("round 2 request %q %q %q", req.Title, req.Key, req.Prompt)
@@ -359,19 +227,19 @@ func TestLaunchRequestInATab(t *testing.T) {
 	if r.Place != wire.PlaceTab || r.Tab == nil || *r.Tab != *tab || r.WorkDir != "/r/app/.wt/oversire-341" {
 		t.Fatalf("run place %q, tab %+v, workDir %q", r.Place, r.Tab, r.WorkDir)
 	}
-	req := g.l.last()
+	req := g.l.Last()
 	if req.Tab == nil || *req.Tab != *tab || req.WorkDir != "/r/app/.wt/oversire-341" || req.Title != "Small 1/3 · OVERSIRE-341" || req.Key != "runbook:"+r.ID+".implement.1" {
 		t.Fatalf("request tab %+v, workDir %q, title %q", req.Tab, req.WorkDir, req.Title)
 	}
 	// The run owns its copy of the tab: a change of the start does not change the run.
 	tab.Title = "changed"
 	g.done(t, r.ID, "implement", wire.VerdictDone, "")
-	if req := g.l.last(); req.Title != "Small 2/3 · OVERSIRE-341" || req.Tab == nil || req.Tab.Title != "DIS · Discovery v0" {
+	if req := g.l.Last(); req.Title != "Small 2/3 · OVERSIRE-341" || req.Tab == nil || req.Tab.Title != "DIS · Discovery v0" {
 		t.Fatalf("review request title %q, tab %+v", req.Title, req.Tab)
 	}
 	g.done(t, r.ID, "review", wire.VerdictGaps, "No test.")
 	g.done(t, r.ID, "fixes", wire.VerdictDone, "Added the test.")
-	if req := g.l.last(); req.Title != "Small 2/3 · OVERSIRE-341 · r2" || req.WorkDir != "/r/app/.wt/oversire-341" {
+	if req := g.l.Last(); req.Title != "Small 2/3 · OVERSIRE-341 · r2" || req.WorkDir != "/r/app/.wt/oversire-341" {
 		t.Fatalf("round 2 request title %q, workDir %q", req.Title, req.WorkDir)
 	}
 	car := item
@@ -396,20 +264,20 @@ func TestTabStepSessionStopsWhenTheStepEnds(t *testing.T) {
 	r = g.run(t, r.ID)
 	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
-	if len(g.l.stops) != 1 || g.l.stops[0].ID != "term-1" {
-		t.Fatalf("stops %+v", g.l.stops)
+	if len(g.l.Stops) != 1 || g.l.Stops[0].ID != "term-1" {
+		t.Fatalf("stops %+v", g.l.Stops)
 	}
 	r = g.done(t, r.ID, "build", wire.VerdictDone, "")
 	expect(t, r, wire.RunDone, "", "plan.1:done build.1:done")
-	if len(g.l.stops) != 2 || g.l.stops[1].ID != "term-2" {
-		t.Fatalf("stops %+v", g.l.stops)
+	if len(g.l.Stops) != 2 || g.l.Stops[1].ID != "term-2" {
+		t.Fatalf("stops %+v", g.l.Stops)
 	}
 	// A verdict on a step that is not live stops nothing.
 	if _, err := g.e.Done(context.Background(), r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
 		t.Fatalf("done on a done run: %v", err)
 	}
-	if len(g.l.stops) != 2 {
-		t.Fatalf("stops %+v", g.l.stops)
+	if len(g.l.Stops) != 2 {
+		t.Fatalf("stops %+v", g.l.Stops)
 	}
 }
 
@@ -467,7 +335,7 @@ func TestGateAndApprove(t *testing.T) {
 	r := g.start(t, b)
 	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
 	expect(t, r, wire.RunGate, "build", "plan.1:done build.1:waits")
-	if g.l.count() != 1 {
+	if g.l.Count() != 1 {
 		t.Fatal("the gate launched")
 	}
 	if _, err := g.e.Done(context.Background(), r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
@@ -501,14 +369,14 @@ func TestBlockedPausesAndResumeRunsANewRound(t *testing.T) {
 	}
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "plan", "plan.1:blocked plan.2:working")
-	if g.l.last().Title != "OVERSIRE-341 · 1 Plan · r2" {
-		t.Fatal(g.l.last().Title)
+	if g.l.Last().Title != "OVERSIRE-341 · 1 Plan · r2" {
+		t.Fatal(g.l.Last().Title)
 	}
 }
 
 func TestSessionFollow(t *testing.T) {
 	g := newRig(t, "")
-	g.l.turn = false
+	g.l.Turn = false
 	r := g.start(t, linear())
 	expect(t, r, wire.RunRunning, "plan", "plan.1:starting")
 	cases := []struct {
@@ -525,7 +393,7 @@ func TestSessionFollow(t *testing.T) {
 	}
 	for _, c := range cases {
 		c.s.ID, c.s.Runtime = "pane-1", "orca"
-		g.b.set(c.s)
+		g.b.Set(c.s)
 		g.e.check(context.Background())
 		r = g.run(t, r.ID)
 		if r.Steps[0].State != c.want {
@@ -542,10 +410,10 @@ func TestSessionFollow(t *testing.T) {
 
 func TestLimitedStepKeepsWorking(t *testing.T) {
 	g := newRig(t, "")
-	g.l.turn = false
+	g.l.Turn = false
 	r := g.start(t, linear())
 	expect(t, r, wire.RunRunning, "plan", "plan.1:starting")
-	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited,
+	g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited,
 		Limit: &wire.SessionLimit{Resume: wire.LimitPlanned, ResumeAt: &t0, InRow: 0, Cap: 3}})
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
@@ -557,9 +425,9 @@ func TestLimitedStepKeepsWorking(t *testing.T) {
 func TestLimitedWithoutPlanPausesTheRun(t *testing.T) {
 	for _, limit := range []*wire.SessionLimit{nil, {Resume: wire.LimitUnknownReset}, {Resume: wire.LimitOff}, {Resume: wire.LimitStopped}, {Resume: wire.LimitFailed}} {
 		g := newRig(t, "")
-		g.l.turn = false
+		g.l.Turn = false
 		r := g.start(t, linear())
-		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited, Limit: limit})
+		g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited, Limit: limit})
 		g.e.check(context.Background())
 		r = g.run(t, r.ID)
 		expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
@@ -574,22 +442,22 @@ func TestShortDoneKeepsTheStep(t *testing.T) {
 	g := newRig(t, "")
 	r := g.start(t, linear())
 	set := func(p wire.SessionPhase) {
-		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: p, Reason: wire.ReasonTurnEnd, Prompt: "x", StateSince: g.c.now()})
+		g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: p, Reason: wire.ReasonTurnEnd, Prompt: "x", StateSince: g.c.Now()})
 		g.e.check(context.Background())
 	}
 	set(wire.PhaseWorking)
 	set(wire.PhaseDone)
-	g.c.add(session.EndWait - time.Second)
+	g.c.Add(session.EndWait - time.Second)
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "plan", "plan.1:working")
 	set(wire.PhaseWorking)
-	g.c.add(time.Minute)
+	g.c.Add(time.Minute)
 	g.e.check(context.Background())
 	expect(t, g.run(t, r.ID), wire.RunRunning, "plan", "plan.1:working")
 
 	set(wire.PhaseDone)
-	g.c.add(session.EndWait)
+	g.c.Add(session.EndWait)
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	if r.State != wire.RunPaused || r.Reason != reasonEnded || r.Steps[0].State != wire.StepEnded {
@@ -600,20 +468,20 @@ func TestShortDoneKeepsTheStep(t *testing.T) {
 func TestSessionGoneOrFailed(t *testing.T) {
 	g := newRig(t, "")
 	r := g.start(t, linear())
-	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWorking})
-	g.b.drop("pane-1")
+	g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWorking})
+	g.b.Drop("pane-1")
 	g.e.check(context.Background())
 	if r = g.run(t, r.ID); r.Steps[0].State != wire.StepWorking {
 		t.Fatal("a gone session in the sync time ended the step")
 	}
-	g.c.add(SyncWait)
+	g.c.Add(SyncWait)
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
 
 	g = newRig(t, "")
 	r = g.start(t, linear())
-	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "oversire", State: wire.PhaseFailed, Reason: wire.ReasonError})
+	g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "oversire", State: wire.PhaseFailed, Reason: wire.ReasonError})
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
@@ -621,14 +489,14 @@ func TestSessionGoneOrFailed(t *testing.T) {
 
 func TestLaunchFails(t *testing.T) {
 	g := newRig(t, "")
-	g.l.fail["build"] = errors.New("Orca has no workspace at /r/app")
+	g.l.Fail["build"] = errors.New("Orca has no workspace at /r/app")
 	r := g.start(t, linear())
 	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
 	expect(t, r, wire.RunPaused, "build", "plan.1:done build.1:failed")
 	if r.Reason != "The step did not start: Orca has no workspace at /r/app" {
 		t.Fatal(r.Reason)
 	}
-	delete(g.l.fail, "build")
+	delete(g.l.Fail, "build")
 	g.e.Resume(context.Background(), r.ID)
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:failed build.2:working")
@@ -642,8 +510,8 @@ func TestStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, r, wire.RunStopped, "plan", "plan.1:ended")
-	if len(g.l.stops) != 1 || g.l.stops[0].ID != "term-1" {
-		t.Fatalf("stops %+v", g.l.stops)
+	if len(g.l.Stops) != 1 || g.l.Stops[0].ID != "term-1" {
+		t.Fatalf("stops %+v", g.l.Stops)
 	}
 	if _, err := g.e.Stop(context.Background(), r.ID); kind(err) != server.Conflict {
 		t.Fatalf("stop again: %v", err)
@@ -686,8 +554,8 @@ func TestSkip(t *testing.T) {
 	}
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "ship", "plan.1:skipped build.1:skipped ship.1:working")
-	if len(g.l.stops) != 1 || g.l.stops[0].ID != "term-1" {
-		t.Fatalf("the skip did not stop the session: %+v", g.l.stops)
+	if len(g.l.Stops) != 1 || g.l.Stops[0].ID != "term-1" {
+		t.Fatalf("the skip did not stop the session: %+v", g.l.Stops)
 	}
 	if _, err := g.e.Skip(context.Background(), r.ID, "plan"); kind(err) != server.Conflict {
 		t.Fatalf("skip of a past step: %v", err)
@@ -724,7 +592,7 @@ func TestPatch(t *testing.T) {
 		t.Fatalf("patched run %+v", r.Runbook.Steps[1])
 	}
 	g.done(t, r.ID, "plan", wire.VerdictDone, "")
-	if req := g.l.last(); req.Agent != "codex" || req.Profile != "codex" || !strings.HasPrefix(req.Prompt, "Build only the store of OVERSIRE-341.") {
+	if req := g.l.Last(); req.Agent != "codex" || req.Profile != "codex" || !strings.HasPrefix(req.Prompt, "Build only the store of OVERSIRE-341.") {
 		t.Fatalf("request after the patch %+v", req)
 	}
 }
@@ -749,13 +617,13 @@ func TestStartRefusals(t *testing.T) {
 		t.Fatalf("unknown runtime: %v", err)
 	}
 	g.e.Stop(context.Background(), r.ID)
-	g.c.add(time.Minute)
+	g.c.Add(time.Minute)
 	if _, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runtime: "oversire", Runbook: linear(), Agents: agents}); err != nil {
 		t.Fatalf("a run after a stopped run: %v", err)
 	}
 	g.e.wg.Wait()
-	if g.l.rts[len(g.l.rts)-1] != "oversire" {
-		t.Fatal(g.l.rts)
+	if g.l.Runtimes[len(g.l.Runtimes)-1] != "oversire" {
+		t.Fatal(g.l.Runtimes)
 	}
 	if list := g.e.List("OVERSIRE-341"); len(list) != 2 || list[0].Runtime != "oversire" {
 		t.Fatalf("list %+v", list)
@@ -770,7 +638,7 @@ func TestStartAt(t *testing.T) {
 	}
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "review", "implement.1:skipped review.1:working")
-	if p := g.l.last().Prompt; !strings.Contains(p, "Notes: Implement: done by hand..") {
+	if p := g.l.Last().Prompt; !strings.Contains(p, "Notes: Implement: done by hand..") {
 		t.Fatal(p)
 	}
 	if _, err := g.e.Start(context.Background(), wire.RunbookStart{Item: wire.ItemRef{Key: "X-1"}, Repo: "/r", Runbook: small(1), Agents: agents, StartAt: "nope"}); kind(err) != server.Invalid {
@@ -822,8 +690,8 @@ func TestPauseAfterTheCurrentStep(t *testing.T) {
 	}
 	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
 	expect(t, r, wire.RunPaused, "plan", "plan.1:done")
-	if g.l.count() != 1 || r.Reason != reasonPaused {
-		t.Fatalf("%d launches, reason %q", g.l.count(), r.Reason)
+	if g.l.Count() != 1 || r.Reason != reasonPaused {
+		t.Fatalf("%d launches, reason %q", g.l.Count(), r.Reason)
 	}
 	g.e.Resume(context.Background(), r.ID)
 	r = g.run(t, r.ID)
@@ -840,13 +708,13 @@ func TestOversireSessionStopsAfterTheVerdict(t *testing.T) {
 	g := newRig(t, "")
 	r, _ := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runtime: "oversire", Runbook: linear(), Agents: agents})
 	g.done(t, r.ID, "plan", wire.VerdictDone, "")
-	if len(g.l.stops) != 1 || g.l.stops[0].ID != "term-1" {
-		t.Fatalf("stops %+v", g.l.stops)
+	if len(g.l.Stops) != 1 || g.l.Stops[0].ID != "term-1" {
+		t.Fatalf("stops %+v", g.l.Stops)
 	}
 	g = newRig(t, "")
 	r = g.start(t, linear())
 	g.done(t, r.ID, "plan", wire.VerdictDone, "")
-	if len(g.l.stops) != 0 {
+	if len(g.l.Stops) != 0 {
 		t.Fatal("an Orca terminal closed after the verdict")
 	}
 }
@@ -854,7 +722,7 @@ func TestOversireSessionStopsAfterTheVerdict(t *testing.T) {
 func TestRestart(t *testing.T) {
 	t.Run("starting with no session", func(t *testing.T) {
 		g := newRig(t, "")
-		g.l.fail["plan"] = errors.New("crash")
+		g.l.Fail["plan"] = errors.New("crash")
 		r := g.start(t, linear())
 		// The daemon stopped during the launch: the file says starting, with no session.
 		raw, _ := g.e.Get(r.ID)
@@ -865,17 +733,17 @@ func TestRestart(t *testing.T) {
 		if r = g.run(t, r.ID); r.Steps[0].State != wire.StepStarting {
 			t.Fatal("paused before the wait")
 		}
-		g.b.set(wire.DaemonSession{ID: "p9", Runtime: "orca", Key: stepKey(r.ID, "plan", 1), State: wire.PhaseWorking})
+		g.b.Set(wire.DaemonSession{ID: "p9", Runtime: "orca", Key: stepKey(r.ID, "plan", 1), State: wire.PhaseWorking})
 		e.check(context.Background())
 		if r = g.run(t, r.ID); r.Steps[0].DaemonSession != "p9" || r.Steps[0].State != wire.StepWorking {
 			t.Fatalf("the key did not find the session: %+v", r.Steps[0])
 		}
 
-		g.b.drop("p9")
+		g.b.Drop("p9")
 		raw.Steps[0].State = wire.StepStarting
 		g.e.store.Save(raw)
 		e = g.reopen()
-		g.c.add(StartWait)
+		g.c.Add(StartWait)
 		e.check(context.Background())
 		r = g.run(t, r.ID)
 		expect(t, r, wire.RunPaused, "plan", "plan.1:failed")
@@ -891,8 +759,8 @@ func TestRestart(t *testing.T) {
 		if r = g.run(t, r.ID); r.Steps[0].State != wire.StepWorking {
 			t.Fatal("ended in the sync time")
 		}
-		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWaiting, Reason: wire.ReasonQuestion})
-		g.c.add(SyncWait)
+		g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWaiting, Reason: wire.ReasonQuestion})
+		g.c.Add(SyncWait)
 		e.check(context.Background())
 		if r = g.run(t, r.ID); r.Steps[0].State != wire.StepAsks {
 			t.Fatal(trail(r))
@@ -901,7 +769,7 @@ func TestRestart(t *testing.T) {
 		expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
 
 		e = g.reopen()
-		g.c.add(SyncWait)
+		g.c.Add(SyncWait)
 		e.check(context.Background())
 		r = g.run(t, r.ID)
 		expect(t, r, wire.RunPaused, "build", "plan.1:done build.1:ended")
@@ -921,7 +789,7 @@ func TestRestart(t *testing.T) {
 		e.wg.Wait()
 
 		e = g.reopen()
-		g.c.add(time.Hour)
+		g.c.Add(time.Hour)
 		e.check(context.Background())
 		r := g.run(t, gate.ID)
 		expect(t, r, wire.RunGate, "build", "plan.1:done build.1:waits")
@@ -943,7 +811,7 @@ func TestRestart(t *testing.T) {
 		if r = g.run(t, gate.ID); r.State != wire.RunStopped {
 			t.Fatal(r.State)
 		}
-		if n := g.l.count(); n != 4 {
+		if n := g.l.Count(); n != 4 {
 			t.Fatalf("%d launches", n)
 		}
 	})
@@ -955,7 +823,7 @@ func TestRunWakesOnTheBook(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go g.e.Run(ctx)
-	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWaiting, Reason: wire.ReasonPermission})
+	g.b.Set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWaiting, Reason: wire.ReasonPermission})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if r, _ = g.e.Get(r.ID); r.Steps[0].State == wire.StepAsks {
@@ -1001,14 +869,14 @@ func TestOversireStepsDoNotWait(t *testing.T) {
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "plan", "plan.1:working")
 	// The daemon restarts, and the runtime does not know the session.
-	g.b.drop(r.Steps[0].DaemonSession)
+	g.b.Drop(r.Steps[0].DaemonSession)
 	e := g.reopen()
 	e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
 
 	g = newRig(t, "")
-	g.l.fail["plan"] = errors.New("crash")
+	g.l.Fail["plan"] = errors.New("crash")
 	r, _ = g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runtime: "oversire", Runbook: linear(), Agents: agents})
 	r = g.run(t, r.ID)
 	raw, _ := g.e.Get(r.ID)
@@ -1032,7 +900,7 @@ func TestStepCarriesTheAgentEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.e.wg.Wait()
-	req := g.l.last()
+	req := g.l.Last()
 	if req.Env["PLANE_ITEM"] != "OVERSIRE-341" || req.EnvSecrets["PLANE_API_TOKEN"] != (wire.AgentSecretRef{Agent: "claude", Scope: "shared"}) {
 		t.Fatalf("env %+v %+v", req.Env, req.EnvSecrets)
 	}
@@ -1053,7 +921,7 @@ func TestStepLaunchCarriesAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.e.wg.Wait()
-	req := g.l.last()
+	req := g.l.Last()
 	if req.DefinedAccount != "claude:zai" || req.Mode != "plan" || req.Model != "glm-5.3" || req.Profile != "glm" || !strings.HasPrefix(req.Key, "runbook:") {
 		t.Fatalf("request %+v", req)
 	}
@@ -1093,16 +961,16 @@ func TestAutopilotStepPromptHasThePaceRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = g.run(t, r.ID)
-	req := g.l.last()
+	req := g.l.Last()
 	if !strings.HasPrefix(req.Prompt, "Implement OVERSIRE-341. Then run "+DoneCommand(r.ID, "implement")+" --verdict done.") || !strings.HasSuffix(req.Prompt, "\n\n"+pace.PaceRule) {
 		t.Fatalf("prompt %q", req.Prompt)
 	}
 	g.done(t, r.ID, "implement", wire.VerdictDone, "Stored.")
-	if req = g.l.last(); !strings.HasSuffix(req.Prompt, "\n\n"+pace.PaceRule) {
+	if req = g.l.Last(); !strings.HasSuffix(req.Prompt, "\n\n"+pace.PaceRule) {
 		t.Fatalf("the second step %q", req.Prompt)
 	}
 	g.startFor(t, small(0), "OVERSIRE-9")
-	if req = g.l.last(); strings.Contains(req.Prompt, "pace gate") || !strings.HasSuffix(req.Prompt, "--verdict done.") {
+	if req = g.l.Last(); strings.Contains(req.Prompt, "pace gate") || !strings.HasSuffix(req.Prompt, "--verdict done.") {
 		t.Fatalf("a run with no origin %q", req.Prompt)
 	}
 }

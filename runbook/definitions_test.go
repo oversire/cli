@@ -543,10 +543,10 @@ func newGroupRig(t *testing.T) *groupRig {
 	miniServer := httptest.NewServer(mux)
 	t.Cleanup(miniServer.Close)
 
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), home.c.now)
+	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), home.c.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{Store: m, Now: home.c.now})
+	d := docs.New(docs.Config{Store: m, Now: home.c.Now})
 	project := provider.Project{Identifier: "FAKE", Title: "Fake project",
 		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
 	read := poll.TrackerRead{Summary: project, FetchedAt: t0}
@@ -556,7 +556,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(d.PutProject(t.Context(), read, nil))
 
 	rows := &eventRows{}
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), home.c.now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), home.c.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows})
@@ -572,7 +572,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	edit(settings.Projects, func(v map[string]any) {
 		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): abs("/code/fake")}}
 	})
-	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.now)
+	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.Now)
 	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
 	must(err)
 
@@ -591,12 +591,12 @@ func newGroupRig(t *testing.T) *groupRig {
 	index := binding.NewIndex("mbp", nil)
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { index.Apply(ops) })
 	writer := capture.NewWriter(rows, nil, nil, "mbp", "fritz", nil)
-	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.now})
-	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.now,
+	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.Now})
+	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.Now,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: catalog, Binder: binder, Group: machines,
-		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.now,
+		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.Now,
 		PlanBook: func(string) (wire.Runbook, error) { return wire.Runbook{}, errors.New("no book") }})
 
 	books := NewDefinitions(DefOptions{Settings: set, Rows: rows, Machine: "mbp", Agents: func() []string { return []string{"claude", "reviewer"} }})
@@ -634,11 +634,11 @@ func TestStarter(t *testing.T) {
 		run.Place != wire.PlaceTab || run.WorkDir != abs("/code/fake/.wt/fake-1") {
 		t.Fatalf("%+v", run)
 	}
-	if req := home.l.last(); req.Agent != "claude" || req.Model != "opus" || req.Effort != "high" || req.Profile != "reviewer" {
+	if req := home.l.Last(); req.Agent != "claude" || req.Model != "opus" || req.Effort != "high" || req.Profile != "reviewer" {
 		t.Fatalf("%+v", req)
 	}
 	home.done(t, run.ID, "a", wire.VerdictDone, "")
-	if req := home.l.last(); req.Profile != "claude" || req.Model != "" {
+	if req := home.l.Last(); req.Profile != "claude" || req.Model != "" {
 		t.Fatalf("%+v", req)
 	}
 
@@ -677,8 +677,8 @@ func TestStarter(t *testing.T) {
 	run, err = start("FAKE-1", RunAsk{})
 	must(err)
 	mini.run(t, run.ID)
-	if mini.l.count() != 1 {
-		t.Fatal(mini.l.count())
+	if mini.l.Count() != 1 {
+		t.Fatal(mini.l.Count())
 	}
 
 	// A project with no saved folder takes the root of the ask and saves it.
