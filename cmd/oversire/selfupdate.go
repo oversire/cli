@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -26,7 +26,7 @@ func (c *cli) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var r update.Result
+	var r fleet.Result
 	s, err := askUpdate(ctx, cfg)
 	if err != nil {
 		r, err = c.newUpdater().Check(ctx)
@@ -55,7 +55,7 @@ func (c *cli) update(ctx context.Context) error {
 
 // restartAfterUpdate points the hooks and the service to the new binary after a move, or starts the running service again.
 // It gives an error text, or "".
-func (c *cli) restartAfterUpdate(ctx context.Context, r update.Result) string {
+func (c *cli) restartAfterUpdate(ctx context.Context, r fleet.Result) string {
 	svc := c.service
 	if r.Exe == "" {
 		if !svc.Status(ctx).Running {

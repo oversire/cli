@@ -1,4 +1,4 @@
-package update
+package selfupdate
 
 import (
 	"archive/tar"
@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/internal/fleet"
 )
 
 func TestArchiveName(t *testing.T) {
@@ -117,7 +119,7 @@ func TestUpdateReplacesTheBinary(t *testing.T) {
 	cs := &codesign{team: TeamID, valid: true}
 	exe := exeFile(t)
 	got, err := NewUpdater(f, cs, latestURL, "0.1.0", "darwin", "arm64", exe).Check(context.Background())
-	if err != nil || got != (Result{Latest: "0.2.0", Installed: "0.2.0"}) {
+	if err != nil || got != (fleet.Result{Latest: "0.2.0", Installed: "0.2.0"}) {
 		t.Fatal(got, err)
 	}
 	if b, _ := os.ReadFile(exe); string(b) != "new" {
@@ -174,14 +176,14 @@ func TestNoUpdate(t *testing.T) {
 	name := ArchiveName("0.1.0", "linux", "amd64")
 	f := newFeed("v0.1.0", name, nil, "")
 	got, err := NewUpdater(f, &codesign{}, latestURL, "0.1.0", "linux", "amd64", exeFile(t)).Check(context.Background())
-	if err != nil || got != (Result{Latest: "0.1.0"}) {
+	if err != nil || got != (fleet.Result{Latest: "0.1.0"}) {
 		t.Fatal(got, err)
 	}
 	if len(f.gets) > 1 {
 		t.Fatalf("gets %q", f.gets)
 	}
 	f = newFeed("v0.1.0", name, nil, "")
-	if _, err := NewUpdater(f, &codesign{}, latestURL, "dev", "linux", "amd64", exeFile(t)).Check(context.Background()); !errors.Is(err, ErrDev) || len(f.gets) != 0 {
+	if _, err := NewUpdater(f, &codesign{}, latestURL, "dev", "linux", "amd64", exeFile(t)).Check(context.Background()); !errors.Is(err, fleet.ErrDev) || len(f.gets) != 0 {
 		t.Fatal(err, f.gets)
 	}
 }
@@ -197,7 +199,7 @@ func TestUpdateWithoutWriteAccess(t *testing.T) {
 	os.Chmod(filepath.Dir(exe), 0o555)
 	t.Cleanup(func() { os.Chmod(filepath.Dir(exe), 0o755) })
 	got, err := NewUpdater(f, &codesign{}, latestURL, "0.1.0", "linux", "amd64", exe).Check(context.Background())
-	var we *WriteError
+	var we *fleet.WriteError
 	if err == nil || !errors.As(err, &we) || we.Dir != filepath.Dir(exe) || !strings.Contains(err.Error(), "no write access to "+filepath.Dir(exe)) || got.Latest != "0.2.0" {
 		t.Fatal(got, err)
 	}
@@ -227,7 +229,7 @@ func TestUpdateMovesToTheUserFolder(t *testing.T) {
 	u := NewUpdater(darwinFeed(t), cs, latestURL, "0.1.0", "darwin", "arm64", exe).WithUserBin(userBin)
 	got, err := u.Check(context.Background())
 	moved := filepath.Join(userBin, "oversire")
-	if err != nil || got != (Result{Latest: "0.2.0", Installed: "0.2.0", Exe: moved, From: exe}) {
+	if err != nil || got != (fleet.Result{Latest: "0.2.0", Installed: "0.2.0", Exe: moved, From: exe}) {
 		t.Fatal(got, err)
 	}
 	if b, _ := os.ReadFile(moved); string(b) != "new" {
@@ -248,7 +250,7 @@ func TestUpdateMoveFails(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(userBin, 0o755) })
 	u := NewUpdater(darwinFeed(t), &codesign{team: TeamID, valid: true}, latestURL, "0.1.0", "darwin", "arm64", exe).WithUserBin(userBin)
 	got, err := u.Check(context.Background())
-	var we *WriteError
+	var we *fleet.WriteError
 	if !errors.As(err, &we) || got.Exe != "" || got.Installed != "" {
 		t.Fatal(got, err)
 	}

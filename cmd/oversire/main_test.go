@@ -20,8 +20,8 @@ import (
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/update"
 )
 
 func TestMain(m *testing.M) {
@@ -200,7 +200,7 @@ func TestMoveServiceReloadsAtTheNewPath(t *testing.T) {
 	if _, err := hooks.NewInstaller(c.home, "/old/oversire").Install("claude"); err != nil {
 		t.Fatal(err)
 	}
-	r := update.Result{Latest: "0.4.0", Installed: "0.4.0", Exe: "/new/oversire", From: "/old/oversire"}
+	r := fleet.Result{Latest: "0.4.0", Installed: "0.4.0", Exe: "/new/oversire", From: "/old/oversire"}
 	if err := c.moveService(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}

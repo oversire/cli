@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/update"
 )
 
 // LegacyBinary is the install path of oversire-runner.
@@ -40,12 +40,12 @@ type Migrator struct {
 	goos       string
 	svc        *service.Manager
 	old, fresh Secrets
-	run        update.Runner
+	run        selfupdate.Runner
 	log        func(msg string, args ...any)
 }
 
 // NewMigrator copies the token from old to fresh. svc is the manager of the new service.
-func NewMigrator(layout Layout, goos string, svc *service.Manager, old, fresh Secrets, run update.Runner, log func(string, ...any)) *Migrator {
+func NewMigrator(layout Layout, goos string, svc *service.Manager, old, fresh Secrets, run selfupdate.Runner, log func(string, ...any)) *Migrator {
 	if log == nil {
 		log = func(string, ...any) {}
 	}
@@ -185,7 +185,7 @@ func (m *Migrator) binary(ctx context.Context) (bool, []string) {
 	if m.goos != "darwin" {
 		return keep("the signature check works only on macOS")
 	}
-	if err := update.SignedByTeam(ctx, m.run, path); err != nil {
+	if err := selfupdate.SignedByTeam(ctx, m.run, path); err != nil {
 		return keep("it does not have the OverSire signature")
 	}
 	if err := os.Remove(path); err != nil {

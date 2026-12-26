@@ -15,8 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 
-	"github.com/oversire/cli/internal/fleet"
-
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -24,14 +22,15 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/migrate"
-	"github.com/oversire/cli/update"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -152,9 +151,9 @@ type cli struct {
 	getenv  func(string) string                                                   // reads the env; nil is os.Getenv
 	atStop  func()                                                                // waits for work that must not stop in the middle; serveTasks sets it
 	atExit  func()                                                                // closes core.db and telemetry.db; serveTasks sets it
-	moved   update.Result                                                         // the move that ended run, with errMoved
+	moved   fleet.Result                                                          // the move that ended run, with errMoved
 	restart func(exe string) error                                                // starts the new binary; nil is restart
-	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one
+	updater func(exe string) *selfupdate.Updater                                  // makes the updater; nil is the real one
 	clock   func() time.Time                                                      // the clock of the CI printer; nil is time.Now
 	zone    *time.Location                                                        // the zone of printed clock times; nil is time.Local
 	browse  func(url string) error                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
@@ -166,11 +165,11 @@ type cli struct {
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.
 // A test daemon with a home override never moves.
-func (c *cli) newUpdater() *update.Updater {
+func (c *cli) newUpdater() *selfupdate.Updater {
 	if c.updater != nil {
 		return c.updater(c.exe)
 	}
-	u := update.NewUpdater(&http.Client{Timeout: 5 * time.Minute}, proc.Local{}, update.LatestURL, version, goruntime.GOOS, goruntime.GOARCH, c.exe)
+	u := selfupdate.NewUpdater(&http.Client{Timeout: 5 * time.Minute}, proc.Local{}, selfupdate.LatestURL, version, goruntime.GOOS, goruntime.GOARCH, c.exe)
 	if goruntime.GOOS == "darwin" && config.Home() == "" {
 		u = u.WithUserBin(filepath.Join(c.home, ".local", "bin"))
 	}

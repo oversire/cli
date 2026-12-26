@@ -19,9 +19,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -81,7 +81,7 @@ func newReleaseFeed(t *testing.T) *releaseFeed {
 	_, _ = tw.Write([]byte("new")) //nolint:errcheck // a buffer
 	tw.Close()
 	gz.Close()
-	name := update.ArchiveName("0.2.0", "linux", "amd64")
+	name := selfupdate.ArchiveName("0.2.0", "linux", "amd64")
 	sum := sha256.Sum256(buf.Bytes())
 	dl := "https://gh/o/cli/releases/download/v0.2.0/"
 	return &releaseFeed{files: map[string][]byte{dl + name: buf.Bytes(), dl + "checksums.txt": []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")}}
@@ -120,8 +120,8 @@ func TestUpdateWithoutDaemonMoves(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(binDir, 0o755) })
 	userBin := filepath.Join(c.home, ".local", "bin")
 	c.exe = exe
-	c.updater = func(exe string) *update.Updater {
-		return update.NewUpdater(newReleaseFeed(t), run, "https://gh/o/cli/releases/latest", "0.1.0", "linux", "amd64", exe).WithUserBin(userBin)
+	c.updater = func(exe string) *selfupdate.Updater {
+		return selfupdate.NewUpdater(newReleaseFeed(t), run, "https://gh/o/cli/releases/latest", "0.1.0", "linux", "amd64", exe).WithUserBin(userBin)
 	}
 	c.service = service.NewManager("darwin", c.home, 501, exe, run)
 	if err := os.MkdirAll(filepath.Dir(c.service.PlistPath()), 0o755); err != nil {

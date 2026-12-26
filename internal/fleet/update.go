@@ -1,11 +1,11 @@
-package update
+package fleet
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,9 +13,48 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
+
+// UpdateStatus is the last self-update check of a daemon.
+type UpdateStatus struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	Latest    string    `json:"latest,omitempty"`
+	Installed string    `json:"installed,omitempty"` // the daemon restarts with it
+	Error     string    `json:"error,omitempty"`
+	Fix       string    `json:"fix,omitempty"` // an UpdateFix value
+}
+
+// The values of UpdateStatus.Fix. The set is open.
+const UpdateFixMove = "move" // the folder of the binary is not writable: move the install to ~/.local/bin
+
+// Result is one check. Installed is empty when this build is the latest.
+// After a move, Exe is the new binary and From is the old one. Both are empty for an install in place.
+type Result struct {
+	Latest, Installed string
+	Exe, From         string
+}
+
+// WriteError is a binary folder that the user cannot write. Move is the folder of a failed move, if any.
+type WriteError struct {
+	Dir  string
+	Exe  string
+	Move string
+	Err  error
+}
+
+func (e *WriteError) Error() string {
+	msg := fmt.Sprintf("update: no write access to %s. Give your user write access to it, or remove %s and install the CLI again with install.sh", e.Dir, e.Exe)
+	if e.Move != "" {
+		msg += fmt.Sprintf(", and the move to %s failed: %v", e.Move, e.Err)
+	}
+	return msg
+}
+
+func (e *WriteError) Unwrap() error { return e.Err }
+
+// ErrDev: a dev build does not update.
+var ErrDev = errors.New("update: a dev build does not update")
 
 const (
 	firstCheck  = time.Minute
@@ -24,21 +63,20 @@ const (
 	// followGap is the first gap between two hints for one home version. It doubles up to leadEvery.
 	// The redirect of LatestURL can give the old tag for some time after a release.
 	followGap = time.Minute
-	timeout   = 5 * time.Minute
 )
 
-// Checker installs a newer release (Updater).
+// Checker installs a newer release (selfupdate.Updater).
 type Checker interface {
 	Check(ctx context.Context) (Result, error)
 }
 
-// EventAdder takes the event rows of the loop (capture.Writer).
-type EventAdder interface {
-	AddSession(ctx context.Context, session string, d wire.EventDraft)
+// eventAdder takes the event rows of the loop (session.Writer).
+type eventAdder interface {
+	AddSession(ctx context.Context, session string, d event.Draft)
 }
 
-// Group tells the loop its place in the group (group.Syncer).
-type Group interface {
+// updateGroup tells the loop its place in the group (Syncer).
+type updateGroup interface {
 	Home() bool
 	HintUpdates(ctx context.Context)
 	HintUpdate(ctx context.Context, machine string) (known, sent bool)
@@ -53,12 +91,12 @@ type Loop struct {
 
 	hints     chan struct{}
 	installed chan Result
-	events    EventAdder
-	group     Group
+	events    eventAdder
+	group     updateGroup
 
 	run      sync.Mutex // one check at a time
 	mu       sync.Mutex
-	status   *wire.UpdateStatus
+	status   *UpdateStatus
 	last     Result
 	followed string    // last home version that made a hint
 	followAt time.Time // time of that hint
@@ -74,13 +112,13 @@ func NewLoop(u Checker, current string, clock func() time.Time) *Loop {
 }
 
 // WithEvents writes the daemon.moved and daemon.updated rows. nil turns it off. Call it before Run.
-func (l *Loop) WithEvents(a EventAdder) *Loop {
+func (l *Loop) WithEvents(a eventAdder) *Loop {
 	l.events = a
 	return l
 }
 
 // WithGroup sets the group. The home checks more often than a member. Call it before Run.
-func (l *Loop) WithGroup(g Group) *Loop {
+func (l *Loop) WithGroup(g updateGroup) *Loop {
 	l.group = g
 	return l
 }
@@ -127,8 +165,8 @@ func (l *Loop) Arrived(ctx context.Context, prev string) {
 			exe = real
 		}
 		pl, _ := json.Marshal(map[string]string{"from": prev, "to": l.current, "exe": exe})
-		l.events.AddSession(ctx, "", wire.EventDraft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
-			Kind: wire.KindDaemonUpdated, Via: "daemon", ActorType: wire.ActorSystem,
+		l.events.AddSession(ctx, "", event.Draft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+			Kind: KindDaemonUpdated, Via: "daemon", ActorType: event.ActorSystem,
 			Summary: "oversire " + prev + " → " + l.current, Payload: pl})
 	}
 	if l.group != nil && l.group.Home() {
@@ -148,7 +186,7 @@ func (l *Loop) Hint() {
 }
 
 // Status gives the last check. nil before the first check.
-func (l *Loop) Status() *wire.UpdateStatus {
+func (l *Loop) Status() *UpdateStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.status == nil {
@@ -174,27 +212,27 @@ func (l *Loop) Run(ctx context.Context) {
 			return
 		}
 		if s.Installed != "" {
-			l.done(ctx, l.lastResult())
+			l.HandOver(ctx)
 			return
 		}
 		timer.Reset(l.every())
 	}
 }
 
-// Check runs one check now. The caller sends Installed to done after it answers its client.
-func (l *Loop) Check(ctx context.Context) (wire.UpdateStatus, error) {
+// Check runs one check now. After an install, the caller calls HandOver when it has answered its client.
+func (l *Loop) Check(ctx context.Context) (UpdateStatus, error) {
 	l.run.Lock()
 	defer l.run.Unlock()
 	r, err := l.u.Check(ctx)
 	if errors.Is(err, ErrDev) {
-		return wire.UpdateStatus{CheckedAt: l.clock(), Error: err.Error()}, err
+		return UpdateStatus{CheckedAt: l.clock(), Error: err.Error()}, err
 	}
-	s := wire.UpdateStatus{CheckedAt: l.clock(), Latest: r.Latest, Installed: r.Installed}
+	s := UpdateStatus{CheckedAt: l.clock(), Latest: r.Latest, Installed: r.Installed}
 	if err != nil {
 		s.Error = err.Error()
 		var we *WriteError
 		if errors.As(err, &we) {
-			s.Fix = wire.UpdateFixMove
+			s.Fix = UpdateFixMove
 		}
 		l.Log.Warn("update check failed", "err", err)
 	}
@@ -209,7 +247,7 @@ func (l *Loop) Check(ctx context.Context) (wire.UpdateStatus, error) {
 }
 
 // failed writes the daemon.update_failed row. The caller calls it once for each new error text.
-func (l *Loop) failed(ctx context.Context, s wire.UpdateStatus) {
+func (l *Loop) failed(ctx context.Context, s UpdateStatus) {
 	if l.events == nil {
 		return
 	}
@@ -223,32 +261,21 @@ func (l *Loop) failed(ctx context.Context, s wire.UpdateStatus) {
 		pl["fix"] = s.Fix
 	}
 	raw, _ := json.Marshal(pl)
-	l.events.AddSession(ctx, "", wire.EventDraft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
-		Kind: wire.KindDaemonUpdateFailed, Via: "daemon", ActorType: wire.ActorSystem,
-		Summary: cut(summary, 200), Payload: raw})
+	l.events.AddSession(ctx, "", event.Draft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
+		Kind: KindDaemonUpdateFailed, Via: "daemon", ActorType: event.ActorSystem,
+		Summary: app.ClipWithEllipsis(summary, 200), Payload: raw})
 }
 
-// cut shortens s to n runes.
-func cut(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
-}
-
-func (l *Loop) lastResult() Result {
+// HandOver gives the install of the last check to Installed. After a move, it writes the daemon.moved row first.
+func (l *Loop) HandOver(ctx context.Context) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.last
-}
-
-// done hands an install to the daemon. After a move, it writes the daemon.moved row first.
-func (l *Loop) done(ctx context.Context, r Result) {
+	r := l.last
+	l.mu.Unlock()
 	if r.Exe != "" && l.events != nil {
 		now := l.clock()
 		pl, _ := json.Marshal(map[string]string{"from": r.From, "to": r.Exe, "version": r.Installed, "reason": "no-write-access"})
-		l.events.AddSession(ctx, "", wire.EventDraft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
-			Kind: wire.KindDaemonMoved, Via: "daemon", ActorType: wire.ActorSystem,
+		l.events.AddSession(ctx, "", event.Draft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+			Kind: KindDaemonMoved, Via: "daemon", ActorType: event.ActorSystem,
 			Summary: "Moved oversire from " + filepath.Dir(r.From) + " to " + filepath.Dir(r.Exe) + ": no write access", Payload: pl})
 	}
 	select {
@@ -257,45 +284,10 @@ func (l *Loop) done(ctx context.Context, r Result) {
 	}
 }
 
-// Routes: POST /v1/update checks now and answers the UpdateStatus. With ?hint=1 it asks for a check and answers 202 at once.
-// With ?machine=NAME the home asks that member to check, and answers 202. home sends this form of a member to the home.
-// After an install, the daemon restarts.
-func (l *Loop) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	member := home(func(w http.ResponseWriter, r *http.Request) {
-		machine := r.URL.Query().Get("machine")
-		known, sent := false, false
-		if l.group != nil {
-			known, sent = l.group.HintUpdate(r.Context(), machine)
-		}
-		switch {
-		case !known:
-			server.WriteError(w, http.StatusNotFound, "The group has no other machine "+machine+".")
-		case !sent:
-			server.WriteError(w, http.StatusBadGateway, machine+" does not answer. It updates when it sees the home again.")
-		default:
-			server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
-		}
-	})
-	return []server.Route{{Pattern: "POST /v1/update", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("machine") {
-			member(w, r)
-			return
-		}
-		if r.URL.Query().Get("hint") == "1" {
-			l.Hint()
-			server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
-		defer cancel()
-		s, _ := l.Check(ctx)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s)
-		if s.Installed != "" {
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
-			}
-			l.done(r.Context(), l.lastResult())
-		}
-	}}}
+// HintMember asks a member of the group to check now. known is false also when the loop has no group.
+func (l *Loop) HintMember(ctx context.Context, machine string) (known, sent bool) {
+	if l.group == nil {
+		return false, false
+	}
+	return l.group.HintUpdate(ctx, machine)
 }

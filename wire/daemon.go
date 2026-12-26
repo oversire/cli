@@ -1,10 +1,6 @@
 package wire
 
-import (
-	"time"
-
-	"github.com/oversire/cli/internal/fleet"
-)
+import "github.com/oversire/cli/internal/fleet"
 
 // Values of the roles of a daemon. Open set.
 const (
@@ -72,17 +68,10 @@ const (
 	FeatureTickets          = fleet.FeatureTickets // the built-in ticket store, and the /v1/tickets routes that move it
 )
 
-// UpdateStatus is the last self-update check of a daemon.
-type UpdateStatus struct {
-	CheckedAt time.Time `json:"checkedAt"`
-	Latest    string    `json:"latest,omitempty"`
-	Installed string    `json:"installed,omitempty"` // the daemon restarts with it
-	Error     string    `json:"error,omitempty"`
-	Fix       string    `json:"fix,omitempty"` // an UpdateFix value
-}
+// UpdateStatus and UpdateFixMove are in internal/fleet.
+type UpdateStatus = fleet.UpdateStatus
 
-// The values of UpdateStatus.Fix. The set is open.
-const UpdateFixMove = "move" // the folder of the binary is not writable: move the install to ~/.local/bin
+const UpdateFixMove = fleet.UpdateFixMove
 
 // DaemonListen holds host:port addresses.
 type DaemonListen struct {

@@ -22,9 +22,9 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -130,7 +130,7 @@ func (c *cli) run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	updates := update.NewLoop(c.newUpdater(), version, time.Now)
+	updates := fleet.NewLoop(c.newUpdater(), version, time.Now)
 	updates.Log = c.log
 
 	var tasks []func(context.Context) error
