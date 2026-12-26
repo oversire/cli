@@ -206,28 +206,82 @@ func (b *Broker) envNames() []string {
 	return b.o.EnvNames()
 }
 
+// runRequest is a request on its way to a run.
+type runRequest struct {
+	req       wire.VerifyRequest // Dir is absolute
+	run       wire.VerifyRun     // the record of a new run
+	in        Input
+	haveInput bool
+	root      string   // of the repo; the folder of the command when there is no key
+	argv      []string // what runs; a selection of the test map changes it
+	build     bool     // the command leaves a product in its folder
+	hidden    bool     // the command can hide its exit code
+	flight    string   // a new request with the same flight key joins this run
+	viaHome   bool     // the ledger of home answers for the key
+	placement wire.VerifyPlacement
+	picked    bool // the run can go to another machine
+	machine   string
+	install   []wire.VerifyToolchain
+}
+
+// noCache is true when no earlier result counts. An exit code that can be hidden proves nothing.
+func (r *runRequest) noCache() bool { return r.req.Fresh || r.hidden }
+
 // Request starts a run, or answers from the ledger or from a run of the same key.
 func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.VerifyRunAnswer, error) {
+	dir, err := checkRequest(req)
+	if err != nil {
+		return wire.VerifyRunAnswer{}, err
+	}
+	req.Dir = dir
+	r, err := b.newRequest(ctx, req)
+	if err != nil {
+		return wire.VerifyRunAnswer{}, err
+	}
+	if a, done, err := b.selectUnits(ctx, r); done || err != nil {
+		return a, err
+	}
+	if r.hidden {
+		r.run.Full = false
+	}
+	if r.run.Key != "" {
+		r.flight = r.run.Key
+		if r.build {
+			r.flight += "|" + dir // a build product is in one folder
+		}
+	}
+	if a, done, err := b.claimHome(ctx, r); done || err != nil {
+		return a, err
+	}
+	b.pickMachine(ctx, r)
+	return b.joinOrStart(ctx, r)
+}
+
+// checkRequest checks the command and the folder of a request, and gives the absolute folder.
+func checkRequest(req wire.VerifyRequest) (string, error) {
 	if len(req.Argv) == 0 || req.Argv[0] == "" {
-		return wire.VerifyRunAnswer{}, server.Refuse(server.Invalid, "Give the test command after --.")
+		return "", server.Refuse(server.Invalid, "Give the test command after --.")
 	}
 	dir, err := filepath.Abs(req.Dir)
 	if req.Dir == "" || err != nil {
-		return wire.VerifyRunAnswer{}, server.Refuse(server.Invalid, "Give the folder of the command.")
+		return "", server.Refuse(server.Invalid, "Give the folder of the command.")
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return wire.VerifyRunAnswer{}, server.Refuse(server.Invalid, "The folder %s does not exist.", req.Dir)
+		return "", server.Refuse(server.Invalid, "The folder %s does not exist.", req.Dir)
 	}
-	req.Dir = dir
+	return dir, nil
+}
+
+// newRequest reads the input of the command and makes the record of a new run.
+func (b *Broker) newRequest(ctx context.Context, req wire.VerifyRequest) (*runRequest, error) {
+	dir := req.Dir
 	tool, compiles := shellcmd.Describe(req.Argv)
-	build := leavesProduct(req.Argv)
 	run := wire.VerifyRun{
 		ID: newID("vr_"), Dir: dir, Command: joinArgv(req.Argv), Tool: tool, Full: true, Machine: b.o.Machine, Requester: b.o.Machine,
 		Session: req.Session, State: wire.VerifyQueued, QueuedAt: b.clock(),
 	}
 	root := dir
 	in, err := b.keyer.Input(ctx, req, b.envNames())
-	haveInput := err == nil
 	switch {
 	case err == nil:
 		run.Key, run.Repo, run.Tree, run.Head, run.Clean = in.Key(), in.Repo, in.Tree, in.Head, in.Clean
@@ -236,7 +290,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 			run.Path = in.Dir
 		}
 	case ctx.Err() != nil:
-		return wire.VerifyRunAnswer{}, ctx.Err()
+		return nil, ctx.Err()
 	default:
 		var nr *NotRepoError
 		if !errors.As(err, &nr) {
@@ -245,145 +299,177 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		run.Repo = filepath.Base(dir)
 	}
 	if here := wire.VerifyOSName(runtime.GOOS); !compiles && len(in.OS) > 0 && !slices.Contains(in.OS, here) {
-		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "Verify runs the tests of %s only on %s. This machine is %s.", in.Repo, strings.Join(in.OS, ", "), here)
+		return nil, server.Refuse(server.Conflict, "Verify runs the tests of %s only on %s. This machine is %s.", in.Repo, strings.Join(in.OS, ", "), here)
 	}
 	run.Item = runItem(dir, in.Branch, req.Item)
-	argv := req.Argv
-	_, hidden := HidesExit(argv)
-	noCache := req.Fresh || hidden // an earlier exit code 0 proves nothing
-	if haveInput && !build && b.Selector != nil {
-		sel, err := b.Selector.Select(ctx, testmap.Request{Dir: runDir(in.Root, in.Dir), Root: in.Root, Repo: in.Repo, Head: in.Head,
-			Argv: req.Argv, Inputs: in.Globals(), Full: req.Full || req.Fresh})
-		switch {
-		case err != nil:
-			if ctx.Err() != nil {
-				return wire.VerifyRunAnswer{}, ctx.Err()
-			}
-			b.log.Warn("verify: the test map cannot select; the command runs as it is", "dir", dir, "err", err)
-		case sel.Mode == wire.SelectCached:
-			return b.cachedUnits(ctx, run, sel)
-		case sel.Mode == wire.SelectSome || sel.Mode == wire.SelectAll:
-			argv = sel.Argv
-			run.Key, run.Command, run.Full, run.Selection = sel.RunKey, joinArgv(argv), sel.Mode == wire.SelectAll, &sel
-			in.Argv = argv
-		default:
-			run.Selection = &sel
-		}
-	}
-	if hidden {
-		run.Full = false
-	}
-	flight := ""
-	if run.Key != "" {
-		flight = run.Key
-		if build {
-			flight += "|" + dir // a build product is in one folder
-		}
-	}
+	_, hidden := HidesExit(req.Argv)
+	return &runRequest{req: req, run: run, in: in, haveInput: err == nil, root: root, argv: req.Argv, build: leavesProduct(req.Argv), hidden: hidden}, nil
+}
 
-	// The home ledger answers for a key. A build command stays with the local ledger: its product is in one folder.
-	viaHome := b.home != nil && run.Key != "" && !build
-	pl := DefaultPlacement() // an old home sends none
-	if viaHome {
-		ans, err := b.claim(ctx, wire.VerifyClaim{Key: run.Key, Repo: run.Repo, Machine: b.o.Machine, Tree: run.Tree, Full: req.Full, Fresh: noCache})
-		switch {
-		case err == nil:
-			if a, done := b.answerClaim(ans); done {
-				return a, nil
-			}
-			run.ID = ans.Run.ID
-			if ans.Placement != nil {
-				pl = *ans.Placement
-			}
-		case homeGone(err):
-			b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
-			viaHome = false
-		default:
+// selectUnits lets the test map narrow the command. done is true when the units of the command all passed before.
+func (b *Broker) selectUnits(ctx context.Context, r *runRequest) (a wire.VerifyRunAnswer, done bool, err error) {
+	if !r.haveInput || r.build || b.Selector == nil {
+		return a, false, nil
+	}
+	sel, err := b.Selector.Select(ctx, testmap.Request{Dir: runDir(r.in.Root, r.in.Dir), Root: r.in.Root, Repo: r.in.Repo, Head: r.in.Head,
+		Argv: r.req.Argv, Inputs: r.in.Globals(), Full: r.req.Full || r.req.Fresh})
+	switch {
+	case err != nil:
+		if ctx.Err() != nil {
+			return a, false, ctx.Err()
+		}
+		b.log.Warn("verify: the test map cannot select; the command runs as it is", "dir", r.req.Dir, "err", err)
+	case sel.Mode == wire.SelectCached:
+		a, err = b.cachedUnits(ctx, r.run, sel)
+		return a, true, err
+	case sel.Mode == wire.SelectSome || sel.Mode == wire.SelectAll:
+		r.argv = sel.Argv
+		r.run.Key, r.run.Command, r.run.Full, r.run.Selection = sel.RunKey, joinArgv(sel.Argv), sel.Mode == wire.SelectAll, &sel
+		r.in.Argv = sel.Argv
+	default:
+		r.run.Selection = &sel
+	}
+	return a, false, nil
+}
+
+// claimHome asks the ledger of home for the key. done is true when a pass or a run of another request answers.
+// A build command stays with the local ledger: its product is in one folder.
+func (b *Broker) claimHome(ctx context.Context, r *runRequest) (a wire.VerifyRunAnswer, done bool, err error) {
+	r.viaHome = b.home != nil && r.run.Key != "" && !r.build
+	r.placement = DefaultPlacement() // an old home sends none
+	if !r.viaHome {
+		return a, false, nil
+	}
+	ans, err := b.claim(ctx, wire.VerifyClaim{Key: r.run.Key, Repo: r.run.Repo, Machine: b.o.Machine, Tree: r.run.Tree, Full: r.req.Full, Fresh: r.noCache()})
+	switch {
+	case err == nil:
+		if a, done = b.answerClaim(ans); done {
+			return a, true, nil
+		}
+		r.run.ID = ans.Run.ID
+		if ans.Placement != nil {
+			r.placement = *ans.Placement
+		}
+	case homeGone(err):
+		b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
+		r.viaHome = false
+	default:
+		return a, false, err
+	}
+	return a, false, nil
+}
+
+// pickMachine chooses the machine of a run that can go to another one.
+func (b *Broker) pickMachine(ctx context.Context, r *runRequest) {
+	r.picked = r.viaHome && b.place != nil && r.haveInput && r.in.Head != "" && b.place.ShouldPlace(ctx, r.placement.Place, r.in, r.req.Full)
+	if !r.picked {
+		return
+	}
+	c := b.place.Pick(ctx, r.in, r.placement.Order, b.Load(), nil)
+	r.machine, r.install = c.Machine, c.Install
+	switch {
+	case r.machine != "":
+		r.run.Machine = r.machine
+	case c.Here && c.Why != "":
+		r.run.Reason = "Ran here. " + c.Why
+	case !c.Here && c.Why != "":
+		r.run.Reason = "Ran here. No machine can take it. " + c.Why
+	}
+}
+
+// joinOrStart answers with a pass or a run of this machine that fits, else it starts a new run.
+func (b *Broker) joinOrStart(ctx context.Context, r *runRequest) (wire.VerifyRunAnswer, error) {
+	b.mu.Lock()
+	answer, err := b.reuseLocked(ctx, r)
+	if err != nil || answer != nil {
+		b.mu.Unlock()
+		if err != nil {
 			return wire.VerifyRunAnswer{}, err
 		}
-	}
-
-	machine := ""
-	var install []wire.VerifyToolchain
-	picked := viaHome && b.place != nil && haveInput && in.Head != "" && b.place.ShouldPlace(ctx, pl.Place, in, req.Full)
-	if picked {
-		c := b.place.Pick(ctx, in, pl.Order, b.Load(), nil)
-		machine, install = c.Machine, c.Install
-		switch {
-		case machine != "":
-			run.Machine = machine
-		case c.Here && c.Why != "":
-			run.Reason = "Ran here. " + c.Why
-		case !c.Here && c.Why != "":
-			run.Reason = "Ran here. No machine can take it. " + c.Why
-		}
-	}
-
-	b.mu.Lock()
-	if flight != "" && !viaHome {
-		if !noCache {
-			pass, ok, err := b.ledger.Pass(ctx, run.Key)
-			if err != nil {
-				b.mu.Unlock()
-				return wire.VerifyRunAnswer{}, err
-			}
-			if ok && (!build || pass.Dir == dir) {
-				b.mu.Unlock()
-				if err := b.ledger.Answer(ctx, pass.ID, wire.VerifyCached, b.o.Machine); err != nil {
-					return wire.VerifyRunAnswer{}, err
-				}
-				pass, _ = b.ledger.Get(ctx, pass.ID)
-				return wire.VerifyRunAnswer{Run: pass, Answer: wire.VerifyCached}, nil
-			}
-		}
-		if l := b.flights[flight]; l != nil {
-			w := newID("w_")
-			l.waiters[w] = true
-			l.graceUntil = time.Time{}
-			b.mu.Unlock()
-			if err := b.ledger.Answer(ctx, l.run.ID, wire.VerifyShared, b.o.Machine); err != nil {
-				b.Leave(l.run.ID, w)
-				return wire.VerifyRunAnswer{}, err
-			}
-			got, err := b.Get(ctx, l.run.ID)
-			return wire.VerifyRunAnswer{Run: got, Answer: wire.VerifyShared, Waiter: w}, err
-		}
+		return answer()
 	}
 	waiter := newID("w_")
-	run.Waiters = 1
-	if viaHome {
-		err = b.ledger.Merge(ctx, run) // home made the row at the claim
-	} else {
-		err = b.ledger.Add(ctx, run)
-	}
+	r.run.Waiters = 1
+	l, rctx, err := b.addLocked(ctx, r, waiter)
+	b.mu.Unlock()
 	if err != nil {
-		b.mu.Unlock()
 		return wire.VerifyRunAnswer{}, err
 	}
-	rctx, cancel := context.WithCancel(obs.WithTrace(b.base, obs.Trace(ctx)))
-	l := &liveRun{trace: obs.Trace(ctx), run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
-		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
-	if picked {
-		l.in, l.remoteEnv, l.install, l.fresh, l.order = in, b.remoteEnv(req.Env), install, req.Fresh, pl.Order
-		l.movable, l.move = machine == "", make(chan Choice, 1)
-	}
-	b.live[run.ID] = l
-	if flight != "" {
-		b.flights[flight] = l
-	}
-	b.wg.Add(1)
-	b.mu.Unlock()
 	go b.execute(rctx, l)
 	if b.home != nil {
 		b.wg.Add(1)
 		go b.heartbeat(rctx, l)
 	}
-	if !viaHome {
-		if err := b.ledger.Answer(ctx, run.ID, wire.VerifyRan, b.o.Machine); err != nil {
+	if !r.viaHome {
+		if err := b.ledger.Answer(ctx, r.run.ID, wire.VerifyRan, b.o.Machine); err != nil {
 			b.log.Warn("verify: cannot record the answer", "err", err)
 		}
 	}
-	return wire.VerifyRunAnswer{Run: run, Answer: wire.VerifyRan, Waiter: waiter}, nil
+	return wire.VerifyRunAnswer{Run: r.run, Answer: wire.VerifyRan, Waiter: waiter}, nil
+}
+
+// reuseLocked finds the pass or the live run of this machine that answers r. The caller holds b.mu, and calls
+// answer with no lock. A nil answer: there is none. With a home, home finds them.
+func (b *Broker) reuseLocked(ctx context.Context, r *runRequest) (answer func() (wire.VerifyRunAnswer, error), err error) {
+	if r.flight == "" || r.viaHome {
+		return nil, nil
+	}
+	if !r.noCache() {
+		pass, ok, err := b.ledger.Pass(ctx, r.run.Key)
+		if err != nil {
+			return nil, err
+		}
+		if ok && (!r.build || pass.Dir == r.req.Dir) {
+			return func() (wire.VerifyRunAnswer, error) {
+				if err := b.ledger.Answer(ctx, pass.ID, wire.VerifyCached, b.o.Machine); err != nil {
+					return wire.VerifyRunAnswer{}, err
+				}
+				pass, _ = b.ledger.Get(ctx, pass.ID)
+				return wire.VerifyRunAnswer{Run: pass, Answer: wire.VerifyCached}, nil
+			}, nil
+		}
+	}
+	l := b.flights[r.flight]
+	if l == nil {
+		return nil, nil
+	}
+	w := newID("w_")
+	l.waiters[w] = true
+	l.graceUntil = time.Time{}
+	return func() (wire.VerifyRunAnswer, error) {
+		if err := b.ledger.Answer(ctx, l.run.ID, wire.VerifyShared, b.o.Machine); err != nil {
+			b.Leave(l.run.ID, w)
+			return wire.VerifyRunAnswer{}, err
+		}
+		got, err := b.Get(ctx, l.run.ID)
+		return wire.VerifyRunAnswer{Run: got, Answer: wire.VerifyShared, Waiter: w}, err
+	}, nil
+}
+
+// addLocked writes the record of a new run and makes it live, with the context of the run. The caller holds b.mu.
+func (b *Broker) addLocked(ctx context.Context, r *runRequest, waiter string) (*liveRun, context.Context, error) {
+	var err error
+	if r.viaHome {
+		err = b.ledger.Merge(ctx, r.run) // home made the row at the claim
+	} else {
+		err = b.ledger.Add(ctx, r.run)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	rctx, cancel := context.WithCancel(obs.WithTrace(b.base, obs.Trace(ctx)))
+	l := &liveRun{trace: obs.Trace(ctx), run: r.run, flight: r.flight, argv: r.argv, env: envList(r.req.Env, r.run.ID), root: r.root, build: r.build, remote: r.machine,
+		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
+	if r.picked {
+		l.in, l.remoteEnv, l.install, l.fresh, l.order = r.in, b.remoteEnv(r.req.Env), r.install, r.req.Fresh, r.placement.Order
+		l.movable, l.move = r.machine == "", make(chan Choice, 1)
+	}
+	b.live[r.run.ID] = l
+	if r.flight != "" {
+		b.flights[r.flight] = l
+	}
+	b.wg.Add(1)
+	return l, rctx, nil
 }
 
 // cachedUnits answers a request whose units all passed before. The answer is a new passed record with the time
@@ -604,79 +690,102 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	if t != nil && !b.waitSlot(ctx, l, t) {
 		return
 	}
-	// A placed run goes back to its requester. A local run ends as an error.
-	fail := func(fault, why string) {
-		if l.placed {
-			b.handBack(l, fault, why)
-			return
-		}
-		b.end(l, wire.VerifyError, nil, why)
-	}
-	var setup func(context.Context, []string, io.Writer) error
-	var note string
+	var prepared Prepared // zero: the folder of the request is ready
 	if l.prepare != nil {
 		p, err := l.prepare(ctx)
 		if err != nil {
-			if ctx.Err() != nil {
-				b.end(l, wire.VerifyCancelled, nil, "")
-			} else {
-				fail(wire.EnvFaultPrepare, err.Error())
-			}
+			b.failSetup(ctx, l, wire.EnvFaultPrepare, err)
 			return
 		}
 		defer p.Cleanup()
-		setup, note = p.Setup, p.Note
+		prepared = p
 		b.mu.Lock()
 		l.run.Dir = p.Dir
 		b.mu.Unlock()
 	}
-	b.mu.Lock()
-	run, env := l.run, l.env
-	b.mu.Unlock()
-	if err := b.ensurePins(ctx, run, installTimeout); err != nil {
-		if ctx.Err() != nil {
-			b.end(l, wire.VerifyCancelled, nil, "")
-		} else {
-			fail(wire.EnvFaultToolchain, err.Error())
-		}
-		return
-	}
-	env, err := b.pinnedEnv(ctx, run.Toolchains, env)
-	if err != nil {
-		fail(wire.EnvFaultToolchain, "Cannot put the pinned tools on the PATH: "+err.Error())
+	run, env, ok := b.toolchainEnv(ctx, l)
+	if !ok {
 		return
 	}
 	b.mu.Lock()
 	dir, preface := l.run.Dir, l.preface
 	b.mu.Unlock()
-	w, err := b.logs.Create(run.ID)
+	w, out, ok := b.openLog(l, run.ID, preface, prepared.Note)
+	if !ok {
+		return
+	}
+	// The install runs while the run is queued, so the pass time does not include it.
+	if prepared.Setup != nil {
+		if err := prepared.Setup(ctx, env, out); err != nil {
+			_ = w.Close()
+			b.failSetup(ctx, l, wire.EnvFaultDeps, err)
+			return
+		}
+	}
+	running := b.setRunning(ctx, l, run)
+	res := b.runCommand(ctx, l, runDir(dir, l.relDir), env, out)
+	_ = w.Close()
+	release()
+	b.endCommand(l, running.ID, res)
+}
+
+// fail ends a run that cannot run its command. A placed run goes back to its requester. A local run ends as an error.
+func (b *Broker) fail(l *liveRun, fault, why string) {
+	if l.placed {
+		b.handBack(l, fault, why)
+		return
+	}
+	b.end(l, wire.VerifyError, nil, why)
+}
+
+// failSetup is fail for a step before the command. A step that the end of the run stopped gives a cancelled run.
+func (b *Broker) failSetup(ctx context.Context, l *liveRun, fault string, err error) {
+	if ctx.Err() != nil {
+		b.end(l, wire.VerifyCancelled, nil, "")
+		return
+	}
+	b.fail(l, fault, err.Error())
+}
+
+// toolchainEnv installs the pins of the run and puts them in its env. ok is false when the run has ended.
+func (b *Broker) toolchainEnv(ctx context.Context, l *liveRun) (run wire.VerifyRun, env []string, ok bool) {
+	b.mu.Lock()
+	run, env = l.run, l.env
+	b.mu.Unlock()
+	if err := b.ensurePins(ctx, run, installTimeout); err != nil {
+		b.failSetup(ctx, l, wire.EnvFaultToolchain, err)
+		return run, nil, false
+	}
+	env, err := b.pinnedEnv(ctx, run.Toolchains, env)
+	if err != nil {
+		b.fail(l, wire.EnvFaultToolchain, "Cannot put the pinned tools on the PATH: "+err.Error())
+		return run, nil, false
+	}
+	return run, env, true
+}
+
+// openLog makes the log of a run, with its first lines. ok is false when the run has ended.
+func (b *Broker) openLog(l *liveRun, id, preface, note string) (w io.Closer, out io.Writer, ok bool) {
+	file, err := b.logs.Create(id)
 	if err != nil {
 		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
-		return
+		return nil, nil, false
 	}
 	spans := newSpanReader(b.clock)
 	b.mu.Lock()
 	l.spans = spans
 	b.mu.Unlock()
-	out := &pokeWriter{w: w, b: b, l: l}
-	if preface != "" {
-		_, _ = io.WriteString(out, preface+"\n")
-	}
-	if note != "" {
-		_, _ = io.WriteString(out, note+"\n")
-	}
-	// The install runs while the run is queued, so the pass time does not include it.
-	if setup != nil {
-		if err := setup(ctx, env, out); err != nil {
-			_ = w.Close()
-			if ctx.Err() != nil {
-				b.end(l, wire.VerifyCancelled, nil, "")
-			} else {
-				fail(wire.EnvFaultDeps, err.Error())
-			}
-			return
+	out = &pokeWriter{w: file, b: b, l: l}
+	for _, text := range []string{preface, note} {
+		if text != "" {
+			_, _ = io.WriteString(out, text+"\n")
 		}
 	}
+	return file, out, true
+}
+
+// setRunning records the start of the command. It drops the env of the run.
+func (b *Broker) setRunning(ctx context.Context, l *liveRun, run wire.VerifyRun) wire.VerifyRun {
 	now, usual := b.clock(), b.usual(ctx, run)
 	b.mu.Lock()
 	l.run.State, l.run.StartedAt, l.run.UsualMs = wire.VerifyRunning, &now, usual
@@ -688,22 +797,28 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	}
 	b.publish(ctx, running)
 	b.poke(l)
-	rdir := runDir(dir, l.relDir)
-	spec := proc.Spec{Dir: rdir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background,
-		Started: func(pid int) { b.watchPID(l, pid) }}
+	return running
+}
+
+// runCommand runs the command in dir under the stall watch.
+func (b *Broker) runCommand(ctx context.Context, l *liveRun, dir string, env []string, out io.Writer) proc.Result {
 	watch := &linkWatch{w: out}
-	spec.Out = watch
+	spec := proc.Spec{Dir: dir, Argv: l.argv, Env: env, Out: watch, Timeout: b.o.Timeout, Background: b.o.Background,
+		Started: func(pid int) { b.watchPID(l, pid) }}
 	res := b.runner.Run(ctx, spec)
 	b.watchPID(l, 0)
 	// A slot keeps its build folder between trees. After a link error, build again from clean, one time.
-	if l.prepare != nil && watch.hit && res.Exit != 0 && res.Err == nil && !res.TimedOut && ctx.Err() == nil && cleanBuild(l.argv, rdir) {
+	if l.prepare != nil && watch.hit && res.Exit != 0 && res.Err == nil && !res.TimedOut && ctx.Err() == nil && cleanBuild(l.argv, dir) {
 		_, _ = io.WriteString(out, "\nVerify: link error in the slot. The build folder is removed and the run starts again.\n")
 		spec.Out = out
 		res = b.runner.Run(ctx, spec)
 		b.watchPID(l, 0)
 	}
-	_ = w.Close()
-	release()
+	return res
+}
+
+// endCommand writes the end of a run from the result of its command.
+func (b *Broker) endCommand(l *liveRun, id string, res proc.Result) {
 	exit := res.Exit
 	switch {
 	case res.Cancelled:
@@ -716,7 +831,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.end(l, wire.VerifyError, nil, "Cannot run the command: "+res.Err.Error())
 	case l.placed && (exit == 126 || exit == 127 || exit == 128):
 		why := fmt.Sprintf("The command exited with %d.", exit)
-		if last, _ := b.logs.Tail(running.ID, 1); last != "" {
+		if last, _ := b.logs.Tail(id, 1); last != "" {
 			why = fmt.Sprintf("The command exited with %d: %s", exit, last)
 		}
 		b.handBack(l, wire.EnvFaultExit, why)
@@ -1098,24 +1213,7 @@ func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.V
 	b.mu.Lock()
 	l := b.live[id]
 	if l != nil && max > 0 {
-		state, stall := l.run.State, l.run.Stall
-		t := time.NewTimer(max)
-		defer t.Stop()
-		// The end comes with done, after its row. Thus a done state is not a change here.
-		for waiting := true; waiting && (l.run.State.Done() || l.run.State == state && l.run.Stall.Equal(stall)); {
-			changed := l.changed
-			b.mu.Unlock()
-			select {
-			case <-changed:
-			case <-l.done:
-				waiting = false
-			case <-t.C:
-				waiting = false
-			case <-ctx.Done():
-				waiting = false
-			}
-			b.mu.Lock()
-		}
+		b.waitLiveLocked(ctx, l, max)
 		b.mu.Unlock()
 		return b.Get(ctx, id)
 	}
@@ -1130,9 +1228,37 @@ func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.V
 		}
 		return r, nil
 	}
+	return b.waitLedger(ctx, id, r, max)
+}
+
+// waitLiveLocked waits for the change of a run of this broker. The caller holds b.mu, which is free during the wait.
+func (b *Broker) waitLiveLocked(ctx context.Context, l *liveRun, max time.Duration) {
+	state, stall := l.run.State, l.run.Stall
+	t := time.NewTimer(max)
+	defer t.Stop()
+	// The end comes with done, after its row. Thus a done state is not a change here.
+	for waiting := true; waiting && (l.run.State.Done() || l.run.State == state && l.run.Stall.Equal(stall)); {
+		changed := l.changed
+		b.mu.Unlock()
+		select {
+		case <-changed:
+		case <-l.done:
+			waiting = false
+		case <-t.C:
+			waiting = false
+		case <-ctx.Done():
+			waiting = false
+		}
+		b.mu.Lock()
+	}
+}
+
+// waitLedger waits on home for the change of the run r of another machine.
+func (b *Broker) waitLedger(ctx context.Context, id string, r wire.VerifyRun, max time.Duration) (wire.VerifyRun, error) {
 	t := time.NewTimer(max)
 	defer t.Stop()
 	state, stall := r.State, r.Stall
+	var err error
 	for !r.State.Done() {
 		changed := b.ledger.Changes()
 		if r, err = b.ledger.Get(ctx, id); err != nil || r.State != state || !r.Stall.Equal(stall) {
@@ -1176,28 +1302,11 @@ func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait
 		since = 0
 	}
 	for {
-		b.mu.Lock()
-		var changed chan struct{}
-		var spans *spanReader
-		if l := b.live[id]; l != nil {
-			changed, spans = l.changed, l.spans
-		}
-		b.mu.Unlock()
-		run, err := b.ledger.Get(ctx, id)
-		if err != nil {
-			return wire.VerifyLog{}, err
-		}
-		lg, err := b.logs.Read(id, after, logChunk)
+		lg, changed, over, err := b.logNow(ctx, id, after, since)
 		if err != nil {
 			return lg, err
 		}
-		lg.Spans = run.Spans
-		if spans != nil {
-			lg.Spans = spans.since(since) // after the read of the log
-		}
-		over := run.State.Done()
 		if lg.Data != "" || over || wait <= 0 || changed == nil {
-			lg.Done = over && lg.Data == ""
 			return lg, nil
 		}
 		t := time.NewTimer(wait)
@@ -1213,6 +1322,32 @@ func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait
 		t.Stop()
 		wait -= time.Since(start)
 	}
+}
+
+// logNow reads the log of a run after an offset, with the parts that changed after since. over is true for a run that
+// has ended, and lg.Done when there is also no new data. changed closes at the next write of the log; it is nil for a
+// run that is not live.
+func (b *Broker) logNow(ctx context.Context, id string, after, since int64) (lg wire.VerifyLog, changed <-chan struct{}, over bool, err error) {
+	b.mu.Lock()
+	var spans *spanReader
+	if l := b.live[id]; l != nil {
+		changed, spans = l.changed, l.spans
+	}
+	b.mu.Unlock()
+	run, err := b.ledger.Get(ctx, id)
+	if err != nil {
+		return wire.VerifyLog{}, nil, false, err
+	}
+	if lg, err = b.logs.Read(id, after, logChunk); err != nil {
+		return lg, nil, false, err
+	}
+	lg.Spans = run.Spans
+	if spans != nil {
+		lg.Spans = spans.since(since) // after the read of the log
+	}
+	over = run.State.Done()
+	lg.Done = over && lg.Data == ""
+	return lg, changed, over, nil
 }
 
 // Leave removes a waiter. After the last waiter, the run goes on for Grace.
