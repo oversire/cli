@@ -12,8 +12,7 @@ The agent runtimes are not providers. See `adding-a-runtime.md`.
 
 ## 1. Rules
 
-- A code host or CI adapter is in `internal/adapter/<vendor>/`. It imports only `internal/core`, the modules and `internal/adapter`.
-- A tracker adapter is in `provider/<vendor>/`. It imports only `provider` and `wire` of this module.
+- An adapter is in `internal/adapter/<vendor>/`. It imports only `internal/core`, the modules and `internal/adapter`. Plane is the last adapter in `provider/plane/`.
 - An adapter does not import `os/exec`. All HTTP goes through `Env.HTTP`. All child processes go through `Env.Runner`.
 - Only `cmd/oversire` and test files import an adapter. Only test files import `providertest` and `adaptertest`.
 - A token never goes into a log, a fixture, a gate key or argv.
@@ -26,9 +25,9 @@ The ticket store of the daemon is the built-in tracker (`internal/tracker/builti
 
 ## 2. Make the package
 
-Make the folder of section 1. The package has one exported `Descriptor(env)` and one type for the adapter. `env` is `provider.Env` for a tracker. A package in `internal/` has its own `Env`, as `github.Env`.
+Make the folder of section 1. The package has one exported `Descriptor(env)` and one type for the adapter. `env` is the `Env` of the package, as `github.Env`.
 
-The next sections use the names of `provider`. A package in `internal/` uses the same names of `internal/vendors`, `internal/code` and `internal/checks`.
+The next sections use the names of `provider`. An adapter uses the same names of `internal/vendors`, `internal/tracker/source`, `internal/code` and `internal/checks`.
 
 ## 3. Fill in the descriptor
 
