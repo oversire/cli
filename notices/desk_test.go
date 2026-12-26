@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/server"
@@ -269,7 +270,7 @@ func TestNoticePress(t *testing.T) {
 	r.step()
 
 	mux := http.NewServeMux()
-	for _, route := range r.desk.Routes(r.srv.Do, func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range webserver.NoticeRoutes(r.desk, r.srv.Do, func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	press := func(by server.Caller, id, button, text string, header ...string) int {

@@ -6,19 +6,22 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"log/slog"
+	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
+	"github.com/oversire/cli/internal/notify/problems"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // Server gives the desk the clients of the daemon.
@@ -44,14 +47,14 @@ type Item struct {
 type Sources struct {
 	Home      func() bool
 	Settings  func() settings.Settings
-	Needs     func(ctx context.Context) wire.NeedsList
-	Questions func(ctx context.Context) []wire.QuestionRow
+	Needs     func(ctx context.Context) work.NeedsList
+	Questions func(ctx context.Context) []session.QuestionRow
 	Item      func(key string) (Item, bool)
-	Problems  func() []wire.Problem
+	Problems  func() []problems.Problem
 	Joins     func() []fleet.Pending
-	Runs      func(ctx context.Context) []wire.VerifyRun // queued and running
-	State     func() wire.StateOwner                     // who has the state of the automatic work
-	Flaky     func(repo, run string) bool                // the daemon runs the failed run again
+	Runs      func(ctx context.Context) []checks.VerifyRun // queued and running
+	State     func() fleet.StateOwner                      // who has the state of the automatic work
+	Flaky     func(repo, run string) bool                  // the daemon runs the failed run again
 }
 
 const (
@@ -63,7 +66,7 @@ const (
 
 // notice is one open notice.
 type notice struct {
-	wire.Notice
+	Notice
 	buttons []Button
 	source  string // the state that keeps it open: need, problem, join, stall, queue or state. Empty: an event.
 	row     string // the needs row
@@ -71,7 +74,7 @@ type notice struct {
 	hold    bool   // a state that only keeps an open notice, and opens none
 }
 
-func (n *notice) view(c notify.Viewer) wire.Notice {
+func (n *notice) view(c notify.Viewer) Notice {
 	out := n.Notice
 	out.Buttons = View(c, n.ID, n.buttons)
 	return out
@@ -82,7 +85,6 @@ type Desk struct {
 	s    Sources
 	srv  Server
 	now  func() time.Time
-	log  *slog.Logger
 	wake chan struct{}
 
 	mu      sync.Mutex
@@ -90,22 +92,22 @@ type Desk struct {
 	rows    map[string]string    // needs key: the row id that the desk saw
 	held    map[string][]Button  // the buttons of the popover rows
 	changes map[string]*itemDiff // item key: the changes of the last 2 minutes
-	events  []wire.Event
+	events  []event.Record
 	known   map[string]bool // the ids of the states that hold now, also of a closed notice
 	read    bool            // the desk read the states one time
-	after   []func(context.Context, wire.NeedsList)
+	after   []func(context.Context, work.NeedsList)
 }
 
 func NewDesk(s Sources, srv Server, now func() time.Time) *Desk {
-	return &Desk{s: s, srv: srv, now: now, log: slog.Default(), wake: make(chan struct{}, 1), open: map[string]*notice{},
+	return &Desk{s: s, srv: srv, now: now, wake: make(chan struct{}, 1), open: map[string]*notice{},
 		rows: map[string]string{}, held: map[string][]Button{}, changes: map[string]*itemDiff{}, known: map[string]bool{}}
 }
 
 // After adds fn, which runs after each step with the rows that wait. Call it before Run.
-func (d *Desk) After(fn func(context.Context, wire.NeedsList)) { d.after = append(d.after, fn) }
+func (d *Desk) After(fn func(context.Context, work.NeedsList)) { d.after = append(d.after, fn) }
 
 // Events takes new event rows (events.Store.Subscribe). It does not block.
-func (d *Desk) Events(rows []wire.Event) {
+func (d *Desk) Events(rows []event.Record) {
 	d.mu.Lock()
 	d.events = append(d.events, rows...)
 	d.mu.Unlock()
@@ -150,8 +152,8 @@ func (d *Desk) Step(ctx context.Context) {
 		return
 	}
 	list := d.s.Needs(ctx)
-	var questions []wire.QuestionRow
-	if slices.ContainsFunc(list.Rows, func(r wire.NeedsRow) bool { return r.Kind == wire.NeedsQuestion || r.Kind == wire.NeedsPermission }) {
+	var questions []session.QuestionRow
+	if slices.ContainsFunc(list.Rows, func(r work.NeedsRow) bool { return r.Kind == work.NeedsQuestion || r.Kind == work.NeedsPermission }) {
 		questions = d.s.Questions(ctx)
 	}
 	states := d.states(ctx)
@@ -181,7 +183,7 @@ func (d *Desk) put(n *notice) {
 		n.Thread = "oversire"
 	}
 	if set.Notices.Quiet.Covers(d.now()) {
-		n.Level, n.Sound = wire.NoticePassive, false
+		n.Level, n.Sound = NoticePassive, false
 	}
 	if _, err := fleet.ParseLinkPath(n.Route, ""); err != nil {
 		n.Route = "home"
@@ -207,9 +209,9 @@ func (d *Desk) send(n *notice) {
 	}
 	to := screens[i]
 	if n.sent != 0 && n.sent != to.ID {
-		d.srv.SendScreen(n.sent, wire.NoticeRemovedFrame{Type: wire.FrameNoticeRemoved, IDs: []string{n.ID}})
+		d.srv.SendScreen(n.sent, NoticeRemovedFrame{Type: FrameNoticeRemoved, IDs: []string{n.ID}})
 	}
-	if d.srv.SendScreen(to.ID, wire.NoticeFrame{Type: wire.FrameNotice, Notice: n.view(to.Viewer)}) {
+	if d.srv.SendScreen(to.ID, NoticeFrame{Type: FrameNotice, Notice: n.view(to.Viewer)}) {
 		n.sent = to.ID
 	}
 }
@@ -246,7 +248,7 @@ func (d *Desk) drop(ids ...string) {
 	}
 	for screen, gone := range bySent {
 		slices.Sort(gone)
-		d.srv.SendScreen(screen, wire.NoticeRemovedFrame{Type: wire.FrameNoticeRemoved, IDs: gone})
+		d.srv.SendScreen(screen, NoticeRemovedFrame{Type: FrameNoticeRemoved, IDs: gone})
 	}
 }
 
@@ -270,16 +272,11 @@ func (d *Desk) Keep(rows map[string][]Button) {
 	d.held = rows
 }
 
-// refused is a press that the daemon does not run.
-type refused struct {
-	status int
-	msg    string
-}
-
-func (e *refused) Error() string { return e.msg }
+// ErrReadOnly refuses a button that a "Read and answer" browser cannot press.
+var ErrReadOnly = errors.New("This browser can only read and answer.") //nolint:staticcheck // a person reads the text
 
 // Press runs one button of a notice or of a popover row for the person by.
-func (d *Desk) Press(ctx context.Context, by notify.Viewer, run Run, id string, p wire.NoticePress) error {
+func (d *Desk) Press(ctx context.Context, by notify.Viewer, run Run, id string, p NoticePress) error {
 	d.mu.Lock()
 	var buttons []Button
 	n := d.open[id]
@@ -289,18 +286,18 @@ func (d *Desk) Press(ctx context.Context, by notify.Viewer, run Run, id string, 
 	buttons = append(buttons, d.held[id]...)
 	d.mu.Unlock()
 	if len(buttons) == 0 {
-		return &refused{http.StatusConflict, "This notice is closed."}
+		return app.Refuse(app.Conflict, "This notice is closed.")
 	}
 	i := slices.IndexFunc(buttons, func(b Button) bool { return b.ID == p.Button && b.Run != nil })
 	if i < 0 {
-		return &refused{http.StatusBadRequest, "This notice has no such button."}
+		return app.Refuse(app.Invalid, "This notice has no such button.")
 	}
 	b := buttons[i]
 	switch {
 	case by.ReadOnly && !b.Answers:
-		return &refused{http.StatusForbidden, "This browser can only read and answer."}
+		return ErrReadOnly
 	case b.Input != "" && strings.TrimSpace(p.Text) == "":
-		return &refused{http.StatusBadRequest, "Write a text."}
+		return app.Refuse(app.Invalid, "Write a text.")
 	}
 	var body []byte
 	if b.Run.Body != nil {
@@ -330,10 +327,10 @@ func (d *Desk) Press(ctx context.Context, by notify.Viewer, run Run, id string, 
 }
 
 // Page gives the open notices with the buttons of the viewer, the newest first.
-func (d *Desk) Page(c notify.Viewer) wire.NoticesPage {
+func (d *Desk) Page(c notify.Viewer) NoticesPage {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := wire.NoticesPage{Notices: []wire.Notice{}}
+	out := NoticesPage{Notices: []Notice{}}
 	for _, n := range slices.Backward(d.list()) {
 		out.Notices = append(out.Notices, n.view(c))
 	}
@@ -345,59 +342,8 @@ func (d *Desk) Test() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.drop("test")
-	n := &notice{Notice: wire.Notice{ID: "test", Title: "OverSire test notice", Body: "Notices work on this screen.",
-		Level: wire.NoticeActive, Route: "settings"}}
+	n := &notice{Notice: Notice{ID: "test", Title: "OverSire test notice", Body: "Notices work on this screen.",
+		Level: NoticeActive, Route: "settings"}}
 	d.put(n)
 	return n.sent != 0
-}
-
-// Routes gives the notice routes. do runs a request of this daemon, and wrap sends the call of a member to the home.
-func (d *Desk) Routes(do func(ctx context.Context, by server.Caller, method, path string, body []byte) (int, []byte),
-	wrap func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	press := func(w http.ResponseWriter, r *http.Request) {
-		if strings.TrimSpace(r.Header.Get(server.AgentHeader)) != "" {
-			server.WriteError(w, http.StatusForbidden, "A person presses a notice button.")
-			return
-		}
-		var p wire.NoticePress
-		if !server.Decode(w, r, 64<<10, "notice: ", &p) {
-			return
-		}
-		by, _ := server.CallerFrom(r.Context())
-		run := func(ctx context.Context, method, path string, body []byte) error {
-			status, out := do(ctx, by, method, path, body)
-			if status < http.StatusMultipleChoices {
-				return nil
-			}
-			var e struct {
-				Error string `json:"error"`
-			}
-			_ = json.Unmarshal(out, &e)
-			return &refused{status, cmp.Or(e.Error, http.StatusText(status))}
-		}
-		if err := d.Press(r.Context(), by.Viewer(), run, r.PathValue("id"), p); err != nil {
-			status := http.StatusInternalServerError
-			if e, ok := err.(*refused); ok {
-				status = e.status
-			}
-			server.WriteError(w, status, err.Error())
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}
-	return []server.Route{
-		{Pattern: "GET /v1/notices", Access: server.Member, Handle: wrap(func(w http.ResponseWriter, r *http.Request) {
-			c, _ := server.CallerFrom(r.Context())
-			server.WriteJSON(w, http.StatusOK, d.Page(c.Viewer()))
-		})},
-		{Pattern: "POST /v1/notices/{id}/press", Access: server.Member,
-			Handle: wrap(server.RefuseDaemonUnlessForwarded("A daemon does not press a notice button.", press))},
-		{Pattern: "POST /v1/notices/test", Access: server.Member, Handle: wrap(func(w http.ResponseWriter, r *http.Request) {
-			if !d.Test() {
-				server.WriteError(w, http.StatusServiceUnavailable, "No client can show a notice now. `oversire notice ls` shows the notice.")
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		})},
-	}
 }

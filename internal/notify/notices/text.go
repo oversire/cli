@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 var (
@@ -17,5 +17,5 @@ var (
 // excerpt gives the plain text of a Markdown text on one line, clipped to limit bytes.
 func excerpt(markdown string, limit int) string {
 	text := marks.Replace(linked.ReplaceAllString(hidden.ReplaceAllString(markdown, " "), "$1"))
-	return wire.ClipWithEllipsis(strings.Join(strings.Fields(text), " "), limit)
+	return app.ClipWithEllipsis(strings.Join(strings.Fields(text), " "), limit)
 }

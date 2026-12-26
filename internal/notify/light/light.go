@@ -1,32 +1,31 @@
-// Package statuslight gives the light of the menu bar (OVERSIRE-1323).
-package statuslight
+// Package light gives the light of the menu bar (OVERSIRE-1323).
+package light
 
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/notify"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const testWait = 2 * time.Minute // a test that waits longer shows the wait mark
 
 // Sources are the reads of the light. Each one is on this machine.
 type Sources struct {
-	Needs   func(ctx context.Context) wire.NeedsList
-	Runs    func() map[string][]wire.CIRun // by repo
-	Ignored func() map[string]wire.IgnoredFailure
-	Tests   func(ctx context.Context) []wire.VerifyRun // queued and running
-	Limits  func() wire.AgentAccountsPage
+	Needs   func(ctx context.Context) work.NeedsList
+	Runs    func() map[string][]checks.CIRun // by repo
+	Ignored func() map[string]checks.IgnoredFailure
+	Tests   func(ctx context.Context) []checks.VerifyRun // queued and running
+	Limits  func() agent.AgentAccountsPage
 	Problem func() int
 	Unread  func() int // nil or a zero when the unread dot is off
 	Shots   func() int // the screenshots that wait in the snap baskets
@@ -45,28 +44,30 @@ type Light struct {
 	now func() time.Time
 
 	mu   sync.Mutex
-	last *wire.StatusLight
+	last *StatusLight
 }
 
 func NewLight(s Sources, srv Server, now func() time.Time) *Light {
 	return &Light{s: s, srv: srv, now: now}
 }
 
-// Read gives the light for the rows of Needs you.
-func (l *Light) Read(ctx context.Context, list wire.NeedsList) wire.StatusLight {
+// Current gives the light for the rows of Needs you that wait now.
+func (l *Light) Current(ctx context.Context) StatusLight { return l.read(ctx, l.s.Needs(ctx)) }
+
+func (l *Light) read(ctx context.Context, list work.NeedsList) StatusLight {
 	var active, any, failed bool
 	var stuck int
 	ignored := l.s.Ignored()
 	for _, runs := range l.s.Runs() {
 		any = any || len(runs) > 0
-		waits := provider.StuckRuns(runs, l.now())
+		waits := checks.StuckRuns(runs, l.now())
 		stuck += len(waits)
-		active = active || slices.ContainsFunc(runs, func(r wire.CIRun) bool {
-			return r.Status != "completed" && !slices.ContainsFunc(waits, func(s provider.StuckRun) bool { return s.Run.ID == r.ID })
+		active = active || slices.ContainsFunc(runs, func(r checks.CIRun) bool {
+			return r.Status != "completed" && !slices.ContainsFunc(waits, func(s checks.StuckRun) bool { return s.Run.ID == r.ID })
 		})
 		failed = failed || len(ci.Failing(runs, ignored)) > 0
 	}
-	out := wire.StatusLight{State: "none", Badge: "none"}
+	out := StatusLight{State: "none", Badge: "none"}
 	words := []string{"No runs"}
 	switch {
 	case active:
@@ -84,15 +85,15 @@ func (l *Light) Read(ctx context.Context, list wire.NeedsList) wire.StatusLight 
 			words = append(words, fmt.Sprintf("%d %s", n, many))
 		}
 	}
-	count := map[wire.NeedsKind]int{}
+	count := map[work.NeedsKind]int{}
 	for _, r := range list.Rows {
 		count[r.Kind]++
 	}
-	sessions := count[wire.NeedsInput] + count[wire.NeedsStuck]
-	questions := count[wire.NeedsQuestion] + count[wire.NeedsPermission]
-	runbooks := count[wire.NeedsGate] + count[wire.NeedsStepEnded] + count[wire.NeedsRoundLimit]
-	reviews, limited := count[wire.NeedsReview], count[wire.NeedsUsageLimit]
-	if count[wire.NeedsRunsStuck] == 0 {
+	sessions := count[work.NeedsInput] + count[work.NeedsStuck]
+	questions := count[work.NeedsQuestion] + count[work.NeedsPermission]
+	runbooks := count[work.NeedsGate] + count[work.NeedsStepEnded] + count[work.NeedsRoundLimit]
+	reviews, limited := count[work.NeedsReview], count[work.NeedsUsageLimit]
+	if count[work.NeedsRunsStuck] == 0 {
 		stuck = 0 // no stuck run, or the user snoozed the row
 	}
 	var waiting, stalled int
@@ -100,7 +101,7 @@ func (l *Light) Read(ctx context.Context, list wire.NeedsList) wire.StatusLight 
 		switch {
 		case r.Stalled():
 			stalled++
-		case r.State == wire.VerifyQueued && l.now().Sub(r.QueuedAt) > testWait:
+		case r.State == checks.VerifyQueued && l.now().Sub(r.QueuedAt) > testWait:
 			waiting++
 		}
 	}
@@ -118,11 +119,11 @@ func (l *Light) Read(ctx context.Context, list wire.NeedsList) wire.StatusLight 
 	out.Problem, out.VerifyWait = problems > 0, waiting > 0
 
 	// The worst window that no acknowledge holds shows from High.
-	var worst wire.AgentAccount
-	var level wire.AgentLimitLevel
+	var worst agent.AgentAccount
+	var level agent.AgentLimitLevel
 	page := l.s.Limits()
 	for _, a := range page.Accounts {
-		if open := agentaccount.OpenLevel(a, page.Acks); open.Rank() >= wire.AgentLevelHigh.Rank() && open.Rank() > level.Rank() {
+		if open := agentaccount.OpenLevel(a, page.Acks); open.Rank() >= agent.AgentLevelHigh.Rank() && open.Rank() > level.Rank() {
 			worst, level = a, open
 		}
 	}
@@ -136,8 +137,8 @@ func (l *Light) Read(ctx context.Context, list wire.NeedsList) wire.StatusLight 
 }
 
 // Update sends the light to each screen when it changed (notices.Desk.After).
-func (l *Light) Update(ctx context.Context, list wire.NeedsList) {
-	light := l.Read(ctx, list)
+func (l *Light) Update(ctx context.Context, list work.NeedsList) {
+	light := l.read(ctx, list)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.last != nil && *l.last == light {
@@ -146,7 +147,7 @@ func (l *Light) Update(ctx context.Context, list wire.NeedsList) {
 	l.last = &light
 	for _, s := range l.srv.Screens() {
 		if !s.Stream {
-			l.srv.SendScreen(s.ID, wire.StatusLightFrame{Type: wire.FrameStatusLight, Light: light})
+			l.srv.SendScreen(s.ID, StatusLightFrame{Type: FrameStatusLight, Light: light})
 		}
 	}
 }
@@ -156,13 +157,6 @@ func (l *Light) Screen(s notify.Screen) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.last != nil && !s.Stream {
-		l.srv.SendScreen(s.ID, wire.StatusLightFrame{Type: wire.FrameStatusLight, Light: *l.last})
+		l.srv.SendScreen(s.ID, StatusLightFrame{Type: FrameStatusLight, Light: *l.last})
 	}
-}
-
-// Routes gives GET /v1/status-light. wrap sends the call of a member to the home.
-func (l *Light) Routes(wrap func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	return []server.Route{{Pattern: "GET /v1/status-light", Access: server.Member, Handle: wrap(func(w http.ResponseWriter, r *http.Request) {
-		server.WriteJSON(w, http.StatusOK, l.Read(r.Context(), l.s.Needs(r.Context())))
-	})}}
 }

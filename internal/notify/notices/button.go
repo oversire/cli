@@ -3,12 +3,10 @@ package notices
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/oversire/cli/internal/notify"
-	"github.com/oversire/cli/wire"
 )
 
 // Button is one button of a notice or of a popover row, with what the daemon does for a press. Only daemon code
@@ -36,7 +34,7 @@ type Call struct {
 }
 
 func post(path string, body map[string]any) *Call {
-	return &Call{Method: http.MethodPost, Path: path, Body: body}
+	return &Call{Method: "POST", Path: path, Body: body}
 }
 
 // action is a call of the action table.
@@ -77,18 +75,18 @@ func ID(raw string) string {
 
 // View gives the buttons that the caller gets for the notice or the row id. A "Read and answer" browser gets
 // only the buttons that open a page or answer a question.
-func View(c notify.Viewer, id string, buttons []Button) []wire.NoticeButton {
-	out := []wire.NoticeButton{}
+func View(c notify.Viewer, id string, buttons []Button) []NoticeButton {
+	out := []NoticeButton{}
 	for _, b := range buttons {
 		if b.Run != nil && (c.ReadOnly && !b.Answers || b.HomeOnly && !c.Loopback) {
 			continue
 		}
-		v := wire.NoticeButton{ID: b.ID, Label: b.Label, Route: b.Route, Destructive: b.Destructive}
+		v := NoticeButton{ID: b.ID, Label: b.Label, Route: b.Route, Destructive: b.Destructive}
 		if b.Run != nil {
-			v.Call = &wire.NoticeCall{Method: http.MethodPost, Path: "/v1/notices/" + id + "/press", Body: wire.NoticePress{Button: b.ID}}
+			v.Call = &NoticeCall{Method: "POST", Path: "/v1/notices/" + id + "/press", Body: NoticePress{Button: b.ID}}
 		}
 		if b.Input != "" {
-			v.Input = &wire.NoticeInput{Field: "text", Placeholder: b.Input}
+			v.Input = &NoticeInput{Field: "text", Placeholder: b.Input}
 		}
 		out = append(out, v)
 	}

@@ -9,7 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // A test run that waits queueStuck makes the queue stuck. It stays stuck while a run waits queueFree.
@@ -22,7 +23,7 @@ const (
 func (d *Desk) states(ctx context.Context) []*notice {
 	set := d.s.Settings()
 	var out []*notice
-	add := func(source string, buttons []Button, n wire.Notice) *notice {
+	add := func(source string, buttons []Button, n Notice) *notice {
 		out = append(out, &notice{source: source, Notice: n, buttons: buttons})
 		return out[len(out)-1]
 	}
@@ -35,38 +36,38 @@ func (d *Desk) states(ctx context.Context) []*notice {
 		if !update {
 			buttons = []Button{route("Open logs", "settings/logs")}
 		}
-		add("problem", buttons, wire.Notice{ID: ID("problem-" + p.ID), At: p.Since, Title: "⚠ " + p.Subject + " fails · " + p.Host,
-			Subtitle: "Since " + p.Since.Local().Format("15:04"), Body: excerpt(p.Message, 200), Level: wire.NoticeActive,
+		add("problem", buttons, Notice{ID: ID("problem-" + p.ID), At: p.Since, Title: "⚠ " + p.Subject + " fails · " + p.Host,
+			Subtitle: "Since " + p.Since.Local().Format("15:04"), Body: excerpt(p.Message, 200), Level: NoticeActive,
 			Sound: fails.on(set.Notices.Sound), Route: p.Route})
 	}
 	// An app that is gone can leave the home with no state: nothing runs until take-state.
-	if st := d.s.State(); st.Owner == wire.OwnerNone {
-		add("state", nil, wire.Notice{ID: ID("state"), At: d.now().UTC(), Title: "⚠ Automations are off", Body: st.Text,
-			Level: wire.NoticeActive, Sound: fails.on(set.Notices.Sound), Route: "settings/machines"})
+	if st := d.s.State(); st.Owner == fleet.OwnerNone {
+		add("state", nil, Notice{ID: ID("state"), At: d.now().UTC(), Title: "⚠ Automations are off", Body: st.Text,
+			Level: NoticeActive, Sound: fails.on(set.Notices.Sound), Route: "settings/machines"})
 	}
 	for _, j := range d.s.Joins() {
 		act := "/v1/group/requests/" + url.PathEscape(j.Request) + "/"
 		approve, deny := call("Approve", post(act+"approve", nil)), call("Deny", post(act+"deny", nil))
 		approve.HomeOnly, deny.HomeOnly, deny.Destructive = true, true, true
-		add("join", []Button{approve, deny}, wire.Notice{ID: ID("join-" + j.Request), At: d.now().UTC(),
+		add("join", []Button{approve, deny}, Notice{ID: ID("join-" + j.Request), At: d.now().UTC(),
 			Title: "⊕ Join request · " + j.Machine, Body: "Code " + j.Confirm + ". Check that the same code shows on " + j.Machine + ".",
-			Level: wire.NoticeTimeSensitive, Sound: asks.on(set.Notices.Sound), Route: "settings/machines"})
+			Level: NoticeTimeSensitive, Sound: asks.on(set.Notices.Sound), Route: "settings/machines"})
 	}
-	queued := map[string][]wire.VerifyRun{}
+	queued := map[string][]checks.VerifyRun{}
 	for _, r := range d.s.Runs(ctx) {
 		switch {
 		case r.Stalled() && !muted(set, "", r.Machine):
 			repo := path.Base(r.Repo)
-			add("stall", nil, wire.Notice{ID: ID("verify-stall:" + r.ID), At: r.Stall.Since, Title: "⚠ Verify stalled · " + repo,
-				Subtitle: r.Tool + " · on " + r.Machine, Body: excerpt(r.Stall.Hint, 200), Thread: repo, Level: wire.NoticeActive,
+			add("stall", nil, Notice{ID: ID("verify-stall:" + r.ID), At: r.Stall.Since, Title: "⚠ Verify stalled · " + repo,
+				Subtitle: r.Tool + " · on " + r.Machine, Body: excerpt(r.Stall.Hint, 200), Thread: repo, Level: NoticeActive,
 				Sound: fails.on(set.Notices.Sound), Route: "run/verify/" + r.ID})
-		case r.State == wire.VerifyQueued && (r.Requester == "" || r.Requester == r.Machine) && !muted(set, "", r.Machine):
+		case r.State == checks.VerifyQueued && (r.Requester == "" || r.Requester == r.Machine) && !muted(set, "", r.Machine):
 			queued[r.Machine] = append(queued[r.Machine], r)
 		}
 	}
 	for _, machine := range slices.Sorted(maps.Keys(queued)) {
 		runs := queued[machine]
-		oldest := slices.MinFunc(runs, func(a, b wire.VerifyRun) int { return a.QueuedAt.Compare(b.QueuedAt) }).QueuedAt
+		oldest := slices.MinFunc(runs, func(a, b checks.VerifyRun) int { return a.QueuedAt.Compare(b.QueuedAt) }).QueuedAt
 		wait := d.now().Sub(oldest)
 		if wait < queueFree {
 			continue
@@ -75,9 +76,9 @@ func (d *Desk) states(ctx context.Context) []*notice {
 		if len(runs) == 1 {
 			waits = "run waits"
 		}
-		n := add("queue", nil, wire.Notice{ID: ID("verify-queue:" + machine), At: oldest.Add(queueStuck),
+		n := add("queue", nil, Notice{ID: ID("verify-queue:" + machine), At: oldest.Add(queueStuck),
 			Title: "⚠ Verify queue is stuck · " + machine, Body: fmt.Sprintf("%d %s · the oldest for %d min.", len(runs), waits, int(wait.Minutes())),
-			Level: wire.NoticeActive, Sound: fails.on(set.Notices.Sound), Route: "runs"})
+			Level: NoticeActive, Sound: fails.on(set.Notices.Sound), Route: "runs"})
 		n.hold = wait < queueStuck
 	}
 	return out
