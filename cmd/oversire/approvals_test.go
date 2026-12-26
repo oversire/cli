@@ -35,25 +35,25 @@ func (d *approvalsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
 	case "GET /v1/approvals/settings":
-		json.NewEncoder(w).Encode(d.settings)
+		_ = json.NewEncoder(w).Encode(d.settings)
 	case "PUT /v1/approvals/settings":
 		var s session.ApprovalSettings
-		json.NewDecoder(r.Body).Decode(&s)
+		_ = json.NewDecoder(r.Body).Decode(&s)
 		d.puts = append(d.puts, s)
 		d.queries = append(d.queries, r.URL.RawQuery)
 		if d.bumpOnce {
 			d.bumpOnce = false
 			d.settings.Revision++
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]any{"error": "stale", "current": d.settings})
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "stale", "current": d.settings})
 			return
 		}
 		s.Revision++
 		d.settings = s
-		json.NewEncoder(w).Encode(s)
+		_ = json.NewEncoder(w).Encode(s)
 	case "GET /v1/approvals/activity":
 		d.queries = append(d.queries, r.URL.RawQuery)
-		json.NewEncoder(w).Encode(d.activity)
+		_ = json.NewEncoder(w).Encode(d.activity)
 	default:
 		http.NotFound(w, r)
 	}
@@ -235,7 +235,7 @@ func TestApprovalsSetRetriesOnce409(t *testing.T) {
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "stale"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "stale"})
 			return
 		}
 		d.ServeHTTP(w, r)
