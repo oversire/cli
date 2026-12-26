@@ -108,7 +108,7 @@ func TestAppendDoesNotWaitForTheKeeper(t *testing.T) {
 	if err := l.Keep(ctx, k); err != nil {
 		t.Fatal(err)
 	}
-	go l.Run(ctx)
+	go l.Run(ctx) //nolint:errcheck // Run returns nil
 	done := make(chan struct{})
 	go func() {
 		for i := 1; i <= 10; i++ {

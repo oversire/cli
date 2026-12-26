@@ -124,7 +124,7 @@ func (l *Hints) save(ctx context.Context, h Hint) {
 	k := l.keeper
 	l.mu.Unlock()
 	if err := k.SaveHint(ctx, h.Seq, h.Event); err != nil {
-		slog.Warn("eventlog: keep the hint", "err", err)
+		slog.WarnContext(ctx, "eventlog: keep the hint", "err", err)
 	}
 }
 

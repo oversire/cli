@@ -6,13 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
 )
-
-var start = time.Date(2026, 10, 22, 10, 0, 0, 0, time.UTC)
 
 const clock1 = "000000000000001-000000-mac"
 

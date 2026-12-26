@@ -21,7 +21,7 @@ import (
 // The rules are a port of cloud/src/contract/decode.ts, for the records that the store checks.
 type shape func(v any, path string) error
 
-var fail = fleet.FieldError
+var fail = fleet.FieldError //nolint:gochecknoglobals // a record rule that no one writes
 
 func str(v any, path string) error {
 	if _, ok := v.(string); !ok {
@@ -129,6 +129,7 @@ func pattern(re *regexp.Regexp, why string) shape {
 	}
 }
 
+//nolint:gochecknoglobals // a record rule that no one writes
 var (
 	date         = pattern(regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`), "not an ISO 8601 date-time")
 	providerID   = pattern(regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`), "not a provider id")
@@ -138,13 +139,17 @@ var (
 	itemKey      = pattern(regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]*$`), "not an item key")
 )
 
+//nolint:gochecknoglobals // a record rule that no one writes
 var agentAccountID = pattern(regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$`), "not an account id (<harness>:<name>)")
 
+//nolint:gochecknoglobals // a record rule that no one writes
 var cardID = pattern(regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`), "not a rate card id")
 
+//nolint:gochecknoglobals // a record rule that no one writes
 var rateRow = object(fields{"model": modelID, "validFrom": day, "input": number(0, 10000), "output": number(0, 10000),
 	"write5m": number(0, 10000), "write1h": number(0, 10000), "cacheRead": number(0, 10000), "note?": text(1, 120)})
 
+//nolint:gochecknoglobals // a record rule that no one writes
 var envRow = object(fields{"key": envKey, "value?": text(0, 8192), "secret": boolean})
 
 // agentFlag is a flag of an agent: 1 to 200 characters, no control character, no shell operator.
@@ -317,6 +322,7 @@ func tagged(tag string, cases map[string]shape) shape {
 	}
 }
 
+//nolint:gochecknoglobals // a record rule that no one writes
 var (
 	accountRef   = object(fields{"provider": providerID, "id": nonEmpty})
 	projectRef   = object(fields{"account": accountRef, "id": str, "key?": str})
@@ -402,6 +408,8 @@ var (
 func RecordShapes() fleet.Shapes { return recordShapes }
 
 // recordShapes is the table of RecordShapes.
+//
+//nolint:gochecknoglobals // a record rule that no one writes
 var recordShapes = fleet.Shapes{
 	"memory": object(fields{"id": nonEmpty, "scope": memoryScope, "scopeRef?": subjectRef, "text": text(1, 500), "kind?": memoryKind,
 		"source": oneOf("user", "suggestion"), "suggestion?": str, "updatedAt": date}),
