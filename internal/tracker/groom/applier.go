@@ -19,7 +19,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // grace is the time between a write and the updated date of the tracker. A later change is a change of the user.
@@ -47,7 +46,7 @@ func relationKind(name string) source.RelationKind {
 // ApplyRequest is the lines of a review that the user wants to write.
 type ApplyRequest struct {
 	Project string                       `json:"project"`
-	Lines   []wire.GroomProposal         `json:"lines"`
+	Lines   []Proposal                   `json:"lines"`
 	Intake  map[string]source.IntakeItem `json:"intake"` // the intake item of each intake key
 	Begin   bool                         `json:"begin"`  // false: the lines of a try again
 	Review  time.Time                    `json:"review"` // the time of the review
@@ -219,7 +218,7 @@ func (x *pass) loadPending(ctx context.Context) {
 }
 
 // lines writes the lines in their order. A vague line goes to Enhance.
-func (x *pass) lines(ctx context.Context, lines []wire.GroomProposal, out *Outcome) {
+func (x *pass) lines(ctx context.Context, lines []Proposal, out *Outcome) {
 	for _, l := range lines {
 		if l.Kind == "vague" {
 			for _, k := range l.Keys {
@@ -237,7 +236,7 @@ func (x *pass) lines(ctx context.Context, lines []wire.GroomProposal, out *Outco
 }
 
 // row is the groom.applied row of a written line.
-func (x *pass) row(l wire.GroomProposal) *event.Draft {
+func (x *pass) row(l Proposal) *event.Draft {
 	item := l.Keep
 	if item == "" && len(l.Keys) > 0 {
 		item = l.Keys[0]
@@ -271,12 +270,12 @@ func (x *pass) row(l wire.GroomProposal) *event.Draft {
 	default:
 		summary = "Related to " + cmp.Or(other, ident)
 	}
-	d := &event.Draft{Kind: wire.KindGroomApplied, Item: item, Project: strings.ToLower(ident), Summary: summary}
+	d := &event.Draft{Kind: KindGroomApplied, Item: item, Project: strings.ToLower(ident), Summary: summary}
 	d.Payload, _ = json.Marshal(payload) // strings only
 	return d
 }
 
-func (x *pass) write(ctx context.Context, l wire.GroomProposal) error {
+func (x *pass) write(ctx context.Context, l Proposal) error {
 	switch l.Kind {
 	case "merge":
 		return x.merge(ctx, l)
@@ -316,7 +315,7 @@ func (x *pass) write(ctx context.Context, l wire.GroomProposal) error {
 }
 
 // merge writes the description of the item that stays, and closes the others as its duplicates.
-func (x *pass) merge(ctx context.Context, l wire.GroomProposal) error {
+func (x *pass) merge(ctx context.Context, l Proposal) error {
 	if l.Keep == "" {
 		return nil
 	}
@@ -648,7 +647,7 @@ func (g *Groom) Undo(ctx context.Context, who event.Actor, project string) (Undo
 	if err := g.j.remove(p.Summary.Ref.Key); err != nil {
 		return out, err
 	}
-	row := &event.Draft{Kind: wire.KindGroomUndone, Project: strings.ToLower(ident),
+	row := &event.Draft{Kind: KindGroomUndone, Project: strings.ToLower(ident),
 		Summary: fmt.Sprintf("Groom of %s undone: %d put back, %d left", ident, len(out.Undone), len(out.Left))}
 	row.Payload, _ = json.Marshal(map[string]any{"project": ident, "undone": len(out.Undone), "left": len(out.Left)})
 	g.b.Wrote(ctx, who, "groom", row, vendors.VendorRefresh{Projects: []session.ProjectRef{x.ref}})
@@ -807,7 +806,7 @@ func (g *Groom) waiting(one bool, p work.Snap, out []Last) ([]Last, error) {
 		}
 	}
 	for _, p := range projects {
-		var r wire.GroomReview
+		var r Review
 		ref := p.Summary.Ref
 		if _, ok := g.reviews.Body(reviewKind, ref.StoreKey(), &r); !ok || r.Result == nil {
 			continue

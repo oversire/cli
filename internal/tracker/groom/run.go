@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/app"
@@ -23,10 +22,10 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/enhance"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -248,9 +247,9 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 }
 
 // running is the record of a run that starts now.
-func (r *Runs) running(s Scope, in input) wire.GroomReview {
-	rec := wire.GroomReview{Keys: []string{}, Intake: in.intake, Open: len(in.lines), Scope: "all", Skipped: in.skipped,
-		Rounds: 1, At: r.now(), State: wire.GroomRunning}
+func (r *Runs) running(s Scope, in input) Review {
+	rec := Review{Keys: []string{}, Intake: in.intake, Open: len(in.lines), Scope: "all", Skipped: in.skipped,
+		Rounds: 1, At: r.now(), State: StateRunning}
 	if s.IntakeOnly {
 		rec.Scope = "intake"
 	}
@@ -475,7 +474,7 @@ func (r *Runs) AskAgain(ctx context.Context, project string) error {
 	switch {
 	case !ok:
 		return app.NotAllowed("%s has no Groom review.", ident)
-	case rec.State == wire.GroomRunning:
+	case rec.State == StateRunning:
 		return app.NotAllowed("Groom runs for %s already.", ident)
 	}
 	s, ok := r.turns.Session(startKey(ident), rec.At)
@@ -492,7 +491,7 @@ func (r *Runs) AskAgain(ctx context.Context, project string) error {
 		return err
 	}
 	rec.Result, rec.Error, rec.Reply = nil, "", ""
-	rec.State, rec.At, rec.Rounds = wire.GroomRunning, at, rec.Rounds+1
+	rec.State, rec.At, rec.Rounds = StateRunning, at, rec.Rounds+1
 	return r.put(key, &rec)
 }
 
@@ -525,7 +524,7 @@ func (r *Runs) Check(ctx context.Context) {
 	for _, p := range projects {
 		key := p.Summary.Ref.StoreKey()
 		rec, ok := r.review(key)
-		if !ok || rec.State != wire.GroomRunning {
+		if !ok || rec.State != StateRunning {
 			continue
 		}
 		if err := r.follow(ctx, p.Summary.Identifier, key, rec); err != nil {
@@ -534,8 +533,8 @@ func (r *Runs) Check(ctx context.Context) {
 	}
 }
 
-func (r *Runs) review(key string) (wire.GroomReview, bool) {
-	var rec wire.GroomReview
+func (r *Runs) review(key string) (Review, bool) {
+	var rec Review
 	_, ok := r.o.Reviews.Body(reviewKind, key, &rec)
 	return rec, ok
 }
@@ -543,7 +542,7 @@ func (r *Runs) review(key string) (wire.GroomReview, bool) {
 func startKey(ident string) string { return keyPrefix + strings.ToUpper(ident) }
 
 // follow ends the run of rec when its turn ends.
-func (r *Runs) follow(ctx context.Context, ident, key string, rec wire.GroomReview) error {
+func (r *Runs) follow(ctx context.Context, ident, key string, rec Review) error {
 	turn, done := r.turns.Ended(ctx, startKey(ident), rec.At, time.Duration(rec.Worked*float64(time.Second)), timeout)
 	if !done {
 		return nil
@@ -561,9 +560,9 @@ func (r *Runs) follow(ctx context.Context, ident, key string, rec wire.GroomRevi
 }
 
 // end saves the result or the failure of a run.
-func (r *Runs) end(key string, rec wire.GroomReview, result *wire.GroomResult, failure, reply string) error {
+func (r *Runs) end(key string, rec Review, result *Result, failure, reply string) error {
 	// The read of a session takes time: the user can discard the run, and the home can move.
-	if cur, ok := r.review(key); !ok || !cur.At.Equal(rec.At) || cur.State != wire.GroomRunning || !r.o.Owns() {
+	if cur, ok := r.review(key); !ok || !cur.At.Equal(rec.At) || cur.State != StateRunning || !r.o.Owns() {
 		return nil
 	}
 	rec.At, rec.Result, rec.State = r.now(), result, ""
@@ -574,12 +573,12 @@ func (r *Runs) end(key string, rec wire.GroomReview, result *wire.GroomResult, f
 		}
 		rec.Result, failure = nil, err.Error()
 	}
-	rec.State, rec.Error, rec.Reply = wire.GroomFailed, failure, app.Clip(reply, replyMax)
+	rec.State, rec.Error, rec.Reply = StateFailed, failure, app.Clip(reply, replyMax)
 	return r.put(key, &rec)
 }
 
 // put writes the review. A record that is too long loses its optional parts, one group at a time.
-func (r *Runs) put(key string, rec *wire.GroomReview) error {
+func (r *Runs) put(key string, rec *Review) error {
 	cuts := []func(){
 		func() {
 			rec.Reply = ""

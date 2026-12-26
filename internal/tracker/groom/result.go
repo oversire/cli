@@ -5,12 +5,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/oversire/cli/enhance"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/enhance"
 )
 
 // parseResult reads the last oversire-result block of a message, else the last JSON object with proposals.
-func parseResult(text string) (wire.GroomResult, bool) {
+func parseResult(text string) (Result, bool) {
 	if block, ok := enhance.ResultBlock(text); ok {
 		return decodeResult(block)
 	}
@@ -23,23 +22,23 @@ func parseResult(text string) (wire.GroomResult, bool) {
 			return r, true
 		}
 	}
-	return wire.GroomResult{}, false
+	return Result{}, false
 }
 
 // decodeResult reads the object at the start of text. An agent can leave out a field: a line with no kind drops,
 // and the other lines stay.
-func decodeResult(text string) (wire.GroomResult, bool) {
+func decodeResult(text string) (Result, bool) {
 	var raw struct {
 		Proposals []json.RawMessage `json:"proposals"`
 		Skipped   json.RawMessage   `json:"skipped"`
 		Findings  json.RawMessage   `json:"findings"`
 	}
 	if json.NewDecoder(strings.NewReader(text)).Decode(&raw) != nil || raw.Proposals == nil {
-		return wire.GroomResult{}, false
+		return Result{}, false
 	}
-	out := wire.GroomResult{Proposals: []wire.GroomProposal{}}
+	out := Result{Proposals: []Proposal{}}
 	for _, data := range raw.Proposals {
-		var p wire.GroomProposal
+		var p Proposal
 		var wrong *json.UnmarshalTypeError // the other fields are read
 		if err := json.Unmarshal(data, &p); err != nil && !errors.As(err, &wrong) || p.Kind == "" {
 			continue

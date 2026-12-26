@@ -9,7 +9,6 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -30,16 +29,16 @@ const (
 
 // review is the body of the ai-outputs record of kind enhance-review.
 type review struct {
-	Subject  string              `json:"subject"` // the part of the start key: the item key, else the intake id
-	Project  string              `json:"project"`
-	Intake   string              `json:"intake,omitempty"` // the intake item id
-	Title    string              `json:"title"`
-	State    string              `json:"state"`
-	Result   *wire.EnhanceResult `json:"result,omitempty"`
-	Original string              `json:"original,omitempty"` // the description at the start; empty when the record is too long
-	Reply    string              `json:"reply,omitempty"`    // failed: the last text of the agent
-	Error    string              `json:"error,omitempty"`
-	At       time.Time           `json:"at"` // running: the start of the turn. Else its end
+	Subject  string    `json:"subject"` // the part of the start key: the item key, else the intake id
+	Project  string    `json:"project"`
+	Intake   string    `json:"intake,omitempty"` // the intake item id
+	Title    string    `json:"title"`
+	State    string    `json:"state"`
+	Result   *Result   `json:"result,omitempty"`
+	Original string    `json:"original,omitempty"` // the description at the start; empty when the record is too long
+	Reply    string    `json:"reply,omitempty"`    // failed: the last text of the agent
+	Error    string    `json:"error,omitempty"`
+	At       time.Time `json:"at"` // running: the start of the turn. Else its end
 }
 
 // Follow saves the result of each run at the end of its turn, until ctx ends.

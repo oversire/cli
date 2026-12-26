@@ -1,4 +1,3 @@
-// Package groom writes the lines of a Groom review to the tracker, and undoes them (OVERSIRE-1286).
 package groom
 
 import (

@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // Runner runs one write of the action table (action.Book).
@@ -35,14 +34,14 @@ type ApplyEnhance struct {
 
 // change is one change of a view, with what its write needs.
 type change struct {
-	wire.EnhanceChange
+	Change
 	labelID string
 	item    session.ItemRef
 }
 
 // target is what the changes go to: an intake item that is still in the intake, else a loaded item.
 type target struct {
-	view     wire.EnhanceView
+	view     View
 	changes  []change
 	labelIDs []string // of the labels that the item has
 	revision int64    // of the text that the changes start from; 0: the tracker has none
@@ -50,10 +49,10 @@ type target struct {
 }
 
 // Changes gives the Enhance of an item key or an intake item id, and the changes that Apply can write.
-func (e *Enhance) Changes(ctx context.Context, subject string) (wire.EnhanceView, error) {
+func (e *Enhance) Changes(ctx context.Context, subject string) (View, error) {
 	rec, err := e.lookup(subject)
 	if err != nil {
-		return wire.EnhanceView{}, err
+		return View{}, err
 	}
 	t, err := e.target(ctx, rec, nil)
 	return t.view, err
@@ -218,8 +217,8 @@ type text struct {
 
 // target reads what the record goes to, and gives the changes of its result that skip does not name.
 func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target, error) {
-	t := target{view: wire.EnhanceView{Target: rec.Subject, Project: rec.Project, Title: rec.Title, State: rec.State,
-		Result: rec.Result, Original: rec.Original, Changes: []wire.EnhanceChange{}, Error: rec.Error, Reply: rec.Reply, At: rec.At,
+	t := target{view: View{Target: rec.Subject, Project: rec.Project, Title: rec.Title, State: rec.State,
+		Result: rec.Result, Original: rec.Original, Changes: []Change{}, Error: rec.Error, Reply: rec.Reply, At: rec.At,
 		Session: e.turns.Asked(keyPrefix+rec.Subject, rec.At)}}
 	p, err := e.o.Board.Project(rec.Project)
 	if err != nil {
@@ -241,7 +240,7 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	result := rec.Result
 	original := cmp.Or(rec.Original, now.body)
 	if body := keeping(result.Description, original); strings.TrimSpace(body) != strings.TrimSpace(now.body) {
-		t.add(skip, change{EnhanceChange: wire.EnhanceChange{ID: "description", Kind: "description", Value: body, Old: now.body}})
+		t.add(skip, change{Change: Change{ID: "description", Kind: "description", Value: body, Old: now.body}})
 	}
 	if source.Has(tracker, source.CapPriority) {
 		t.addPriority(now.priority, result.Priority, skip)
@@ -289,7 +288,7 @@ func (e *Enhance) read(ctx context.Context, p work.Snap, rec review, t *target) 
 func (t *target) add(skip []string, c change) {
 	if !slices.Contains(skip, c.ID) && !slices.ContainsFunc(t.changes, func(o change) bool { return o.ID == c.ID }) {
 		t.changes = append(t.changes, c)
-		t.view.Changes = append(t.view.Changes, c.EnhanceChange)
+		t.view.Changes = append(t.view.Changes, c.Change)
 	}
 }
 
@@ -297,7 +296,7 @@ func (t *target) add(skip []string, c change) {
 func (t *target) addPriority(has, wanted string, skip []string) {
 	for _, o := range source.Priorities {
 		if o.ID != "none" && strings.EqualFold(o.ID, wanted) && !strings.EqualFold(o.ID, has) {
-			t.add(skip, change{EnhanceChange: wire.EnhanceChange{ID: "priority", Kind: "priority", Value: o.ID, Old: has}})
+			t.add(skip, change{Change: Change{ID: "priority", Kind: "priority", Value: o.ID, Old: has}})
 		}
 	}
 }
@@ -318,7 +317,7 @@ func (t *target) addLabels(all []source.StatusOption, has, wanted, skip []string
 	}
 	for _, name := range wanted {
 		if found := id(name); found != "" && !slices.Contains(t.labelIDs, found) {
-			t.add(skip, change{EnhanceChange: wire.EnhanceChange{ID: "label:" + name, Kind: "label", Value: name}, labelID: found})
+			t.add(skip, change{Change: Change{ID: "label:" + name, Kind: "label", Value: name}, labelID: found})
 		}
 	}
 }
@@ -335,7 +334,7 @@ func (e *Enhance) addRelations(t *target, p work.Snap, rec review, relates bool,
 			continue
 		}
 		other := p.Items[n]
-		c := change{EnhanceChange: wire.EnhanceChange{ID: "relation:" + other.Key, Kind: "relation", Value: other.Key,
+		c := change{Change: Change{ID: "relation:" + other.Key, Kind: "relation", Value: other.Key,
 			Title: other.Title, Reason: r.Reason}, item: other.Ref(p.Summary.Ref)}
 		kind := map[string]source.RelationKind{"blocked_by": source.RelBlockedBy, "blocks": source.RelBlocks, "relates_to": source.RelRelatesTo}[r.Kind]
 		switch {

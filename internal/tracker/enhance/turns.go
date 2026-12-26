@@ -12,7 +12,6 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -107,13 +106,13 @@ func (t *Turns) Session(key string, since time.Time) (session.DaemonSession, boo
 }
 
 // Asked gives the session of a key with its open question. Nil: no session.
-func (t *Turns) Asked(key string, since time.Time) *wire.AskedSession {
+func (t *Turns) Asked(key string, since time.Time) *AskedSession {
 	s, ok := t.Session(key, since)
 	if !ok {
 		return nil
 	}
 	q, _ := t.question(s)
-	return &wire.AskedSession{ID: s.ID, Question: q.ID}
+	return &AskedSession{ID: s.ID, Question: q.ID}
 }
 
 // question gives the open question of a session.
