@@ -19,6 +19,12 @@ type PersonRef struct {
 	Login string `json:"login,omitempty"`
 }
 
+type RepoRef struct {
+	Account AccountID `json:"account"`
+	Path    string    `json:"path"` // "org/repo"
+	URL     string    `json:"url"`
+}
+
 // ProviderEvent is a hint that a subject changed (provider-event.json).
 type ProviderEvent struct {
 	ID       string           `json:"id"`
