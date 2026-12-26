@@ -7,16 +7,16 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 ## Rules
 
 - A driver drives only the runtime on this machine. It has no remote environments and no `--environment` flag.
-- Run each child process through an injected runner, as `runtime/orca` does with its `Runner` interface. `proc.Local` is the real one. The tests give a fake.
+- Run each child process through an injected runner, as `internal/adapter/orca` does with its `Runner` interface. `proc.Local` is the real one. The tests give a fake.
 - Secrets go to a child process on stdin, never in argv.
 - Map a missing workspace or session to `runtime.ErrNotFound`. Map a call that the runtime cannot do to `runtime.ErrUnsupported`.
 - Body text is Markdown at the interface.
 
 ## 1. Make the package
 
-1. Make the folder `runtime/<name>/`, for example `runtime/conductor/`.
+1. Make the folder `internal/adapter/<name>/`, for example `internal/adapter/conductor/`.
 2. Add a `const ID = "<name>"`. The id goes into work orders, the allow list and the web UI. Do not change it after a release.
-3. Add `New(exe string, run Runner) *T` and a `FindCLI() (string, bool)` that finds the program of the runtime on this machine.
+3. Add `New(exe string, run Runner) *T` and a `FindCLI(lookPath) (string, bool)` that finds the program of the runtime on this machine. `internal/` does not import `os/exec`, so `cmd` gives `exec.LookPath`.
 
 ## 2. Implement the base interface
 
@@ -25,7 +25,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 | Method | What it does |
 |---|---|
 | `ID()` | The const `ID`. |
-| `Launch` | Opens a session for a `wire.LaunchRequest` and gives a `Started`: its `wire.SessionRef`, and how far the prompt got. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
+| `Launch` | Opens a session for a `session.LaunchRequest` and gives a `Started`: its `session.SessionRef`, and how far the prompt got. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
 | `Stop` | Ends the session. |
 | `Read` | The last lines of the session screen or transcript. |
 | `Send` | Gives the text, or the permission answer, to the session. |
@@ -54,7 +54,7 @@ A runtime that is not reachable gives no capabilities. The web UI then hides the
 Add the driver to `cli.registry` in `cmd/oversire/run.go`. Add it only when `FindCLI` finds the program:
 
 ```go
-if exe, ok := conductor.FindCLI(); ok {
+if exe, ok := conductor.FindCLI(exec.LookPath); ok {
 	rts = append(rts, conductor.New(exe, proc.Local{}))
 }
 ```
@@ -89,7 +89,7 @@ The daemon writes one usage row for each model message. A runtime whose harness 
 
 ## 9. Test
 
-- Record the output of the runtime CLI into `runtime/<name>/testdata/`, as `runtime/orca/testdata/` does. The tests replay it through a fake runner.
+- Record the output of the runtime CLI into `internal/adapter/<name>/testdata/`, as `internal/adapter/orca/testdata/` does. The tests replay it through a fake runner.
 - `internal/server/routes_runtimes_test.go` runs the routes against a small fake runtime. Add a case for each new part.
 - Run `go vet ./... && go test ./...`.
 - Manual check: run a second daemon with `OVERSIRE_DAEMON_HOME=<dir>` and its own `serve.port`. Do not test with the installed service.
