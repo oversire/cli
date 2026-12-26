@@ -1,4 +1,4 @@
-package store
+package automation_test
 
 import (
 	"errors"
@@ -6,11 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/flow/automation"
 )
 
 func TestAdopter(t *testing.T) {
 	app, data := t.TempDir(), t.TempDir()
-	a := NewAdopter(app, filepath.Join(data, "adopted.json"))
+	start := time.Date(2026, 10, 22, 10, 0, 0, 0, time.UTC)
+	a := automation.NewAdopter(app, filepath.Join(data, "adopted.json"))
 	file := filepath.Join(app, "writeback.json")
 	write := func(content string, age time.Duration) {
 		t.Helper()
@@ -47,7 +50,7 @@ func TestAdopter(t *testing.T) {
 			t.Fatalf("%s: got %q %v, file %q", c.name, got, err, after)
 		}
 	}
-	if err := NewAdopter("", filepath.Join(data, "none.json")).Take("writeback.json", func([]byte) error { return fail }); err != nil {
+	if err := automation.NewAdopter("", filepath.Join(data, "none.json")).Take("writeback.json", func([]byte) error { return fail }); err != nil {
 		t.Fatalf("no config folder: %v", err)
 	}
 }

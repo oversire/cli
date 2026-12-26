@@ -5,163 +5,462 @@
   "description": "A runbook takes one item from plan to merge in a fixed list of steps. Each step is a fresh agent session. The daemon of the sessions machine runs the steps in order (/v1/runbook-runs). The app keeps the runbooks in config.json. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "StepID": { "description": "Unique in a runbook. Lowercase.", "type": "string", "pattern": "^[a-z0-9-]+$", "minLength": 1, "maxLength": 40 },
-    "RunID": { "type": "string", "pattern": "^rb_[0-9a-f]{8}$" },
-    "Review": {
-      "description": "The step is a review. Verdict gaps runs the fix step, then the review again, up to rounds more times. Verdict pass skips the fix step.",
-      "type": "object",
-      "properties": {
-        "fix": { "description": "A later step that is not a review. One fix step serves one review.", "$ref": "#/$defs/StepID" },
-        "rounds": { "description": "The fix rounds. 0: gaps pauses the run at once.", "type": "integer", "minimum": 0, "maximum": 5 }
-      },
-      "required": ["fix", "rounds"],
-      "additionalProperties": false
-    },
-    "RunbookStep": {
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/StepID" },
-        "name": { "type": "string", "minLength": 1 },
-        "agent": { "description": "An OverSire agent name of Settings › Agents, for example claude-max.", "type": "string", "minLength": 1 },
-        "prompt": { "description": "The first prompt of the session. Placeholders: {key} {url} {title} {item} {workspace} {project} {round} {notes} {group} {worktree} {done}. {group} is the worktree group of the item, .wt/<key>; {worktree} is the same.", "type": "string", "minLength": 1 },
-        "pauseBefore": { "description": "The run waits at a gate for your approval before the step starts.", "type": "boolean" },
-        "review": { "$ref": "#/$defs/Review" }
-      },
-      "required": ["id", "name", "agent", "prompt"],
-      "additionalProperties": false
-    },
-    "Runbook": {
-      "description": "In config.json runtime.runbooks. A run keeps a full copy.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/StepID" },
-        "name": { "type": "string", "minLength": 1 },
-        "steps": { "type": "array", "items": { "$ref": "#/$defs/RunbookStep" }, "minItems": 1 }
-      },
-      "required": ["id", "name", "steps"],
-      "additionalProperties": false
-    },
     "AgentLaunch": {
+      "additionalProperties": false,
       "description": "One agent, resolved by the app at the start. The fields go into LaunchRequest.",
-      "type": "object",
       "properties": {
-        "cli": { "description": "LaunchRequest.agent: the base CLI.", "type": "string", "minLength": 1 },
-        "runtimeAgent": { "description": "LaunchRequest.runtimeAgent: an agent kind of the runtime (daemon.json RuntimeAgent). The runtime starts the kind itself. Not with `command`, `env`, `envSecrets` or `definedAccount`.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-        "command": { "description": "LaunchRequest.command: the resolved start command.", "type": "string" },
-        "model": { "type": "string", "minLength": 1 },
-        "effort": { "type": "string", "minLength": 1 },
-        "profile": { "description": "LaunchRequest.profile: the agent name.", "type": "string", "minLength": 1 },
-        "definedAccount": { "description": "LaunchRequest.definedAccount: the defined account of the agent.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "mode": { "description": "LaunchRequest.mode: the permission mode of the agent.", "$ref": "store.json#/$defs/AgentMode" },
-        "env": { "description": "LaunchRequest.env: the plain env, with the placeholders filled.", "$ref": "actions.json#/$defs/LaunchEnv" },
-        "envSecrets": { "description": "LaunchRequest.envSecrets: the secret env, as references to home.", "$ref": "actions.json#/$defs/LaunchEnvSecrets" }
+        "cli": {
+          "description": "LaunchRequest.agent: the base CLI.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "command": {
+          "description": "LaunchRequest.command: the resolved start command.",
+          "type": "string"
+        },
+        "definedAccount": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "LaunchRequest.definedAccount: the defined account of the agent."
+        },
+        "effort": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "env": {
+          "$ref": "actions.json#/$defs/LaunchEnv",
+          "description": "LaunchRequest.env: the plain env, with the placeholders filled."
+        },
+        "envSecrets": {
+          "$ref": "actions.json#/$defs/LaunchEnvSecrets",
+          "description": "LaunchRequest.envSecrets: the secret env, as references to home."
+        },
+        "mode": {
+          "$ref": "store.json#/$defs/AgentMode",
+          "description": "LaunchRequest.mode: the permission mode of the agent."
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "profile": {
+          "description": "LaunchRequest.profile: the agent name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtimeAgent": {
+          "description": "LaunchRequest.runtimeAgent: an agent kind of the runtime (daemon.json RuntimeAgent). The runtime starts the kind itself. Not with `command`, `env`, `envSecrets` or `definedAccount`.",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string"
+        }
       },
-      "required": ["cli", "profile"],
-      "additionalProperties": false
+      "required": [
+        "cli",
+        "profile"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
     },
     "LaunchTab": {
+      "additionalProperties": false,
       "description": "A tab of the main workspace. `key` names it (for example `epic:<id>` or `item:CAR-140`). The runtime makes the tab with `title` when no tab with `key` is open.",
-      "type": "object",
       "properties": {
-        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "title": { "type": "string", "minLength": 1, "maxLength": 120 }
+        "key": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["key", "title"],
-      "additionalProperties": false
+      "required": [
+        "key",
+        "title"
+      ],
+      "type": "object"
     },
-    "RunbookStart": {
-      "description": "The body of POST /v1/runbook-runs. HTTP 400: the runbook is not valid, with the problems. HTTP 409: the item has an open run.",
-      "type": "object",
+    "Review": {
+      "additionalProperties": false,
+      "description": "The step is a review. Verdict gaps runs the fix step, then the review again, up to rounds more times. Verdict pass skips the fix step.",
       "properties": {
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "title": { "description": "The item title, for {title}.", "type": "string" },
-        "repo": { "description": "LaunchRequest.repo of each step.", "type": "string", "minLength": 1 },
-        "runtime": { "description": "The runtime of the daemon, for example orca. Absent: the first runtime that runs and has workspaces.", "type": "string", "minLength": 1 },
-        "place": { "description": "Where the sessions open. tab: each step is a new pane in the tab `tab` of the main workspace of `repo`, and the pane of a finished step closes. workspace: each step gets its own workspace. Missing: workspace. Only a daemon with the feature launch-tabs (daemon.json) runs tab. An old daemon refuses the field (HTTP 400).", "enum": ["tab", "workspace"] },
-        "tab": { "description": "The tab of the steps. Only with the place tab.", "$ref": "#/$defs/LaunchTab" },
-        "workDir": { "description": "Only with the place tab. The absolute folder where each step starts (LaunchRequest.workDir of each step). When the folder does not exist and is `<repo>/.wt/<name>`, the daemon makes it as a worktree group. Missing: each agent starts in `repo`.", "type": "string", "minLength": 1, "maxLength": 1024 },
-        "runbook": { "$ref": "#/$defs/Runbook" },
-        "agents": { "description": "Each agent that a step names.", "type": "object", "additionalProperties": { "$ref": "#/$defs/AgentLaunch" } },
-        "startAt": { "description": "The first step. The steps before it are skipped.", "$ref": "#/$defs/StepID" },
-        "notes": { "description": "Text for {notes} before the first note of a step.", "type": "string" },
-        "origin": { "description": "Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.", "type": "string", "minLength": 1 }
+        "fix": {
+          "$ref": "#/$defs/StepID",
+          "description": "A later step that is not a review. One fix step serves one review."
+        },
+        "rounds": {
+          "description": "The fix rounds. 0: gaps pauses the run at once.",
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["item", "repo", "runbook", "agents"],
-      "additionalProperties": false
+      "required": [
+        "fix",
+        "rounds"
+      ],
+      "type": "object"
+    },
+    "RunID": {
+      "pattern": "^rb_[0-9a-f]{8}$",
+      "type": "string"
     },
     "RunState": {
       "description": "gate: waits for your approval. paused: needs you (no verdict, blocked, round limit, or Pause).",
-      "enum": ["running", "gate", "paused", "done", "failed", "stopped"]
+      "enum": [
+        "running",
+        "gate",
+        "paused",
+        "done",
+        "failed",
+        "stopped"
+      ]
+    },
+    "Runbook": {
+      "additionalProperties": false,
+      "description": "In config.json runtime.runbooks. A run keeps a full copy.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/StepID"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/RunbookStep"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "RunbookRun": {
+      "additionalProperties": false,
+      "description": "The answer of the /v1/runbook-runs routes.",
+      "properties": {
+        "agents": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentLaunch"
+          },
+          "type": "object"
+        },
+        "current": {
+          "$ref": "#/$defs/StepID",
+          "description": "The step that works, asks, or waits at the gate."
+        },
+        "id": {
+          "$ref": "#/$defs/RunID"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "origin": {
+          "description": "Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "place": {
+          "description": "Where the sessions open, as in RunbookStart. Missing: workspace.",
+          "enum": [
+            "tab",
+            "workspace"
+          ]
+        },
+        "reason": {
+          "description": "Why the run is paused or failed. User text.",
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runbook": {
+          "$ref": "#/$defs/Runbook"
+        },
+        "runtime": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "started": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "$ref": "#/$defs/RunState"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepRun"
+          },
+          "type": "array"
+        },
+        "tab": {
+          "$ref": "#/$defs/LaunchTab",
+          "description": "The tab of the steps. Only with the place tab."
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated": {
+          "$ref": "#/$defs/Date"
+        },
+        "workDir": {
+          "description": "The absolute folder where each step starts. Only with the place tab.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "item",
+        "machine",
+        "runtime",
+        "repo",
+        "runbook",
+        "agents",
+        "state",
+        "steps",
+        "started",
+        "updated"
+      ],
+      "type": "object"
+    },
+    "RunbookStart": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/runbook-runs. HTTP 400: the runbook is not valid, with the problems. HTTP 409: the item has an open run.",
+      "properties": {
+        "agents": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentLaunch"
+          },
+          "description": "Each agent that a step names.",
+          "type": "object"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "notes": {
+          "description": "Text for {notes} before the first note of a step.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "place": {
+          "description": "Where the sessions open. tab: each step is a new pane in the tab `tab` of the main workspace of `repo`, and the pane of a finished step closes. workspace: each step gets its own workspace. Missing: workspace. Only a daemon with the feature launch-tabs (daemon.json) runs tab. An old daemon refuses the field (HTTP 400).",
+          "enum": [
+            "tab",
+            "workspace"
+          ]
+        },
+        "repo": {
+          "description": "LaunchRequest.repo of each step.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "runbook": {
+          "$ref": "#/$defs/Runbook"
+        },
+        "runtime": {
+          "description": "The runtime of the daemon, for example orca. Absent: the first runtime that runs and has workspaces.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "startAt": {
+          "$ref": "#/$defs/StepID",
+          "description": "The first step. The steps before it are skipped."
+        },
+        "tab": {
+          "$ref": "#/$defs/LaunchTab",
+          "description": "The tab of the steps. Only with the place tab."
+        },
+        "title": {
+          "description": "The item title, for {title}.",
+          "type": "string"
+        },
+        "workDir": {
+          "description": "Only with the place tab. The absolute folder where each step starts (LaunchRequest.workDir of each step). When the folder does not exist and is `<repo>/.wt/<name>`, the daemon makes it as a worktree group. Missing: each agent starts in `repo`.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "repo",
+        "runbook",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "RunbookStep": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "An OverSire agent name of Settings › Agents, for example claude-max.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/StepID"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "pauseBefore": {
+          "description": "The run waits at a gate for your approval before the step starts.",
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "The first prompt of the session. Placeholders: {key} {url} {title} {item} {workspace} {project} {round} {notes} {group} {worktree} {done}. {group} is the worktree group of the item, .wt/<key>; {worktree} is the same.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "review": {
+          "$ref": "#/$defs/Review"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "agent",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "StepDone": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/runbook-runs/{id}/steps/{step}/done. HTTP 409: the step is not current.",
+      "properties": {
+        "note": {
+          "maxLength": 300,
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "StepID": {
+      "description": "Unique in a runbook. Lowercase.",
+      "maxLength": 40,
+      "minLength": 1,
+      "pattern": "^[a-z0-9-]+$",
+      "type": "string"
+    },
+    "StepPatch": {
+      "additionalProperties": false,
+      "description": "The body of PATCH /v1/runbook-runs/{id}/steps/{step}, only for a step that did not start (else HTTP 409). It changes the copy of the run.",
+      "properties": {
+        "agent": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "launch": {
+          "$ref": "#/$defs/AgentLaunch",
+          "description": "The resolved agent. Needed when agents of the run does not have the agent."
+        },
+        "prompt": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StepRun": {
+      "additionalProperties": false,
+      "description": "One round of one step. Round 1 is the first run. A retry or a review round adds an entry.",
+      "properties": {
+        "daemonSession": {
+          "description": "The DaemonSession id of the session.",
+          "type": "string"
+        },
+        "ended": {
+          "$ref": "#/$defs/Date"
+        },
+        "note": {
+          "description": "The note of oversire step done.",
+          "maxLength": 300,
+          "type": "string"
+        },
+        "round": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef"
+        },
+        "started": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "$ref": "#/$defs/StepState"
+        },
+        "step": {
+          "$ref": "#/$defs/StepID"
+        },
+        "terminal": {
+          "description": "The terminal handle in the runtime.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "round",
+        "state"
+      ],
+      "type": "object"
     },
     "StepState": {
       "description": "pass and gaps: the verdict of a review. done and skipped: the verdict of another step. blocked: the agent cannot go on. ended: the session ended with no verdict. failed: the session did not start.",
-      "enum": ["waits", "starting", "working", "asks", "pass", "gaps", "done", "skipped", "blocked", "ended", "failed"]
+      "enum": [
+        "waits",
+        "starting",
+        "working",
+        "asks",
+        "pass",
+        "gaps",
+        "done",
+        "skipped",
+        "blocked",
+        "ended",
+        "failed"
+      ]
     },
-    "StepRun": {
-      "description": "One round of one step. Round 1 is the first run. A retry or a review round adds an entry.",
-      "type": "object",
-      "properties": {
-        "step": { "$ref": "#/$defs/StepID" },
-        "round": { "type": "integer", "minimum": 1 },
-        "state": { "$ref": "#/$defs/StepState" },
-        "session": { "$ref": "refs.json#/$defs/SessionRef" },
-        "daemonSession": { "description": "The DaemonSession id of the session.", "type": "string" },
-        "terminal": { "description": "The terminal handle in the runtime.", "type": "string" },
-        "note": { "description": "The note of oversire step done.", "type": "string", "maxLength": 300 },
-        "started": { "$ref": "#/$defs/Date" },
-        "ended": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["step", "round", "state"],
-      "additionalProperties": false
-    },
-    "RunbookRun": {
-      "description": "The answer of the /v1/runbook-runs routes.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/RunID" },
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "title": { "type": "string" },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "runtime": { "type": "string", "minLength": 1 },
-        "repo": { "type": "string", "minLength": 1 },
-        "place": { "description": "Where the sessions open, as in RunbookStart. Missing: workspace.", "enum": ["tab", "workspace"] },
-        "tab": { "description": "The tab of the steps. Only with the place tab.", "$ref": "#/$defs/LaunchTab" },
-        "workDir": { "description": "The absolute folder where each step starts. Only with the place tab.", "type": "string", "minLength": 1, "maxLength": 1024 },
-        "runbook": { "$ref": "#/$defs/Runbook" },
-        "agents": { "type": "object", "additionalProperties": { "$ref": "#/$defs/AgentLaunch" } },
-        "notes": { "type": "string" },
-        "state": { "$ref": "#/$defs/RunState" },
-        "reason": { "description": "Why the run is paused or failed. User text.", "type": "string" },
-        "current": { "description": "The step that works, asks, or waits at the gate.", "$ref": "#/$defs/StepID" },
-        "steps": { "type": "array", "items": { "$ref": "#/$defs/StepRun" } },
-        "started": { "$ref": "#/$defs/Date" },
-        "updated": { "$ref": "#/$defs/Date" },
-        "origin": { "description": "Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.", "type": "string", "minLength": 1 }
-      },
-      "required": ["id", "item", "machine", "runtime", "repo", "runbook", "agents", "state", "steps", "started", "updated"],
-      "additionalProperties": false
-    },
-    "Verdict": { "description": "pass and gaps for a review step, done and skipped for another step, blocked for all.", "enum": ["pass", "gaps", "done", "skipped", "blocked"] },
-    "StepDone": {
-      "description": "The body of POST /v1/runbook-runs/{id}/steps/{step}/done. HTTP 409: the step is not current.",
-      "type": "object",
-      "properties": {
-        "verdict": { "$ref": "#/$defs/Verdict" },
-        "note": { "type": "string", "maxLength": 300 }
-      },
-      "required": ["verdict"],
-      "additionalProperties": false
-    },
-    "StepPatch": {
-      "description": "The body of PATCH /v1/runbook-runs/{id}/steps/{step}, only for a step that did not start (else HTTP 409). It changes the copy of the run.",
-      "type": "object",
-      "properties": {
-        "agent": { "type": "string", "minLength": 1 },
-        "launch": { "description": "The resolved agent. Needed when agents of the run does not have the agent.", "$ref": "#/$defs/AgentLaunch" },
-        "prompt": { "type": "string", "minLength": 1 }
-      },
-      "additionalProperties": false
+    "Verdict": {
+      "description": "pass and gaps for a review step, done and skipped for another step, blocked for all.",
+      "enum": [
+        "pass",
+        "gaps",
+        "done",
+        "skipped",
+        "blocked"
+      ]
     }
   }
 }

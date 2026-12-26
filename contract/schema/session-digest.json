@@ -5,51 +5,140 @@
   "description": "A short record of the history of one coding agent session. The Status job reads it. `oversire digest` makes it. The cases are in fixtures/session-digest (input in fixtures/session-digest/<harness>/<case>.jsonl). Lengths count Unicode code points.",
   "x-oversire-schema": 1,
   "$defs": {
-    "HistoryBudget": {
-      "description": "How much of the history a reader keeps. A missing field takes its default.",
-      "type": "object",
-      "properties": {
-        "earlier": { "description": "The number of earlier turns, before the last ones.", "type": "integer", "minimum": 0, "default": 12 },
-        "full": { "description": "The number of last turns with the full agent text.", "type": "integer", "minimum": 0, "default": 3 },
-        "maxChars": { "description": "The maximum length of the agent text of one last turn. The reader keeps the end of the text.", "type": "integer", "minimum": 1, "default": 4000 }
-      },
-      "additionalProperties": false
-    },
     "EarlierTurn": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "prompt": { "description": "The first 120 characters of the human prompt.", "type": "string", "maxLength": 120 },
-        "closing": { "description": "The first 700 characters of the last text block of the agent in the turn.", "type": "string", "maxLength": 700 },
-        "interrupted": { "description": "The developer stopped the turn. Missing means false.", "type": "boolean" }
+        "closing": {
+          "description": "The first 700 characters of the last text block of the agent in the turn.",
+          "maxLength": 700,
+          "type": "string"
+        },
+        "interrupted": {
+          "description": "The developer stopped the turn. Missing means false.",
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "The first 120 characters of the human prompt.",
+          "maxLength": 120,
+          "type": "string"
+        }
       },
-      "required": ["prompt", "closing"],
-      "additionalProperties": false
+      "required": [
+        "prompt",
+        "closing"
+      ],
+      "type": "object"
+    },
+    "HistoryBudget": {
+      "additionalProperties": false,
+      "description": "How much of the history a reader keeps. A missing field takes its default.",
+      "properties": {
+        "earlier": {
+          "default": 12,
+          "description": "The number of earlier turns, before the last ones.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "full": {
+          "default": 3,
+          "description": "The number of last turns with the full agent text.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxChars": {
+          "default": 4000,
+          "description": "The maximum length of the agent text of one last turn. The reader keeps the end of the text.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "LastTurn": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "prompt": { "description": "The first 1500 characters of the human prompt.", "type": "string", "maxLength": 1500 },
-        "text": { "description": "The text blocks of the agent, joined with an empty line. Tool input and output are left out.", "type": "string" },
-        "tools": { "description": "The number of tool calls in the turn.", "type": "integer", "minimum": 0 },
-        "interrupted": { "description": "The developer stopped the turn. Missing means false.", "type": "boolean" }
+        "interrupted": {
+          "description": "The developer stopped the turn. Missing means false.",
+          "type": "boolean"
+        },
+        "prompt": {
+          "description": "The first 1500 characters of the human prompt.",
+          "maxLength": 1500,
+          "type": "string"
+        },
+        "text": {
+          "description": "The text blocks of the agent, joined with an empty line. Tool input and output are left out.",
+          "type": "string"
+        },
+        "tools": {
+          "description": "The number of tool calls in the turn.",
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["prompt", "text", "tools"],
-      "additionalProperties": false
+      "required": [
+        "prompt",
+        "text",
+        "tools"
+      ],
+      "type": "object"
     },
     "SessionDigest": {
+      "additionalProperties": false,
       "description": "A turn is a human prompt and the agent output until the next human prompt. The reader skips meta lines, sidechain lines, compaction summaries, tool results and notices (a prompt that starts with '<', but not '<pasted'). A prompt that starts with '[Request interrupted' marks the turn before it. A turn without agent text is left out.",
-      "type": "object",
       "properties": {
-        "harness": { "description": "The agent-wire harness name, for example claude.", "type": "string", "minLength": 1 },
-        "sessionId": { "description": "The harness session id.", "type": "string", "minLength": 1 },
-        "source": { "description": "Where the digest comes from. A reader that does not know a value keeps it.", "enum": ["file", "orca-terminal", "runner"] },
-        "turns": { "description": "The number of turns in the session.", "type": "integer", "minimum": 0 },
-        "earlier": { "description": "The earlier turns, oldest first.", "type": "array", "items": { "$ref": "#/$defs/EarlierTurn" } },
-        "last": { "description": "The last turns, oldest first.", "type": "array", "items": { "$ref": "#/$defs/LastTurn" } },
-        "truncated": { "description": "The reader left out turns or cut the text of a last turn.", "type": "boolean" }
+        "earlier": {
+          "description": "The earlier turns, oldest first.",
+          "items": {
+            "$ref": "#/$defs/EarlierTurn"
+          },
+          "type": "array"
+        },
+        "harness": {
+          "description": "The agent-wire harness name, for example claude.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "last": {
+          "description": "The last turns, oldest first.",
+          "items": {
+            "$ref": "#/$defs/LastTurn"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "description": "The harness session id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the digest comes from. A reader that does not know a value keeps it.",
+          "enum": [
+            "file",
+            "orca-terminal",
+            "runner"
+          ]
+        },
+        "truncated": {
+          "description": "The reader left out turns or cut the text of a last turn.",
+          "type": "boolean"
+        },
+        "turns": {
+          "description": "The number of turns in the session.",
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["harness", "sessionId", "source", "turns", "earlier", "last", "truncated"],
-      "additionalProperties": false
+      "required": [
+        "harness",
+        "sessionId",
+        "source",
+        "turns",
+        "earlier",
+        "last",
+        "truncated"
+      ],
+      "type": "object"
     }
   }
 }

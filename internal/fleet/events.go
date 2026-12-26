@@ -8,4 +8,7 @@ const (
 	KindDevicePaired        = "device.paired"
 	KindDeviceRevoked       = "device.revoked"
 	KindDeviceAccessChanged = "device.access_changed"
+	KindDaemonMoved         = "daemon.moved"
+	KindDaemonUpdated       = "daemon.updated"
+	KindDaemonUpdateFailed  = "daemon.update_failed"
 )

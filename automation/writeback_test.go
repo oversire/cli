@@ -434,6 +434,7 @@ func TestBinds(t *testing.T) {
 		owns    bool
 		want    []string // "key dir machine parent"
 		review  bool     // a review folder of FAKE-4 and a wrong parent of FAKE-3
+		parts   bool     // the review has parts
 		unix    bool     // not on Windows
 	}{
 		{name: "a guess from the path", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/a/one mbp "}},
@@ -447,6 +448,7 @@ func TestBinds(t *testing.T) {
 		{name: "a machine that is offline", offline: true},
 		{name: "no ownership", owns: true, trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}},
 		{name: "a review folder and a moved item", review: true, want: []string{"FAKE-3 /w/three mbp FAKE-1", "FAKE-4 /w/four mini FAKE-1"}},
+		{name: "a review with parts is no folder", review: true, parts: true, want: []string{"FAKE-3 /w/three mbp FAKE-1"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.unix && runtime.GOOS == "windows" {
@@ -471,8 +473,11 @@ func TestBinds(t *testing.T) {
 				wrong.Parent = "FAKE-9"
 				r.must(fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }).Put("FAKE-3", wrong))
 				g.machines = []string{"mbp", "mini"}
-				g.answers["mini /v1/reviews?kind=code"] = wire.ReviewsPage{Reviews: []wire.ReviewSummary{
-					{Key: "FAKE-4", Kind: wire.ReviewCode, Group: abs("/w/four"), Machine: "mini", Root: abs("/w")}}}
+				folder := wire.ReviewSummary{Key: "FAKE-4", Kind: wire.ReviewCode, Group: abs("/w/four"), Machine: "mini", Root: abs("/w")}
+				if c.parts {
+					folder.Parts = []wire.ReviewPart{{}}
+				}
+				g.answers["mini /v1/reviews?kind=code"] = wire.ReviewsPage{Reviews: []wire.ReviewSummary{folder}}
 			}
 			r.must(automation.NewBinds(r.deps(), g, x, binder).Look(t.Context()))
 			var got []string

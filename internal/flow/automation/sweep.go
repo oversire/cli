@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/cleanup"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/cleanup"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // sweepRetry is the time between two tries for one item.
@@ -38,12 +38,7 @@ func (s *Sweep) Look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	changed := map[string]time.Time{} // item key → its last change
-	for _, p := range snaps {
-		for _, i := range p.Items {
-			changed[strings.ToUpper(i.Key)] = i.UpdatedAt
-		}
-	}
+	changed := changedAt(snaps)
 	pending, err := s.c.Pending(ctx)
 	if err != nil {
 		return err
@@ -60,16 +55,32 @@ func (s *Sweep) Look(ctx context.Context) error {
 		if set.OnlyOurs && !ours {
 			continue
 		}
-		lines := slices.DeleteFunc(pending[key], func(l wire.CleanupLine) bool {
-			card := l.Kind == wire.CleanupWorktree || l.Kind == wire.CleanupCard
-			return !l.Safe || !l.Removable || l.Machine != self || set.OnlyOurs && card && l.Workspace != workspace
+		lines := slices.DeleteFunc(pending[key], func(l cleanup.CleanupLine) bool {
+			return !mayRemove(l, self, set.OnlyOurs, workspace)
 		})
 		if len(lines) == 0 || !s.d.Owns() {
 			continue
 		}
 		s.tried[key] = now
-		_, failed := s.c.Run(ctx, server.Who{Type: wire.ActorSystem, Name: "cleanup", Via: "daemon"}, key, lines, false)
+		_, failed := s.c.Run(ctx, event.Actor{Type: event.ActorSystem, Name: "cleanup", Via: "daemon"}, key, lines, false)
 		errs = append(errs, failed...)
 	}
 	return errors.Join(errs...)
+}
+
+// changedAt gives the last change of each item, by key.
+func changedAt(snaps []work.Snap) map[string]time.Time {
+	changed := map[string]time.Time{}
+	for _, p := range snaps {
+		for _, i := range p.Items {
+			changed[strings.ToUpper(i.Key)] = i.UpdatedAt
+		}
+	}
+	return changed
+}
+
+// mayRemove tells if the sweep runs the line. With onlyOurs, a worktree or a card must be of the workspace.
+func mayRemove(l cleanup.CleanupLine, self string, onlyOurs bool, workspace string) bool {
+	card := l.Kind == cleanup.CleanupWorktree || l.Kind == cleanup.CleanupCard
+	return l.Safe && l.Removable && l.Machine == self && (!onlyOurs || !card || l.Workspace == workspace)
 }

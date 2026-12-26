@@ -9,7 +9,9 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// ActionKind tells what an action does (app-call.json).
+// read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.
+//
+//contract:app-call
 type ActionKind string
 
 const (
@@ -30,15 +32,19 @@ const (
 	ArgObjects ActionArgType = "objects"
 )
 
-// ActionArg is one argument of an action. Fields lists the fields of an object or of each entry of objects.
+// One argument of an action. fields lists the fields of an object or of each entry of objects. Absent: the keys
+// are free. secret: the value is a secret.
+//
+//contract:app-call
 type ActionArg struct {
-	Name     string        `json:"name"`
+	Name     string        `json:"name" contract:"minLength=1"`
 	Type     ActionArgType `json:"type"`
-	Help     string        `json:"help"`
+	Help     string        `json:"help" contract:"minLength=1"`
 	Required bool          `json:"required,omitempty"`
-	Enum     []string      `json:"enum,omitempty"`
-	Fields   []ActionArg   `json:"fields,omitempty"`
-	Secret   bool          `json:"secret,omitempty"`
+	// The values of a string.
+	Enum   []string    `json:"enum,omitempty"`
+	Fields []ActionArg `json:"fields,omitempty"`
+	Secret bool        `json:"secret,omitempty"`
 }
 
 // Action is one operation of the action table of the daemon.

@@ -7,7 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/queue"
 )
 
 // heldRows writes one queue.held row for each entry of a project with autopilot on that waits, when the reason is new.
@@ -39,8 +40,8 @@ func (p *Pilot) heldRows(ctx context.Context) error {
 			case reason != "" && reason != last[e.Key]:
 				raw, _ := json.Marshal(map[string]string{"lane": lane.Project, "reason": reason}) // a map of strings
 				key := strings.ToUpper(e.Key)
-				p.d.Rows.Add(ctx, wire.EventDraft{ID: "queue:held:" + key + ":" + strconv.FormatInt(p.d.Now().UnixNano(), 10),
-					Kind: wire.KindQueueHeld, At: p.d.Now(), ActorType: wire.ActorSystem, Actor: "queue", Via: "daemon",
+				p.d.Rows.Add(ctx, event.Draft{ID: "queue:held:" + key + ":" + strconv.FormatInt(p.d.Now().UnixNano(), 10),
+					Kind: queue.KindQueueHeld, At: p.d.Now(), ActorType: event.ActorSystem, Actor: "queue", Via: "daemon",
 					Item: key, Project: lane.Identifier, Summary: reason, Payload: raw})
 			}
 			if reason != "" {

@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -29,6 +28,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/checks/finding"
+	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"

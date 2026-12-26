@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/service"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -216,7 +216,7 @@ func (c *cli) install(ctx context.Context, args []string) error {
 
 // moveService runs after an update that put the new binary in another folder. It points the hooks and
 // the service to the new binary, then starts it. A hook or reload error goes to the log: the new version runs anyway.
-func (c *cli) moveService(ctx context.Context, r update.Result) error {
+func (c *cli) moveService(ctx context.Context, r fleet.Result) error {
 	repairs, err := hooks.NewInstaller(c.home, r.Exe).Adopt(r.From)
 	if err != nil {
 		c.log.Warn("hooks not moved to the new binary", "err", err)

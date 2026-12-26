@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/session/ask"
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
@@ -65,7 +65,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -98,7 +97,7 @@ type parts struct {
 	hubHealth   func() string
 	runner      *orders.Runner
 	reports     *reports
-	updates     *update.Loop
+	updates     *fleet.Loop
 	models      webserver.ModelLister
 	probe       *agentwire.Runtime
 	local       *localSessions
@@ -315,7 +314,7 @@ type parts struct {
 
 	// buildAutomations
 	repoRuns func() map[string][]wire.CIRun
-	memory   *automation.Memory
+	memory   *webserver.AutomationMemory
 	flaky    *automation.Flaky
 	auto     *automation.Runner
 	watched  func(repo string, run wire.CIRun) bool
@@ -365,7 +364,7 @@ type parts struct {
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
-func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
+func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *fleet.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	// Before the hints and the listeners: no caller sees the files before the move ends.
 	dbs, err := openDataFiles(ctx, data, c.log)

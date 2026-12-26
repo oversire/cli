@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -574,52 +572,6 @@ func TestEpicClose(t *testing.T) {
 				t.Errorf("state %s, writes %d, memory %s", epics[0].State, r.f.writes, r.memory("epics"))
 			}
 			r.eventRows()
-		})
-	}
-}
-
-func TestMemory(t *testing.T) {
-	newMemory := func(t *testing.T) *automation.Memory {
-		dir := t.TempDir()
-		return automation.NewMemory(filepath.Join(dir, "automation"), store.NewAdopter("", filepath.Join(dir, "adopted.json")))
-	}
-	old := newMemory(t)
-	if err := old.Save("guard", map[string]int{"n": 1}); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	for _, route := range old.Routes() {
-		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			kind := wire.DeviceKind(req.Header.Get("Authorization")[len("Bearer "):]) // the token names the caller
-			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Kind: string(kind)})))
-		})
-	}
-	home, without := httptest.NewServer(mux), httptest.NewServer(http.NotFoundHandler())
-	gone := httptest.NewServer(nil)
-	gone.Close()
-	t.Cleanup(home.Close)
-	t.Cleanup(without.Close)
-	for _, c := range []struct {
-		name, base     string
-		kind           wire.DeviceKind
-		records        int
-		offline, fails bool
-	}{
-		{name: "a copy to a new home", base: home.URL, kind: wire.DeviceDaemon, records: 1},
-		{name: "only a daemon reads it", base: home.URL, kind: wire.DeviceCLI, fails: true},
-		{name: "an old home with no route", base: without.URL, kind: wire.DeviceDaemon},
-		{name: "a home that is off", base: gone.URL, kind: wire.DeviceDaemon, offline: true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			m := newMemory(t)
-			records, offline, err := m.TakeHome(t.Context(), c.base, string(c.kind))
-			if records != c.records || offline != c.offline || (err != nil) != c.fails {
-				t.Errorf("records %d, offline %v: %v", records, offline, err)
-			}
-			got := map[string]int{}
-			if err := m.Load("guard", &got); err != nil || got["n"] != c.records {
-				t.Errorf("memory: %v %v", got, err)
-			}
 		})
 	}
 }

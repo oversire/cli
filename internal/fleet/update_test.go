@@ -1,18 +1,15 @@
-package update
+package fleet
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 type fakeChecker struct {
@@ -32,7 +29,7 @@ func TestLoopKeepsTheFailure(t *testing.T) {
 		t.Fatal("status before a check")
 	}
 	_, _ = l.Check(context.Background())
-	want := wire.UpdateStatus{CheckedAt: at, Latest: "0.2.2", Error: "update: no write access to /usr/local/bin"}
+	want := UpdateStatus{CheckedAt: at, Latest: "0.2.2", Error: "update: no write access to /usr/local/bin"}
 	if s := l.Status(); s == nil || *s != want {
 		t.Fatalf("%+v", s)
 	}
@@ -51,29 +48,6 @@ func TestLoopDevBuild(t *testing.T) {
 	}
 }
 
-func TestUpdateRoute(t *testing.T) {
-	f := &fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}
-	l := NewLoop(f, "0.2.1", func() time.Time { return at })
-	r := l.Routes(onHome)[0]
-	if r.Pattern != "POST /v1/update" || r.Access != server.Member {
-		t.Fatalf("%+v", r)
-	}
-	w := httptest.NewRecorder()
-	r.Handle(w, httptest.NewRequest(http.MethodPost, "/v1/update", nil))
-	var got wire.UpdateStatus
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Installed != "0.2.2" || !got.CheckedAt.Equal(at) {
-		t.Fatal(w.Body.String(), err)
-	}
-	select {
-	case r := <-l.Installed():
-		if r.Installed != "0.2.2" {
-			t.Fatal(r)
-		}
-	default:
-		t.Fatal("no restart after the install")
-	}
-}
-
 func TestLoopHint(t *testing.T) {
 	f := &fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}
 	l := NewLoop(f, "0.2.1", nil)
@@ -88,9 +62,9 @@ func TestLoopHint(t *testing.T) {
 	}
 }
 
-type rowSink struct{ got []wire.EventDraft }
+type rowSink struct{ got []event.Draft }
 
-func (r *rowSink) AddSession(_ context.Context, _ string, d wire.EventDraft) {
+func (r *rowSink) AddSession(_ context.Context, _ string, d event.Draft) {
 	r.got = append(r.got, d)
 }
 
@@ -99,7 +73,7 @@ func TestLoopWritesTheMovedRow(t *testing.T) {
 	sink := &rowSink{}
 	l := NewLoop(&fakeChecker{r: moved}, "0.2.1", func() time.Time { return at }).WithEvents(sink)
 	_, _ = l.Check(context.Background())
-	l.done(context.Background(), l.lastResult())
+	l.HandOver(context.Background())
 	if r := <-l.Installed(); r != moved {
 		t.Fatal(r)
 	}
@@ -107,14 +81,14 @@ func TestLoopWritesTheMovedRow(t *testing.T) {
 		t.Fatalf("rows %+v", sink.got)
 	}
 	d := sink.got[0]
-	if d.Kind != wire.KindDaemonMoved || d.Via != "daemon" || d.ActorType != wire.ActorSystem || d.ID != "daemon:moved:0.2.2:"+strconv.FormatInt(at.UnixMilli(), 10) {
+	if d.Kind != KindDaemonMoved || d.Via != "daemon" || d.ActorType != event.ActorSystem || d.ID != "daemon:moved:0.2.2:"+strconv.FormatInt(at.UnixMilli(), 10) {
 		t.Fatalf("%+v", d)
 	}
 	var pl map[string]string
 	if err := json.Unmarshal(d.Payload, &pl); err != nil || pl["from"] != moved.From || pl["to"] != moved.Exe || pl["version"] != "0.2.2" || pl["reason"] != "no-write-access" {
 		t.Fatalf("%s %v", d.Payload, err)
 	}
-	cat, err := wire.LoadEventCatalog()
+	cat, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +101,7 @@ func TestLoopWritesTheMovedRow(t *testing.T) {
 	sink.got = nil
 	l = NewLoop(&fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}, "0.2.1", nil).WithEvents(sink)
 	_, _ = l.Check(context.Background())
-	l.done(context.Background(), l.lastResult())
+	l.HandOver(context.Background())
 	if len(sink.got) != 0 {
 		t.Fatalf("rows %+v", sink.got)
 	}
@@ -141,9 +115,7 @@ type fakeGroup struct {
 func (f *fakeGroup) Home() bool                  { return f.home }
 func (f *fakeGroup) HintUpdates(context.Context) { f.hints <- struct{}{} }
 
-func (f *fakeGroup) HintUpdate(_ context.Context, machine string) (bool, bool) {
-	return machine != "gone", machine == "mba"
-}
+func (f *fakeGroup) HintUpdate(context.Context, string) (bool, bool) { return false, false }
 
 func TestLoopEvery(t *testing.T) {
 	l := NewLoop(&fakeChecker{}, "0.3.52", nil)
@@ -216,14 +188,14 @@ func TestArrived(t *testing.T) {
 		t.Fatalf("rows %+v", sink.got)
 	}
 	d := sink.got[0]
-	if d.Kind != wire.KindDaemonUpdated || d.Via != "daemon" || d.ActorType != wire.ActorSystem || d.ID != "daemon:updated:0.3.53:"+strconv.FormatInt(at.UnixMilli(), 10) {
+	if d.Kind != KindDaemonUpdated || d.Via != "daemon" || d.ActorType != event.ActorSystem || d.ID != "daemon:updated:0.3.53:"+strconv.FormatInt(at.UnixMilli(), 10) {
 		t.Fatalf("%+v", d)
 	}
 	var pl map[string]string
 	if err := json.Unmarshal(d.Payload, &pl); err != nil || pl["from"] != "0.3.52" || pl["to"] != "0.3.53" || pl["exe"] == "" {
 		t.Fatalf("%s %v", d.Payload, err)
 	}
-	cat, err := wire.LoadEventCatalog()
+	cat, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,35 +222,11 @@ func TestArrived(t *testing.T) {
 	}
 }
 
-// onHome runs a route as the home does.
-func onHome(h http.HandlerFunc) http.HandlerFunc { return h }
-
-func TestUpdateRouteHint(t *testing.T) {
-	for _, c := range []struct {
-		query  string
-		status int
-		own    bool // the daemon asks itself to check
-	}{
-		{"hint=1", http.StatusAccepted, true},
-		{"machine=mba", http.StatusAccepted, false},
-		{"machine=mini", http.StatusBadGateway, false},
-		{"machine=gone", http.StatusNotFound, false},
-	} {
-		f := &fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}
-		l := NewLoop(f, "0.2.1", nil).WithGroup(&fakeGroup{home: true})
-		w := httptest.NewRecorder()
-		l.Routes(onHome)[0].Handle(w, httptest.NewRequest(http.MethodPost, "/v1/update?"+c.query, nil))
-		if w.Code != c.status || f.n != 0 || drained(l) != c.own {
-			t.Error(c.query, w.Code, f.n, w.Body)
-		}
-	}
-}
-
 func TestLoopSetsTheMoveFix(t *testing.T) {
 	f := &fakeChecker{r: Result{Latest: "0.2.2"}, err: &WriteError{Dir: "/usr/local/bin", Exe: "/usr/local/bin/oversire"}}
 	l := NewLoop(f, "0.2.1", func() time.Time { return at })
 	_, _ = l.Check(context.Background())
-	if s := l.Status(); s.Fix != wire.UpdateFixMove || s.Error == "" {
+	if s := l.Status(); s.Fix != UpdateFixMove || s.Error == "" {
 		t.Fatalf("%+v", s)
 	}
 	// A plain error has no fix.
@@ -310,11 +258,11 @@ func TestLoopWritesOneFailedRow(t *testing.T) {
 	check(1)
 	check(1) // the same text
 	d := sink.got[0]
-	if d.Kind != wire.KindDaemonUpdateFailed || d.Via != "daemon" || d.ActorType != wire.ActorSystem || d.ID != "daemon:update_failed:0.2.2:"+strconv.FormatInt(at.UnixMilli(), 10) {
+	if d.Kind != KindDaemonUpdateFailed || d.Via != "daemon" || d.ActorType != event.ActorSystem || d.ID != "daemon:update_failed:0.2.2:"+strconv.FormatInt(at.UnixMilli(), 10) {
 		t.Fatalf("%+v", d)
 	}
 	var pl map[string]string
-	if err := json.Unmarshal(d.Payload, &pl); err != nil || pl["latest"] != "0.2.2" || pl["fix"] != wire.UpdateFixMove || pl["error"] == "" {
+	if err := json.Unmarshal(d.Payload, &pl); err != nil || pl["latest"] != "0.2.2" || pl["fix"] != UpdateFixMove || pl["error"] == "" {
 		t.Fatalf("%s %v", d.Payload, err)
 	}
 	if !strings.HasPrefix(d.Summary, "Update to 0.2.2 failed: update: no write access") {
@@ -334,7 +282,7 @@ func TestLoopWritesOneFailedRow(t *testing.T) {
 		t.Fatalf("summary of %d characters", n)
 	}
 
-	cat, err := wire.LoadEventCatalog()
+	cat, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}

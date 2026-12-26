@@ -5,114 +5,190 @@
   "description": "The live view of one agent session. Route: GET /v1/sessions/{id}/stream on the daemon of the machine of the session, a WebSocket with Member access. Text frames are JSON: StreamClientFrame from the client, StreamDaemonFrame from the daemon. Binary frames are op (1 byte) | seq (8 bytes, big endian, unsigned) | data. op 1: snapshot, a full repaint of the screen in ANSI. op 2: output bytes of the terminal. op 3: input bytes from the client (seq is 0, the daemon ignores it). In a daemon frame, seq is the byte count of all the binary data that the daemon sent on this socket, this frame included. The client acks the last seq that it has drawn. The daemon stops when 512 KiB are not acked. It sends a new snapshot to a viewer that is 5 s late. A terminal view gets a snapshot after each attach and after each resize.",
   "x-oversire-schema": 1,
   "$defs": {
-    "StreamView": {
-      "description": "terminal: the bytes of a terminal. chat: the turns of a session that has no terminal (oversire runtime).",
-      "enum": ["terminal", "chat"]
-    },
-    "StreamSource": {
-      "description": "stream: live bytes from the runtime. poll: the daemon reads the screen as text each 1 s (no color, not resizable). wire: turns from the agent-wire events (chat view).",
-      "enum": ["stream", "poll", "wire"]
-    },
     "LeaseHolder": {
       "description": "Who sets the size of the terminal. you: this viewer. other: another viewer. desktop: the runtime UI (Orca). none: nobody, the size of the runtime UI applies.",
-      "enum": ["you", "other", "desktop", "none"]
-    },
-    "TurnRole": {
-      "enum": ["user", "assistant", "tool", "system"]
-    },
-    "TurnTool": {
-      "description": "The tool call of a tool turn.",
-      "type": "object",
-      "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "status": { "enum": ["running", "done", "failed"] },
-        "input": { "description": "The tool input, clipped to 200 characters.", "type": "string", "maxLength": 200 },
-        "summary": { "description": "The start of the result, clipped to 2000 characters.", "type": "string", "maxLength": 2000 }
-      },
-      "required": ["name", "status"],
-      "additionalProperties": false
+      "enum": [
+        "you",
+        "other",
+        "desktop",
+        "none"
+      ]
     },
     "SessionTurn": {
+      "additionalProperties": false,
       "description": "One turn of the chat view. seq starts at 1 for each session and goes up by 1. A tool turn that changes state comes again with the same seq.",
-      "type": "object",
       "properties": {
-        "seq": { "type": "integer", "minimum": 1 },
-        "role": { "$ref": "#/$defs/TurnRole" },
-        "at": { "type": "string", "format": "date-time" },
-        "text": { "description": "Markdown. Empty for a tool turn.", "type": "string" },
-        "tool": { "$ref": "#/$defs/TurnTool" },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "origin": {
           "description": "Who wrote a user turn. user: a person (the default). overseer: an overseer agent. system: the restart text of the daemon.",
-          "enum": ["user", "overseer", "system"]
+          "enum": [
+            "user",
+            "overseer",
+            "system"
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/TurnRole"
+        },
+        "seq": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text": {
+          "description": "Markdown. Empty for a tool turn.",
+          "type": "string"
+        },
+        "tool": {
+          "$ref": "#/$defs/TurnTool"
         }
       },
-      "required": ["seq", "role", "at", "text"],
-      "additionalProperties": false
+      "required": [
+        "seq",
+        "role",
+        "at",
+        "text"
+      ],
+      "type": "object"
     },
     "SessionTurnsPage": {
+      "additionalProperties": false,
       "description": "The answer of GET /v1/sessions/{id}/turns?after=&limit= on the daemon, with Member access. The turns after seq, oldest first. more: true when the daemon cut the page at limit.",
-      "type": "object",
       "properties": {
-        "turns": { "type": "array", "items": { "$ref": "#/$defs/SessionTurn" } },
-        "more": { "type": "boolean" }
+        "more": {
+          "type": "boolean"
+        },
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/SessionTurn"
+          },
+          "type": "array"
+        }
       },
-      "required": ["turns", "more"],
-      "additionalProperties": false
+      "required": [
+        "turns",
+        "more"
+      ],
+      "type": "object"
     },
     "StreamClientFrame": {
       "description": "A JSON frame from the client to the daemon.",
       "oneOf": [
         {
+          "additionalProperties": false,
           "description": "The first frame. cols and rows: the size of the view, for a later control. after: the chat view sends the last turn seq that it has.",
-          "type": "object",
           "properties": {
-            "type": { "const": "attach" },
-            "view": { "$ref": "#/$defs/StreamView" },
-            "cols": { "type": "integer", "minimum": 1 },
-            "rows": { "type": "integer", "minimum": 1 },
-            "after": { "type": "integer", "minimum": 0 }
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cols": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "rows": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": {
+              "const": "attach"
+            },
+            "view": {
+              "$ref": "#/$defs/StreamView"
+            }
           },
-          "required": ["type", "view"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "view"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "The client drew all the binary data up to seq.",
-          "type": "object",
-          "properties": { "type": { "const": "ack" }, "seq": { "type": "integer", "minimum": 0 } },
-          "required": ["type", "seq"],
-          "additionalProperties": false
-        },
-        {
-          "description": "Take control: the terminal gets this size. Send it again when the view changes size.",
-          "type": "object",
           "properties": {
-            "type": { "const": "control" },
-            "cols": { "type": "integer", "minimum": 1 },
-            "rows": { "type": "integer", "minimum": 1 }
+            "seq": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "ack"
+            }
           },
-          "required": ["type", "cols", "rows"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "seq"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
+          "description": "Take control: the terminal gets this size. Send it again when the view changes size.",
+          "properties": {
+            "cols": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "rows": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": {
+              "const": "control"
+            }
+          },
+          "required": [
+            "type",
+            "cols",
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Give back the size to the runtime UI.",
-          "type": "object",
-          "properties": { "type": { "const": "release" } },
-          "required": ["type"],
-          "additionalProperties": false
+          "properties": {
+            "type": {
+              "const": "release"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Text for the agent. The chat view uses it. It goes the same path as a sessionSend order.",
-          "type": "object",
-          "properties": { "type": { "const": "send" }, "text": { "type": "string", "minLength": 1 } },
-          "required": ["type", "text"],
-          "additionalProperties": false
+          "properties": {
+            "text": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "send"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Stop the current turn of the agent. The session stays open. A terminal view gets Ctrl+C.",
-          "type": "object",
-          "properties": { "type": { "const": "interrupt" } },
-          "required": ["type"],
-          "additionalProperties": false
+          "properties": {
+            "type": {
+              "const": "interrupt"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -120,70 +196,214 @@
       "description": "A JSON frame from the daemon to the client.",
       "oneOf": [
         {
+          "additionalProperties": false,
           "description": "The answer to attach. reason: why the source is poll, text for the user.",
-          "type": "object",
           "properties": {
-            "type": { "const": "attached" },
-            "source": { "$ref": "#/$defs/StreamSource" },
-            "cols": { "type": "integer", "minimum": 0 },
-            "rows": { "type": "integer", "minimum": 0 },
-            "writable": { "description": "The client can send input.", "type": "boolean" },
-            "resizable": { "description": "The client can take control of the size.", "type": "boolean" },
-            "title": { "type": "string" },
-            "reason": { "type": "string" }
+            "cols": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "resizable": {
+              "description": "The client can take control of the size.",
+              "type": "boolean"
+            },
+            "rows": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "$ref": "#/$defs/StreamSource"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "const": "attached"
+            },
+            "writable": {
+              "description": "The client can send input.",
+              "type": "boolean"
+            }
           },
-          "required": ["type", "source", "cols", "rows", "writable", "resizable"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "source",
+            "cols",
+            "rows",
+            "writable",
+            "resizable"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "The terminal has a new size. A snapshot comes next.",
-          "type": "object",
           "properties": {
-            "type": { "const": "resized" },
-            "cols": { "type": "integer", "minimum": 1 },
-            "rows": { "type": "integer", "minimum": 1 }
+            "cols": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "rows": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": {
+              "const": "resized"
+            }
           },
-          "required": ["type", "cols", "rows"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "cols",
+            "rows"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "The size holder changed.",
-          "type": "object",
-          "properties": { "type": { "const": "lease" }, "holder": { "$ref": "#/$defs/LeaseHolder" } },
-          "required": ["type", "holder"],
-          "additionalProperties": false
+          "properties": {
+            "holder": {
+              "$ref": "#/$defs/LeaseHolder"
+            },
+            "type": {
+              "const": "lease"
+            }
+          },
+          "required": [
+            "type",
+            "holder"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Turns of the chat view, from seq from to seq to. One frame has at most 64 KB of JSON.",
-          "type": "object",
           "properties": {
-            "type": { "const": "turns" },
-            "from": { "type": "integer", "minimum": 1 },
-            "to": { "type": "integer", "minimum": 1 },
-            "turns": { "type": "array", "items": { "$ref": "#/$defs/SessionTurn" } }
+            "from": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "to": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "turns": {
+              "items": {
+                "$ref": "#/$defs/SessionTurn"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "turns"
+            }
           },
-          "required": ["type", "from", "to", "turns"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "from",
+            "to",
+            "turns"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "The session or its terminal ended. The daemon closes the socket next. reason: exited, removed or closed. Open set.",
-          "type": "object",
-          "properties": { "type": { "const": "ended" }, "reason": { "type": "string", "minLength": 1 } },
-          "required": ["type", "reason"],
-          "additionalProperties": false
+          "properties": {
+            "reason": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "ended"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "A frame failed. code: badFrame, notWritable, notResizable, sourceFailed. Open set. message: text for the user.",
-          "type": "object",
           "properties": {
-            "type": { "const": "error" },
-            "code": { "type": "string", "minLength": 1 },
-            "message": { "type": "string" }
+            "code": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "error"
+            }
           },
-          "required": ["type", "code", "message"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "code",
+            "message"
+          ],
+          "type": "object"
         }
       ]
+    },
+    "StreamSource": {
+      "description": "stream: live bytes from the runtime. poll: the daemon reads the screen as text each 1 s (no color, not resizable). wire: turns from the agent-wire events (chat view).",
+      "enum": [
+        "stream",
+        "poll",
+        "wire"
+      ]
+    },
+    "StreamView": {
+      "description": "terminal: the bytes of a terminal. chat: the turns of a session that has no terminal (oversire runtime).",
+      "enum": [
+        "terminal",
+        "chat"
+      ]
+    },
+    "TurnRole": {
+      "enum": [
+        "user",
+        "assistant",
+        "tool",
+        "system"
+      ]
+    },
+    "TurnTool": {
+      "additionalProperties": false,
+      "description": "The tool call of a tool turn.",
+      "properties": {
+        "input": {
+          "description": "The tool input, clipped to 200 characters.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "done",
+            "failed"
+          ]
+        },
+        "summary": {
+          "description": "The start of the result, clipped to 2000 characters.",
+          "maxLength": 2000,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ],
+      "type": "object"
     }
   }
 }

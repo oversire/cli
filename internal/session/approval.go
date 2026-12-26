@@ -13,11 +13,15 @@ import (
 
 // Auto-approve and Keep going. Contract: contract/schema/approvals.json.
 
-// PermissionPrompt is a permission request of an agent. No answer before ExpiresAt is a deny.
+// An agent asks for a permission. No answer before expiresAt is a deny.
+//
+//contract:work-order
 type PermissionPrompt struct {
-	ID        string    `json:"id"`
-	Tool      string    `json:"tool"`
-	Text      string    `json:"text"`
+	ID string `json:"id" contract:"minLength=1"`
+	// The tool or the kind of the request, for example Bash or edit.
+	Tool string `json:"tool"`
+	// A short summary of the request.
+	Text      string    `json:"text" contract:"maxLength=500"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 

@@ -18,21 +18,37 @@ const (
 	PlaceWorkspace SessionPlace = "workspace"
 )
 
-// RunbookStart is the body of POST /v1/runbook-runs.
-// Place, Tab and WorkDir are for tab mode: each step is a pane of the tab. Empty Place is PlaceWorkspace.
+// The body of POST /v1/runbook-runs. HTTP 400: the runbook is not valid, with the problems. HTTP 409: the item has
+// an open run.
+//
+//contract:runbook
 type RunbookStart struct {
-	Item    session.ItemRef                `json:"item"`
-	Title   string                         `json:"title,omitempty"`
-	Repo    string                         `json:"repo"`
-	Runtime string                         `json:"runtime,omitempty"` // empty: the first runtime that runs and has workspaces
-	Place   SessionPlace                   `json:"place,omitempty"`
-	Tab     *session.LaunchTab             `json:"tab,omitempty"`
-	WorkDir string                         `json:"workDir,omitempty"`
-	Runbook settings.Runbook               `json:"runbook"`
-	Agents  map[string]session.AgentLaunch `json:"agents"`
-	StartAt string                         `json:"startAt,omitempty"`
-	Notes   string                         `json:"notes,omitempty"`
-	Origin  string                         `json:"origin,omitempty"` // who started the run: RunOriginAutopilot, or "" for you
+	Item session.ItemRef `json:"item" contract:"ref=refs.ItemRef"`
+	// The item title, for {title}.
+	Title string `json:"title,omitempty"`
+	// LaunchRequest.repo of each step.
+	Repo string `json:"repo" contract:"minLength=1"`
+	// The runtime of the daemon, for example orca. Absent: the first runtime that runs and has workspaces.
+	Runtime string `json:"runtime,omitempty" contract:"minLength=1"`
+	// Where the sessions open. tab: each step is a new pane in the tab `tab` of the main workspace of `repo`, and
+	// the pane of a finished step closes. workspace: each step gets its own workspace. Missing: workspace. Only a
+	// daemon with the feature launch-tabs (daemon.json) runs tab. An old daemon refuses the field (HTTP 400).
+	Place SessionPlace `json:"place,omitempty"`
+	// The tab of the steps. Only with the place tab.
+	Tab *session.LaunchTab `json:"tab,omitempty"`
+	// Only with the place tab. The absolute folder where each step starts (LaunchRequest.workDir of each step).
+	// When the folder does not exist and is `<repo>/.wt/<name>`, the daemon makes it as a worktree group. Missing:
+	// each agent starts in `repo`.
+	WorkDir string           `json:"workDir,omitempty" contract:"minLength=1 maxLength=1024"`
+	Runbook settings.Runbook `json:"runbook"`
+	// Each agent that a step names.
+	Agents map[string]session.AgentLaunch `json:"agents"`
+	// The first step. The steps before it are skipped.
+	StartAt string `json:"startAt,omitempty" contract:"ref=StepID"`
+	// Text for {notes} before the first note of a step.
+	Notes string `json:"notes,omitempty"`
+	// Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.
+	Origin string `json:"origin,omitempty" contract:"minLength=1"`
 }
 
 // The event kinds of the runbooks. Contract: event-kinds.json.
@@ -45,7 +61,9 @@ const (
 // RunOriginAutopilot marks a run that the autopilot of the app started. The pace gate paces its steps.
 const RunOriginAutopilot = "autopilot"
 
-// RunState is the state of a RunbookRun. RunGate waits for approval. RunPaused needs the user.
+// gate: waits for your approval. paused: needs you (no verdict, blocked, round limit, or Pause).
+//
+//contract:runbook
 type RunState string
 
 const (
@@ -60,7 +78,10 @@ const (
 // Open tells if the run can still go on.
 func (s RunState) Open() bool { return s == RunRunning || s == RunGate || s == RunPaused }
 
-// StepState is the state of a StepRun.
+// pass and gaps: the verdict of a review. done and skipped: the verdict of another step. blocked: the agent cannot
+// go on. ended: the session ended with no verdict. failed: the session did not start.
+//
+//contract:runbook
 type StepState string
 
 const (
@@ -80,43 +101,58 @@ const (
 // Live tells if the session of the step is open.
 func (s StepState) Live() bool { return s == StepStarting || s == StepWorking || s == StepAsks }
 
-// StepRun is one round of one step. Round 1 is the first run.
+// One round of one step. Round 1 is the first run. A retry or a review round adds an entry.
+//
+//contract:runbook
 type StepRun struct {
-	Step          string              `json:"step"`
-	Round         int                 `json:"round"`
-	State         StepState           `json:"state"`
-	Session       *session.SessionRef `json:"session,omitempty"`
-	DaemonSession string              `json:"daemonSession,omitempty"` // the DaemonSession id
-	Terminal      string              `json:"terminal,omitempty"`
-	Note          string              `json:"note,omitempty"`
-	Started       *time.Time          `json:"started,omitempty"`
-	Ended         *time.Time          `json:"ended,omitempty"`
+	Step    string              `json:"step" contract:"ref=StepID"`
+	Round   int                 `json:"round" contract:"minimum=1"`
+	State   StepState           `json:"state"`
+	Session *session.SessionRef `json:"session,omitempty" contract:"ref=refs.SessionRef"`
+	// The DaemonSession id of the session.
+	DaemonSession string `json:"daemonSession,omitempty"`
+	// The terminal handle in the runtime.
+	Terminal string `json:"terminal,omitempty"`
+	// The note of oversire step done.
+	Note    string     `json:"note,omitempty" contract:"maxLength=300"`
+	Started *time.Time `json:"started,omitempty"`
+	Ended   *time.Time `json:"ended,omitempty"`
 }
 
-// RunbookRun is one run of a runbook on one item.
+// The answer of the /v1/runbook-runs routes.
+//
+//contract:runbook
 type RunbookRun struct {
-	ID      string                         `json:"id"`
-	Item    session.ItemRef                `json:"item"`
-	Title   string                         `json:"title,omitempty"`
-	Machine string                         `json:"machine"`
-	Runtime string                         `json:"runtime"`
-	Repo    string                         `json:"repo"`
-	Place   SessionPlace                   `json:"place,omitempty"` // as in RunbookStart
-	Tab     *session.LaunchTab             `json:"tab,omitempty"`
-	WorkDir string                         `json:"workDir,omitempty"`
+	ID      string          `json:"id" contract:"ref=RunID"`
+	Item    session.ItemRef `json:"item" contract:"ref=refs.ItemRef"`
+	Title   string          `json:"title,omitempty"`
+	Machine string          `json:"machine" contract:"ref=daemon.MachineName"`
+	Runtime string          `json:"runtime" contract:"minLength=1"`
+	Repo    string          `json:"repo" contract:"minLength=1"`
+	// Where the sessions open, as in RunbookStart. Missing: workspace.
+	Place SessionPlace `json:"place,omitempty"`
+	// The tab of the steps. Only with the place tab.
+	Tab *session.LaunchTab `json:"tab,omitempty"`
+	// The absolute folder where each step starts. Only with the place tab.
+	WorkDir string                         `json:"workDir,omitempty" contract:"minLength=1 maxLength=1024"`
 	Runbook settings.Runbook               `json:"runbook"`
 	Agents  map[string]session.AgentLaunch `json:"agents"`
 	Notes   string                         `json:"notes,omitempty"`
 	State   RunState                       `json:"state"`
-	Reason  string                         `json:"reason,omitempty"`
-	Current string                         `json:"current,omitempty"`
-	Steps   []StepRun                      `json:"steps"`
-	Started time.Time                      `json:"started"`
-	Updated time.Time                      `json:"updated"`
-	Origin  string                         `json:"origin,omitempty"` // as in RunbookStart
+	// Why the run is paused or failed. User text.
+	Reason string `json:"reason,omitempty"`
+	// The step that works, asks, or waits at the gate.
+	Current string    `json:"current,omitempty" contract:"ref=StepID"`
+	Steps   []StepRun `json:"steps"`
+	Started time.Time `json:"started"`
+	Updated time.Time `json:"updated"`
+	// Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.
+	Origin string `json:"origin,omitempty" contract:"minLength=1"`
 }
 
-// Verdict is the result that the agent of a step gives.
+// pass and gaps for a review step, done and skipped for another step, blocked for all.
+//
+//contract:runbook
 type Verdict string
 
 const (
@@ -127,24 +163,39 @@ const (
 	VerdictBlocked Verdict = "blocked"
 )
 
-// StepDone is the body of POST /v1/runbook-runs/{id}/steps/{step}/done.
+// The body of POST /v1/runbook-runs/{id}/steps/{step}/done. HTTP 409: the step is not current.
+//
+//contract:runbook
 type StepDone struct {
 	Verdict Verdict `json:"verdict"`
-	Note    string  `json:"note,omitempty"`
+	Note    string  `json:"note,omitempty" contract:"maxLength=300"`
 }
 
-// StepPatch is the body of PATCH /v1/runbook-runs/{id}/steps/{step}, only for a step that did not start.
+// The body of PATCH /v1/runbook-runs/{id}/steps/{step}, only for a step that did not start (else HTTP 409). It
+// changes the copy of the run.
+//
+//contract:runbook
 type StepPatch struct {
-	Agent  string               `json:"agent,omitempty"`
+	Agent string `json:"agent,omitempty" contract:"minLength=1"`
+	// The resolved agent. Needed when agents of the run does not have the agent.
 	Launch *session.AgentLaunch `json:"launch,omitempty"`
-	Prompt string               `json:"prompt,omitempty"`
+	Prompt string               `json:"prompt,omitempty" contract:"minLength=1"`
 }
 
-// ProjectRunbooks is the data of the actions project.runbooks and project.setRunbooks: the runbooks of a project.
+// The data of the actions project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project.
+// plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A
+// missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan
+// it first) or hold.
+//
+//contract:app-call
 type ProjectRunbooks struct {
-	Project string `json:"project"`
-	Plan    string `json:"plan,omitempty"`  // the runbook that plans an item
-	Ship    string `json:"ship,omitempty"`  // the runbook that ships an item
-	NoSpec  string `json:"noSpec"`          // plan: an item with no spec is planned first; hold: it waits
-	Agent   string `json:"agent,omitempty"` // the agent of one session
+	Project string `json:"project" contract:"minLength=1"`
+	// The id of the runbook that plans an item.
+	Plan string `json:"plan,omitempty" contract:"minLength=1"`
+	// The id of the runbook that ships an item.
+	Ship string `json:"ship,omitempty" contract:"minLength=1"`
+	// What happens to an item with no spec: plan it first, or hold it.
+	NoSpec string `json:"noSpec" contract:"enum=plan|hold"`
+	// The agent of one session of the project.
+	Agent string `json:"agent,omitempty" contract:"minLength=1"`
 }

@@ -18,9 +18,9 @@ import (
 	"github.com/oversire/cli/internal/adapter/visor"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/update"
 )
 
 // TestServeOrder builds the serve role and starts no task. The home takers and the start steps of the keeper run in
@@ -44,7 +44,7 @@ func TestServeOrder(t *testing.T) {
 	probe := agentwire.New(agentwire.Options{ClientName: "oversire", LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
 	runner := orders.NewRunner(orderRuntimes{reg}, orders.AllowFile{Path: c.paths.Allow()}, hub.OpenJournal(c.paths.Journal()), time.Now)
 	_, err := c.serveTasks(t.Context(), cfg, "", reg, data, func() string { return "off" }, runner, reps,
-		update.NewLoop(c.newUpdater(), version, time.Now), probe, probe, local)
+		fleet.NewLoop(c.newUpdater(), version, time.Now), probe, probe, local)
 	if c.atExit != nil {
 		defer c.atExit()
 	}

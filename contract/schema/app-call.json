@@ -5,534 +5,1330 @@
   "description": "The actions of the daemon (OVERSIRE-1252). POST /v1/actions/{id} runs one entry of the table of actions with an ActionRequest and answers with an AppCallResult. GET /v1/actions gives an ActionsPage. A machine that is not home sends the action of its own CLI to POST /v1/actions/{id} on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). The daemon advertises the feature actions.",
   "x-oversire-schema": 4,
   "$defs": {
-    "AppCallStatus": {
-      "description": "ok: the action ran. failed: the action ran and did not work. notAllowed: the action did not run (no such action, a bad arg, an unknown project or epic).",
-      "enum": ["ok", "failed", "notAllowed"]
-    },
-    "AppCallResult": {
-      "description": "The answer of one action. summary is one short text for a human. data is the JSON result of a read action, for --json.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The id of the call.", "type": "string", "minLength": 1 },
-        "status": { "$ref": "#/$defs/AppCallStatus" },
-        "summary": { "type": "string" },
-        "data": { "description": "Any JSON value." }
-      },
-      "required": ["id", "status", "summary"],
-      "additionalProperties": false
-    },
-    "ActionKind": { "description": "read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.", "enum": ["read", "change", "outward", "settings"] },
     "ActionArg": {
+      "additionalProperties": false,
       "description": "One argument of an action. fields lists the fields of an object or of each entry of objects. Absent: the keys are free. secret: the value is a secret.",
-      "type": "object",
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "type": { "enum": ["string", "int", "bool", "strings", "object", "objects"] },
-        "help": { "type": "string", "minLength": 1 },
-        "required": { "type": "boolean" },
-        "enum": { "description": "The values of a string.", "type": "array", "items": { "type": "string" } },
-        "fields": { "type": "array", "items": { "$ref": "#/$defs/ActionArg" } },
-        "secret": { "type": "boolean" }
+        "enum": {
+          "description": "The values of a string.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/ActionArg"
+          },
+          "type": "array"
+        },
+        "help": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "int",
+            "bool",
+            "strings",
+            "object",
+            "objects"
+          ]
+        }
       },
-      "required": ["name", "type", "help"],
-      "additionalProperties": false
+      "required": [
+        "name",
+        "type",
+        "help"
+      ],
+      "type": "object"
     },
     "ActionInfo": {
+      "additionalProperties": false,
       "description": "One entry of the table of actions. command holds the command words, for example item status. humanOnly: each agent is refused. homeOnly: only from the home machine. appOnly: why only a page runs it.",
-      "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 },
-        "help": { "type": "string", "minLength": 1 },
-        "kind": { "$ref": "#/$defs/ActionKind" },
-        "command": { "type": "string", "minLength": 1 },
-        "args": { "type": "array", "items": { "$ref": "#/$defs/ActionArg" } },
-        "humanOnly": { "type": "boolean" },
-        "homeOnly": { "type": "boolean" },
-        "appOnly": { "type": "string", "minLength": 1 }
+        "appOnly": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "args": {
+          "items": {
+            "$ref": "#/$defs/ActionArg"
+          },
+          "type": "array"
+        },
+        "command": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "help": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "homeOnly": {
+          "type": "boolean"
+        },
+        "humanOnly": {
+          "type": "boolean"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActionKind"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["id", "title", "help", "kind", "args"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "title",
+        "help",
+        "kind",
+        "args"
+      ],
+      "type": "object"
     },
-    "ActionsPage": {
-      "description": "The answer of GET /v1/actions, sorted by id.",
-      "type": "object",
-      "properties": { "actions": { "type": "array", "items": { "$ref": "#/$defs/ActionInfo" } } },
-      "required": ["actions"],
-      "additionalProperties": false
+    "ActionKind": {
+      "description": "read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.",
+      "enum": [
+        "read",
+        "change",
+        "outward",
+        "settings"
+      ]
     },
     "ActionRequest": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/actions/{id}. agent names the agent that ran the command. Absent: a human ran it. command is the command words without the args, for example item create.",
-      "type": "object",
       "properties": {
-        "args": { "description": "The keys depend on the action. The CI actions are below (ci.json). A `ci.*` read action on a repo that OverSire does not track answers notAllowed.\n\nci.log: args {repo, jobId, lines?} (lines 1 to 2000, default 200), data CILogView (P1).\nci.jobs: args {repo, runId, attempt?, fresh?}, data CIJobsDoc (P1).\nci.workflows: args {repo}, data CIWorkflows (P1).\nci.refresh: args {repo}, no data. The daemon fetches the runs of the repo once (P1).\nci.rerun, ci.rerunJob, ci.cancel, ci.dispatch, ci.approve: args CIActionRequest, data CIActionResult (P2).\nci.explain: args CIExplainRequest plus runId, data CIExplanation (P3). The daemon runs the AI task on a cache miss.\n\nvendor.install, vendor.remove: args VendorActionArgs, data VendorChange. Local CLI only.", "type": "object" },
-        "agent": { "type": "string" },
-        "command": { "type": "string" }
-      },
-      "required": ["args"],
-      "additionalProperties": false
-    },
-    "VendorRunArgs": {
-      "description": "The args of the action vendor.run. The app runs the vendor CLI of an account with the token of its Keychain (OVERSIRE-567). Give exactly one of project and account. project is a project key and the app takes its tracker account. account is <provider>:<id> or <id>. args is the command of the vendor CLI with its flags, command first. cwd is the working folder. The app serves vendor.list, vendor.run and vendor.skill only from the CLI (this Mac or a paired cli device), never from a member call. A paired CLI sends no cwd. The app ignores cwd for a call with client.",
-      "type": "object",
-      "properties": {
-        "project": { "type": "string", "minLength": 1 },
-        "account": { "type": "string", "minLength": 1 },
-        "args": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "cwd": { "type": "string", "minLength": 1 }
-      },
-      "required": ["args"],
-      "oneOf": [{ "required": ["project"] }, { "required": ["account"] }],
-      "additionalProperties": false
-    },
-    "VendorRunOutput": {
-      "description": "The data of a vendor.run result. A vendor exit that is not 0 still gives status ok. truncated: the app cut stdout or stderr. timedOut: the app stopped the process (status failed, with this data).",
-      "type": "object",
-      "properties": {
-        "vendor": { "description": "The vendor CLI, for example plane-cli.", "type": "string", "minLength": 1 },
-        "account": { "description": "<provider>:<id>.", "type": "string", "minLength": 1 },
-        "exit": { "type": "integer" },
-        "stdout": { "type": "string" },
-        "stderr": { "type": "string" },
-        "truncated": { "type": "boolean" },
-        "timedOut": { "type": "boolean" },
-        "ms": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["vendor", "account", "exit", "stdout", "stderr", "ms"],
-      "additionalProperties": false
-    },
-    "VendorCLIRow": {
-      "description": "One row of the data of vendor.list (an array). path is the binary that vendor.run runs. path is absent when the vendor CLI is not installed. No state: an app before this change.",
-      "type": "object",
-      "properties": {
-        "provider": { "type": "string", "minLength": 1 },
-        "vendor": { "description": "The display name of the provider.", "type": "string", "minLength": 1 },
-        "binary": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "version": { "description": "The version that the binary gives for --version.", "type": "string", "minLength": 1 },
-        "minVersion": { "description": "The lowest version that vendor.run runs.", "type": "string", "minLength": 1 },
-        "source": { "type": "string", "enum": ["oversire", "path"] },
-        "state": { "type": "string", "enum": ["ok", "old", "missing"] },
-        "accounts": { "type": "array", "items": { "type": "string" } },
-        "projects": { "type": "array", "items": { "type": "string" } },
-        "ownVersion": { "description": "The version of the OverSire copy in ~/.config/oversire/vendors, also when the PATH copy wins.", "type": "string", "minLength": 1 },
-        "job": { "description": "An install or a remove that runs now.", "type": "string", "enum": ["installing", "removing"] }
-      },
-      "required": ["provider", "vendor", "binary", "accounts", "projects"],
-      "additionalProperties": false
-    },
-    "VendorAccountRow": {
-      "description": "One row of the data of vendorAccount.list (an array) and the data of vendorAccount.check and vendorAccount.add. id is <provider>:<id>. values holds the fields that are not secret. secret is set, missing, gh (the gh login) or none (a vendor that is a part of the daemon). state is ok, failed, checking or notChecked. No field holds a token.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "provider": { "type": "string", "minLength": 1 },
-        "displayName": { "type": "string", "minLength": 1 },
-        "layer": { "description": "tracker, codeHost or ci. Empty when the provider is not registered.", "type": "string" },
-        "values": { "type": "object", "additionalProperties": { "type": "string" } },
-        "auth": { "description": "token, cli:<name>, localApp, cloudApp or builtin.", "type": "array", "items": { "type": "string" } },
-        "secret": { "type": "string", "enum": ["set", "missing", "gh", "none"] },
-        "state": { "type": "string", "enum": ["ok", "failed", "checking", "notChecked"] },
-        "user": { "description": "The person that the last check found.", "type": "string" },
-        "error": { "description": "The reason of a failed check.", "type": "string" },
-        "projects": { "type": "array", "items": { "type": "string" } },
-        "live": { "description": "The live feed state of an account that has one: live, connecting, retrying, stopped or off.", "type": "string" }
-      },
-      "required": ["id", "provider", "displayName", "layer", "values", "auth", "secret", "state", "projects"],
-      "additionalProperties": false
-    },
-    "VendorAccountAddArgs": {
-      "description": "The args of the action vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. Only a person on the home machine runs vendorAccount.add, never an agent. replace changes an account that exists. replacing is <provider>:<id> of the account that a form changes. A change with no token keeps the stored one.",
-      "type": "object",
-      "properties": {
-        "provider": { "type": "string", "minLength": 1 },
-        "values": { "type": "object", "additionalProperties": { "type": "string" } },
-        "token": { "type": "string", "minLength": 1, "writeOnly": true },
-        "replace": { "type": "boolean" },
-        "replacing": { "type": "string", "minLength": 1 }
-      },
-      "required": ["provider", "values"],
-      "additionalProperties": false
-    },
-    "VendorSkillArgs": {
-      "description": "The args of the action vendor.skill. vendor is a provider id: plane, bigtimer or github. The app serves vendor.skill only from the local CLI, never from a member call. It is a read and writes no event.",
-      "type": "object",
-      "properties": {
-        "vendor": { "type": "string", "minLength": 1 }
-      },
-      "required": ["vendor"],
-      "additionalProperties": false
-    },
-    "VendorSkillOutput": {
-      "description": "The data of a vendor.skill result. markdown is an OverSire header, then the skill text of the vendor CLI (reference skill), a pointer to its help (help), or the install text (notInstalled). path is absent when the vendor CLI is not installed.",
-      "type": "object",
-      "properties": {
-        "vendor": { "description": "The provider id.", "type": "string", "minLength": 1 },
-        "binary": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "reference": { "type": "string", "enum": ["skill", "help", "notInstalled"] },
-        "markdown": { "type": "string" }
-      },
-      "required": ["vendor", "binary", "reference", "markdown"],
-      "additionalProperties": false
-    },
-    "VendorActionArgs": {
-      "description": "The args of the actions vendor.install and vendor.remove (OVERSIRE-582). vendor is a provider id, for example plane. The app serves them only from the local CLI, never from a member call.",
-      "type": "object",
-      "properties": {
-        "vendor": { "type": "string", "minLength": 1 }
-      },
-      "required": ["vendor"],
-      "additionalProperties": false
-    },
-    "VendorChange": {
-      "description": "The data of a vendor.install or vendor.remove result. installed: a first install. updated: a new version replaced the OverSire copy (previous). unchanged: the newest version is installed already, or remove found no OverSire copy. removed: the OverSire copy is gone. path is the OverSire copy after the change. release is the source of the archive.",
-      "type": "object",
-      "properties": {
-        "vendor": { "description": "The provider id.", "type": "string", "minLength": 1 },
-        "binary": { "type": "string", "minLength": 1 },
-        "action": { "type": "string", "enum": ["installed", "updated", "unchanged", "removed"] },
-        "version": { "type": "string", "minLength": 1 },
-        "previous": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "release": { "type": "string", "enum": ["trebi-catalog", "github-release"] }
-      },
-      "required": ["vendor", "binary", "action"],
-      "additionalProperties": false
-    },
-    "ProjectLinks": {
-      "description": "The data of the actions project.links and project.setLinks: the Links card of a project. github lists the links, each an org or owner/repo. root is the workspace folder. missing lists the owner/name repos of the workspace folder that no link covers.",
-      "type": "object",
-      "properties": {
-        "project": { "type": "string", "minLength": 1 },
-        "github": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "root": { "type": "string", "minLength": 1 },
-        "branchTemplate": { "type": "string", "minLength": 1 },
-        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-      },
-      "required": ["project", "github", "missing"],
-      "additionalProperties": false
-    },
-    "ProjectRunbooks": {
-      "description": "The data of the actions project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project. plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan it first) or hold.",
-      "type": "object",
-      "properties": {
-        "project": { "type": "string", "minLength": 1 },
-        "plan": { "description": "The id of the runbook that plans an item.", "type": "string", "minLength": 1 },
-        "ship": { "description": "The id of the runbook that ships an item.", "type": "string", "minLength": 1 },
-        "noSpec": { "description": "What happens to an item with no spec: plan it first, or hold it.", "enum": ["plan", "hold"] },
-        "agent": { "description": "The agent of one session of the project.", "type": "string", "minLength": 1 }
-      },
-      "required": ["project", "noSpec"],
-      "additionalProperties": false
-    },
-    "ProjectReview": {
-      "description": "The data of the action project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
-      "type": "object",
-      "properties": {
-        "project": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["auto", "local", "pr"] },
-        "effective": { "enum": ["local", "pr", "unknown"] },
-        "detected": { "type": "string" },
-        "root": { "description": "The workspace folder of the project.", "type": "string" },
-        "repos": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "folder": { "type": "string", "minLength": 1 },
-              "repo": { "description": "owner/name.", "type": "string" },
-              "base": { "description": "The base branch of the setting. Absent: the GitHub default.", "type": "string" },
-              "githubDefault": { "type": "string" }
-            },
-            "required": ["folder"],
-            "additionalProperties": false
-          }
+        "agent": {
+          "type": "string"
         },
-        "merge": { "enum": ["squash", "merge", "rebase"] },
-        "shipMerges": { "description": "An agent may merge the pull request when CI passes.", "type": "boolean" },
-        "landMerges": { "description": "Deprecated. The old name of shipMerges, with the same value, for one release. Read shipMerges.", "type": "boolean" },
-        "cleanup": { "description": "Remove the worktree group after the merge.", "type": "boolean" },
-        "line": { "type": "string" }
+        "args": {
+          "description": "The keys depend on the action. The CI actions are below (ci.json). A `ci.*` read action on a repo that OverSire does not track answers notAllowed.\n\nci.log: args {repo, jobId, lines?} (lines 1 to 2000, default 200), data CILogView (P1).\nci.jobs: args {repo, runId, attempt?, fresh?}, data CIJobsDoc (P1).\nci.workflows: args {repo}, data CIWorkflows (P1).\nci.refresh: args {repo}, no data. The daemon fetches the runs of the repo once (P1).\nci.rerun, ci.rerunJob, ci.cancel, ci.dispatch, ci.approve: args CIActionRequest, data CIActionResult (P2).\nci.explain: args CIExplainRequest plus runId, data CIExplanation (P3). The daemon runs the AI task on a cache miss.\n\nvendor.install, vendor.remove: args VendorActionArgs, data VendorChange. Local CLI only.",
+          "type": "object"
+        },
+        "command": {
+          "type": "string"
+        }
       },
-      "required": ["project", "mode", "effective", "detected", "repos", "merge", "shipMerges", "cleanup", "line"],
-      "additionalProperties": false
+      "required": [
+        "args"
+      ],
+      "type": "object"
+    },
+    "ActionsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/actions, sorted by id.",
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/ActionInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "actions"
+      ],
+      "type": "object"
+    },
+    "AppCallResult": {
+      "additionalProperties": false,
+      "description": "The answer of one action. summary is one short text for a human. data is the JSON result of a read action, for --json.",
+      "properties": {
+        "data": {
+          "description": "Any JSON value."
+        },
+        "id": {
+          "description": "The id of the call.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/AppCallStatus"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "AppCallStatus": {
+      "description": "ok: the action ran. failed: the action ran and did not work. notAllowed: the action did not run (no such action, a bad arg, an unknown project or epic).",
+      "enum": [
+        "ok",
+        "failed",
+        "notAllowed"
+      ]
+    },
+    "AutopilotOverview": {
+      "additionalProperties": false,
+      "description": "The data of the actions autopilot.list, autopilot.pauseAll and autopilot.resumeAll (OVERSIRE-1097): the global pause and one line for each project that has a switch. here is the status of the project of the folders of the call, when one matches.",
+      "properties": {
+        "allPauseSpec": {
+          "description": "The pause spec that the user chose, for example `until mon`.",
+          "type": "string"
+        },
+        "allPausedBy": {
+          "description": "human, or the name of the agent, of the last change of the global pause.",
+          "type": "string"
+        },
+        "allPausedUntil": {
+          "description": "The end of the global pause. Absent or in the past: no global pause.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "here": {
+          "$ref": "#/$defs/AutopilotStatus",
+          "description": "The status of the project of the folders of the call."
+        },
+        "projects": {
+          "description": "One line for each project that has a switch.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "busy": {
+                "description": "The slots in use.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "mergedToday": {
+                "description": "The number of items that autopilot merged today.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "description": "The name of the project.",
+                "type": "string"
+              },
+              "needsYou": {
+                "description": "The number of items that wait for you.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pausedBy": {
+                "description": "Which pause holds when state is paused: the pause of the project, or the global pause.",
+                "enum": [
+                  "project",
+                  "all"
+                ]
+              },
+              "project": {
+                "description": "The identifier of the project, for example OVERSIRE.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "slots": {
+                "description": "The number of items that run at the same time.",
+                "maximum": 4,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "state": {
+                "description": "on, paused or off, as AutopilotStatus.state.",
+                "enum": [
+                  "on",
+                  "paused",
+                  "off"
+                ]
+              },
+              "until": {
+                "description": "The end of the pause that holds.",
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "project",
+              "state"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
+    "AutopilotPreview": {
+      "additionalProperties": false,
+      "description": "The data of the action autopilot.preview (autopilot on --dry-run, OVERSIRE-1097): the order, the runbooks, the merge rule, the stop rules and the forecast of a project. The call changes nothing. A refusal says why on does not apply.",
+      "properties": {
+        "allPausedUntil": {
+          "description": "The end of the global pause. A global pause holds the first start.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "forecastEnd": {
+          "description": "The day when the work of the order ends, YYYY-MM-DD.",
+          "format": "date",
+          "type": "string"
+        },
+        "later": {
+          "description": "The items that join the order when their blockers merge.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merge": {
+          "additionalProperties": false,
+          "description": "The merge rule of the project.",
+          "properties": {
+            "base": {
+              "description": "The base branch of the merge, for example main.",
+              "type": "string"
+            },
+            "method": {
+              "description": "The local merge method of the project, for example fast-forward or rebase.",
+              "type": "string"
+            },
+            "mode": {
+              "description": "local: autopilot merges on this Mac and never pushes.",
+              "enum": [
+                "local"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        "moreReady": {
+          "description": "The ready items after the slots that the order does not list.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name of the project.",
+          "type": "string"
+        },
+        "order": {
+          "description": "The items that start first, in the map order.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "critical": {
+                "description": "The item is on the critical path.",
+                "type": "boolean"
+              },
+              "key": {
+                "type": "string"
+              },
+              "place": {
+                "description": "Where the session opens: the title of the Orca tab, or the worktree group.",
+                "type": "string"
+              },
+              "run": {
+                "description": "The steps of the item: plan then ship (an item with no spec), or ship only.",
+                "enum": [
+                  "plan-ship",
+                  "ship"
+                ]
+              },
+              "slack": {
+                "description": "The slack of the item in days.",
+                "type": "integer"
+              },
+              "unblocks": {
+                "description": "The number of items that wait on this item.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "plans": {
+          "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you.",
+          "enum": [
+            "auto",
+            "review"
+          ]
+        },
+        "project": {
+          "description": "The identifier of the project, for example OVERSIRE.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "refusal": {
+          "description": "Why on does not apply, for example the project is in pull request review mode.",
+          "type": "string"
+        },
+        "runbooks": {
+          "additionalProperties": false,
+          "description": "The runbooks of the project. Absent: the project has no such runbook.",
+          "properties": {
+            "plan": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "The number of steps in the runbook.",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "ship": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "The number of steps in the runbook.",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "slots": {
+          "description": "The number of items that run at the same time.",
+          "maximum": 4,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "stops": {
+          "description": "The stop rules, one line each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project",
+        "slots",
+        "order"
+      ],
+      "type": "object"
     },
     "AutopilotStatus": {
+      "additionalProperties": false,
       "description": "The data of the actions autopilot.get, autopilot.set, autopilot.pause and autopilot.resume (OVERSIRE-1097): the Autopilot switch of one project and what runs. state is on, paused or off. When state is paused, pausedBy names the pause that holds: the pause of the project (project) or the global pause (all). The global pause wins over the state of the project.",
-      "type": "object",
       "properties": {
-        "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
-        "name": { "description": "The name of the project.", "type": "string" },
-        "state": { "description": "on: autopilot takes the ready items. paused: a pause holds, no new item starts. off: the switch is off.", "enum": ["on", "paused", "off"] },
-        "pausedBy": { "description": "Which pause holds when state is paused: the pause of the project, or the global pause.", "enum": ["project", "all"] },
-        "until": { "description": "The end of the pause that holds.", "type": "string", "format": "date-time" },
-        "allPausedUntil": { "description": "The end of the global pause, also when the project is off.", "type": "string", "format": "date-time" },
-        "since": { "description": "The time of the last turn on.", "type": "string", "format": "date-time" },
-        "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 4 },
-        "busy": { "description": "The slots in use.", "type": "integer", "minimum": 0 },
-        "plans": { "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you.", "enum": ["auto", "review"] },
-        "scope": { "description": "The items that autopilot takes, as store.json QueueAutopilot.scope.", "type": "object", "properties": { "epic": { "type": "string" }, "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 } }, "additionalProperties": false },
-        "agentsMay": { "description": "Agents turn autopilot on for this project with no question.", "type": "boolean" },
-        "runsOn": { "description": "The machine of the home daemon, where autopilot runs.", "type": "string" },
-        "note": { "description": "Why autopilot waits, for example \"OverSire is closed on mbp, the home.\"", "type": "string" },
+        "agentsMay": {
+          "description": "Agents turn autopilot on for this project with no question.",
+          "type": "boolean"
+        },
+        "allPausedUntil": {
+          "description": "The end of the global pause, also when the project is off.",
+          "format": "date-time",
+          "type": "string"
+        },
         "ask": {
+          "additionalProperties": false,
           "description": "The ask of an agent to turn autopilot on, while it waits or just after you answered.",
-          "type": "object",
           "properties": {
-            "state": { "description": "waits: you did not answer. confirmed: you confirmed. declined: you declined.", "enum": ["waits", "confirmed", "declined"] },
-            "agent": { "description": "The agent that asked.", "type": "string" },
-            "at": { "description": "The time of the ask.", "type": "string", "format": "date-time" }
+            "agent": {
+              "description": "The agent that asked.",
+              "type": "string"
+            },
+            "at": {
+              "description": "The time of the ask.",
+              "format": "date-time",
+              "type": "string"
+            },
+            "state": {
+              "description": "waits: you did not answer. confirmed: you confirmed. declined: you declined.",
+              "enum": [
+                "waits",
+                "confirmed",
+                "declined"
+              ]
+            }
           },
-          "required": ["state", "agent"],
-          "additionalProperties": false
+          "required": [
+            "state",
+            "agent"
+          ],
+          "type": "object"
         },
-        "running": {
-          "description": "The items in the slots.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "key": { "type": "string" },
-              "step": { "description": "The step of the item: plan, ship or merge.", "enum": ["plan", "ship", "merge"] },
-              "runbook": { "description": "The Runbook id of the step.", "type": "string" },
-              "position": { "description": "The number of the step in the runbook, from 1.", "type": "integer", "minimum": 1 },
-              "steps": { "description": "The number of steps in the runbook.", "type": "integer", "minimum": 1 },
-              "stepName": { "description": "The name of the step.", "type": "string" },
-              "agent": { "description": "The agent of the step.", "type": "string" },
-              "group": { "description": "The worktree group of the item.", "type": "string" },
-              "since": { "description": "The start of the step.", "type": "string", "format": "date-time" }
-            },
-            "required": ["key"],
-            "additionalProperties": false
-          }
+        "busy": {
+          "description": "The slots in use.",
+          "minimum": 0,
+          "type": "integer"
         },
-        "needsYou": {
-          "description": "The items that wait for you.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "key": { "type": "string" },
-              "step": { "description": "The step of the item: plan, ship or merge.", "enum": ["plan", "ship", "merge"] },
-              "reason": { "description": "Why the item waits: a stop of store.json QueueAutopilotItem.stop.", "type": "string", "minLength": 1 },
-              "note": { "description": "A short note on the reason.", "type": "string", "maxLength": 200 }
-            },
-            "required": ["key"],
-            "additionalProperties": false
-          }
-        },
-        "limited": {
-          "description": "The agents that hold the new starts: their account is at its limit, or the pace holds it (OVERSIRE-1145). Autopilot starts no run that uses them until the end of the hold.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "agent": { "type": "string" },
-              "resetsAt": { "description": "The end of the hold: the time when the limit resets, or the time when the account is back on pace.", "type": "string", "format": "date-time" },
-              "why": { "description": "Why the start waits. limit: the account is at 100%. ahead: the account is ahead of the pace. reserve: the account is at the reserve. failed: the read of the pace failed. Absent: limit.", "enum": ["limit", "ahead", "reserve", "failed"] }
-            },
-            "required": ["agent"],
-            "additionalProperties": false
-          }
+        "forecastEnd": {
+          "description": "The day when the work of the order ends, YYYY-MM-DD.",
+          "format": "date",
+          "type": "string"
         },
         "holds": {
           "description": "The steps that wait for the end of a hold on one of their agents.",
-          "type": "array",
           "items": {
-            "type": "object",
+            "additionalProperties": false,
             "properties": {
-              "step": { "enum": ["plan", "ship"] },
-              "agents": { "type": "array", "items": { "type": "string" } },
-              "until": { "description": "The latest end of the holds, when it is known.", "type": "string", "format": "date-time" }
+              "agents": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "step": {
+                "enum": [
+                  "plan",
+                  "ship"
+                ]
+              },
+              "until": {
+                "description": "The latest end of the holds, when it is known.",
+                "format": "date-time",
+                "type": "string"
+              }
             },
-            "required": ["step", "agents"],
-            "additionalProperties": false
-          }
+            "required": [
+              "step",
+              "agents"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "limited": {
+          "description": "The agents that hold the new starts: their account is at its limit, or the pace holds it (OVERSIRE-1145). Autopilot starts no run that uses them until the end of the hold.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "resetsAt": {
+                "description": "The end of the hold: the time when the limit resets, or the time when the account is back on pace.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "why": {
+                "description": "Why the start waits. limit: the account is at 100%. ahead: the account is ahead of the pace. reserve: the account is at the reserve. failed: the read of the pace failed. Absent: limit.",
+                "enum": [
+                  "limit",
+                  "ahead",
+                  "reserve",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "agent"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "mergedToday": {
           "description": "The items that autopilot merged today.",
-          "type": "array",
           "items": {
-            "type": "object",
+            "additionalProperties": false,
             "properties": {
-              "key": { "type": "string" },
-              "what": { "description": "code: the item had a spec. plan+code: autopilot made the plan too.", "enum": ["code", "plan+code"] },
-              "at": { "description": "The time of the merge.", "type": "string", "format": "date-time" },
-              "took": { "description": "Seconds from the start to the merge.", "type": "integer", "minimum": 0 }
+              "at": {
+                "description": "The time of the merge.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "took": {
+                "description": "Seconds from the start to the merge.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "what": {
+                "description": "code: the item had a spec. plan+code: autopilot made the plan too.",
+                "enum": [
+                  "code",
+                  "plan+code"
+                ]
+              }
             },
-            "required": ["key"],
-            "additionalProperties": false
-          }
+            "required": [
+              "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The name of the project.",
+          "type": "string"
+        },
+        "needsYou": {
+          "description": "The items that wait for you.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "note": {
+                "description": "A short note on the reason.",
+                "maxLength": 200,
+                "type": "string"
+              },
+              "reason": {
+                "description": "Why the item waits: a stop of store.json QueueAutopilotItem.stop.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "step": {
+                "description": "The step of the item: plan, ship or merge.",
+                "enum": [
+                  "plan",
+                  "ship",
+                  "merge"
+                ]
+              }
+            },
+            "required": [
+              "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "next": {
           "description": "The items that start when a slot is free, in the map order.",
-          "type": "array",
           "items": {
-            "type": "object",
+            "additionalProperties": false,
             "properties": {
-              "key": { "type": "string" },
-              "why": { "description": "Why the item is at this place: it is on the critical path, it has the least slack, or it is pinned.", "enum": ["critical", "slack", "pinned"] },
-              "slack": { "description": "The slack of the item in days, when why is slack.", "type": "integer" },
-              "run": { "description": "The steps of the item: plan then ship (an item with no spec), or ship only.", "enum": ["plan-ship", "ship"] }
+              "key": {
+                "type": "string"
+              },
+              "run": {
+                "description": "The steps of the item: plan then ship (an item with no spec), or ship only.",
+                "enum": [
+                  "plan-ship",
+                  "ship"
+                ]
+              },
+              "slack": {
+                "description": "The slack of the item in days, when why is slack.",
+                "type": "integer"
+              },
+              "why": {
+                "description": "Why the item is at this place: it is on the critical path, it has the least slack, or it is pinned.",
+                "enum": [
+                  "critical",
+                  "slack",
+                  "pinned"
+                ]
+              }
             },
-            "required": ["key"],
-            "additionalProperties": false
-          }
+            "required": [
+              "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
-        "ready": { "description": "The number of items that can start now.", "type": "integer", "minimum": 0 },
-        "waiting": { "description": "The number of items that wait for a blocker.", "type": "integer", "minimum": 0 },
-        "forecastEnd": { "description": "The day when the work of the order ends, YYYY-MM-DD.", "type": "string", "format": "date" },
-        "refusal": { "description": "Why on does not apply, for example the project is in pull request review mode.", "type": "string" }
-      },
-      "required": ["project", "state", "slots"],
-      "additionalProperties": false
-    },
-    "AutopilotPreview": {
-      "description": "The data of the action autopilot.preview (autopilot on --dry-run, OVERSIRE-1097): the order, the runbooks, the merge rule, the stop rules and the forecast of a project. The call changes nothing. A refusal says why on does not apply.",
-      "type": "object",
-      "properties": {
-        "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
-        "name": { "description": "The name of the project.", "type": "string" },
-        "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 4 },
-        "plans": { "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you.", "enum": ["auto", "review"] },
-        "order": {
-          "description": "The items that start first, in the map order.",
-          "type": "array",
+        "note": {
+          "description": "Why autopilot waits, for example \"OverSire is closed on mbp, the home.\"",
+          "type": "string"
+        },
+        "pausedBy": {
+          "description": "Which pause holds when state is paused: the pause of the project, or the global pause.",
+          "enum": [
+            "project",
+            "all"
+          ]
+        },
+        "plans": {
+          "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you.",
+          "enum": [
+            "auto",
+            "review"
+          ]
+        },
+        "project": {
+          "description": "The identifier of the project, for example OVERSIRE.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "ready": {
+          "description": "The number of items that can start now.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "refusal": {
+          "description": "Why on does not apply, for example the project is in pull request review mode.",
+          "type": "string"
+        },
+        "running": {
+          "description": "The items in the slots.",
           "items": {
-            "type": "object",
+            "additionalProperties": false,
             "properties": {
-              "key": { "type": "string" },
-              "critical": { "description": "The item is on the critical path.", "type": "boolean" },
-              "slack": { "description": "The slack of the item in days.", "type": "integer" },
-              "unblocks": { "description": "The number of items that wait on this item.", "type": "integer", "minimum": 0 },
-              "run": { "description": "The steps of the item: plan then ship (an item with no spec), or ship only.", "enum": ["plan-ship", "ship"] },
-              "place": { "description": "Where the session opens: the title of the Orca tab, or the worktree group.", "type": "string" }
+              "agent": {
+                "description": "The agent of the step.",
+                "type": "string"
+              },
+              "group": {
+                "description": "The worktree group of the item.",
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "position": {
+                "description": "The number of the step in the runbook, from 1.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "runbook": {
+                "description": "The Runbook id of the step.",
+                "type": "string"
+              },
+              "since": {
+                "description": "The start of the step.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "step": {
+                "description": "The step of the item: plan, ship or merge.",
+                "enum": [
+                  "plan",
+                  "ship",
+                  "merge"
+                ]
+              },
+              "stepName": {
+                "description": "The name of the step.",
+                "type": "string"
+              },
+              "steps": {
+                "description": "The number of steps in the runbook.",
+                "minimum": 1,
+                "type": "integer"
+              }
             },
-            "required": ["key"],
-            "additionalProperties": false
-          }
+            "required": [
+              "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
-        "moreReady": { "description": "The ready items after the slots that the order does not list.", "type": "integer", "minimum": 0 },
-        "later": { "description": "The items that join the order when their blockers merge.", "type": "integer", "minimum": 0 },
-        "runbooks": {
-          "description": "The runbooks of the project. Absent: the project has no such runbook.",
-          "type": "object",
+        "runsOn": {
+          "description": "The machine of the home daemon, where autopilot runs.",
+          "type": "string"
+        },
+        "scope": {
+          "additionalProperties": false,
+          "description": "The items that autopilot takes, as store.json QueueAutopilot.scope.",
           "properties": {
-            "plan": {
-              "type": "object",
-              "properties": { "id": { "type": "string", "minLength": 1 }, "name": { "type": "string" }, "steps": { "description": "The number of steps in the runbook.", "type": "integer", "minimum": 1 } },
-              "required": ["id"],
-              "additionalProperties": false
+            "epic": {
+              "type": "string"
             },
-            "ship": {
-              "type": "object",
-              "properties": { "id": { "type": "string", "minLength": 1 }, "name": { "type": "string" }, "steps": { "description": "The number of steps in the runbook.", "type": "integer", "minimum": 1 } },
-              "required": ["id"],
-              "additionalProperties": false
+            "keys": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
             }
           },
-          "additionalProperties": false
+          "type": "object"
         },
-        "merge": {
-          "description": "The merge rule of the project.",
-          "type": "object",
-          "properties": {
-            "mode": { "description": "local: autopilot merges on this Mac and never pushes.", "enum": ["local"] },
-            "method": { "description": "The local merge method of the project, for example fast-forward or rebase.", "type": "string" },
-            "base": { "description": "The base branch of the merge, for example main.", "type": "string" }
-          },
-          "required": ["mode"],
-          "additionalProperties": false
+        "since": {
+          "description": "The time of the last turn on.",
+          "format": "date-time",
+          "type": "string"
         },
-        "stops": { "description": "The stop rules, one line each.", "type": "array", "items": { "type": "string" } },
-        "allPausedUntil": { "description": "The end of the global pause. A global pause holds the first start.", "type": "string", "format": "date-time" },
-        "forecastEnd": { "description": "The day when the work of the order ends, YYYY-MM-DD.", "type": "string", "format": "date" },
-        "refusal": { "description": "Why on does not apply, for example the project is in pull request review mode.", "type": "string" }
-      },
-      "required": ["project", "slots", "order"],
-      "additionalProperties": false
-    },
-    "AutopilotOverview": {
-      "description": "The data of the actions autopilot.list, autopilot.pauseAll and autopilot.resumeAll (OVERSIRE-1097): the global pause and one line for each project that has a switch. here is the status of the project of the folders of the call, when one matches.",
-      "type": "object",
-      "properties": {
-        "allPausedUntil": { "description": "The end of the global pause. Absent or in the past: no global pause.", "type": "string", "format": "date-time" },
-        "allPauseSpec": { "description": "The pause spec that the user chose, for example `until mon`.", "type": "string" },
-        "allPausedBy": { "description": "human, or the name of the agent, of the last change of the global pause.", "type": "string" },
-        "here": { "description": "The status of the project of the folders of the call.", "$ref": "#/$defs/AutopilotStatus" },
-        "projects": {
-          "description": "One line for each project that has a switch.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
-              "name": { "description": "The name of the project.", "type": "string" },
-              "state": { "description": "on, paused or off, as AutopilotStatus.state.", "enum": ["on", "paused", "off"] },
-              "pausedBy": { "description": "Which pause holds when state is paused: the pause of the project, or the global pause.", "enum": ["project", "all"] },
-              "until": { "description": "The end of the pause that holds.", "type": "string", "format": "date-time" },
-              "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 4 },
-              "busy": { "description": "The slots in use.", "type": "integer", "minimum": 0 },
-              "needsYou": { "description": "The number of items that wait for you.", "type": "integer", "minimum": 0 },
-              "mergedToday": { "description": "The number of items that autopilot merged today.", "type": "integer", "minimum": 0 }
-            },
-            "required": ["project", "state"],
-            "additionalProperties": false
-          }
+        "slots": {
+          "description": "The number of items that run at the same time.",
+          "maximum": 4,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "state": {
+          "description": "on: autopilot takes the ready items. paused: a pause holds, no new item starts. off: the switch is off.",
+          "enum": [
+            "on",
+            "paused",
+            "off"
+          ]
+        },
+        "until": {
+          "description": "The end of the pause that holds.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "waiting": {
+          "description": "The number of items that wait for a blocker.",
+          "minimum": 0,
+          "type": "integer"
         }
       },
-      "required": ["projects"],
-      "additionalProperties": false
+      "required": [
+        "project",
+        "state",
+        "slots"
+      ],
+      "type": "object"
+    },
+    "ProjectLinks": {
+      "additionalProperties": false,
+      "description": "The data of the actions project.links and project.setLinks: the Links card of a project. github lists the links, each an org or owner/repo. root is the workspace folder. missing lists the owner/name repos of the workspace folder that no link covers.",
+      "properties": {
+        "branchTemplate": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "github": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "root": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "github",
+        "missing"
+      ],
+      "type": "object"
+    },
+    "ProjectReview": {
+      "additionalProperties": false,
+      "description": "The data of the action project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
+      "properties": {
+        "cleanup": {
+          "description": "Remove the worktree group after the merge.",
+          "type": "boolean"
+        },
+        "detected": {
+          "type": "string"
+        },
+        "effective": {
+          "enum": [
+            "local",
+            "pr",
+            "unknown"
+          ]
+        },
+        "landMerges": {
+          "description": "Deprecated. The old name of shipMerges, with the same value, for one release. Read shipMerges.",
+          "type": "boolean"
+        },
+        "line": {
+          "type": "string"
+        },
+        "merge": {
+          "enum": [
+            "squash",
+            "merge",
+            "rebase"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "auto",
+            "local",
+            "pr"
+          ]
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "base": {
+                "description": "The base branch of the setting. Absent: the GitHub default.",
+                "type": "string"
+              },
+              "folder": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "githubDefault": {
+                "type": "string"
+              },
+              "repo": {
+                "description": "owner/name.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "folder"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The workspace folder of the project.",
+          "type": "string"
+        },
+        "shipMerges": {
+          "description": "An agent may merge the pull request when CI passes.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project",
+        "mode",
+        "effective",
+        "detected",
+        "repos",
+        "merge",
+        "shipMerges",
+        "cleanup",
+        "line"
+      ],
+      "type": "object"
+    },
+    "ProjectRunbooks": {
+      "additionalProperties": false,
+      "description": "The data of the actions project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project. plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan it first) or hold.",
+      "properties": {
+        "agent": {
+          "description": "The agent of one session of the project.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "noSpec": {
+          "description": "What happens to an item with no spec: plan it first, or hold it.",
+          "enum": [
+            "plan",
+            "hold"
+          ]
+        },
+        "plan": {
+          "description": "The id of the runbook that plans an item.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ship": {
+          "description": "The id of the runbook that ships an item.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "noSpec"
+      ],
+      "type": "object"
+    },
+    "VendorAccountAddArgs": {
+      "additionalProperties": false,
+      "description": "The args of the action vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. Only a person on the home machine runs vendorAccount.add, never an agent. replace changes an account that exists. replacing is <provider>:<id> of the account that a form changes. A change with no token keeps the stored one.",
+      "properties": {
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "replace": {
+          "type": "boolean"
+        },
+        "replacing": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "token": {
+          "minLength": 1,
+          "type": "string",
+          "writeOnly": true
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "provider",
+        "values"
+      ],
+      "type": "object"
+    },
+    "VendorAccountRow": {
+      "additionalProperties": false,
+      "description": "One row of the data of vendorAccount.list (an array) and the data of vendorAccount.check and vendorAccount.add. id is <provider>:<id>. values holds the fields that are not secret. secret is set, missing, gh (the gh login) or none (a vendor that is a part of the daemon). state is ok, failed, checking or notChecked. No field holds a token.",
+      "properties": {
+        "auth": {
+          "description": "token, cli:<name>, localApp, cloudApp or builtin.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "displayName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "error": {
+          "description": "The reason of a failed check.",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "layer": {
+          "description": "tracker, codeHost or ci. Empty when the provider is not registered.",
+          "type": "string"
+        },
+        "live": {
+          "description": "The live feed state of an account that has one: live, connecting, retrying, stopped or off.",
+          "type": "string"
+        },
+        "projects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "secret": {
+          "enum": [
+            "set",
+            "missing",
+            "gh",
+            "none"
+          ],
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "failed",
+            "checking",
+            "notChecked"
+          ],
+          "type": "string"
+        },
+        "user": {
+          "description": "The person that the last check found.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "displayName",
+        "layer",
+        "values",
+        "auth",
+        "secret",
+        "state",
+        "projects"
+      ],
+      "type": "object"
+    },
+    "VendorActionArgs": {
+      "additionalProperties": false,
+      "description": "The args of the actions vendor.install and vendor.remove (OVERSIRE-582). vendor is a provider id, for example plane. The app serves them only from the local CLI, never from a member call.",
+      "properties": {
+        "vendor": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "vendor"
+      ],
+      "type": "object"
+    },
+    "VendorCLIRow": {
+      "additionalProperties": false,
+      "description": "One row of the data of vendor.list (an array). path is the binary that vendor.run runs. path is absent when the vendor CLI is not installed. No state: an app before this change.",
+      "properties": {
+        "accounts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "binary": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "job": {
+          "description": "An install or a remove that runs now.",
+          "enum": [
+            "installing",
+            "removing"
+          ],
+          "type": "string"
+        },
+        "minVersion": {
+          "description": "The lowest version that vendor.run runs.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "ownVersion": {
+          "description": "The version of the OverSire copy in ~/.config/oversire/vendors, also when the PATH copy wins.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "oversire",
+            "path"
+          ],
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "old",
+            "missing"
+          ],
+          "type": "string"
+        },
+        "vendor": {
+          "description": "The display name of the provider.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "version": {
+          "description": "The version that the binary gives for --version.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "vendor",
+        "binary",
+        "accounts",
+        "projects"
+      ],
+      "type": "object"
     },
     "VendorCatalog": {
+      "additionalProperties": false,
       "description": "The data of the action vendor.catalog: each vendor that OverSire has.",
-      "type": "object",
       "properties": {
         "vendors": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/VendorKind"
-          }
+          },
+          "type": "array"
         }
       },
       "required": [
         "vendors"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "VendorChange": {
+      "additionalProperties": false,
+      "description": "The data of a vendor.install or vendor.remove result. installed: a first install. updated: a new version replaced the OverSire copy (previous). unchanged: the newest version is installed already, or remove found no OverSire copy. removed: the OverSire copy is gone. path is the OverSire copy after the change. release is the source of the archive.",
+      "properties": {
+        "action": {
+          "enum": [
+            "installed",
+            "updated",
+            "unchanged",
+            "removed"
+          ],
+          "type": "string"
+        },
+        "binary": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "previous": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "release": {
+          "enum": [
+            "trebi-catalog",
+            "github-release"
+          ],
+          "type": "string"
+        },
+        "vendor": {
+          "description": "The provider id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "version": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "vendor",
+        "binary",
+        "action"
+      ],
+      "type": "object"
+    },
+    "VendorField": {
+      "additionalProperties": false,
+      "description": "One value of an account form. A field of the kind secret goes in the arg token.",
+      "properties": {
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "help": {
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "secret",
+            "url",
+            "choice"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "kind"
+      ],
+      "type": "object"
     },
     "VendorKind": {
+      "additionalProperties": false,
       "description": "One vendor. A page draws the account form from its fields.",
-      "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1
+        "auth": {
+          "description": "As VendorAccountRow.auth.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/VendorField"
+          },
+          "type": "array"
         },
         "layer": {
-          "type": "string",
           "enum": [
             "tracker",
             "codeHost",
             "ci"
-          ]
+          ],
+          "type": "string"
         },
         "name": {
-          "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "type": "string"
         },
-        "fields": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VendorField"
-          }
-        },
-        "auth": {
-          "description": "As VendorAccountRow.auth.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "provider": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
@@ -542,47 +1338,143 @@
         "fields",
         "auth"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "VendorField": {
-      "description": "One value of an account form. A field of the kind secret goes in the arg token.",
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string",
-          "minLength": 1
-        },
-        "label": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "text",
-            "secret",
-            "url",
-            "choice"
+    "VendorRunArgs": {
+      "additionalProperties": false,
+      "description": "The args of the action vendor.run. The app runs the vendor CLI of an account with the token of its Keychain (OVERSIRE-567). Give exactly one of project and account. project is a project key and the app takes its tracker account. account is <provider>:<id> or <id>. args is the command of the vendor CLI with its flags, command first. cwd is the working folder. The app serves vendor.list, vendor.run and vendor.skill only from the CLI (this Mac or a paired cli device), never from a member call. A paired CLI sends no cwd. The app ignores cwd for a call with client.",
+      "oneOf": [
+        {
+          "required": [
+            "project"
           ]
         },
-        "choices": {
-          "type": "array",
+        {
+          "required": [
+            "account"
+          ]
+        }
+      ],
+      "properties": {
+        "account": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "args": {
           "items": {
             "type": "string"
-          }
+          },
+          "minItems": 1,
+          "type": "array"
         },
-        "optional": {
-          "type": "boolean"
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
         },
-        "help": {
+        "project": {
+          "minLength": 1,
           "type": "string"
         }
       },
       "required": [
-        "key",
-        "label",
-        "kind"
+        "args"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "VendorRunOutput": {
+      "additionalProperties": false,
+      "description": "The data of a vendor.run result. A vendor exit that is not 0 still gives status ok. truncated: the app cut stdout or stderr. timedOut: the app stopped the process (status failed, with this data).",
+      "properties": {
+        "account": {
+          "description": "<provider>:<id>.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "exit": {
+          "type": "integer"
+        },
+        "ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "timedOut": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "vendor": {
+          "description": "The vendor CLI, for example plane-cli.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "vendor",
+        "account",
+        "exit",
+        "stdout",
+        "stderr",
+        "ms"
+      ],
+      "type": "object"
+    },
+    "VendorSkillArgs": {
+      "additionalProperties": false,
+      "description": "The args of the action vendor.skill. vendor is a provider id: plane, bigtimer or github. The app serves vendor.skill only from the local CLI, never from a member call. It is a read and writes no event.",
+      "properties": {
+        "vendor": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "vendor"
+      ],
+      "type": "object"
+    },
+    "VendorSkillOutput": {
+      "additionalProperties": false,
+      "description": "The data of a vendor.skill result. markdown is an OverSire header, then the skill text of the vendor CLI (reference skill), a pointer to its help (help), or the install text (notInstalled). path is absent when the vendor CLI is not installed.",
+      "properties": {
+        "binary": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "reference": {
+          "enum": [
+            "skill",
+            "help",
+            "notInstalled"
+          ],
+          "type": "string"
+        },
+        "vendor": {
+          "description": "The provider id.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "vendor",
+        "binary",
+        "reference",
+        "markdown"
+      ],
+      "type": "object"
     }
   }
 }

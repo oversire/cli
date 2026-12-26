@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/service"
 )
 
 type memSecrets map[string]string
@@ -74,7 +74,7 @@ func (f *fixture) oldLayout(t *testing.T) {
 	write(t, filepath.Join(f.layout.OldConfig, "allow.json"), `{"repos":[]}`)
 	write(t, filepath.Join(f.layout.OldConfig, "orders.json"), `{}`)
 	write(t, filepath.Join(f.layout.OldData, "worktrees", "app", "OS-1", ".git"), "gitdir: x")
-	write(t, filepath.Join(f.home, ".config", "systemd", "user", service.Legacy.Unit), "[Unit]")
+	write(t, filepath.Join(f.home, ".config", "systemd", "user", service.Legacy().Unit), "[Unit]")
 	write(t, f.layout.Binary, "bin")
 	f.old["DEV1"] = "tok"
 }
@@ -121,7 +121,7 @@ func TestMigrateOldLayout(t *testing.T) {
 	if f.fresh["DEV1"] != "tok" || f.old["DEV1"] != "" {
 		t.Fatalf("token old %v new %v", f.old, f.fresh)
 	}
-	if !hasCall(f.run, "git", "worktree", "repair") || !hasCall(f.run, "systemctl", "disable", service.Legacy.Unit) || !hasCall(f.run, "systemctl", "enable", service.Current.Unit) {
+	if !hasCall(f.run, "git", "worktree", "repair") || !hasCall(f.run, "systemctl", "disable", service.Legacy().Unit) || !hasCall(f.run, "systemctl", "enable", service.Current().Unit) {
 		t.Fatalf("calls %q", f.run.calls)
 	}
 	if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "macOS") }) {

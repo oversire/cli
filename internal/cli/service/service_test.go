@@ -35,7 +35,7 @@ func (r *record) has(call ...string) bool {
 }
 
 func TestLaunchdPlist(t *testing.T) {
-	p := LaunchdPlist(Current.Label, "/opt/o&r/oversire", "/Users/ada/Library/Logs/oversire-daemon.log", "/Users/a&da/bin:/usr/bin")
+	p := LaunchdPlist(Current().Label, "/opt/o&r/oversire", "/Users/ada/Library/Logs/oversire-daemon.log", "/Users/a&da/bin:/usr/bin")
 	for _, want := range []string{
 		"<string>com.oversire.daemon</string>",
 		"<string>com.oversire.daemon</string>", "<string>/opt/o&amp;r/oversire</string>\n\t\t<string>daemon</string>\n\t\t<string>run</string>",
@@ -86,7 +86,7 @@ func TestSystemdUnit(t *testing.T) {
 }
 
 func TestSchtasksArgs(t *testing.T) {
-	got := SchtasksCreateArgs(Current.Task, `C:\Program Files\oversire.exe`)
+	got := SchtasksCreateArgs(Current().Task, `C:\Program Files\oversire.exe`)
 	want := []string{"/Create", "/SC", "ONLOGON", "/TN", "OverSireDaemon", "/TR", `"C:\Program Files\oversire.exe" daemon run`, "/F"}
 	if !slices.Equal(got, want) {
 		t.Fatal(got)
@@ -150,7 +150,7 @@ func TestWindows(t *testing.T) {
 	if err := m.Install(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !r.has(append([]string{"schtasks"}, SchtasksCreateArgs(Current.Task, `C:\o\oversire-runner.exe`)...)...) {
+	if !r.has(append([]string{"schtasks"}, SchtasksCreateArgs(Current().Task, `C:\o\oversire-runner.exe`)...)...) {
 		t.Fatalf("calls %q", r.calls)
 	}
 	if err := m.Uninstall(ctx); err != nil {

@@ -5,240 +5,629 @@
   "description": "Typed orders from the hub to a runner device. There is no shell order. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "HistoryPayload": {
+      "additionalProperties": false,
+      "description": "Read the history of a session as a SessionDigest. A runner that does not know the op fails the order.",
+      "properties": {
+        "budget": {
+          "$ref": "session-digest.json#/$defs/HistoryBudget"
+        },
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "PermissionAnswer": {
+      "additionalProperties": false,
+      "description": "The answer to the PermissionPrompt of a session.",
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The PermissionPrompt id.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "allow"
+      ],
+      "type": "object"
+    },
+    "PermissionPrompt": {
+      "additionalProperties": false,
+      "description": "An agent asks for a permission. No answer before expiresAt is a deny.",
+      "properties": {
+        "expiresAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "description": "A short summary of the request.",
+          "maxLength": 500,
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool or the kind of the request, for example Bash or edit.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "text",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "ReadPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "description": "The number of last lines. The runner caps it.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "scrollback": {
+          "description": "True: read the scrollback with blank lines. Default: the visible screen, trimmed.",
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef"
+        }
+      },
+      "required": [
+        "session",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "RunnerAnswer": {
+      "additionalProperties": false,
+      "description": "The answer to the RunnerQuestion of a session.",
+      "properties": {
+        "id": {
+          "description": "The RunnerQuestion id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "choices": {
+                "description": "The chosen option labels.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "other": {
+                "description": "The free text.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "choices"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "RunnerQuestion": {
+      "additionalProperties": false,
+      "description": "An agent asks the user one or more questions and waits. The id is the pending request id of the runner.",
+      "properties": {
+        "askedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RunnerQuestionItem"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "round": {
+          "description": "1 for the first round of questions.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "round",
+        "items",
+        "askedAt"
+      ],
+      "type": "object"
+    },
+    "RunnerQuestionItem": {
+      "additionalProperties": false,
+      "properties": {
+        "allowsOther": {
+          "description": "A free text next to the options.",
+          "type": "boolean"
+        },
+        "header": {
+          "description": "A short label, for example Schema read.",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "single",
+            "multi",
+            "free"
+          ]
+        },
+        "options": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "why": {
+          "description": "Why the agent asks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "options",
+        "allowsOther"
+      ],
+      "type": "object"
+    },
+    "RunnerSession": {
+      "additionalProperties": false,
+      "description": "Collection runner-sessions: a session of the oversire runtime on a runner (id = session.id). Only the hub writes it, from the session messages of the runner. The full transcript stays on the runner.",
+      "properties": {
+        "agent": {
+          "description": "The harness, for example claude.",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "order": {
+          "description": "The sessionStart order.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "permission": {
+          "$ref": "#/$defs/PermissionPrompt"
+        },
+        "question": {
+          "$ref": "#/$defs/RunnerQuestion"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "runner": {
+          "description": "The runner device id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "$ref": "#/$defs/RunnerSessionState"
+        },
+        "summary": {
+          "description": "The last short summary of the transcript.",
+          "maxLength": 500,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "view": {
+          "$ref": "daemon.json#/$defs/SessionView",
+          "description": "Absent: chat."
+        }
+      },
+      "required": [
+        "id",
+        "runner",
+        "session",
+        "order",
+        "agent",
+        "repo",
+        "state",
+        "startedAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "RunnerSessionState": {
+      "enum": [
+        "queued",
+        "starting",
+        "working",
+        "waitingInput",
+        "waitingPermission",
+        "done",
+        "failed"
+      ]
+    },
+    "SendPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/RunnerAnswer"
+        },
+        "origin": {
+          "description": "Who sends the text. No origin means user. A sender cannot send system.",
+          "enum": [
+            "user",
+            "overseer"
+          ]
+        },
+        "permission": {
+          "$ref": "#/$defs/PermissionAnswer"
+        },
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef"
+        },
+        "text": {
+          "description": "A user message. Empty with a permission answer or a question answer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "text"
+      ],
+      "type": "object"
+    },
     "SessionOrder": {
       "description": "The op and its payload. A WorkOrder and a WorkOrderDraft hold these two fields at their top level.",
       "oneOf": [
         {
-          "type": "object",
-          "properties": { "op": { "const": "sessionStart" }, "payload": { "$ref": "actions.json#/$defs/LaunchRequest" } },
-          "required": ["op", "payload"]
+          "properties": {
+            "op": {
+              "const": "sessionStart"
+            },
+            "payload": {
+              "$ref": "actions.json#/$defs/LaunchRequest"
+            }
+          },
+          "required": [
+            "op",
+            "payload"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "op": { "const": "sessionStop" }, "payload": { "$ref": "#/$defs/SessionPayload" } },
-          "required": ["op", "payload"]
+          "properties": {
+            "op": {
+              "const": "sessionStop"
+            },
+            "payload": {
+              "$ref": "#/$defs/SessionPayload"
+            }
+          },
+          "required": [
+            "op",
+            "payload"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "op": { "const": "sessionRead" }, "payload": { "$ref": "#/$defs/ReadPayload" } },
-          "required": ["op", "payload"]
+          "properties": {
+            "op": {
+              "const": "sessionRead"
+            },
+            "payload": {
+              "$ref": "#/$defs/ReadPayload"
+            }
+          },
+          "required": [
+            "op",
+            "payload"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "op": { "const": "sessionSend" }, "payload": { "$ref": "#/$defs/SendPayload" } },
-          "required": ["op", "payload"]
+          "properties": {
+            "op": {
+              "const": "sessionSend"
+            },
+            "payload": {
+              "$ref": "#/$defs/SendPayload"
+            }
+          },
+          "required": [
+            "op",
+            "payload"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "op": { "const": "sessionHistory" }, "payload": { "$ref": "#/$defs/HistoryPayload" } },
-          "required": ["op", "payload"]
+          "properties": {
+            "op": {
+              "const": "sessionHistory"
+            },
+            "payload": {
+              "$ref": "#/$defs/HistoryPayload"
+            }
+          },
+          "required": [
+            "op",
+            "payload"
+          ],
+          "type": "object"
         }
       ]
     },
     "SessionPayload": {
-      "type": "object",
-      "properties": { "session": { "$ref": "refs.json#/$defs/SessionRef" } },
-      "required": ["session"],
-      "additionalProperties": false
-    },
-    "ReadPayload": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "session": { "$ref": "refs.json#/$defs/SessionRef" },
-        "lines": { "description": "The number of last lines. The runner caps it.", "type": "integer", "minimum": 1 },
-        "scrollback": { "description": "True: read the scrollback with blank lines. Default: the visible screen, trimmed.", "type": "boolean" }
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef"
+        }
       },
-      "required": ["session", "lines"],
-      "additionalProperties": false
+      "required": [
+        "session"
+      ],
+      "type": "object"
     },
-    "HistoryPayload": {
-      "description": "Read the history of a session as a SessionDigest. A runner that does not know the op fails the order.",
-      "type": "object",
+    "WorkOrder": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/$defs/SessionOrder"
+        }
+      ],
+      "description": "Collection work-orders.",
       "properties": {
-        "session": { "$ref": "refs.json#/$defs/SessionRef" },
-        "budget": { "$ref": "session-digest.json#/$defs/HistoryBudget" }
-      },
-      "required": ["session"],
-      "additionalProperties": false
-    },
-    "SendPayload": {
-      "type": "object",
-      "properties": {
-        "session": { "$ref": "refs.json#/$defs/SessionRef" },
-        "text": { "description": "A user message. Empty with a permission answer or a question answer.", "type": "string" },
-        "permission": { "$ref": "#/$defs/PermissionAnswer" },
-        "answer": { "$ref": "#/$defs/RunnerAnswer" },
-        "origin": { "description": "Who sends the text. No origin means user. A sender cannot send system.", "enum": ["user", "overseer"] }
-      },
-      "required": ["session", "text"],
-      "additionalProperties": false
-    },
-    "PermissionAnswer": {
-      "description": "The answer to the PermissionPrompt of a session.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The PermissionPrompt id.", "type": "string", "minLength": 1 },
-        "allow": { "type": "boolean" }
-      },
-      "required": ["id", "allow"],
-      "additionalProperties": false
-    },
-    "PermissionPrompt": {
-      "description": "An agent asks for a permission. No answer before expiresAt is a deny.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "tool": { "description": "The tool or the kind of the request, for example Bash or edit.", "type": "string" },
-        "text": { "description": "A short summary of the request.", "type": "string", "maxLength": 500 },
-        "expiresAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "tool", "text", "expiresAt"],
-      "additionalProperties": false
-    },
-    "RunnerQuestion": {
-      "description": "An agent asks the user one or more questions and waits. The id is the pending request id of the runner.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "round": { "description": "1 for the first round of questions.", "type": "integer", "minimum": 1 },
-        "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RunnerQuestionItem" } },
-        "askedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "round", "items", "askedAt"],
-      "additionalProperties": false
-    },
-    "RunnerQuestionItem": {
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "header": { "description": "A short label, for example Schema read.", "type": "string" },
-        "text": { "type": "string", "maxLength": 2000 },
-        "why": { "description": "Why the agent asks.", "type": "string" },
-        "kind": { "enum": ["single", "multi", "free"] },
-        "options": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": { "label": { "type": "string", "minLength": 1 }, "detail": { "type": "string" } },
-            "required": ["label"],
-            "additionalProperties": false
-          }
+        "createdAt": {
+          "$ref": "#/$defs/Date"
         },
-        "allowsOther": { "description": "A free text next to the options.", "type": "boolean" }
-      },
-      "required": ["id", "text", "kind", "options", "allowsOther"],
-      "additionalProperties": false
-    },
-    "RunnerAnswer": {
-      "description": "The answer to the RunnerQuestion of a session.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The RunnerQuestion id.", "type": "string", "minLength": 1 },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "choices": { "description": "The chosen option labels.", "type": "array", "items": { "type": "string" } },
-              "other": { "description": "The free text.", "type": "string" }
-            },
-            "required": ["id", "choices"],
-            "additionalProperties": false
-          }
+        "expiresAt": {
+          "$ref": "#/$defs/Date"
         },
-        "note": { "type": "string" }
+        "hold": {
+          "$ref": "#/$defs/WorkOrderHold",
+          "description": "Set while the state is held."
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "sessionStart",
+            "sessionStop",
+            "sessionRead",
+            "sessionSend",
+            "sessionHistory"
+          ]
+        },
+        "payload": {
+          "type": "object"
+        },
+        "result": {
+          "$ref": "#/$defs/WorkOrderResult"
+        },
+        "runner": {
+          "description": "The runner device id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "refs.json#/$defs/ProviderID",
+          "description": "The AgentRuntime provider id, for example orca or oversire."
+        },
+        "state": {
+          "$ref": "#/$defs/WorkOrderState"
+        },
+        "suggestion": {
+          "description": "The accepted Suggestion id.",
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["id", "items"],
-      "additionalProperties": false
-    },
-    "RunnerSessionState": { "enum": ["queued", "starting", "working", "waitingInput", "waitingPermission", "done", "failed"] },
-    "RunnerSession": {
-      "description": "Collection runner-sessions: a session of the oversire runtime on a runner (id = session.id). Only the hub writes it, from the session messages of the runner. The full transcript stays on the runner.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "runner": { "description": "The runner device id.", "type": "string", "minLength": 1 },
-        "session": { "$ref": "refs.json#/$defs/SessionRef" },
-        "order": { "description": "The sessionStart order.", "type": "string", "minLength": 1 },
-        "agent": { "description": "The harness, for example claude.", "type": "string" },
-        "repo": { "type": "string" },
-        "branch": { "type": "string" },
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "state": { "$ref": "#/$defs/RunnerSessionState" },
-        "summary": { "description": "The last short summary of the transcript.", "type": "string", "maxLength": 500 },
-        "permission": { "$ref": "#/$defs/PermissionPrompt" },
-        "question": { "$ref": "#/$defs/RunnerQuestion" },
-        "error": { "type": "string" },
-        "view": { "description": "Absent: chat.", "$ref": "daemon.json#/$defs/SessionView" },
-        "startedAt": { "$ref": "#/$defs/Date" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "runner", "session", "order", "agent", "repo", "state", "startedAt", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "runner",
+        "runtime",
+        "op",
+        "payload",
+        "suggestion",
+        "createdAt",
+        "expiresAt",
+        "state"
+      ],
+      "type": "object"
     },
     "WorkOrderDraft": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/$defs/SessionOrder"
+        }
+      ],
       "description": "The proposal of a suggestion. On accept, the hub makes a WorkOrder from it.",
-      "type": "object",
       "properties": {
-        "runtime": { "description": "The AgentRuntime provider id, for example orca or oversire.", "$ref": "refs.json#/$defs/ProviderID" },
-        "runner": { "description": "The runner device. Missing: the hub picks a runner with the runtime.", "type": "string" },
-        "op": { "enum": ["sessionStart", "sessionStop", "sessionRead", "sessionSend", "sessionHistory"] },
-        "payload": { "type": "object" }
+        "op": {
+          "enum": [
+            "sessionStart",
+            "sessionStop",
+            "sessionRead",
+            "sessionSend",
+            "sessionHistory"
+          ]
+        },
+        "payload": {
+          "type": "object"
+        },
+        "runner": {
+          "description": "The runner device. Missing: the hub picks a runner with the runtime.",
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "refs.json#/$defs/ProviderID",
+          "description": "The AgentRuntime provider id, for example orca or oversire."
+        }
       },
-      "allOf": [{ "$ref": "#/$defs/SessionOrder" }],
-      "required": ["runtime", "op", "payload"],
-      "additionalProperties": false
+      "required": [
+        "runtime",
+        "op",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "WorkOrderHold": {
+      "additionalProperties": false,
+      "description": "Why the hub holds the order.",
+      "properties": {
+        "areas": {
+          "description": "The areas of the item that an other session holds.",
+          "items": {
+            "$ref": "suggestion.json#/$defs/Area"
+          },
+          "type": "array"
+        },
+        "blockers": {
+          "description": "The open items that block the item of the order.",
+          "items": {
+            "$ref": "refs.json#/$defs/ItemRef"
+          },
+          "type": "array"
+        },
+        "since": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "blockers",
+        "areas",
+        "since"
+      ],
+      "type": "object"
+    },
+    "WorkOrderResult": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "$ref": "session-digest.json#/$defs/SessionDigest",
+          "description": "The digest that sessionHistory read."
+        },
+        "error": {
+          "description": "Why the order failed.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "The lines that sessionRead read.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "note": {
+          "description": "With sessionStart: a note for the user, for example why the session opened in its own tab.",
+          "type": "string"
+        },
+        "paneKey": {
+          "description": "With sessionStart: the DaemonSession id of the new session, when the runtime knows it.",
+          "type": "string"
+        },
+        "reused": {
+          "description": "With sessionStart: the daemon gave back the live session of the start key, and started no session.",
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "refs.json#/$defs/SessionRef",
+          "description": "The session that sessionStart made."
+        },
+        "turnStarted": {
+          "description": "With sessionStart and sessionSend: the agent started a turn on the prompt.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "WorkOrderState": {
       "description": "held: the hub keeps a sessionStart order while its item has an open blocker or a busy area. The hub never sends a held order to a runner. A reader that does not know a state keeps it as it is.",
-      "enum": ["held", "queued", "sent", "acked", "done", "failed", "expired"]
-    },
-    "WorkOrderHold": {
-      "description": "Why the hub holds the order.",
-      "type": "object",
-      "properties": {
-        "blockers": { "description": "The open items that block the item of the order.", "type": "array", "items": { "$ref": "refs.json#/$defs/ItemRef" } },
-        "areas": { "description": "The areas of the item that an other session holds.", "type": "array", "items": { "$ref": "suggestion.json#/$defs/Area" } },
-        "since": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["blockers", "areas", "since"],
-      "additionalProperties": false
-    },
-    "WorkOrderResult": {
-      "type": "object",
-      "properties": {
-        "session": { "description": "The session that sessionStart made.", "$ref": "refs.json#/$defs/SessionRef" },
-        "lines": { "description": "The lines that sessionRead read.", "type": "array", "items": { "type": "string" } },
-        "digest": { "description": "The digest that sessionHistory read.", "$ref": "session-digest.json#/$defs/SessionDigest" },
-        "paneKey": { "description": "With sessionStart: the DaemonSession id of the new session, when the runtime knows it.", "type": "string" },
-        "turnStarted": { "description": "With sessionStart and sessionSend: the agent started a turn on the prompt.", "type": "boolean" },
-        "reused": { "description": "With sessionStart: the daemon gave back the live session of the start key, and started no session.", "type": "boolean" },
-        "note": { "description": "With sessionStart: a note for the user, for example why the session opened in its own tab.", "type": "string" },
-        "error": { "description": "Why the order failed.", "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "WorkOrder": {
-      "description": "Collection work-orders.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "runner": { "description": "The runner device id.", "type": "string", "minLength": 1 },
-        "runtime": { "description": "The AgentRuntime provider id, for example orca or oversire.", "$ref": "refs.json#/$defs/ProviderID" },
-        "op": { "enum": ["sessionStart", "sessionStop", "sessionRead", "sessionSend", "sessionHistory"] },
-        "payload": { "type": "object" },
-        "suggestion": { "description": "The accepted Suggestion id.", "type": "string", "minLength": 1 },
-        "createdAt": { "$ref": "#/$defs/Date" },
-        "expiresAt": { "$ref": "#/$defs/Date" },
-        "state": { "$ref": "#/$defs/WorkOrderState" },
-        "hold": { "description": "Set while the state is held.", "$ref": "#/$defs/WorkOrderHold" },
-        "result": { "$ref": "#/$defs/WorkOrderResult" }
-      },
-      "allOf": [{ "$ref": "#/$defs/SessionOrder" }],
-      "required": ["id", "runner", "runtime", "op", "payload", "suggestion", "createdAt", "expiresAt", "state"],
-      "additionalProperties": false
+      "enum": [
+        "held",
+        "queued",
+        "sent",
+        "acked",
+        "done",
+        "failed",
+        "expired"
+      ]
     }
   }
 }
