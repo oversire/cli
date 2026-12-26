@@ -13,7 +13,6 @@ import (
 	_ "image/jpeg" // an upload can be a JPEG
 	"image/png"
 	"io/fs"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -117,6 +116,17 @@ func (r record) shot(id string) (wire.SnapShot, bool) {
 	return r.Shots[i], true
 }
 
+// The statuses of the refusals are those of HTTP.
+const (
+	statusBadRequest  = 400
+	statusForbidden   = 403
+	statusNotFound    = 404
+	statusConflict    = 409
+	statusTooLarge    = 413
+	statusUnsupported = 415
+	statusStoreFull   = 507
+)
+
 // refusal is a request that the caller can fix.
 type refusal struct {
 	status int
@@ -129,7 +139,7 @@ func refuse(status int, format string, a ...any) error {
 	return refusal{status, fmt.Sprintf(format, a...)}
 }
 
-var errNoBasket = refusal{http.StatusNotFound, "No such basket."}
+var errNoBasket = refusal{statusNotFound, "No such basket."}
 
 func (b *Book) path(parts ...string) string {
 	return filepath.Join(append([]string{b.o.Dir}, parts...)...)
@@ -219,9 +229,9 @@ type Upload struct {
 // decode checks a picture and gives it as PNG, which drops its metadata. The header is read first, so a small file
 // with very large pixels is not decoded.
 func decode(raw []byte) ([]byte, image.Config, error) {
-	tooLarge := refuse(http.StatusRequestEntityTooLarge, "The picture is too large. The limit is %d MB and %d megapixels.",
+	tooLarge := refuse(statusTooLarge, "The picture is too large. The limit is %d MB and %d megapixels.",
 		maxImage>>20, maxPixels/1_000_000)
-	notPicture := refuse(http.StatusUnsupportedMediaType, "Send a PNG or a JPEG picture.")
+	notPicture := refuse(statusUnsupported, "Send a PNG or a JPEG picture.")
 	if len(raw) > maxImage {
 		return nil, image.Config{}, tooLarge
 	}
@@ -255,7 +265,7 @@ func (b *Book) Add(ctx context.Context, who server.Who, u Upload) (wire.SnapAdde
 		return none, err
 	}
 	if b.size()+int64(len(data)) > maxStore {
-		return none, refuse(http.StatusInsufficientStorage, "The basket store is full. Send or remove a basket.")
+		return none, refuse(statusStoreFull, "The basket store is full. Send or remove a basket.")
 	}
 	app, title := wire.Clip(u.App, maxText), wire.Clip(u.Title, maxText)
 	guess := b.guess(app, title)
@@ -302,7 +312,7 @@ func (b *Book) target(id, project, guess string, all []record) (record, error) {
 	if id != "" {
 		r, err := b.claim(id)
 		if err == nil && r.State != wire.SnapOpen {
-			err = refuse(http.StatusConflict, "This basket was sent.")
+			err = refuse(statusConflict, "This basket was sent.")
 		}
 		return r, err
 	}
@@ -384,7 +394,7 @@ func (b *Book) row(ctx context.Context, who server.Who, r record, kind, id, item
 func (b *Book) claim(id string) (record, error) {
 	r, err := b.get(id)
 	if err == nil && b.busy[id] {
-		err = refuse(http.StatusConflict, "This basket is being sent.")
+		err = refuse(statusConflict, "This basket is being sent.")
 	}
 	return r, err
 }
@@ -400,9 +410,9 @@ func (b *Book) Set(id string, in wire.SnapSet) (wire.SnapBasket, error) {
 	case err != nil:
 		return none, err
 	case r.State != wire.SnapOpen:
-		return none, refuse(http.StatusConflict, "This basket was sent.")
+		return none, refuse(statusConflict, "This basket was sent.")
 	case in.Revision != r.Revision:
-		return none, refuse(http.StatusConflict, "The basket changed. Load it again.")
+		return none, refuse(statusConflict, "The basket changed. Load it again.")
 	}
 	if err := b.move(&r, in.Project); err != nil {
 		return none, err
@@ -411,7 +421,7 @@ func (b *Book) Set(id string, in wire.SnapSet) (wire.SnapBasket, error) {
 	for _, e := range in.Shots {
 		s, ok := r.shot(e.ID)
 		if !ok || slices.ContainsFunc(shots, func(o wire.SnapShot) bool { return o.ID == e.ID }) {
-			return none, refuse(http.StatusBadRequest, "The basket has no screenshot %s, or it is there two times.", e.ID)
+			return none, refuse(statusBadRequest, "The basket has no screenshot %s, or it is there two times.", e.ID)
 		}
 		shots = append(shots, edited(s, e))
 	}
@@ -446,7 +456,7 @@ func (b *Book) move(r *record, project string) error {
 	}
 	key := p.Summary.Identifier
 	if slices.ContainsFunc(all, func(o record) bool { return o.ID != r.ID && o.State == wire.SnapOpen && o.Project == key }) {
-		return refuse(http.StatusConflict, "%s has an open basket. Send or remove that basket first.", key)
+		return refuse(statusConflict, "%s has an open basket. Send or remove that basket first.", key)
 	}
 	r.Project, r.Why = key, wire.SnapPicked
 	return nil
@@ -505,7 +515,7 @@ func (b *Book) Image(id, shot string, rendered bool) ([]byte, error) {
 	}
 	s, ok := r.shot(shot)
 	if !ok {
-		return nil, refuse(http.StatusNotFound, "No such screenshot.")
+		return nil, refuse(statusNotFound, "No such screenshot.")
 	}
 	raw, err := os.ReadFile(b.path(r.ID, s.ID+".png"))
 	if err != nil || !rendered {

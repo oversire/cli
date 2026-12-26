@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"image/png"
-	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -37,9 +36,9 @@ func (b *Book) Send(ctx context.Context, who server.Who, id string, req wire.Sna
 	switch {
 	case err != nil:
 	case r.State == wire.SnapSent:
-		err = refuse(http.StatusConflict, "This basket was sent.")
+		err = refuse(statusConflict, "This basket was sent.")
 	case len(r.Shots) == 0:
-		err = refuse(http.StatusBadRequest, "The basket is empty.")
+		err = refuse(statusBadRequest, "The basket is empty.")
 	default:
 		b.busy[id] = true
 	}
@@ -79,7 +78,7 @@ func (s *sending) run(ctx context.Context, req wire.SnapSend) (string, error) {
 	case wire.SnapToSession:
 		return s.session(ctx, strings.TrimSpace(req.Session))
 	}
-	return "", refuse(http.StatusBadRequest, "Give to as intake, agent, item or session.")
+	return "", refuse(statusBadRequest, "Give to as intake, agent, item or session.")
 }
 
 // tracker gives the tracker of an account. It refuses one that cannot take the pictures.
@@ -89,7 +88,7 @@ func (s *sending) tracker(ctx context.Context, account wire.AccountID) (provider
 		return nil, err
 	}
 	if _, ok := t.(provider.AttachmentUploader); !ok {
-		return nil, refuse(http.StatusConflict, "%s cannot take attachments.", s.b.o.Vendor(t.ID()))
+		return nil, refuse(statusConflict, "%s cannot take attachments.", s.b.o.Vendor(t.ID()))
 	}
 	return t, nil
 }
@@ -97,7 +96,7 @@ func (s *sending) tracker(ctx context.Context, account wire.AccountID) (provider
 // person refuses an agent: a session takes text only from a person.
 func (s *sending) person() error {
 	if s.who.Type == wire.ActorAgent {
-		return refuse(http.StatusForbidden, "An agent cannot start a session or type into one.")
+		return refuse(statusForbidden, "An agent cannot start a session or type into one.")
 	}
 	return nil
 }
@@ -106,7 +105,7 @@ func (s *sending) person() error {
 // check comes before the item exists.
 func (s *sending) intake(ctx context.Context, to wire.SnapTarget) (string, error) {
 	if s.r.Project == "" {
-		return "", refuse(http.StatusBadRequest, "Pick a project first.")
+		return "", refuse(statusBadRequest, "Pick a project first.")
 	}
 	p, err := s.b.o.Board.Project(s.r.Project)
 	if err != nil {
@@ -117,7 +116,7 @@ func (s *sending) intake(ctx context.Context, to wire.SnapTarget) (string, error
 		return "", err
 	}
 	if _, ok := t.(provider.IntakeCreator); !ok || p.Intake == nil {
-		return "", refuse(http.StatusConflict, "Intake is off for %s.", s.r.Project)
+		return "", refuse(statusConflict, "Intake is off for %s.", s.r.Project)
 	}
 	text := ticket(s.r.SnapBasket)
 	var start func(ctx context.Context, key, prompt string) error
@@ -164,7 +163,7 @@ func (s *sending) intake(ctx context.Context, to wire.SnapTarget) (string, error
 // item adds the pictures and one comment with the notes to the item key.
 func (s *sending) item(ctx context.Context, key string) (string, error) {
 	if key == "" {
-		return "", refuse(http.StatusBadRequest, "Give the key of the item.")
+		return "", refuse(statusBadRequest, "Give the key of the item.")
 	}
 	it, err := s.b.o.Board.Item(key)
 	if err != nil {
@@ -238,7 +237,7 @@ func (s *sending) session(ctx context.Context, id string) (string, error) {
 	}
 	to, ok := s.b.o.Session(id)
 	if !ok {
-		return "", refuse(http.StatusConflict, "Only a session on %s can take a basket.", s.b.o.Machine)
+		return "", refuse(statusConflict, "Only a session on %s can take a basket.", s.b.o.Machine)
 	}
 	var paths []string
 	err := s.files(func(f picture) error {
