@@ -15,8 +15,9 @@ import (
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -73,10 +74,9 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(status.Actions()...)
-	acts.Add(questions.NewBoard(machines, func(wire.DaemonSession) string { return "OVERSIRE-12" }, func(context.Context) []wire.DaemonSession {
-		return book.All()
-	}).Actions()...)
-	app := appDaemon(t, c, append(acts.Routes(), asks.Routes()...)...)
+	acts.Add(webserver.QuestionActions(questions.NewBoard(machines, func(wire.DaemonSession) string { return "OVERSIRE-12" },
+		func(context.Context) []wire.DaemonSession { return book.All() }))...)
+	app := appDaemon(t, c, append(acts.Routes(), webserver.QuestionRoutes(asks)...)...)
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil {
 		t.Fatal(err)

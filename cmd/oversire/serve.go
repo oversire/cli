@@ -38,6 +38,7 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/keepgoing"
@@ -55,7 +56,6 @@ import (
 	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"

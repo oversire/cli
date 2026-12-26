@@ -3,8 +3,6 @@ package questions
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -652,114 +650,6 @@ func TestRunChecksOnBookChanges(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Error(err)
-	}
-}
-
-func TestRoutes(t *testing.T) {
-	r := newRig(t)
-	r.session(session.PhaseWaiting, "AskUserQuestion", "")
-	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
-	mux := http.NewServeMux()
-	for _, rt := range r.ch.Routes() {
-		mux.HandleFunc(rt.Pattern, rt.Handle)
-	}
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL + "/v1/questions")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var page session.DaemonQuestionsPage
-	_ = json.NewDecoder(resp.Body).Decode(&page)
-	resp.Body.Close()
-	if len(page.Questions) != 1 || page.Questions[0].ID != "form:toolu_01Q" {
-		t.Fatalf("page: %+v", page)
-	}
-
-	resp, _ = http.Post(srv.URL+"/v1/questions/form:gone/answer", "application/json", strings.NewReader(`{"id":"form:gone","items":[]}`))
-	var res session.DaemonAnswerResult
-	_ = json.NewDecoder(resp.Body).Decode(&res)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || res.Result != session.AnswerGone {
-		t.Errorf("gone: %d %+v", resp.StatusCode, res)
-	}
-
-	resp, _ = http.Post(srv.URL+"/v1/questions/form:toolu_01Q/answer", "application/json", strings.NewReader(`{"id":"form:toolu_01Q","items":[{"id":"q9","choices":[]}]}`))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("bad answer: %d", resp.StatusCode)
-	}
-
-	resp, _ = http.Get(srv.URL + "/v1/questions/form:toolu_01Q/given")
-	body := map[string]any{}
-	_ = json.NewDecoder(resp.Body).Decode(&body)
-	resp.Body.Close()
-	if v, ok := body["answer"]; !ok || v != nil {
-		t.Errorf("given: %+v", body)
-	}
-}
-
-// A dismissed question leaves GET /v1/questions. Recent keeps it, and each closed one with how it ended.
-func TestDismissAndRecent(t *testing.T) {
-	answer := func(t *testing.T, r *rig, id string) {
-		t.Helper()
-		a := session.QuestionAnswer{ID: id, Items: []session.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}}
-		if _, err := r.ch.Answer(context.Background(), id, a); err != nil {
-			t.Fatal(err)
-		}
-	}
-	check := func(r *rig) { r.ch.Check(context.Background(), pane) }
-	for _, tc := range []struct {
-		name  string
-		close func(t *testing.T, r *rig, id string)
-		want  string
-	}{
-		{"our answer", answer, session.QuestionAnswered},
-		{"the terminal", func(_ *testing.T, r *rig, _ string) { r.session(session.PhaseWorking, "", ""); check(r) }, session.QuestionAnswered},
-		{"an answer after the terminal", func(t *testing.T, r *rig, id string) {
-			r.session(session.PhaseWorking, "", "")
-			answer(t, r, id)
-		}, session.QuestionRaced},
-		{"the session failed", func(_ *testing.T, r *rig, _ string) { r.session(session.PhaseFailed, "", ""); check(r) }, session.QuestionGone},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t)
-			r.session(session.PhaseDone, "", "Added it.\n\nShall I go on?")
-			q := r.open(t)
-			url := r.serve(t)
-			list := func(query string) []session.QuestionView {
-				t.Helper()
-				resp, err := http.Get(url + "/v1/questions" + query)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer resp.Body.Close()
-				var page struct{ Questions []session.QuestionView }
-				_ = json.NewDecoder(resp.Body).Decode(&page)
-				return page.Questions
-			}
-			dismiss := func(id string) int {
-				t.Helper()
-				resp, err := http.Post(url+"/v1/questions/"+id+"/dismiss", "application/json", strings.NewReader("{}"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp.Body.Close()
-				return resp.StatusCode
-			}
-			events := r.log.count()
-			if got, unknown := dismiss(q.ID), dismiss("form:nope"); got != http.StatusOK || unknown != http.StatusNotFound || r.log.count() != events+1 {
-				t.Fatalf("dismiss %d, unknown %d, events %d", got, unknown, r.log.count()-events)
-			}
-			if all := list("?all=1"); len(list("")) != 0 || len(r.ch.Open()) != 1 || len(all) != 1 || !all[0].Dismissed || all[0].State != session.QuestionOpen {
-				t.Fatalf("list %+v, all %+v", list(""), all)
-			}
-			tc.close(t, r, q.ID)
-			if all := list("?all=1"); len(all) != 1 || all[0].State != tc.want || len(r.ch.Open()) != 0 {
-				t.Fatalf("all: %+v", all)
-			}
-		})
 	}
 }
 

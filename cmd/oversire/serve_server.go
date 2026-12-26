@@ -116,7 +116,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	}
 	srv.Handle(webserver.LeaseRoutes(leases, store)...)
 	srv.Handle(webserver.StateOwnerRoutes(keeper, p.cfg.Machine(), store)...)
-	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
+	srv.Handle(onMember(store, webserver.QuestionRoutes(asks), "GET /v1/questions/{id}/given")...)
 	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
 	srv.Handle(approve.NewRoutes(apStore, rows, capt, ciFwd, func() string { return store.Self().Machine }, time.Now).Routes()...)

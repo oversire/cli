@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 )
@@ -42,25 +42,6 @@ type Board struct {
 // NewBoard needs the sessions of the group, each with its machine, and the item of a session.
 func NewBoard(g *fleet.Roster, keyOf func(session.DaemonSession) string, sessions func(context.Context) []session.DaemonSession) *Board {
 	return &Board{group: g, keyOf: keyOf, sessions: sessions}
-}
-
-// Actions gives the entries of the table.
-func (b *Board) Actions() []action.Spec {
-	id := action.Arg{Name: "id", Type: action.String, Help: "The question id from question.list.", Required: true}
-	return []action.Spec{
-		{ID: "question.list", Title: "Questions", Kind: action.Read, Command: "question ls", Run: b.list,
-			Help: "Lists the agent questions of all machines that wait for an answer, with their items and options. " +
-				"Answer with question.answer. `all` true adds the answered ones. Returns {questions}.",
-			Args: []action.Arg{{Name: "all", Type: action.Bool, Help: "Also the answered and closed questions."}}},
-		{ID: "question.answer", Title: "Answer question", Kind: action.Change, Command: "question answer", Run: b.answer,
-			Help: "Answers an open agent question on the machine of its session. `answers` maps each question item id to an " +
-				"option label, a list of labels, or free text. With one item, `answer` is enough.",
-			Args: []action.Arg{id, {Name: "answers", Type: action.Object, Help: "Item id → label, labels or text."},
-				{Name: "answer", Type: action.String, Help: "The answer of a question with one item."},
-				{Name: "note", Type: action.String, Help: "A note for the agent."}}},
-		{ID: "question.dismiss", Title: "Dismiss question", Kind: action.Change, Command: "question dismiss", Run: b.dismiss,
-			Help: "Hides an open question in OverSire. The agent still waits.", Args: []action.Arg{id}},
-	}
 }
 
 // found is a question on a machine of the group.
@@ -129,22 +110,9 @@ func (b *Board) find(ctx context.Context, id string) (*found, error) {
 	return nil, nil
 }
 
-func (b *Board) list(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct{ All bool }
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	rows := b.rows(ctx, in.All)
-	summary := fmt.Sprintf("%d questions.", len(rows))
-	if len(rows) == 1 {
-		summary = "1 question."
-	}
-	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"questions": rows}, action.ReadLimit)}, nil
-}
-
 // Of gives the open questions of the item key, for work.context.
 func (b *Board) Of(ctx context.Context, key string) (out []session.QuestionFact) {
-	for _, row := range b.rows(ctx, false) {
+	for _, row := range b.Rows(ctx, false) {
 		if row.Key == nil || !strings.EqualFold(*row.Key, key) {
 			continue
 		}
@@ -158,8 +126,8 @@ func (b *Board) Of(ctx context.Context, key string) (out []session.QuestionFact)
 	return out
 }
 
-// rows gives the questions that are not hidden, oldest first. all adds the closed ones.
-func (b *Board) rows(ctx context.Context, all bool) []session.QuestionRow {
+// Rows gives the questions that are not hidden, oldest first. all adds the closed ones.
+func (b *Board) Rows(ctx context.Context, all bool) []session.QuestionRow {
 	list, _ := b.read(ctx, b.machines())
 	list = slices.DeleteFunc(list, func(f found) bool { return f.q.Dismissed || !all && f.q.State != session.QuestionOpen })
 	slices.SortFunc(list, func(x, y found) int { return byAge(x.q.DaemonQuestion, y.q.DaemonQuestion) })
@@ -222,52 +190,46 @@ func given(q session.DaemonQuestionItem, v any) (session.QuestionAnswerItem, err
 	item.Other = strings.Join(other, "\n")
 	switch {
 	case len(item.Choices) == 0 && strings.TrimSpace(item.Other) == "":
-		return item, action.NotAllowed("Give an answer for item %s: %s", q.ID, q.Text)
+		return item, app.Refuse(app.Invalid, "Give an answer for item %s: %s", q.ID, q.Text)
 	case len(other) > 0 && !q.AllowsOther && q.Kind != session.QuestionFree:
 		labels := make([]string, len(q.Options))
 		for i, o := range q.Options {
 			labels[i] = o.Label
 		}
-		return item, action.NotAllowed("Item %s takes only: %s.", q.ID, strings.Join(labels, ", "))
+		return item, app.Refuse(app.Invalid, "Item %s takes only: %s.", q.ID, strings.Join(labels, ", "))
 	case len(texts) > 1 && (q.Kind == session.QuestionSingle || q.Kind == session.QuestionApprove):
-		return item, action.NotAllowed("Item %s takes one option.", q.ID)
+		return item, app.Refuse(app.Invalid, "Item %s takes one option.", q.ID)
 	}
 	return item, nil
 }
 
-func (b *Board) answer(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		ID, Note string
-		Answers  map[string]any
-		Answer   any
-	}
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	f, err := b.find(ctx, in.ID)
+// Answer answers an open question on its machine. answers maps each item id to a label, a list of labels or a text.
+// one is the answer of a question with one item. A call that did not run gives an *app.Refusal.
+func (b *Board) Answer(ctx context.Context, id, note string, answers map[string]any, one any) (session.DaemonAnswerResult, error) {
+	var res session.DaemonAnswerResult
+	f, err := b.find(ctx, id)
 	switch {
 	case err != nil:
-		return action.Answer{}, err
+		return res, err
 	case f == nil:
-		return action.Answer{}, action.NotAllowed("No open question %s.", in.ID)
+		return res, app.Refuse(app.NotFound, "No open question %s.", id)
 	case !f.q.Answerable:
-		return action.Answer{}, action.NotAllowed("This question takes no answer here. Open the session.")
+		return res, app.Refuse(app.Conflict, "This question takes no answer here. Open the session.")
 	}
-	a := session.QuestionAnswer{ID: f.q.ID, Note: in.Note}
+	a := session.QuestionAnswer{ID: f.q.ID, Note: note}
 	for _, q := range f.q.Items {
-		v, ok := in.Answers[q.ID]
+		v, ok := answers[q.ID]
 		if !ok && len(f.q.Items) == 1 {
-			v = in.Answer
+			v = one
 		}
 		item, err := given(q, v)
 		if err != nil {
-			return action.Answer{}, err
+			return res, err
 		}
 		a.Items = append(a.Items, item)
 	}
 	ctx, cancel := context.WithTimeout(ctx, answerWait)
 	defer cancel()
-	var res session.DaemonAnswerResult
 	err = b.group.Call(ctx, f.machine, methodPost, "/v1/questions/"+url.PathEscape(f.q.ID)+"/answer", a, &res)
 	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
 		err = errors.New(res.Message)
@@ -276,30 +238,16 @@ func (b *Board) answer(ctx context.Context, c action.Call) (action.Answer, error
 		err = errors.New(res.Message)
 	}
 	if err != nil {
-		return action.Answer{}, fmt.Errorf("The answer did not reach the session: %s", err)
+		return session.DaemonAnswerResult{}, fmt.Errorf("The answer did not reach the session: %s", err)
 	}
-	summary := "The answer is sent."
-	switch res.Result {
-	case session.AnswerAlreadyAnswered:
-		summary = "Another client answered this question already."
-	case session.AnswerGone:
-		summary = "The question is gone. The agent does not wait for it."
-	}
-	return action.Answer{Summary: summary, Data: res}, nil
+	return res, nil
 }
 
-func (b *Board) dismiss(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct{ ID string }
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	if in.ID == "" {
-		return action.Answer{}, action.NotAllowed("Give the question id.")
-	}
-	hidden := action.Answer{Summary: "The question is hidden."}
-	f, err := b.find(ctx, in.ID)
+// Dismiss hides an open question on its machine. A question that no machine has gives no error.
+func (b *Board) Dismiss(ctx context.Context, id string) error {
+	f, err := b.find(ctx, id)
 	if err != nil || f == nil {
-		return hidden, err
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, listWait)
 	defer cancel()
@@ -313,5 +261,5 @@ func (b *Board) dismiss(ctx context.Context, c action.Call) (action.Answer, erro
 			err = fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", f.machine)
 		}
 	}
-	return hidden, err
+	return err
 }

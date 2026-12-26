@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-var screensDir = filepath.Join("..", "contract", "fixtures", "claude-screens")
+var screensDir = filepath.Join("..", "..", "..", "contract", "fixtures", "claude-screens")
 
 func screen(t *testing.T, name string) []string {
 	t.Helper()
