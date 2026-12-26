@@ -30,12 +30,6 @@ var ErrTailscaleDown = errors.New("Tailscale does not answer") //nolint:staticch
 // NoWindowsHome is why a Windows machine does not become the home and runs nothing as home.
 const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS or a Linux machine."
 
-// FeatureActions is the value of the features of a daemon that has the table of actions.
-const FeatureActions = "actions"
-
-// FeatureTickets is the value of the features of a daemon that has the built-in ticket store.
-const FeatureTickets = "tickets"
-
 // The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns
 // it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so.
 // On a Windows home, text says that Windows cannot be the home, and the daemon runs nothing. POST /v1/state-owner
