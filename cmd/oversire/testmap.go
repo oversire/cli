@@ -119,6 +119,11 @@ func (c *cli) testmapShow(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.ciJSON(v)
 	}
+	return c.printTestMap(v)
+}
+
+// printTestMap prints a map with its suites.
+func (c *cli) printTestMap(v checks.TestMapView) error {
 	fmt.Fprintf(c.out, "%s  rev %d  %s\n", v.Repo, v.Revision, v.State)
 	if v.Pending != nil {
 		fmt.Fprintf(c.out, "An AI draft waits for approval (%d suites).\n", len(v.Pending.Suites))
@@ -371,7 +376,7 @@ func (c *cli) testmapOutline(ctx context.Context, args []string) error {
 
 // testmapWrite is the shared flags and setup of the commands that change a map.
 type testmapWrite struct {
-	repo, project      *string
+	project            *string
 	asJSON             *bool
 	base               *int
 	file, mode, engine *string
