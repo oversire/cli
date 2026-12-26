@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -52,10 +51,10 @@ func NewOutbox(store *Store, home Home, client Doer, log *slog.Logger) *Outbox {
 		log = slog.Default()
 	}
 	o := &Outbox{store: store, home: home, http: client, log: log, poke: make(chan struct{}, 1)}
-	store.QueueWhen(o.Member)
+	store.rows.QueueWhen(o.Member)
 	store.Subscribe(func([]wire.Event) { o.Poke() })
-	store.SubscribeUsage(func([]wire.TokenUsage) { o.Poke() })
-	store.SubscribeSpans(func([]wire.AgentSpan) { o.Poke() })
+	store.rows.SubscribeUsage(func([]wire.TokenUsage) { o.Poke() })
+	store.rows.SubscribeSpans(func([]wire.AgentSpan) { o.Poke() })
 	return o
 }
 
@@ -120,7 +119,7 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 		sent += len(rows)
 	}
 	for {
-		rows, last, err := o.store.pendingUsage(ctx, wire.MaxUsageAppend)
+		rows, last, err := o.store.rows.UsageOutbox(ctx, wire.MaxUsageAppend)
 		if err != nil {
 			return sent, err
 		}
@@ -130,20 +129,20 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 		if err := o.postUsage(ctx, base, token, rows); err != nil {
 			return sent, err
 		}
-		if err := o.store.sentUsage(ctx, last); err != nil {
+		if err := o.store.rows.SentUsage(ctx, last); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
 	}
 	for {
-		rows, last, err := o.store.pendingSpans(ctx, wire.MaxSpanAppend)
+		rows, last, err := o.store.rows.SpanOutbox(ctx, wire.MaxSpanAppend)
 		if err != nil || len(rows) == 0 {
 			return sent, err
 		}
 		if err := o.send(ctx, base+"/v1/spans/rows", token, wire.AgentSpanAppend{Rows: rows}); err != nil {
 			return sent, err
 		}
-		if err := o.store.sentSpans(ctx, last); err != nil {
+		if err := o.store.rows.SentSpans(ctx, last); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
@@ -220,18 +219,12 @@ func (s *Store) clearOutbox(ctx context.Context) error {
 	if err := s.log.UplinkTo(ctx, 0); err != nil {
 		return err
 	}
-	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.ExecContext(tx.Context(), "DELETE FROM usage_outbox"); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(tx.Context(), "DELETE FROM spans_outbox")
-		return err
-	})
+	return s.rows.ClearOutbox(ctx)
 }
 
 // Pending counts the event rows that wait for the home.
 func (s *Store) Pending(ctx context.Context) (int, error) {
-	if !s.queued() {
+	if !s.rows.Queued() {
 		return 0, nil
 	}
 	return s.log.UplinkPending(ctx)

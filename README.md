@@ -2109,7 +2109,7 @@ The layout:
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
 | `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
-| `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
+| `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `allow` | The allow list. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
@@ -2125,7 +2125,7 @@ The layout:
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
-| `internal/usage` | The usage, span and price types, the time math and the tie math of the agent spans. |
+| `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
 | `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |

@@ -282,7 +282,7 @@ func (in *Insights) work(ctx context.Context, w week) (map[string]any, error) {
 			working++
 		}
 	}
-	spans, _, _, err := in.events.Spans(ctx, events.SpanFilter{Since: w[0], Until: w[7]})
+	spans, _, _, err := in.events.Usage().Spans(ctx, usage.SpanFilter{Since: w[0], Until: w[7]})
 	if err != nil {
 		return nil, err
 	}

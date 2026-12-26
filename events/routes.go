@@ -8,12 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -26,14 +26,9 @@ const (
 // Routes serves the events table: POST /v1/events, POST /v1/events/links, GET /v1/items/{key}/events, GET /v1/events/rows.
 // Each new row also goes to the WebSocket clients as the frame {type: event}.
 type Routes struct {
-	store    *Store
-	client   Doer
-	log      *slog.Logger
-	home     UsageHome
-	accounts AccountLinks
-	coster   UsageCoster
-	machine  string // this daemon, for server.WhoCalls
-	human    string // the user of this machine, the actor of a human tie row
+	store  *Store
+	client Doer
+	log    *slog.Logger
 }
 
 func NewRoutes(store *Store, log *slog.Logger) *Routes {
@@ -44,16 +39,12 @@ func NewRoutes(store *Store, log *slog.Logger) *Routes {
 }
 
 func (r *Routes) Routes() []server.Route {
-	routes := []server.Route{
+	return []server.Route{
 		{Pattern: "POST /v1/events", Access: server.Member, Handle: r.append},
 		{Pattern: "POST /v1/events/links", Access: server.Member, Handle: r.links},
 		{Pattern: "GET /v1/items/{key}/events", Access: server.Member, Handle: r.item},
 		{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: r.rows},
 	}
-	routes = append(routes, r.usageRoutes()...)
-	routes = append(routes, r.spanRoutes()...)
-	routes = append(routes, r.timeRoutes()...)
-	return append(routes, r.tieRoutes()...)
 }
 
 func (r *Routes) append(w http.ResponseWriter, req *http.Request) {
@@ -104,7 +95,7 @@ func (r *Routes) links(w http.ResponseWriter, req *http.Request) {
 
 func (r *Routes) item(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	after, limit, ok := cursor(w, q.Get("after"), q.Get("limit"))
+	after, limit, ok := webserver.Cursor(w, q.Get("after"), q.Get("limit"))
 	if !ok {
 		return
 	}
@@ -132,7 +123,7 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	if newest {
 		from = q.Get("before")
 	}
-	after, limit, ok := cursor(w, from, q.Get("limit"))
+	after, limit, ok := webserver.Cursor(w, from, q.Get("limit"))
 	if !ok {
 		return
 	}
@@ -167,7 +158,7 @@ func (r *Routes) trace(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	_, limit, ok := cursor(w, "", q.Get("limit"))
+	_, limit, ok := webserver.Cursor(w, "", q.Get("limit"))
 	if !ok {
 		return
 	}
@@ -207,7 +198,7 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 		return records, false, err
 	}
 	if records > 0 {
-		if res, err := r.store.RetieAll(ctx); err != nil {
+		if res, err := r.store.Usage().RetieAll(ctx); err != nil {
 			r.log.Warn("events: tie the copied sessions again", "err", err)
 		} else {
 			r.log.Info("events: tied the copied sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
@@ -270,26 +261,89 @@ func (r *Routes) get(ctx context.Context, url, token string) (p wire.EventPage, 
 	return p, false, nil
 }
 
+// takeUsage copies the usage rows of the old home. An old home that answers 404 has none.
+func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error) {
+	var after int64
+	copied := 0
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/usage/rows?after=%d&limit=%d", base, after, MaxLimit), nil)
+		if err != nil {
+			return copied, err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := r.client.Do(req)
+		if err != nil {
+			return copied, err
+		}
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return copied, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return copied, fmt.Errorf("events: the old home answered %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		}
+		var page wire.TokenUsageRowsPage
+		if err := json.Unmarshal(data, &page); err != nil {
+			return copied, fmt.Errorf("events: the usage answer of the old home is not valid: %w", err)
+		}
+		rows, err := r.store.Usage().CopyUsage(ctx, page.Rows)
+		if err != nil {
+			return copied, err
+		}
+		copied += len(rows)
+		if !page.More || page.Next <= after {
+			return copied, nil
+		}
+		after = page.Next
+	}
+}
+
+// takeSpans copies the span rows of the old home. An old home that answers 404 has none.
+func (r *Routes) takeSpans(ctx context.Context, base, token string) (int, error) {
+	var after int64
+	copied := 0
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/spans/rows?after=%d&limit=%d", base, after, MaxLimit), nil)
+		if err != nil {
+			return copied, err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := r.client.Do(req)
+		if err != nil {
+			return copied, err
+		}
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return copied, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return copied, fmt.Errorf("events: the old home answered %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		}
+		var page wire.AgentSpanRowsPage
+		if err := json.Unmarshal(data, &page); err != nil {
+			return copied, fmt.Errorf("events: the span answer of the old home is not valid: %w", err)
+		}
+		rows, err := r.store.Usage().CopySpans(ctx, page.Rows)
+		if err != nil {
+			return copied, err
+		}
+		copied += len(rows)
+		if !page.More || page.Next <= after {
+			return copied, nil
+		}
+		after = page.Next
+	}
+}
+
 func kindList(s string) []string {
 	if s == "" {
 		return nil
 	}
 	return strings.Split(s, ",")
-}
-
-func cursor(w http.ResponseWriter, a, l string) (after int64, limit int, ok bool) {
-	var err error
-	if a != "" {
-		if after, err = strconv.ParseInt(a, 10, 64); err != nil || after < 0 {
-			server.WriteError(w, http.StatusBadRequest, "after and before must be a seq")
-			return 0, 0, false
-		}
-	}
-	if l != "" {
-		if limit, err = strconv.Atoi(l); err != nil || limit < 1 || limit > MaxLimit {
-			server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("limit must be 1 to %d", MaxLimit))
-			return 0, 0, false
-		}
-	}
-	return after, limit, true
 }

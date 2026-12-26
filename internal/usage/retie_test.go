@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"context"
@@ -9,22 +9,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // untiedSpan is a span of session s1 with no item.
-func untiedSpan(id string, from, to time.Duration) wire.AgentSpan {
+func untiedSpan(id string, from, to time.Duration) AgentSpan {
 	r := srow(id, from, to)
 	r.Item = ""
 	return r
 }
 
-func agentRow(id, kind, item, session string, at time.Time) wire.EventDraft {
-	return wire.EventDraft{ID: id, At: at, Kind: kind, Item: item, ActorType: wire.ActorAgent, Actor: "claude " + session, Via: "cli",
+func agentRow(id, kind, item, session string, at time.Time) event.Draft {
+	return event.Draft{ID: id, At: at, Kind: kind, Item: item, ActorType: event.ActorAgent, Actor: "claude " + session, Via: "cli",
 		Summary: kind + " " + item}
 }
 
-func spanByID(t *testing.T, s *Store, id string) wire.AgentSpan {
+func spanByID(t *testing.T, s *Store, id string) AgentSpan {
 	t.Helper()
 	rows, _, _, err := s.Spans(context.Background(), SpanFilter{Session: "s1"})
 	if err != nil {
@@ -36,12 +36,12 @@ func spanByID(t *testing.T, s *Store, id string) wire.AgentSpan {
 		}
 	}
 	t.Fatalf("no span %s", id)
-	return wire.AgentSpan{}
+	return AgentSpan{}
 }
 
-func usageByID(t *testing.T, s *Store, id string) wire.TokenUsage {
+func usageByID(t *testing.T, s *Store, id string) TokenUsage {
 	t.Helper()
-	page, err := s.UsageTail(context.Background(), 0, MaxLimit)
+	page, err := s.UsageTail(context.Background(), 0, maxLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,32 +51,30 @@ func usageByID(t *testing.T, s *Store, id string) wire.TokenUsage {
 		}
 	}
 	t.Fatalf("no usage row %s", id)
-	return wire.TokenUsage{}
+	return TokenUsage{}
 }
 
 func TestRetieUpdatesSpansAndUsage(t *testing.T) {
 	s, ctx := open(t), context.Background()
-	s.SetLinks(ctx, []wire.ItemLink{{Item: "OVERSIRE-900", Parent: "OVERSIRE-899"}})
+	setLink(t, s, "OVERSIRE-900", "OVERSIRE-899")
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	u := urow("claude:m1", t0.Add(30*time.Second))
-	free := urow("visor:x1", t0.Add(20*time.Second)) // no span of its own: the span that holds it gives the item
-	if _, err := s.AppendUsage(ctx, []wire.TokenUsage{u, free}); err != nil {
+	u := urow("claude:m1", storeT0.Add(30*time.Second))
+	free := urow("visor:x1", storeT0.Add(20*time.Second)) // no span of its own: the span that holds it gives the item
+	if _, err := s.AppendUsage(ctx, []TokenUsage{u, free}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Append(ctx, []wire.EventDraft{agentRow("t:1", "item.created", "OVERSIRE-900", "s1", t0.Add(3*time.Hour))}); err != nil {
-		t.Fatal(err)
-	}
+	appendRows(t, s, agentRow("t:1", "item.created", "OVERSIRE-900", "s1", storeT0.Add(3*time.Hour)))
 	res, err := s.Retie(ctx, []string{"s1"})
 	if err != nil || res != (RetieResult{Sessions: 1, Spans: 1, Usage: 2}) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	sp := spanByID(t, s, "claude:m1")
-	if sp.Item != "OVERSIRE-900" || sp.ParentItem != "OVERSIRE-899" || sp.Project != "oversire" || sp.Tie != wire.TieCreated {
+	if sp.Item != "OVERSIRE-900" || sp.ParentItem != "OVERSIRE-899" || sp.Project != "oversire" || sp.Tie != TieCreated {
 		t.Fatalf("%+v", sp)
 	}
 	for _, id := range []string{"claude:m1", "visor:x1"} {
 		if got := usageByID(t, s, id); got.Item != "OVERSIRE-900" || got.ParentItem != "OVERSIRE-899" || got.Project != "oversire" ||
-			got.Tie != wire.TieCreated {
+			got.Tie != TieCreated {
 			t.Fatalf("%+v", got)
 		}
 	}
@@ -88,18 +86,18 @@ func TestRetieUpdatesSpansAndUsage(t *testing.T) {
 func TestRetieNeverChangesExactTies(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	exact := srow("claude:m1", 0, time.Minute)
-	exact.Tie = wire.TieTask
+	exact.Tie = TieTask
 	addSpans(t, s, exact)
-	u := urow("claude:m1", t0)
-	u.Item, u.Tie = "OVERSIRE-859", wire.TieTask
-	old := urow("claude:m2", t0) // a row of an older daemon: an item and no tie
+	u := urow("claude:m1", storeT0)
+	u.Item, u.Tie = "OVERSIRE-859", TieTask
+	old := urow("claude:m2", storeT0) // a row of an older daemon: an item and no tie
 	old.Item = "OVERSIRE-1"
-	s.AppendUsage(ctx, []wire.TokenUsage{u, old})
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "item.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	seed(t, s, u, old)
+	appendRows(t, s, agentRow("t:1", "item.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	if res, err := s.Retie(ctx, []string{"s1"}); err != nil || res != (RetieResult{}) {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-859" || sp.Tie != wire.TieTask {
+	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-859" || sp.Tie != TieTask {
 		t.Fatalf("%+v", sp)
 	}
 	if got := usageByID(t, s, "claude:m2"); got.Item != "OVERSIRE-1" {
@@ -110,12 +108,12 @@ func TestRetieNeverChangesExactTies(t *testing.T) {
 func TestRetieMakesUsageAnswersOld(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	s.AppendUsage(ctx, []wire.TokenUsage{urow("claude:m1", t0)})
+	seed(t, s, urow("claude:m1", storeT0))
 	gen := s.usageGen.Load()
 	if _, err := s.Retie(ctx, []string{"s1"}); err != nil || s.usageGen.Load() != gen {
 		t.Fatalf("no change made the answers old: %v", err)
 	}
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	gen = s.usageGen.Load()
 	if res, err := s.Retie(ctx, []string{"s1"}); err != nil || res.Usage != 1 || s.usageGen.Load() == gen {
 		t.Fatalf("%+v %v", res, err)
@@ -125,8 +123,8 @@ func TestRetieMakesUsageAnswersOld(t *testing.T) {
 func TestRetieDoesNotQueueTheOutbox(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	s.AppendUsage(ctx, []wire.TokenUsage{urow("claude:m1", t0)})
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	seed(t, s, urow("claude:m1", storeT0))
+	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	s.QueueWhen(func() bool { return true })
 	if res, err := s.Retie(ctx, []string{"s1"}); err != nil || res.Spans != 1 {
 		t.Fatalf("%+v %v", res, err)
@@ -140,9 +138,9 @@ func TestRetieDoesNotQueueTheOutbox(t *testing.T) {
 
 func TestRetieSkipsOldSessions(t *testing.T) {
 	ctx := context.Background()
-	s := openClock(t, func() time.Time { return t0.Add(Keep + time.Hour) })
+	s := openClock(t, func() time.Time { return storeT0.Add(Keep + time.Hour) })
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	if res, err := s.RetieAll(ctx); err != nil || res != (RetieResult{}) {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -168,13 +166,13 @@ func runRetier(t *testing.T, r *Retier, cond func() bool) {
 }
 
 func TestRetierRunsAFullPassOnce(t *testing.T) {
-	s, ctx := open(t), context.Background()
+	s := open(t)
 	state := filepath.Join(t.TempDir(), "retie.json")
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	home := func() bool { return false }
 	runRetier(t, NewRetier(s, home, state, nil), func() bool { _, err := os.Stat(state); return err == nil })
-	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-900" || sp.Tie != wire.TieAction {
+	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-900" || sp.Tie != TieAction {
 		t.Fatalf("%+v", sp)
 	}
 	b, _ := os.ReadFile(state)
@@ -183,7 +181,7 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 	}
 	// New rows with no touch: a second Run with the same state runs no full pass.
 	addSpans(t, s, untiedSpan("claude:m2", 2*time.Hour, 2*time.Hour+time.Minute))
-	s.Append(ctx, []wire.EventDraft{agentRow("t:2", "comment.created", "OVERSIRE-901", "s1", t0.Add(2*time.Hour))})
+	appendRows(t, s, agentRow("t:2", "comment.created", "OVERSIRE-901", "s1", storeT0.Add(2*time.Hour)))
 	stop := time.Now().Add(100 * time.Millisecond)
 	runRetier(t, NewRetier(s, home, state, nil), func() bool { return time.Now().After(stop) })
 	if sp := spanByID(t, s, "claude:m2"); sp.Item != "" {
@@ -192,50 +190,54 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 }
 
 func TestRetierRunsThePhasePassOnce(t *testing.T) {
-	s, ctx := open(t), context.Background()
+	s := open(t)
 	state := filepath.Join(t.TempDir(), "retie.json")
-	os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600)
-	s.AppendUsage(ctx, []wire.TokenUsage{
-		subUsage("claude:u1", "s1", "a1", "general-purpose", "Plan X-1", "plan", wire.UsageWork),
-	})
+	if err := os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, s,
+		subUsage("claude:u1", "s1", "a1", "general-purpose", "Plan X-1", "plan", UsageWork),
+	)
 	r := NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
-	runRetier(t, r, func() bool { return usageByID(t, s, "claude:u1").Phase == wire.UsagePlan })
+	runRetier(t, r, func() bool { return usageByID(t, s, "claude:u1").Phase == UsagePlan })
 	b, _ := os.ReadFile(state)
 	if string(b) != `{"rules":2,"phases":2}` {
 		t.Fatalf("state %s", b)
 	}
 	// A second start with the same state runs no phase pass.
-	s.AppendUsage(ctx, []wire.TokenUsage{
-		subUsage("claude:u2", "s1", "a2", "general-purpose", "Plan X-2", "plan", wire.UsageWork),
-	})
+	seed(t, s,
+		subUsage("claude:u2", "s1", "a2", "general-purpose", "Plan X-2", "plan", UsageWork),
+	)
 	stop := time.Now().Add(100 * time.Millisecond)
 	runRetier(t, NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc),
 		func() bool { return time.Now().After(stop) })
-	if got := usageByID(t, s, "claude:u2"); got.Phase != wire.UsageWork {
+	if got := usageByID(t, s, "claude:u2"); got.Phase != UsageWork {
 		t.Fatalf("a second phase pass: %+v", got)
 	}
 	// A member does not run the phase pass.
-	os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600)
+	if err := os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	member := NewRetier(s, func() bool { return true }, state, nil).WithPhases(2, phaseTestFunc)
 	member.wait, member.most = time.Millisecond, 10*time.Millisecond
 	runRetier(t, member, func() bool { return false })
-	if got := usageByID(t, s, "claude:u2"); got.Phase != wire.UsageWork {
+	if got := usageByID(t, s, "claude:u2"); got.Phase != UsageWork {
 		t.Fatalf("a member ran the phase pass: %+v", got)
 	}
 }
 
 func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
-	s, ctx := open(t), context.Background()
+	s := open(t)
 	r := NewRetier(s, func() bool { return false }, filepath.Join(t.TempDir(), "retie.json"), nil)
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	u := urow("claude:u1", t0)
+	u := urow("claude:u1", storeT0)
 	u.Session = "s2"
-	s.AppendUsage(ctx, []wire.TokenUsage{u})
-	tied := wire.EventDraft{ID: "t:2", At: t0, Kind: "item.time_tied", Item: "OVERSIRE-1", ActorType: wire.ActorHuman, Actor: "fritz",
+	seed(t, s, u)
+	tied := event.Draft{ID: "t:2", At: storeT0, Kind: "item.time_tied", Item: "OVERSIRE-1", ActorType: event.ActorHuman, Actor: "fritz",
 		Via: "cli", Summary: "tie", Payload: json.RawMessage(`{"session":"s4","spans":1,"usage":0}`)}
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "item.updated", "OVERSIRE-1", "s3", t0), tied,
-		agentRow("t:3", "turn.ended", "", "s5", t0)})
+	appendRows(t, s, agentRow("t:1", "item.updated", "OVERSIRE-1", "s3", storeT0), tied,
+		agentRow("t:3", "turn.ended", "", "s5", storeT0))
 	got := r.take()
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"s1", "s2", "s3", "s4"}) {
@@ -244,12 +246,12 @@ func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
 }
 
 func TestRetierSkipsOnAMember(t *testing.T) {
-	s, ctx := open(t), context.Background()
+	s := open(t)
 	state := filepath.Join(t.TempDir(), "retie.json")
 	r := NewRetier(s, func() bool { return true }, state, nil)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	runRetier(t, r, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -264,13 +266,15 @@ func TestRetierSkipsOnAMember(t *testing.T) {
 }
 
 func TestRetierTiesTheTouchedSessions(t *testing.T) {
-	s, ctx := open(t), context.Background()
+	s := open(t)
 	state := filepath.Join(t.TempDir(), "retie.json")
-	os.WriteFile(state, []byte(`{"rules":1}`), 0o600)
+	if err := os.WriteFile(state, []byte(`{"rules":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r := NewRetier(s, func() bool { return false }, state, nil)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
-	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
+	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	runRetier(t, r, func() bool { return spanByID(t, s, "claude:m1").Item != "" })
 	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-900" {
 		t.Fatalf("%+v", sp)

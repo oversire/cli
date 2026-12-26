@@ -46,6 +46,7 @@ import (
 	"github.com/oversire/cli/internal/session/keepgoing"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -168,6 +169,7 @@ type parts struct {
 	// buildPrices
 	pricesBook  *prices.Book
 	eventRoutes *events.Routes
+	usageRoutes *webserver.UsageRoutes
 
 	// buildBindings
 	bindings *binding.Index
@@ -196,7 +198,7 @@ type parts struct {
 
 	// buildOutbox
 	outbox *events.Outbox
-	retier *events.Retier
+	retier *usagestore.Retier
 
 	// buildWebBase
 	web *fleet.WebBase

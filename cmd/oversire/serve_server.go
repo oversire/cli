@@ -106,6 +106,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	importer := accountimport.NewImporter(webserver.NewLoopHome(func() string { return srv.Listen().Loopback }), os.UserHomeDir, exec.LookPath)
 	srv.Handle(webserver.AgentImportRoutes(importer)...)
 	srv.Handle(eventRoutes.Routes()...)
+	srv.Handle(p.usageRoutes.Routes(webserver.NewRowForward(store, &http.Client{Timeout: 30 * time.Second}))...)
 	srv.Handle(usageCapture.Routes()...)
 	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
 	srv.Handle(alerts.NewRoutes(alertPairing).Routes()...)
@@ -128,7 +129,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 // buildActions builds the table of actions.
 func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	cfg, capt, noHome, store, accDefs, accDesk := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accDesk
-	agentCatalog, selfMachine, eventRoutes, pricesBook, keeper, prefs := p.agentCatalog, p.selfMachine, p.eventRoutes, p.pricesBook, p.keeper, p.prefs
+	agentCatalog, selfMachine, pricesBook, keeper, prefs := p.agentCatalog, p.selfMachine, p.pricesBook, p.keeper, p.prefs
 	backups, srv, importer := p.backups, p.srv, p.importer
 	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client
 	// has no Timeout: the forward sets the end of each call.
@@ -137,7 +138,7 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
-	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importer, pricesBook, eventRoutes)
+	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importer, pricesBook, p.usageRoutes)
 	acts.Add(webserver.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)

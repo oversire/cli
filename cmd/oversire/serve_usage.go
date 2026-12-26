@@ -8,6 +8,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/events"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/usage"
 )
@@ -16,7 +17,7 @@ import (
 func (c *cli) buildUsageCapture(ctx context.Context, p *parts) error {
 	cfg, data, local, book, capt, places := p.cfg, p.data, p.local, p.book, p.capt, p.places
 	rows, userHome, accBook := p.rows, p.userHome, p.accBook
-	usageCapture := usage.NewCapture(usage.CaptureOptions{Store: rows, Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
+	usageCapture := usage.NewCapture(usage.CaptureOptions{Store: rows.Usage(), Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
 		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), ClaudeJSON: filepath.Join(userHome, ".claude.json"),
 		Transcripts: []usage.TranscriptHome{{Harness: agentwire.Claude}, {Harness: agentwire.Codex}, {Harness: agentwire.OMP}, {Harness: agentwire.OpenCode2}},
 		StatePath:   filepath.Join(data, "usage-state.json"), Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: c.log})
@@ -26,13 +27,12 @@ func (c *cli) buildUsageCapture(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// buildPrices builds the price book and the event routes, which use its costs.
+// buildPrices builds the price book, the event routes and the usage routes, which use its costs.
 func (c *cli) buildPrices(ctx context.Context, p *parts) error {
-	cfg, capt, rows, oplog, store, accDefs := p.cfg, p.capt, p.rows, p.oplog, p.store, p.accDefs
+	cfg, capt, rows, oplog, accDefs := p.cfg, p.capt, p.rows, p.oplog, p.accDefs
 	accLedger, agentCatalog, device := p.accLedger, p.agentCatalog, p.device
-	pricesBook := prices.NewBook(oplog, accDefs, agentCatalog, rows, accLedger, capt, func() *time.Location { return time.Local }, time.Now, device)
-	eventRoutes := events.NewRoutes(rows, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
-		WithMachine(cfg.Machine(), capt.Human())
-	p.pricesBook, p.eventRoutes = pricesBook, eventRoutes
+	pricesBook := prices.NewBook(oplog, accDefs, agentCatalog, rows.Usage(), accLedger, capt, func() *time.Location { return time.Local }, time.Now, device)
+	p.pricesBook, p.eventRoutes = pricesBook, events.NewRoutes(rows, c.log)
+	p.usageRoutes = webserver.NewUsageRoutes(rows.Usage(), accLedger, pricesBook, cfg.Machine(), capt.Human())
 	return nil
 }

@@ -168,7 +168,7 @@ func TestInsights(t *testing.T) {
 				return wire.AgentSpan{ID: id, Start: friday.Add(from), End: friday.Add(to), Machine: "mbp", Harness: "claude",
 					Session: "s1", Kind: wire.SpanModel, Source: wire.SpanTranscript}
 			}
-			_, err = log.AppendSpans(ctx, []wire.AgentSpan{span("claude:a", 0, time.Hour), span("claude:b", 30*time.Minute, 90*time.Minute)})
+			_, err = log.Usage().AppendSpans(ctx, []wire.AgentSpan{span("claude:a", 0, time.Hour), span("claude:b", 30*time.Minute, 90*time.Minute)})
 			if err != nil {
 				t.Fatal(err)
 			}

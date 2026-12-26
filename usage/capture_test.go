@@ -15,6 +15,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -37,7 +38,7 @@ func (m *memStore) AppendSpans(_ context.Context, rows []wire.AgentSpan) ([]wire
 	}
 	var out []wire.AgentSpan
 	for _, r := range rows {
-		r, err := events.NormalizeSpan(r)
+		r, err := usage.NormalizeSpan(r)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +52,7 @@ func (m *memStore) AppendSpans(_ context.Context, rows []wire.AgentSpan) ([]wire
 }
 
 // Spans gives the spans of a session, with the agent filter and the window of f, in start order.
-func (m *memStore) Spans(_ context.Context, f events.SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
+func (m *memStore) Spans(_ context.Context, f usage.SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []wire.AgentSpan
@@ -83,7 +84,7 @@ func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wir
 	}
 	var out []wire.TokenUsage
 	for _, r := range rows {
-		r, err := events.NormalizeUsage(r)
+		r, err := usage.NormalizeUsage(r)
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +97,7 @@ func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wir
 	return out, nil
 }
 
-func (m *memStore) match(f events.UsageSumFilter) []wire.TokenUsage {
+func (m *memStore) match(f usage.UsageSumFilter) []wire.TokenUsage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []wire.TokenUsage
@@ -115,7 +116,7 @@ func (m *memStore) match(f events.UsageSumFilter) []wire.TokenUsage {
 	return out
 }
 
-func (m *memStore) UsageSum(_ context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error) {
+func (m *memStore) UsageSum(_ context.Context, f usage.UsageSumFilter) (wire.TokenCounts, int, error) {
 	var t wire.TokenCounts
 	rows := m.match(f)
 	for _, r := range rows {
@@ -124,7 +125,7 @@ func (m *memStore) UsageSum(_ context.Context, f events.UsageSumFilter) (wire.To
 	return t, len(rows), nil
 }
 
-func (m *memStore) UsageModel(_ context.Context, f events.UsageSumFilter) (string, error) {
+func (m *memStore) UsageModel(_ context.Context, f usage.UsageSumFilter) (string, error) {
 	var last wire.TokenUsage
 	for _, r := range m.match(f) {
 		if r.At.After(last.At) {

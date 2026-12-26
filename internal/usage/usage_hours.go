@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 // AccountHours gives the cells of one defined account in [since, until), by model and time bucket. The account has its own
@@ -28,7 +28,7 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 		item = "COALESCE(item, '')"
 	}
 	match, arg := `(account = ? OR (COALESCE(account, '') = '' AND COALESCE(observed_account, '') <> ''))`, account
-	harness, login := wire.LoginHarness(account)
+	harness, login := agent.LoginHarness(account)
 	if login {
 		match, arg = `harness = ? AND COALESCE(account, '') = ''`, harness
 	}
@@ -49,7 +49,7 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 	for rows.Next() {
 		var acct, observed, model, it string
 		var bucket int64
-		var t wire.TokenCounts
+		var t TokenCounts
 		if err := rows.Scan(&acct, &observed, &model, &it, &bucket, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite5m, &t.CacheWrite1h, &t.Reasoning); err != nil {
 			return nil, err
 		}

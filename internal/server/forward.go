@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ type Homes interface {
 type Forward struct {
 	g      Homes
 	client *http.Client
+	from   string // the name of this machine in an error; empty: its machine name
 }
 
 // NewForward makes the forward of the group g.
@@ -95,5 +97,5 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 }
 
 func (f *Forward) noRoute(home string) string {
-	return fmt.Sprintf("%s cannot reach %s (home).", f.g.Self().Machine, home)
+	return fmt.Sprintf("%s cannot reach %s (home).", cmp.Or(f.from, f.g.Self().Machine), home)
 }

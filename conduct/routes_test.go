@@ -317,8 +317,8 @@ func TestRoutesRefuseADaemonWrite(t *testing.T) {
 	}
 }
 
-// usage is a usage row of a harness session, with input tokens only.
-func usage(id, session, sub string, at time.Time, input int64) wire.TokenUsage {
+// tokenRow is a usage row of a harness session, with input tokens only.
+func tokenRow(id, session, sub string, at time.Time, input int64) wire.TokenUsage {
 	return wire.TokenUsage{ID: "claude:" + id, At: at, Machine: "mbp", Harness: "claude", Model: "m", Session: session, Subagent: sub,
 		Tokens: wire.TokenCounts{Input: input}}
 }
@@ -335,12 +335,12 @@ func TestGetFillsTheTokens(t *testing.T) {
 	}
 	// The conductor session is ses_1. The rows of a child carry the root session in session and the child id in subagent.
 	// The rows before a start, and the rows of another session, are out of scope.
-	if _, err := st.AppendUsage(context.Background(), []wire.TokenUsage{
-		usage("main", "ses_1", "", t0.Add(10*time.Minute), 1000), usage("main-before", "ses_1", "", t0.Add(-time.Hour), 7),
-		usage("child-a1b2", "ses_1", "a1b2", t1.Add(time.Minute), 100), usage("child-a1b2-before", "ses_1", "a1b2", t1.Add(-time.Minute), 5),
-		usage("child-ses", "ses_1", "ses_child", t2.Add(time.Minute), 200),
-		usage("root-main", "w-root", "", t1.Add(time.Minute), 300), usage("root-sub", "w-root", "sub1", t1.Add(time.Minute), 30),
-		usage("other", "ses_9", "", t0.Add(time.Hour), 9999),
+	if _, err := st.Usage().AppendUsage(context.Background(), []wire.TokenUsage{
+		tokenRow("main", "ses_1", "", t0.Add(10*time.Minute), 1000), tokenRow("main-before", "ses_1", "", t0.Add(-time.Hour), 7),
+		tokenRow("child-a1b2", "ses_1", "a1b2", t1.Add(time.Minute), 100), tokenRow("child-a1b2-before", "ses_1", "a1b2", t1.Add(-time.Minute), 5),
+		tokenRow("child-ses", "ses_1", "ses_child", t2.Add(time.Minute), 200),
+		tokenRow("root-main", "w-root", "", t1.Add(time.Minute), 300), tokenRow("root-sub", "w-root", "sub1", t1.Add(time.Minute), 30),
+		tokenRow("other", "ses_9", "", t0.Add(time.Hour), 9999),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestGetFillsTheTokens(t *testing.T) {
 	quiet := run("r-b", wire.ConductRunning, t1)
 	quiet.Tickets[0].State, quiet.Tickets[0].Subagent = wire.WorkerWorking, "a9"
 	e := homeEngine(t, r, quiet)
-	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", st.UsageSum).Routes())
+	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", st.Usage().UsageSum).Routes())
 	var one wire.ConductRun
 	var list []wire.ConductRun
 	if code, body := send(t, "GET", loop+"/v1/runs/r-a", ""); code != 200 || json.Unmarshal([]byte(body), &one) != nil {

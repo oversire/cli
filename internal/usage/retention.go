@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"context"
@@ -31,7 +31,7 @@ func (s *Store) Prune(ctx context.Context, now time.Time) (int, error) {
 		if err != nil {
 			return total, fmt.Errorf("events: prune: %w", err)
 		}
-		s.usageChanged()
+		s.Invalidate()
 	}
 	return total, nil
 }

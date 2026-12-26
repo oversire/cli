@@ -1,6 +1,7 @@
-package events
+package usage
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,8 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/wire"
 )
 
 const maxSpanName = 80
@@ -19,48 +21,56 @@ const maxSpanName = 80
 var spanIDPattern = regexp.MustCompile(`^[a-z]+:\S+$`)
 
 // NormalizeSpan checks a span row and fits it to the limits.
-func NormalizeSpan(r wire.AgentSpan) (wire.AgentSpan, error) {
+func NormalizeSpan(r AgentSpan) (AgentSpan, error) {
 	r.Start = r.Start.UTC().Truncate(time.Millisecond)
 	r.End = r.End.UTC().Truncate(time.Millisecond)
-	switch {
-	case !spanIDPattern.MatchString(r.ID):
-		return r, fmt.Errorf("id %q is not <origin>:<native id>", r.ID)
-	case r.Start.IsZero() || r.End.IsZero():
-		return r, fmt.Errorf("%s: no start or end", r.ID)
-	case r.End.Before(r.Start):
-		return r, fmt.Errorf("%s: the end is before the start", r.ID)
-	case r.Machine == "":
-		return r, fmt.Errorf("%s: no machine", r.ID)
-	case r.Harness == "" || r.Session == "":
-		return r, fmt.Errorf("%s: no harness or session", r.ID)
-	case r.Kind == "":
-		return r, fmt.Errorf("%s: no kind", r.ID)
-	case r.Source == "":
-		return r, fmt.Errorf("%s: no source", r.ID)
-	case r.Turn < 0 || r.OutputTokens < 0:
-		return r, fmt.Errorf("%s: a negative count", r.ID)
+	if err := checkSpan(r); err != nil {
+		return r, err
 	}
-	r.Item = upperKey(r.Item)
-	r.ParentItem = upperKey(r.ParentItem)
+	r.Item = event.UpperKey(r.Item)
+	r.ParentItem = event.UpperKey(r.ParentItem)
 	if r.Item == r.ParentItem {
 		r.ParentItem = ""
 	}
-	if r.Project == "" && r.Item != "" {
-		if i := strings.LastIndex(r.Item, "-"); i > 0 {
-			r.Project = strings.ToLower(r.Item[:i])
-		}
-	}
-	r.Name = wire.ClipWithEllipsis(strings.Join(strings.Fields(r.Name), " "), maxSpanName)
+	r.Project = cmp.Or(r.Project, keyProject(r.Item))
+	r.Name = app.ClipWithEllipsis(strings.Join(strings.Fields(r.Name), " "), maxSpanName)
 	return r, nil
+}
+
+func checkSpan(r AgentSpan) error {
+	switch {
+	case !spanIDPattern.MatchString(r.ID):
+		return fmt.Errorf("id %q is not <origin>:<native id>", r.ID)
+	case r.Start.IsZero() || r.End.IsZero():
+		return fmt.Errorf("%s: no start or end", r.ID)
+	case r.End.Before(r.Start):
+		return fmt.Errorf("%s: the end is before the start", r.ID)
+	case r.Machine == "":
+		return fmt.Errorf("%s: no machine", r.ID)
+	case r.Harness == "" || r.Session == "":
+		return fmt.Errorf("%s: no harness or session", r.ID)
+	case r.Kind == "":
+		return fmt.Errorf("%s: no kind", r.ID)
+	case r.Source == "":
+		return fmt.Errorf("%s: no source", r.ID)
+	case r.Turn < 0 || r.OutputTokens < 0:
+		return fmt.Errorf("%s: a negative count", r.ID)
+	}
+	return nil
 }
 
 // AppendSpans writes the new span rows in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A row with an item and no parent gets it from item_links. On a member that is not home, the new rows also go to spans_outbox.
-func (s *Store) AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error) {
-	return s.addSpans(ctx, rows, s.queued())
+func (s *Store) AppendSpans(ctx context.Context, rows []AgentSpan) ([]AgentSpan, error) {
+	return s.addSpans(ctx, rows, s.Queued())
 }
 
-func (s *Store) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
+// CopySpans is AppendSpans for the rows of another daemon: they do not go to the outbox.
+func (s *Store) CopySpans(ctx context.Context, rows []AgentSpan) ([]AgentSpan, error) {
+	return s.addSpans(ctx, rows, false)
+}
+
+func (s *Store) addSpans(ctx context.Context, rows []AgentSpan, queue bool) ([]AgentSpan, error) {
 	out, err := s.insertSpans(ctx, rows, queue)
 	if err == nil && len(out) > 0 {
 		s.publishSpans(out)
@@ -68,8 +78,8 @@ func (s *Store) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool)
 	return out, err
 }
 
-func (s *Store) insertSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
-	checked := make([]wire.AgentSpan, len(rows))
+func (s *Store) insertSpans(ctx context.Context, rows []AgentSpan, queue bool) ([]AgentSpan, error) {
+	checked := make([]AgentSpan, len(rows))
 	var orphans []string
 	for i, raw := range rows {
 		r, err := NormalizeSpan(raw)
@@ -82,7 +92,7 @@ func (s *Store) insertSpans(ctx context.Context, rows []wire.AgentSpan, queue bo
 		checked[i] = r
 	}
 	now := s.clock().UTC().Truncate(time.Millisecond)
-	out := []wire.AgentSpan{}
+	out := []AgentSpan{}
 	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		// The read is in the transaction: a SetLinks waits for it and then sees the new rows.
 		parents, err := s.log.Parents(tx.Context(), orphans)
@@ -133,7 +143,7 @@ func nullInt(n int64) any {
 const spanColumns = `seq, id, start_ms, end_ms, machine, harness, session, subagent, subagent_type, model, kind, sub, name, host, approx,
 	source, turn, parent, waits_on, output_tokens, phase, runtime, agent, item, parent_item, project, repo, tie`
 
-func scanSpan(r scanner) (seq int64, s wire.AgentSpan, err error) {
+func scanSpan(r scanner) (seq int64, s AgentSpan, err error) {
 	var start, end int64
 	var subagent, subType, model, sub, name, host, parent, waitsOn, phase, runtime, agent, item, parentItem, project, repo, tie sql.NullString
 	var turn, output sql.NullInt64
@@ -141,26 +151,26 @@ func scanSpan(r scanner) (seq int64, s wire.AgentSpan, err error) {
 	err = r.Scan(&seq, &s.ID, &start, &end, &s.Machine, &s.Harness, &s.Session, &subagent, &subType, &model, &kind, &sub, &name, &host,
 		&s.Approx, &source, &turn, &parent, &waitsOn, &output, &phase, &runtime, &agent, &item, &parentItem, &project, &repo, &tie)
 	s.Start, s.End = time.UnixMilli(start).UTC(), time.UnixMilli(end).UTC()
-	s.Kind, s.Source = wire.SpanKind(kind), wire.SpanSource(source)
+	s.Kind, s.Source = SpanKind(kind), SpanSource(source)
 	s.Subagent, s.SubagentType, s.Model, s.Sub, s.Name, s.Host = subagent.String, subType.String, model.String, sub.String, name.String, host.String
 	s.Turn, s.OutputTokens = int(turn.Int64), output.Int64
-	s.Parent, s.WaitsOn, s.Phase, s.Runtime, s.Agent = parent.String, waitsOn.String, wire.UsagePhase(phase.String), runtime.String, agent.String
-	s.Item, s.ParentItem, s.Project, s.Repo, s.Tie = item.String, parentItem.String, project.String, repo.String, wire.SpanTie(tie.String)
+	s.Parent, s.WaitsOn, s.Phase, s.Runtime, s.Agent = parent.String, waitsOn.String, UsagePhase(phase.String), runtime.String, agent.String
+	s.Item, s.ParentItem, s.Project, s.Repo, s.Tie = item.String, parentItem.String, project.String, repo.String, SpanTie(tie.String)
 	return seq, s, err
 }
 
 // SpansTail gives the span rows after the seq after, in seq order, for a home move.
-func (s *Store) SpansTail(ctx context.Context, after int64, limit int) (wire.AgentSpanRowsPage, error) {
+func (s *Store) SpansTail(ctx context.Context, after int64, limit int) (AgentSpanRowsPage, error) {
 	if limit <= 0 {
-		limit = DefaultLimit
+		limit = defaultLimit
 	}
-	limit = min(limit, MaxLimit)
+	limit = min(limit, maxLimit)
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
 	if err != nil {
-		return wire.AgentSpanRowsPage{}, err
+		return AgentSpanRowsPage{}, err
 	}
 	defer rows.Close()
-	p := wire.AgentSpanRowsPage{Rows: []wire.AgentSpan{}, Next: after}
+	p := AgentSpanRowsPage{Rows: []AgentSpan{}, Next: after}
 	for rows.Next() {
 		seq, sp, err := scanSpan(rows)
 		if err != nil {
@@ -184,7 +194,7 @@ func (s *Store) SpansHead(ctx context.Context) (int64, error) {
 }
 
 // SpanFilter selects span rows. It needs a session, an item or a start time.
-// Agent: "" = all agents, wire.AgentMain = the main session, any other value = that subagent.
+// Agent: "" = all agents, AgentMain = the main session, any other value = that subagent.
 // Tree adds the spans of the sub-items of Items. The window is [Since, Until): a span that overlaps it comes. A zero bound is no bound.
 // With Limit > 0, a page holds the rows after the seq After, the lowest seqs first. Limit <= 0 gives all rows after After.
 type SpanFilter struct {
@@ -205,7 +215,7 @@ func (f SpanFilter) where(children []string) (string, []any, error) {
 	}
 	var keys []string
 	for _, k := range f.Items {
-		if k = upperKey(k); k != "" && !slices.Contains(keys, k) {
+		if k = event.UpperKey(k); k != "" && !slices.Contains(keys, k) {
 			keys = append(keys, k)
 		}
 	}
@@ -227,7 +237,7 @@ func (f SpanFilter) where(children []string) (string, []any, error) {
 	}
 	switch f.Agent {
 	case "":
-	case wire.AgentMain:
+	case AgentMain:
 		conds = append(conds, "(subagent IS NULL OR subagent = '')")
 	default:
 		conds, args = append(conds, "subagent = ?"), append(args, f.Agent)
@@ -243,7 +253,7 @@ func (f SpanFilter) where(children []string) (string, []any, error) {
 }
 
 // Spans gives the spans that match f in start order, the next seq (the highest seq of the answer, or f.After) and more.
-func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
+func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]AgentSpan, int64, bool, error) {
 	var children []string
 	if f.Tree {
 		var err error
@@ -258,7 +268,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 	q := "SELECT " + spanColumns + " FROM spans WHERE " + where + " ORDER BY seq"
 	limit := 0
 	if f.Limit > 0 {
-		limit = min(f.Limit, MaxLimit)
+		limit = min(f.Limit, maxLimit)
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
@@ -269,7 +279,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 	defer rows.Close()
 	type row struct {
 		seq  int64
-		span wire.AgentSpan
+		span AgentSpan
 	}
 	var page []row
 	next, more := f.After, false
@@ -294,7 +304,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 		}
 		return int(a.seq - b.seq)
 	})
-	out := make([]wire.AgentSpan, len(page))
+	out := make([]AgentSpan, len(page))
 	for i, r := range page {
 		out[i] = r.span
 	}
@@ -302,7 +312,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 }
 
 // SubscribeSpans calls fn with the new span rows after each append. fn must not block.
-func (s *Store) SubscribeSpans(fn func([]wire.AgentSpan)) (cancel func()) {
+func (s *Store) SubscribeSpans(fn func([]AgentSpan)) (cancel func()) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	id := s.nextSub
@@ -315,9 +325,9 @@ func (s *Store) SubscribeSpans(fn func([]wire.AgentSpan)) (cancel func()) {
 	}
 }
 
-func (s *Store) publishSpans(rows []wire.AgentSpan) {
+func (s *Store) publishSpans(rows []AgentSpan) {
 	s.subMu.Lock()
-	fns := make([]func([]wire.AgentSpan), 0, len(s.spanSub))
+	fns := make([]func([]AgentSpan), 0, len(s.spanSub))
 	for _, fn := range s.spanSub {
 		fns = append(fns, fn)
 	}
@@ -327,14 +337,14 @@ func (s *Store) publishSpans(rows []wire.AgentSpan) {
 	}
 }
 
-// pendingSpans gives the rows in spans_outbox in seq order and the last seq among them.
-func (s *Store) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, int64, error) {
+// SpanOutbox gives the rows in spans_outbox in seq order and the last seq among them.
+func (s *Store) SpanOutbox(ctx context.Context, limit int) ([]AgentSpan, int64, error) {
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq IN (SELECT seq FROM spans_outbox) ORDER BY seq LIMIT ?", limit)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var out []wire.AgentSpan
+	var out []AgentSpan
 	var last int64
 	for rows.Next() {
 		seq, sp, err := scanSpan(rows)
@@ -346,7 +356,8 @@ func (s *Store) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, 
 	return out, last, rows.Err()
 }
 
-func (s *Store) sentSpans(ctx context.Context, lastSeq int64) error {
+// SentSpans removes the rows up to lastSeq from spans_outbox.
+func (s *Store) SentSpans(ctx context.Context, lastSeq int64) error {
 	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(tx.Context(), "DELETE FROM spans_outbox WHERE seq <= ?", lastSeq)
 		return err

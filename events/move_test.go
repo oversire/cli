@@ -160,7 +160,7 @@ func state(t *testing.T, dir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.QueueWhen(func() bool { return true })
+	s.Usage().QueueWhen(func() bool { return true })
 	var b strings.Builder
 	list := func(name string, rows int, row func(i int) string) {
 		b.WriteString(name + ":")
@@ -180,22 +180,22 @@ func state(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	list("wait", len(uplink), func(i int) string { return name(uplink[i].ID) })
-	usage, err := s.UsageTail(ctx, 0, 0)
+	usage, err := s.Usage().UsageTail(ctx, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	list("usage", len(usage.Rows), func(i int) string { return name(usage.Rows[i].ID) })
-	waiting, _, err := s.pendingUsage(ctx, 100)
+	waiting, _, err := s.Usage().UsageOutbox(ctx, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	list("wait", len(waiting), func(i int) string { return name(waiting[i].ID) })
-	spans, err := s.SpansTail(ctx, 0, 0)
+	spans, err := s.Usage().SpansTail(ctx, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	list("spans", len(spans.Rows), func(i int) string { return name(spans.Rows[i].ID) })
-	spanWaiting, _, err := s.pendingSpans(ctx, 100)
+	spanWaiting, _, err := s.Usage().SpanOutbox(ctx, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,11 +447,11 @@ func TestMoveMeasured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usage, err := s.UsageHead(ctx)
+	usage, err := s.Usage().UsageHead(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := s.SpansHead(ctx)
+	spans, err := s.Usage().SpansHead(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

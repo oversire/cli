@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -53,5 +53,5 @@ func (c *Capture) reportRow(r wire.AgentSpanReport) (wire.AgentSpan, error) {
 	sp := wire.AgentSpan{ID: "cmd:" + c.o.Machine + ":" + r.Session + ":" + strconv.FormatInt(r.Start.UnixMilli(), 10) + ":" + r.Sub,
 		Start: r.Start, End: r.End, Machine: c.o.Machine, Harness: r.Harness, Session: r.Session, Kind: kind, Sub: r.Sub,
 		Name: wire.ClipWithEllipsis(name, 80), Host: host, Source: wire.SpanDaemon, Subagent: r.Subagent}
-	return events.NormalizeSpan(sp)
+	return usage.NormalizeSpan(sp)
 }

@@ -16,8 +16,8 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -429,7 +429,7 @@ func (c *Capture) skipVisor(ctx context.Context, harnessSession string) bool {
 		}
 	}
 	if c.o.Store != nil {
-		if _, n, err := c.o.Store.UsageSum(ctx, events.UsageSumFilter{Session: harnessSession, Subagent: "*", Runtime: wire.RuntimeOversire}); err == nil && n > 0 {
+		if _, n, err := c.o.Store.UsageSum(ctx, usage.UsageSumFilter{Session: harnessSession, Subagent: "*", Runtime: wire.RuntimeOversire}); err == nil && n > 0 {
 			return true
 		}
 	}
@@ -655,7 +655,7 @@ func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, ev
 		}
 		r.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role, Delegates: delegates})
 		r.Repo = repoOf(st.Info.Cwd)
-		if _, err := events.NormalizeSpan(r); err != nil {
+		if _, err := usage.NormalizeSpan(r); err != nil {
 			c.o.Log.Warn("usage: skip a span", "err", err)
 		} else {
 			out = append(out, r)

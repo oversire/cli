@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/provider/oversire"
 )
 
@@ -58,11 +59,11 @@ func (f *dataFiles) run(ctx context.Context) error {
 	}
 	return app.Run(ctx, f.core, f.rows.Log(), f.tickets.Module(),
 		app.Module{Name: "event", Jobs: daily(func(ctx context.Context) error {
-			_, err := f.rows.Log().Prune(ctx, time.Now().Add(-events.Keep))
+			_, err := f.rows.Log().Prune(ctx, time.Now().Add(-usage.Keep))
 			return err
 		})},
 		app.Module{Name: "telemetry", Jobs: daily(func(ctx context.Context) error {
-			_, err := f.rows.Prune(ctx, time.Now())
+			_, err := f.rows.Usage().Prune(ctx, time.Now())
 			return err
 		})})
 }

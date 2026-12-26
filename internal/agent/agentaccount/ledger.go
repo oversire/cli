@@ -152,7 +152,7 @@ func (l *Ledger) Observed() []agent.AgentAccount {
 	return slices.Clone(l.accounts)
 }
 
-// Defined gives the defined account that the observed account links to (events.AccountLinks).
+// Defined gives the defined account that the observed account links to (usage.AccountLinks).
 func (l *Ledger) Defined(observed string) (string, bool) {
 	if l.defined == nil {
 		return "", false
@@ -169,7 +169,7 @@ func (l *Ledger) ReachAt(account, ref string, target float64) *time.Time {
 	return ReachAt(h.Samples, target, h.ResetsAt, l.clock())
 }
 
-// UsageVersion gives a hash of the links to the defined accounts (events.UsageVersioner). A new link makes the kept
+// UsageVersion gives a hash of the links to the defined accounts (usage.UsageVersioner). A new link makes the kept
 // usage answers old.
 func (l *Ledger) UsageVersion() string {
 	if l.defined == nil {

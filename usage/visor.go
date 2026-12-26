@@ -9,9 +9,9 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -130,7 +130,7 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 			rl = rec.Role
 		}
 		r.Phase = Classify(PhaseInput{Role: rl})
-		if _, err := events.NormalizeSpan(r); err != nil {
+		if _, err := usage.NormalizeSpan(r); err != nil {
 			c.o.Log.Warn("usage: skip a visor span", "err", err)
 			continue
 		}

@@ -6,15 +6,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
 // fakeUsage holds cells of all accounts. It gives the cells of one account in a period.
-type fakeUsage struct{ cells []events.UsageCell }
+type fakeUsage struct{ cells []usage.UsageCell }
 
-func (f *fakeUsage) AccountHours(_ context.Context, account string, _ events.AccountLinks, since, until time.Time) ([]events.UsageCell, error) {
-	var out []events.UsageCell
+func (f *fakeUsage) AccountHours(_ context.Context, account string, _ usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error) {
+	var out []usage.UsageCell
 	for _, c := range f.cells {
 		if c.Account == account && !c.Hour.Before(since) && c.Hour.Before(until) {
 			out = append(out, c)
@@ -23,11 +23,11 @@ func (f *fakeUsage) AccountHours(_ context.Context, account string, _ events.Acc
 	return out, nil
 }
 
-func (f *fakeUsage) AccountItemHours(ctx context.Context, account string, l events.AccountLinks, since, until time.Time) ([]events.UsageCell, error) {
+func (f *fakeUsage) AccountItemHours(ctx context.Context, account string, l usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error) {
 	return f.AccountHours(ctx, account, l, since, until)
 }
 
-func (f *fakeUsage) LoginHarnesses(_ context.Context, _ events.AccountLinks, since, until time.Time) ([]string, error) {
+func (f *fakeUsage) LoginHarnesses(_ context.Context, _ usage.AccountLinks, since, until time.Time) ([]string, error) {
 	var out []string
 	for _, c := range f.cells {
 		if h, ok := wire.LoginHarness(c.Account); ok && !c.Hour.Before(since) && c.Hour.Before(until) && !slices.Contains(out, h) {
@@ -38,8 +38,8 @@ func (f *fakeUsage) LoginHarnesses(_ context.Context, _ events.AccountLinks, sin
 	return out, nil
 }
 
-func cell(account, model, item, at string, z *time.Location, t wire.TokenCounts) events.UsageCell {
-	return events.UsageCell{Group: -1, Account: account, Model: model, Item: item, Hour: day(at, z).UTC(), Tokens: t}
+func cell(account, model, item, at string, z *time.Location, t wire.TokenCounts) usage.UsageCell {
+	return usage.UsageCell{Group: -1, Account: account, Model: model, Item: item, Hour: day(at, z).UTC(), Tokens: t}
 }
 
 func newEngine(t *testing.T, u PeriodUsage, now string, cards []wire.RateCard, pricing ...wire.AccountPricing) *Engine {
@@ -56,7 +56,7 @@ func out(n int64) wire.TokenCounts { return wire.TokenCounts{Output: n} }
 
 // board is the example of the board: $200 a month, renews on the 3rd, 330.5M output tokens of opus in the period.
 func board(z *time.Location) *fakeUsage {
-	return &fakeUsage{cells: []events.UsageCell{
+	return &fakeUsage{cells: []usage.UsageCell{
 		cell("claude:personal", "claude-opus-5-5", "OVERSIRE-859", "2026-12-10 10:00", z, out(329_500)),
 		cell("claude:personal", "claude-opus-5-5", "OVERSIRE-860", "2026-12-11 10:00", z, out(330_170_500)),
 	}}
@@ -77,7 +77,7 @@ func TestSubscriptionSpreadFactor(t *testing.T) {
 	}
 	item := cell("claude:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(329_500))
 	item.Group = 0
-	total, groups, err := e.Cost(context.Background(), []events.UsageCell{item}, 1)
+	total, groups, err := e.Cost(context.Background(), []usage.UsageCell{item}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestSubscriptionNotProvisionalAfterEnd(t *testing.T) {
 	z := berlin(t)
 	e := newEngine(t, board(z), "2027-01-04 09:00", nil, sub(3))
 	c := cell("claude:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(329_500))
-	total, _, err := e.Cost(context.Background(), []events.UsageCell{c}, 0)
+	total, _, err := e.Cost(context.Background(), []usage.UsageCell{c}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestSubscriptionNotProvisionalAfterEnd(t *testing.T) {
 
 func TestSubscriptionTwoPeriods(t *testing.T) {
 	z := berlin(t)
-	u := &fakeUsage{cells: []events.UsageCell{
+	u := &fakeUsage{cells: []usage.UsageCell{
 		cell("claude:personal", "claude-opus-5-5", "", "2026-11-20 10:00", z, out(1_000_000)),
 		cell("claude:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(2_000_000)),
 	}}
@@ -116,7 +116,7 @@ func TestSubscriptionTwoPeriods(t *testing.T) {
 	a.Group = 0
 	b := u.cells[1]
 	b.Group = 1
-	_, g, err := e.Cost(context.Background(), []events.UsageCell{a, b}, 2)
+	_, g, err := e.Cost(context.Background(), []usage.UsageCell{a, b}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestSubscriptionFactorUsesAllRowsOfPeriod(t *testing.T) {
 	z := berlin(t)
 	e := newEngine(t, board(z), "2026-12-14 12:00", nil, sub(3))
 	only := cell("claude:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(329_500))
-	total, _, _ := e.Cost(context.Background(), []events.UsageCell{only}, 0)
+	total, _, _ := e.Cost(context.Background(), []usage.UsageCell{only}, 0)
 	near(t, "usd", total.USD, 0.199395, 1e-6)
 }
 
@@ -143,12 +143,12 @@ func TestSubscriptionKindWeights(t *testing.T) {
 	fee := 20.0
 	m := int64(1_000_000)
 	c := cell("codex:personal", "gpt-5.5", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: m, Output: m, CacheRead: 10 * m})
-	e := newEngine(t, &fakeUsage{cells: []events.UsageCell{c}}, "2026-12-14 12:00", nil,
+	e := newEngine(t, &fakeUsage{cells: []usage.UsageCell{c}}, "2026-12-14 12:00", nil,
 		wire.AccountPricing{Account: "codex:personal", Kind: wire.PricingSubscription, Fee: &fee})
 	f, weighed, _, _, _, _ := e.Factor(context.Background(), "codex:personal", day("2026-12-14 12:00", z))
 	near(t, "weighed", weighed, 14, 1e-9)
 	near(t, "factor", f, 20.0/14, 1e-9)
-	total, _, _ := e.Cost(context.Background(), []events.UsageCell{c}, 0)
+	total, _, _ := e.Cost(context.Background(), []usage.UsageCell{c}, 0)
 	near(t, "usd", total.USD, 20, 1e-6)
 	if total.ListUSD != 0 || total.UnpricedTokens != 0 || !slices.Equal(total.UnpricedModels, []string{"gpt-5.5"}) {
 		t.Errorf("%+v", total)
@@ -158,7 +158,7 @@ func TestSubscriptionKindWeights(t *testing.T) {
 func TestSubscriptionMixedModels(t *testing.T) {
 	z := berlin(t)
 	fee := 20.0
-	u := &fakeUsage{cells: []events.UsageCell{
+	u := &fakeUsage{cells: []usage.UsageCell{
 		cell("codex:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(300_000)),                // $6
 		cell("codex:personal", "gpt-5.5", "", "2026-12-10 10:00", z, wire.TokenCounts{Output: 1_400_000}), // 7M units, $14
 	}}
@@ -191,7 +191,7 @@ func TestCardDiscounts(t *testing.T) {
 	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{zaiCard(t)},
 		wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai", DiscountPct: &acct})
 	c := cell("claude:zai", "glm-5.3", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 1_000_000})
-	total, _, err := e.Cost(context.Background(), []events.UsageCell{c}, 0)
+	total, _, err := e.Cost(context.Background(), []usage.UsageCell{c}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestCardNoRowUnpriced(t *testing.T) {
 	z := berlin(t)
 	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{zaiCard(t)}, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai"})
 	c := cell("claude:zai", "mystery", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 700, Output: 300})
-	total, _, _ := e.Cost(context.Background(), []events.UsageCell{c}, 0)
+	total, _, _ := e.Cost(context.Background(), []usage.UsageCell{c}, 0)
 	if total.USD != 0 || total.UnpricedTokens != 1000 || !slices.Equal(total.UnpricedModels, []string{"mystery"}) {
 		t.Errorf("%+v", total)
 	}
@@ -213,7 +213,7 @@ func TestCardNoRowUnpriced(t *testing.T) {
 func TestNotPricedKinds(t *testing.T) {
 	z := berlin(t)
 	e := newEngine(t, nil, "2026-12-14 12:00", nil, wire.AccountPricing{Account: "claude:btd", Kind: wire.PricingNone})
-	var cells []events.UsageCell
+	var cells []usage.UsageCell
 	for _, a := range []string{"claude:btd", "claude:nopricing", "claude-x", "unknown", ""} {
 		cells = append(cells, cell(a, "claude-opus-5-5", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 10}))
 	}
@@ -230,13 +230,13 @@ func TestCostGroupsAndLimit(t *testing.T) {
 	b := a
 	b.Group = 1
 	c := a // not in a group: total only
-	total, g, _ := e.Cost(context.Background(), []events.UsageCell{withGroup(a, 0), b, c}, 3)
+	total, g, _ := e.Cost(context.Background(), []usage.UsageCell{withGroup(a, 0), b, c}, 3)
 	if total.USD != 270 || g[0].USD != 90 || g[1].USD != 90 || g[2].USD != 0 {
 		t.Errorf("%+v %+v", total, g)
 	}
 }
 
-func withGroup(c events.UsageCell, g int) events.UsageCell { c.Group = g; return c }
+func withGroup(c usage.UsageCell, g int) usage.UsageCell { c.Group = g; return c }
 
 func TestAgentPrice(t *testing.T) {
 	z := berlin(t)

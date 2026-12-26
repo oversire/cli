@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 
 	"github.com/oversire/cli/internal/adapter/orca"
@@ -113,7 +114,7 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 func (c *cli) buildOutbox(ctx context.Context, p *parts) error {
 	data, rows, store := p.data, p.rows, p.store
 	outbox := events.NewOutbox(rows, store, nil, c.log)
-	retier := events.NewRetier(rows, outbox.Member, filepath.Join(data, "retie.json"), c.log).
+	retier := usagestore.NewRetier(rows.Usage(), outbox.Member, filepath.Join(data, "retie.json"), c.log).
 		WithPhases(usage.PhaseRulesVersion, usage.SubagentPhase)
 	p.outbox, p.retier = outbox, retier
 	return nil

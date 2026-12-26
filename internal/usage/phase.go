@@ -1,14 +1,13 @@
-package events
+package usage
 
 import (
 	"context"
 
 	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/wire"
 )
 
 // PhaseFunc gives the phase of a subagent from its type, task and session role.
-type PhaseFunc func(agentType, task, role string) wire.UsagePhase
+type PhaseFunc func(agentType, task, role string) UsagePhase
 
 // RephaseResult counts the subagents, usage rows and span rows that changed.
 type RephaseResult struct{ Subagents, Usage, Spans int }
@@ -62,7 +61,7 @@ func (s *Store) Rephase(ctx context.Context, phase PhaseFunc) (RephaseResult, er
 		res.Spans += spanN
 	}
 	if res.Usage+res.Spans > 0 {
-		s.usageChanged()
+		s.Invalidate()
 	}
 	return res, nil
 }
