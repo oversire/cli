@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/flow/aijobs"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )

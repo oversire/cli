@@ -16,9 +16,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/cli/ticket"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 

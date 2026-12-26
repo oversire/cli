@@ -23,7 +23,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/artifact"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 

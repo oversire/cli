@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 

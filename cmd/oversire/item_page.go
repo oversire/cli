@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 

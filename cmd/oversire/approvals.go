@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/session/approve"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
