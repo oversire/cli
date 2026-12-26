@@ -10,12 +10,9 @@ type (
 )
 
 const (
-	CleanupPane         = cleanup.CleanupPane
-	CleanupSession      = cleanup.CleanupSession
 	CleanupCard         = cleanup.CleanupCard
 	CleanupWorktree     = cleanup.CleanupWorktree
 	CleanupGroup        = cleanup.CleanupGroup
 	CleanupLocalBranch  = cleanup.CleanupLocalBranch
 	CleanupRemoteBranch = cleanup.CleanupRemoteBranch
-	CleanupPR           = cleanup.CleanupPR
 )
