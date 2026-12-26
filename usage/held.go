@@ -8,7 +8,6 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -123,7 +122,7 @@ func (c *Capture) ownTie(sp wire.AgentSpan, idx ledgerIndex) wire.AgentSpan {
 	if c.o.Sessions != nil {
 		s, inBook = c.o.Sessions.ByHarness(sp.Session)
 	}
-	var rec *ticket.SessionRecord
+	var rec *session.TicketSession
 	sp.Item, sp.Tie, rec = c.itemTie(tieInput{At: sp.Start, Cwd: s.Cwd, Branch: s.Branch, Session: s, InBook: inBook, Recs: idx[sp.Session]})
 	var role string
 	switch {

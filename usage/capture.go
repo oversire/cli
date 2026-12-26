@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/spankind"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -59,7 +58,7 @@ type SessionLinker interface {
 }
 
 type LedgerIndex interface {
-	BySession() (map[string][]ticket.SessionRecord, error)
+	BySession() (map[string][]session.TicketSession, error)
 }
 
 type ItemPlaces interface {
@@ -258,7 +257,7 @@ func (c *Capture) scan(ctx context.Context, backfill, rescan bool) error {
 }
 
 // ledgerIndex is the ledger read once for a scan.
-type ledgerIndex map[string][]ticket.SessionRecord
+type ledgerIndex map[string][]session.TicketSession
 
 func (c *Capture) index() ledgerIndex {
 	if c.o.Ledger == nil {
@@ -303,13 +302,13 @@ type messagePoint struct {
 
 // item finds the item of a point with the rules of itemTie, with no prompt keys, no edit keys and no parent.
 // It also gives the tie and the ledger record that it used, for the role.
-func (c *Capture) item(p messagePoint, s wire.DaemonSession, inBook bool, task string, recs []ticket.SessionRecord) (string, wire.SpanTie, *ticket.SessionRecord) {
+func (c *Capture) item(p messagePoint, s wire.DaemonSession, inBook bool, task string, recs []session.TicketSession) (string, wire.SpanTie, *session.TicketSession) {
 	return c.itemTie(tieInput{At: p.At, Cwd: p.Cwd, Branch: p.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
 }
 
 // ledgerRecord gives the newest record that is not after at. A batch of records gives the newest of the batch.
-func ledgerRecord(recs []ticket.SessionRecord, at time.Time) *ticket.SessionRecord {
-	var best *ticket.SessionRecord
+func ledgerRecord(recs []session.TicketSession, at time.Time) *session.TicketSession {
+	var best *session.TicketSession
 	for i := range recs {
 		if !recs[i].At.After(at) && (best == nil || !recs[i].At.Before(best.At)) {
 			best = &recs[i]

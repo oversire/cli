@@ -11,14 +11,14 @@ func TestTokenUsageFixtures(t *testing.T) {
 }
 
 func TestTokenCountsTotal(t *testing.T) {
-	c := TokenCounts{1, 2, 3, 4, 5, 6}
+	c := TokenCounts{Input: 1, Output: 2, CacheRead: 3, CacheWrite5m: 4, CacheWrite1h: 5, Reasoning: 6}
 	if got := c.Total(); got != 15 {
 		t.Fatalf("total %d, want 15", got)
 	}
 	var sum TokenCounts
 	sum.Add(c)
 	sum.Add(c)
-	if sum != (TokenCounts{2, 4, 6, 8, 10, 12}) {
+	if sum != (TokenCounts{Input: 2, Output: 4, CacheRead: 6, CacheWrite5m: 8, CacheWrite1h: 10, Reasoning: 12}) {
 		t.Fatalf("sum %+v", sum)
 	}
 	if c.IsZero() || !(TokenCounts{}).IsZero() {
