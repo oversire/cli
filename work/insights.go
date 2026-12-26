@@ -187,51 +187,80 @@ func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, er
 	if err != nil {
 		return nil, 0, err
 	}
-	from := midnight(now).AddDate(0, 0, -6)
-	var failing, running, good, done int
-	var days [7]struct{ good, done int }
+	t := runTally{now: now, from: midnight(now).AddDate(0, 0, -6), ignored: ignored}
 	for _, repo := range repos {
 		list, _ := in.docs.Runs(repo)
-		stuck := checks.StuckRuns(list, now)
-		latest := map[string]bool{}
-		for _, r := range list {
-			completed := r.Status == "completed"
-			if name := cmp.Or(r.WorkflowName, r.Name); !latest[name] {
-				latest[name] = true
-				// The id of an ignored failure is its run and attempt.
-				if _, ok := ignored[fmt.Sprintf("%s#%d", r.URL, max(1, r.Attempt))]; completed && r.Conclusion == "failure" && !ok {
-					failing++
-				}
-			}
-			if !completed && !slices.ContainsFunc(stuck, func(s checks.StuckRun) bool { return s.Run.ID == r.ID && s.Run.Attempt == r.Attempt }) {
-				running++
-			}
-			at, err := time.Parse(time.RFC3339, r.UpdatedAt)
-			if !completed || r.Conclusion != "success" && r.Conclusion != "failure" || err != nil || at.After(now) || at.Before(from) {
-				continue
-			}
-			d := 0
-			for d < 6 && !at.Before(from.AddDate(0, 0, d+1)) {
-				d++
-			}
-			done, days[d].done = done+1, days[d].done+1
-			if r.Conclusion == "success" {
-				good, days[d].good = good+1, days[d].good+1
-			}
-		}
-	}
-	rate := func(good, done int) *float64 {
-		if done == 0 {
-			return nil
-		}
-		r := float64(good) / float64(done)
-		return &r
+		t.add(list)
 	}
 	daily := []*float64{}
-	for _, d := range days {
-		daily = append(daily, rate(d.good, d.done))
+	for _, d := range t.days {
+		daily = append(daily, d.rate())
 	}
-	return map[string]any{"failing": failing, "running": running, "passRate7d": rate(good, done), "passRateDaily": daily}, failing, nil
+	return map[string]any{"failing": t.failing, "running": t.running, "passRate7d": t.all.rate(), "passRateDaily": daily}, t.failing, nil
+}
+
+// runTally counts the CI runs of the tracked repos.
+type runTally struct {
+	from, now        time.Time
+	ignored          map[string]json.RawMessage // the ignored failures
+	failing, running int
+	all              passRate
+	days             [7]passRate
+}
+
+// add counts the runs of one repo. The newest run comes first.
+func (t *runTally) add(list []checks.CIRun) {
+	stuck := checks.StuckRuns(list, t.now)
+	latest := map[string]bool{}
+	for _, r := range list {
+		completed := r.Status == "completed"
+		if name := cmp.Or(r.WorkflowName, r.Name); !latest[name] {
+			latest[name] = true
+			// The id of an ignored failure is its run and attempt.
+			if _, ok := t.ignored[fmt.Sprintf("%s#%d", r.URL, max(1, r.Attempt))]; completed && r.Conclusion == "failure" && !ok {
+				t.failing++
+			}
+		}
+		if !completed && !slices.ContainsFunc(stuck, func(s checks.StuckRun) bool { return s.Run.ID == r.ID && s.Run.Attempt == r.Attempt }) {
+			t.running++
+		}
+		if completed {
+			t.ended(r)
+		}
+	}
+}
+
+// ended counts a completed run that passed or failed in the 7 days.
+func (t *runTally) ended(r checks.CIRun) {
+	at, err := time.Parse(time.RFC3339, r.UpdatedAt)
+	if r.Conclusion != "success" && r.Conclusion != "failure" || err != nil || at.After(t.now) || at.Before(t.from) {
+		return
+	}
+	d := 0
+	for d < 6 && !at.Before(t.from.AddDate(0, 0, d+1)) {
+		d++
+	}
+	t.all.add(r.Conclusion == "success")
+	t.days[d].add(r.Conclusion == "success")
+}
+
+// passRate counts the runs that passed or failed.
+type passRate struct{ good, done int }
+
+func (p *passRate) add(good bool) {
+	p.done++
+	if good {
+		p.good++
+	}
+}
+
+// rate gives nil with no run.
+func (p passRate) rate() *float64 {
+	if p.done == 0 {
+		return nil
+	}
+	r := float64(p.good) / float64(p.done)
+	return &r
 }
 
 // pulls counts the open pull requests and the reviews that wait for the user. It also gives the review count.
