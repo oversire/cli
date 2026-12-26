@@ -86,12 +86,6 @@ type world struct {
 	environ map[string]string
 }
 
-func secretRow(name, token string, values map[string]string) tokenRow {
-	a := acct(name, "", token)
-	a.values = values
-	return a
-}
-
 func link(identifier, name string) wire.VendorProjectLink {
 	p, id, _ := strings.Cut(name, ":")
 	return wire.VendorProjectLink{Identifier: identifier, Account: wire.AccountID{Provider: p, ID: id}}

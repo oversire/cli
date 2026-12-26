@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -71,7 +72,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	vendorAccounts, err := vendors.NewAccounts(vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
+		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Peers: peer.New(http.DefaultClient),
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -86,7 +87,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	srv.Handle(vendorAccounts.Routes()...)
+	srv.Handle(webserver.VendorAccountRoutes(vendorAccounts)...)
 	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
 	if home := config.Home(); home != "" {

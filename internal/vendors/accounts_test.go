@@ -1,10 +1,11 @@
-package vendors
+package vendors_test
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // fakeVault is the secret store of the machine.
@@ -53,14 +56,13 @@ func (v *fakeVault) Delete(_ context.Context, account string) {
 
 // env is one home daemon.
 type env struct {
-	t       *testing.T
-	path    string
-	vault   *fakeVault
-	home    bool
-	plan    Plan
-	log     bytes.Buffer
-	a       *Accounts
-	builtin []wire.AccountID
+	t     *testing.T
+	path  string
+	vault *fakeVault
+	home  bool
+	plan  vendors.Plan
+	log   bytes.Buffer
+	a     *vendors.Accounts
 }
 
 func newEnv(t *testing.T) *env {
@@ -73,9 +75,9 @@ func newEnv(t *testing.T) *env {
 // open makes the store again from its index file, as a daemon start does.
 func (e *env) open() {
 	e.t.Helper()
-	a, err := NewAccounts(Options{
-		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)),
-		Home: func() bool { return e.home }, Plan: func() Plan { return e.plan }, Builtin: e.builtin,
+	a, err := vendors.NewAccounts(vendors.Options{
+		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: peer.New(http.DefaultClient),
+		Home: func() bool { return e.home }, Plan: func() vendors.Plan { return e.plan },
 	})
 	if err != nil {
 		e.t.Fatal(err)
@@ -85,7 +87,7 @@ func (e *env) open() {
 
 func (e *env) mux() *http.ServeMux {
 	mux := http.NewServeMux()
-	for _, r := range e.a.Routes() {
+	for _, r := range server.VendorAccountRoutes(e.a) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	return mux
@@ -98,9 +100,12 @@ func (e *env) read() string {
 	return w.Body.String()
 }
 
+// save puts a tracker account in the store. name is <provider>:<id>.
 func (e *env) save(name, value, token string) {
 	e.t.Helper()
-	e.seed(acct(name, value, token))
+	if err := e.a.Save(context.Background(), account(name), map[string]string{"v": value}, token); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // rows gives "<name> <value> <origin> <hasToken>" for each account.
@@ -111,51 +116,18 @@ func (e *env) rows() (rows []string) {
 	return rows
 }
 
-// seed puts tracker accounts in the store. A row with no token is an account of an older index with no token.
-func (e *env) seed(rows ...tokenRow) {
-	e.t.Helper()
-	for _, s := range rows {
-		switch {
-		case repoVendor(s.account.Provider): // the plan gives them
-		case s.token != "":
-			if err := e.a.Save(context.Background(), s.account, s.values, s.token); err != nil {
-				e.t.Fatal(err)
-			}
-		default:
-			e.a.mu.Lock()
-			next := e.a.cloneLocked()
-			rec := Record{Account: s.account, Values: s.values, Origin: FromDaemon}
-			next.Accounts[rec.Name()] = row{Record: rec}
-			err := e.a.writeLocked(next)
-			e.a.mu.Unlock()
-			if err != nil {
-				e.t.Fatal(err)
-			}
-		}
-	}
-}
-
 func (e *env) token(name string) string {
 	e.t.Helper()
-	provider, id, _ := strings.Cut(name, ":")
-	v, err := e.a.Token(context.Background(), wire.AccountID{Provider: provider, ID: id})
-	if err != nil && !errors.Is(err, ErrNoToken) {
+	v, err := e.a.Token(context.Background(), account(name))
+	if err != nil && !errors.Is(err, vendors.ErrNoToken) {
 		e.t.Fatal(err)
 	}
 	return v
 }
 
-// tokenRow is one account with its token.
-type tokenRow struct {
-	account wire.AccountID
-	values  map[string]string
-	token   string
-}
-
-// acct makes a secret. name is <provider>:<id>.
-func acct(name, value, token string) tokenRow {
+func account(name string) vendors.AccountID {
 	provider, id, _ := strings.Cut(name, ":")
-	return tokenRow{wire.AccountID{Provider: provider, ID: id}, map[string]string{"v": value}, token}
+	return vendors.AccountID{Provider: provider, ID: id}
 }
 
 func TestCurrent(t *testing.T) {
@@ -232,6 +204,13 @@ func TestTakeHome(t *testing.T) {
 	gone := httptest.NewServer(release1)
 	gone.Close()
 
+	answer := func(code int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+
 	mine := []string{"plane:moved 1 daemon true", "plane:only 1 daemon true", "plane:same 1 daemon true"}
 	for _, c := range []struct {
 		name    string
@@ -240,11 +219,15 @@ func TestTakeHome(t *testing.T) {
 		offline bool
 		rows    []string
 		moved   string // the token of plane:moved
+		err     string
 	}{
 		{"takes the accounts with no token", current, 3, false,
-			[]string{"plane:moved 2 daemon false", "plane:new 1 daemon false", "plane:only 1 daemon true", "plane:same 1 daemon true"}, ""},
-		{"an old daemon has no list", serve(release1), 0, false, mine, "mine"},
-		{"the old home does not answer", gone.URL, 0, true, mine, "mine"},
+			[]string{"plane:moved 2 daemon false", "plane:new 1 daemon false", "plane:only 1 daemon true", "plane:same 1 daemon true"}, "", ""},
+		{"an old daemon has no list", serve(release1), 0, false, mine, "mine", ""},
+		{"the old home does not answer", gone.URL, 0, true, mine, "mine", ""},
+		{"a bad answer", serve(answer(200, "[")), 0, false, mine, "mine",
+			"vendors: the answer of the old home: unexpected end of JSON input"},
+		{"another status", serve(answer(500, "")), 0, false, mine, "mine", "vendors: the old home answered 500 Internal Server Error"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -252,7 +235,11 @@ func TestTakeHome(t *testing.T) {
 				e.save(name, "1", "mine")
 			}
 			records, offline, err := e.a.TakeHome(context.Background(), c.base, "group")
-			if err != nil || records != c.records || offline != c.offline {
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != c.err || records != c.records || offline != c.offline {
 				t.Fatal(records, offline, err)
 			}
 			e.open()
@@ -271,8 +258,7 @@ func TestSaveHidesTheToken(t *testing.T) {
 	e := newEnv(t)
 	e.save("plane:a", "1", marker)
 	e.vault.fail = errors.New("security: " + marker)
-	s := acct("plane:a", "1", marker+"-new")
-	err := e.a.Save(context.Background(), s.account, s.values, s.token)
+	err := e.a.Save(context.Background(), account("plane:a"), map[string]string{"v": "1"}, marker+"-new")
 	if err == nil {
 		t.Fatal("no error")
 	}
