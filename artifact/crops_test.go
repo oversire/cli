@@ -19,7 +19,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/wire"
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // The anchors of the crop tests: a button at (100, 200), a picture at (10, 20) of 600 by 400, a box on a board,
@@ -217,7 +217,7 @@ func TestCropPoint(t *testing.T) {
 			if tc.path != "" {
 				files[tc.path] = string(tc.file)
 			}
-			e.put(wire.ArtifactPut{Dir: bundle(t, files), Name: "pic"})
+			e.put(art.ArtifactPut{Dir: bundle(t, files), Name: "pic"})
 			e.runCrops(t)
 			a := pixelOf(tc.path, tc.point.X, tc.point.Y, tc.natural.W, tc.natural.H)
 			a.Point.Src = tc.src
@@ -271,7 +271,7 @@ func TestCropClip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, 0)
 			r := e.renderer()
-			e.put(wire.ArtifactPut{Dir: bundle(t, tc.files), Name: "a"})
+			e.put(art.ArtifactPut{Dir: bundle(t, tc.files), Name: "a"})
 			e.runCrops(t)
 			com := addComment(t, e, "a", artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: tc.anchor})
 			if got := crop(t, e, com.ID); got.State != artifacts.CropReady || got.W != tc.size.X || got.H != tc.size.Y {
@@ -287,7 +287,7 @@ func TestCropClip(t *testing.T) {
 	// A region fills its box.
 	e := newEnv(t, 0)
 	e.renderer()
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), Name: "a"})
+	e.put(art.ArtifactPut{Dir: bundle(t, pageFiles), Name: "a"})
 	com := addComment(t, e, "a", artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: artifacts.Anchor{Region: &region}})
 	e.runCrops(t)
 	crop(t, e, com.ID)
@@ -320,7 +320,7 @@ func TestCropNone(t *testing.T) {
 			if tc.chrome {
 				r = e.renderer()
 			}
-			e.put(wire.ArtifactPut{Dir: bundle(t, tc.files), Name: "a"})
+			e.put(art.ArtifactPut{Dir: bundle(t, tc.files), Name: "a"})
 			com := addComment(t, e, "a", artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: tc.anchor})
 			if tc.atAdd && (com.Crop == nil || com.Crop.State != artifacts.CropNone || com.Crop.Reason != tc.reason) {
 				t.Fatalf("the add gave %+v", com.Crop)
@@ -348,7 +348,7 @@ func TestCropWaitsForExport(t *testing.T) {
 	ctx := context.Background()
 	exported := make(chan error, 1)
 	go func() {
-		_, err := e.svc.Export(ctx, "one", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, human)
+		_, err := e.svc.Export(ctx, "one", art.ArtifactExport{Format: art.ArtifactExportPDF}, human)
 		exported <- err
 	}()
 	<-started
@@ -381,7 +381,7 @@ func TestCropRendererRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			e.svc.Export(context.Background(), "one", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, human)
+			e.svc.Export(context.Background(), "one", art.ArtifactExport{Format: art.ArtifactExportPDF}, human)
 		}()
 	}
 	wg.Wait()

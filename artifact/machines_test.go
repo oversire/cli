@@ -10,18 +10,18 @@ import (
 	"strings"
 	"testing"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // fakeGroup is the group of the home mbp with the member mini, and the member top that is off.
 type fakeGroup struct{ mini string }
 
-func (g fakeGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
+func (g fakeGroup) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
-func (g fakeGroup) Members() []wire.GroupMember {
-	return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mini"}, {Machine: "top"}}
+func (g fakeGroup) Members() []fleet.GroupMember {
+	return []fleet.GroupMember{{Machine: "mbp"}, {Machine: "mini"}, {Machine: "top"}}
 }
 
 func (g fakeGroup) MemberEndpoint(machine string) (string, string, bool) {
@@ -59,12 +59,12 @@ func serveRoutes(t *testing.T, s *Service) string {
 func TestOtherMachines(t *testing.T) {
 	mini := tailnetEnv(t)
 	mini.svc.SetMachine("mini")
-	theirs := mini.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mini"}).Artifact.ID
+	theirs := mini.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mini"}).Artifact.ID
 
 	home := newEnv(t, 0)
 	home.svc.SetGroup(fakeGroup{mini: serveRoutes(t, mini.svc)})
 	home.svc.SetHome(func() string { return "mbp" })
-	home.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mbp"})
+	home.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mbp"})
 	base := serveRoutes(t, home.svc)
 
 	for _, tc := range []struct {
@@ -90,7 +90,7 @@ func TestOtherMachines(t *testing.T) {
 			}
 			req.Header.Set("Content-Type", "application/json")
 			if tc.agent {
-				req.Header.Set(server.AgentHeader, "claude s1")
+				req.Header.Set(webserver.AgentHeader, "claude s1")
 			}
 			before := home.changes.count()
 			res, err := http.DefaultClient.Do(req)

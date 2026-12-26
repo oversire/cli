@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // TestExportVersionQuery: exportVersion reads each field of the query.
 func TestExportVersionQuery(t *testing.T) {
 	in, err := exportVersion(urlValues("format=png", "v=3", "board=a/b.html", "paper=a4"))
-	if err != nil || in.Format != wire.ArtifactExportPNG || in.Version != 3 || in.Board != "a/b.html" || in.Paper != "a4" || in.Draft {
+	if err != nil || in.Format != art.ArtifactExportPNG || in.Version != 3 || in.Board != "a/b.html" || in.Paper != "a4" || in.Draft {
 		t.Fatalf("%+v %v", in, err)
 	}
 	if in, err = exportVersion(urlValues("format=pdf", "draft=true")); err != nil || !in.Draft || in.Version != 0 {

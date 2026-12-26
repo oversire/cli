@@ -19,8 +19,8 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	art "github.com/oversire/cli/internal/artifact"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 func TestSlug(t *testing.T) {
@@ -76,7 +76,7 @@ func TestNewIDRetriesOnClash(t *testing.T) {
 
 func TestPutWithoutTicket(t *testing.T) {
 	e := newEnv(t, 0)
-	ans := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "solo"})
+	ans := e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "solo"})
 	if len(ans.Artifact.Tickets) != 0 || ans.Artifact.Project != "" || ans.Artifact.Target != "mac" {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
@@ -84,8 +84,8 @@ func TestPutWithoutTicket(t *testing.T) {
 
 func TestPutByNameAddsVersion(t *testing.T) {
 	e := newEnv(t, 0)
-	one := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "login-flow"})
-	two := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), Name: "login-flow"})
+	one := e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "login-flow"})
+	two := e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), Name: "login-flow"})
 	if one.Version != 1 || two.Version != 2 || two.Artifact.ID != one.Artifact.ID || two.Artifact.Latest != 2 {
 		t.Fatalf("%+v %+v", one, two)
 	}
@@ -103,8 +103,8 @@ func TestPutDerivedNameGetsNumber(t *testing.T) {
 		}
 		return d
 	}
-	one := e.put(wire.ArtifactPut{Dir: dir("preview")})
-	two := e.put(wire.ArtifactPut{Dir: dir("preview")})
+	one := e.put(art.ArtifactPut{Dir: dir("preview")})
+	two := e.put(art.ArtifactPut{Dir: dir("preview")})
 	if one.Artifact.Name != "preview" || two.Artifact.Name != "preview-2" || one.Artifact.ID == two.Artifact.ID {
 		t.Fatalf("%+v %+v", one.Artifact, two.Artifact)
 	}
@@ -112,8 +112,8 @@ func TestPutDerivedNameGetsNumber(t *testing.T) {
 
 func TestPutRefusesBadTicket(t *testing.T) {
 	e := newEnv(t, 0)
-	_, err := e.svc.Put(context.Background(), wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "bad", Tickets: []string{"x"}})
-	if !server.Invalid.Of(err) {
+	_, err := e.svc.Put(context.Background(), art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "bad", Tickets: []string{"x"}})
+	if !app.Invalid.Of(err) {
 		t.Fatalf("err %v", err)
 	}
 	if page := e.svc.List(Filter{}); len(page.Artifacts) != 0 {
@@ -124,8 +124,8 @@ func TestPutRefusesBadTicket(t *testing.T) {
 func TestNameReserved(t *testing.T) {
 	e := newEnv(t, 0)
 	for _, name := range []string{"pending", "move", "pull"} {
-		_, err := e.svc.Put(context.Background(), wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: name})
-		if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "reserved") {
+		_, err := e.svc.Put(context.Background(), art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: name})
+		if !app.Invalid.Of(err) || !strings.Contains(err.Error(), "reserved") {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -137,7 +137,7 @@ func TestNameReserved(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ans := e.put(wire.ArtifactPut{Dir: dir})
+	ans := e.put(art.ArtifactPut{Dir: dir})
 	if ans.Artifact.Name != "pull-2" {
 		t.Fatalf("name %q", ans.Artifact.Name)
 	}
@@ -148,7 +148,7 @@ func TestListRecentOrder(t *testing.T) {
 	base := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	names := []string{"one", "two", "three"}
 	for i, name := range names {
-		ans := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: name})
+		ans := e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: name})
 		rec, _ := e.svc.Book().Get(ans.Artifact.ID)
 		rec.UpdatedAt = base.Add(time.Duration(i) * time.Hour)
 		if err := e.svc.Book().Put(rec); err != nil {
@@ -191,12 +191,12 @@ func v1Root(t *testing.T, records map[string]V1Record) string {
 func TestMigrateV1Book(t *testing.T) {
 	root := v1Root(t, map[string]V1Record{
 		"acme-142.ui-preview": {Key: "ACME-142", Tracker: map[string]string{"mac": "http://x/mac"}, Record: Record{
-			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]wire.ArtifactCopy{},
-			Versions: []wire.ArtifactVersion{{N: 1}}, Comments: 1, LinkToken: strings.Repeat("a", 32),
+			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]art.ArtifactCopy{},
+			Versions: []art.ArtifactVersion{{N: 1}}, Comments: 1, LinkToken: strings.Repeat("a", 32),
 		}},
 		"web-3.ui-preview": {Key: "WEB-3", Tracker: map[string]string{}, Record: Record{
-			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]wire.ArtifactCopy{},
-			Versions: []wire.ArtifactVersion{{N: 1}}, LinkToken: strings.Repeat("b", 32),
+			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]art.ArtifactCopy{},
+			Versions: []art.ArtifactVersion{{N: 1}}, LinkToken: strings.Repeat("b", 32),
 		}},
 	})
 	for _, legacy := range []string{"acme-142.ui-preview", "web-3.ui-preview"} {
@@ -272,8 +272,8 @@ func TestMigrateV1Book(t *testing.T) {
 func TestMigrateResumes(t *testing.T) {
 	root := v1Root(t, map[string]V1Record{
 		"acme-142.ui-preview": {Key: "ACME-142", Tracker: map[string]string{}, Record: Record{
-			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]wire.ArtifactCopy{},
-			Versions: []wire.ArtifactVersion{{N: 1}}, LinkToken: strings.Repeat("c", 32),
+			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]art.ArtifactCopy{},
+			Versions: []art.ArtifactVersion{{N: 1}}, LinkToken: strings.Repeat("c", 32),
 		}},
 	})
 	// The folder already moved: a crash after the rename, before the book was written.
@@ -296,8 +296,8 @@ func TestMigrateResumes(t *testing.T) {
 func TestStableLinkAfterMigration(t *testing.T) {
 	root := v1Root(t, map[string]V1Record{
 		"acme-142.ui-preview": {Key: "ACME-142", Tracker: map[string]string{}, Record: Record{
-			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]wire.ArtifactCopy{},
-			Versions: []wire.ArtifactVersion{{N: 1}}, LinkToken: strings.Repeat("d", 32),
+			Name: "ui-preview", Kind: "html", Tier: "A", Target: "mac", Copies: map[string]art.ArtifactCopy{},
+			Versions: []art.ArtifactVersion{{N: 1}}, LinkToken: strings.Repeat("d", 32),
 		}},
 	})
 	if err := os.MkdirAll(filepath.Join(root, "store", "acme-142.ui-preview", "1"), 0o700); err != nil {
@@ -328,7 +328,7 @@ func TestStableLinkAfterMigration(t *testing.T) {
 
 func TestVersionLinkStable(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
 	rec, _ := e.svc.Book().ByName("ui-preview")
 	// The clock moves one hour: the version link mints a fresh cap.
 	e.svc.SetNow(func() time.Time { return time.Now().Add(time.Hour) })
@@ -364,7 +364,7 @@ func capOf(t *testing.T, page string) (string, int, int64) {
 
 func TestStableLinkServesHostPageInPlace(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
 	rec, _ := e.svc.Book().ByName("ui-preview")
 	before := time.Now()
 	w := httptest.NewRecorder()
@@ -392,8 +392,8 @@ func TestStableLinkServesHostPageInPlace(t *testing.T) {
 
 func TestVersionLinkServesInPlace(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview"})
 	rec, _ := e.svc.Book().ByName("ui-preview")
 	w := httptest.NewRecorder()
 	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
@@ -412,17 +412,17 @@ func TestVersionLinkServesInPlace(t *testing.T) {
 
 func TestSetTicketsWritesEventsAndLink(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-1"}, To: "mac"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-1"}, To: "mac"})
 	e.app.calls = nil
-	row, err := e.svc.SetTickets(context.Background(), "ui-preview", wire.ArtifactTickets{Add: []string{"A-1"}}, "agent x")
+	row, err := e.svc.SetTickets(context.Background(), "ui-preview", art.ArtifactTickets{Add: []string{"A-1"}}, "agent x")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(row.Tickets) != 2 || row.Tickets[1] != "A-1" {
 		t.Fatalf("row %+v", row)
 	}
-	added := e.events.of(wire.KindArtifactTicketAdded)
-	if len(added) != 1 || added[0].Item != "A-1" || added[0].Actor != "agent x" || added[0].ActorType != wire.ActorAgent {
+	added := e.events.of("artifact.ticket_added")
+	if len(added) != 1 || added[0].Item != "A-1" || added[0].Actor != "agent x" || added[0].ActorType != event.ActorAgent {
 		t.Fatalf("added %+v", added)
 	}
 	if links := e.app.links(); len(links) != 1 || !strings.Contains(string(links[0].Args), `"A-1"`) {
@@ -432,11 +432,11 @@ func TestSetTicketsWritesEventsAndLink(t *testing.T) {
 		t.Fatalf("changes %d", n)
 	}
 	e.app.calls = nil
-	row, err = e.svc.SetTickets(context.Background(), "ui-preview", wire.ArtifactTickets{Remove: []string{"A-1"}}, "")
+	row, err = e.svc.SetTickets(context.Background(), "ui-preview", art.ArtifactTickets{Remove: []string{"A-1"}}, "")
 	if err != nil || len(row.Tickets) != 1 {
 		t.Fatalf("%v %+v", err, row)
 	}
-	if removed := e.events.of(wire.KindArtifactTicketRemoved); len(removed) != 1 {
+	if removed := e.events.of("artifact.ticket_removed"); len(removed) != 1 {
 		t.Fatalf("removed %+v", removed)
 	}
 	if links := e.app.links(); len(links) != 0 {
@@ -446,12 +446,12 @@ func TestSetTicketsWritesEventsAndLink(t *testing.T) {
 
 func TestEventItemIsFirstTicket(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"B-2", "A-1"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"B-2", "A-1"}})
 	saved := e.events.of("artifact.saved")
 	if len(saved) != 1 || saved[0].Item != "B-2" {
 		t.Fatalf("saved %+v", saved)
 	}
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "solo"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "solo"})
 	saved = e.events.of("artifact.saved")
 	if len(saved) != 2 || saved[1].Item != "" || !strings.Contains(string(saved[1].Payload), `"id":"`) {
 		t.Fatalf("no ticket %+v", saved[1])

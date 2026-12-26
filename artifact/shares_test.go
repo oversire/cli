@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // tailnetBase is a web base on the tailnet, so the tailnet scope is on.
@@ -117,9 +118,9 @@ func TestShareBookMakeListRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, made, err := b.Make("acme-142.ui-preview", wire.ArtifactShareNew{Version: 2, Label: "review"}, "you")
+	s, made, err := b.Make("acme-142.ui-preview", art.ArtifactShareNew{Version: 2, Label: "review"}, "you")
 	if err != nil || !made || !strings.HasPrefix(s.ID, "s-") || len(s.ID) != 10 || len(s.Token) != 26 ||
-		s.Scope != wire.ArtifactShareScopeTailnet || s.Version != 2 || s.Label != "review" || s.By != "you" || s.RevokedAt != nil {
+		s.Scope != art.ArtifactShareScopeTailnet || s.Version != 2 || s.Label != "review" || s.By != "you" || s.RevokedAt != nil {
 		t.Fatalf("%+v made %v %v", s, made, err)
 	}
 	if !b.Active(s.ID) {
@@ -166,18 +167,18 @@ func TestShareReuse(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
 	ctx := context.Background()
-	first, made, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{Reuse: true}, human)
+	first, made, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{Reuse: true}, human)
 	if err != nil || !made || !strings.HasPrefix(first.URL, tailnetBase+"/share/") {
 		t.Fatalf("%+v %v %v", first, made, err)
 	}
-	second, made, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{Reuse: true}, human)
+	second, made, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{Reuse: true}, human)
 	if err != nil || made || second.ID != first.ID || second.URL != first.URL {
 		t.Fatalf("reuse %+v %v %v", second, made, err)
 	}
 	if _, err := e.svc.RevokeShareLink(ctx, "ui-preview", first.ID, human); err != nil {
 		t.Fatal(err)
 	}
-	third, made, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{Reuse: true}, human)
+	third, made, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{Reuse: true}, human)
 	if err != nil || !made || third.ID == first.ID {
 		t.Fatalf("after the revoke %+v %v %v", third, made, err)
 	}
@@ -188,12 +189,12 @@ func TestShareReuse(t *testing.T) {
 func TestTailnetScopeOff(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "ui-preview")
-	_, _, err := e.svc.MakeShareLink(context.Background(), "ui-preview", wire.ArtifactShareNew{}, human)
-	if !server.Unavailable.Of(err) || !strings.Contains(err.Error(), "Tailscale is off on this Mac") {
+	_, _, err := e.svc.MakeShareLink(context.Background(), "ui-preview", art.ArtifactShareNew{}, human)
+	if !app.Unavailable.Of(err) || !strings.Contains(err.Error(), "Tailscale is off on this Mac") {
 		t.Fatalf("%v", err)
 	}
 	info := e.svc.Scopes()[0].Info()
-	if info.Scope != wire.ArtifactShareScopeTailnet || info.Available || info.Reason != "Tailscale is off on this Mac" {
+	if info.Scope != art.ArtifactShareScopeTailnet || info.Available || info.Reason != "Tailscale is off on this Mac" {
 		t.Fatalf("info %+v", info)
 	}
 }
@@ -202,8 +203,8 @@ func TestTailnetScopeOff(t *testing.T) {
 func TestPublicScopeRefused(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
-	_, _, err := e.svc.MakeShareLink(context.Background(), "ui-preview", wire.ArtifactShareNew{Scope: wire.ArtifactShareScopePublic}, human)
-	if !server.Unavailable.Of(err) || err.Error() != "Needs OverSire Cloud" {
+	_, _, err := e.svc.MakeShareLink(context.Background(), "ui-preview", art.ArtifactShareNew{Scope: art.ArtifactShareScopePublic}, human)
+	if !app.Unavailable.Of(err) || err.Error() != "Needs OverSire Cloud" {
 		t.Fatalf("%v", err)
 	}
 }
@@ -213,7 +214,7 @@ func TestPublicScopeRefused(t *testing.T) {
 func TestShareRoute(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
-	share, _, err := e.svc.MakeShareLink(context.Background(), "ui-preview", wire.ArtifactShareNew{}, human)
+	share, _, err := e.svc.MakeShareLink(context.Background(), "ui-preview", art.ArtifactShareNew{}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +261,7 @@ func TestShareRevokedStops(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
 	ctx := context.Background()
-	share, _, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{}, human)
+	share, _, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,20 +287,20 @@ func TestShareLatestFollowsVersions(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
 	rec, _ := e.svc.Book().ByName("ui-preview")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: rec.ID})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: rec.ID})
 	ctx := context.Background()
-	latest, _, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{}, human)
+	latest, _, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixed, _, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{Version: 2}, human)
+	fixed, _, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{Version: 2}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg := configOf(t, get(t, e, latest.URL).Body.String()); cfg.N != 2 {
 		t.Fatalf("latest shows v%d", cfg.N)
 	}
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p><p>three</p>"}), ID: rec.ID})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p><p>three</p>"}), ID: rec.ID})
 	if cfg := configOf(t, get(t, e, latest.URL).Body.String()); cfg.N != 3 {
 		t.Fatalf("latest shows v%d after v3", cfg.N)
 	}
@@ -316,13 +317,13 @@ func TestOwnerShareCalls(t *testing.T) {
 	rec, _ := e.svc.Book().ByName("ui-preview")
 	base := "/artifacts/" + rec.LinkToken
 	w := get(t, e, base+"/shares")
-	var page wire.ArtifactSharesPage
+	var page art.ArtifactSharesPage
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Shares) != 0 || len(page.Scopes) != 2 {
 		t.Fatalf("list %d %s", w.Code, w.Body.String())
 	}
 	w = post(t, e, base+"/shares", `{"version":1,"label":"review"}`)
-	var share wire.ArtifactShare
-	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &share) != nil || share.Scope != wire.ArtifactShareScopeTailnet ||
+	var share art.ArtifactShare
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &share) != nil || share.Scope != art.ArtifactShareScopeTailnet ||
 		!strings.HasPrefix(share.URL, tailnetBase+"/share/") || share.Version != 1 {
 		t.Fatalf("new %d %s", w.Code, w.Body.String())
 	}
@@ -334,7 +335,7 @@ func TestOwnerShareCalls(t *testing.T) {
 		t.Fatalf("revoke %d %s", w.Code, w.Body.String())
 	}
 	rows := e.events.of("artifact.share_created")
-	if len(rows) != 1 || rows[0].Actor != "browser" || rows[0].Via != "web" || rows[0].ActorType != wire.ActorHuman {
+	if len(rows) != 1 || rows[0].Actor != "browser" || rows[0].Via != "web" || rows[0].ActorType != event.ActorHuman {
 		t.Fatalf("created %+v", rows)
 	}
 	if rows = e.events.of("artifact.share_revoked"); len(rows) != 1 || rows[0].Actor != "browser" || rows[0].Summary != "Revoked the share "+share.ID+" of ui-preview of ACME-142." {
@@ -360,11 +361,11 @@ func TestShareEvents(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
 	ctx := context.Background()
-	share, made, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{Label: "review"}, human)
+	share, made, err := e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{Label: "review"}, human)
 	if err != nil || !made {
 		t.Fatalf("%v %v", made, err)
 	}
-	if _, made, err = e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{Reuse: true}, human); err != nil || made {
+	if _, made, err = e.svc.MakeShareLink(ctx, "ui-preview", art.ArtifactShareNew{Reuse: true}, human); err != nil || made {
 		t.Fatalf("reuse %v %v", made, err)
 	}
 	if rows := e.events.of("artifact.share_created"); len(rows) != 1 || rows[0].Summary != "Shared ui-preview of ACME-142 on tailnet." ||

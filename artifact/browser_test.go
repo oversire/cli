@@ -15,6 +15,7 @@ import (
 
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
@@ -25,9 +26,9 @@ import (
 // (origin null), or its CSP permits no script and no call of an agent.
 func TestNoAgentPageReachesV1(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
 	rec, _ := e.svc.Book().ByName("ui-preview")
-	share, _, err := e.svc.Shares().Make(rec.ID, wire.ArtifactShareNew{}, "Ann")
+	share, _, err := e.svc.Shares().Make(rec.ID, art.ArtifactShareNew{}, "Ann")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 		t.Helper()
 		for _, method := range []string{"GET", "POST"} {
 			for _, header := range [][]string{
-				{"Origin", origin, "Content-Type", "application/json", server.CSRFHeader, "1"},
+				{"Origin", origin, "Content-Type", "application/json", webserver.CSRFHeader, "1"},
 				{"Origin", origin, "Content-Type", "text/plain", "Sec-Fetch-Site", "same-origin"},
 				{"Sec-Fetch-Site", "same-origin"},
 				{"Sec-Fetch-Site", "cross-site"},

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // TestTimelineCountsChangedFiles: the timeline counts the files of the draft that differ from
@@ -20,7 +20,7 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 1 || len(tl.Versions) != 0 {
 		t.Fatalf("a draft with no version counts each file: %+v", tl)
 	}
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	tl := e.svc.Timeline(rec(t, e, out))
 	if tl.Changed != 0 || len(tl.Versions) != 1 || tl.Versions[0].N != 1 || tl.Versions[0].By != "claude" || tl.Newest() != 1 || tl.Progress() {
 		t.Fatalf("a draft equal to v1 gives 0: %+v", tl)
@@ -37,7 +37,7 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(out.Draft, ".build")); err != nil {
 		t.Fatal(err)
 	}
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "codex"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "codex"})
 	if tl = e.svc.Timeline(rec(t, e, out)); tl.Changed != 0 || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].By != "codex" {
 		t.Fatalf("v2 is the newest, and the draft gives 0: %+v", tl)
 	}
@@ -53,7 +53,7 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 // are newest first with their label.
 func TestTimelineWithoutDraft(t *testing.T) {
 	e := newEnv(t, 0)
-	tl := e.svc.Timeline(Record{ID: "pulled-7k2q", Name: "pulled", Versions: []wire.ArtifactVersion{
+	tl := e.svc.Timeline(Record{ID: "pulled-7k2q", Name: "pulled", Versions: []art.ArtifactVersion{
 		{N: 1, By: "claude"}, {N: 2, By: "you", Label: SnapshotLabel},
 	}})
 	if tl.Changed != 0 || tl.Progress() || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].Label != SnapshotLabel || tl.Versions[1].N != 1 {
@@ -67,7 +67,7 @@ func TestTreeSumsKeepSavedSums(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "sums")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 0 {
 		t.Fatalf("a draft equal to v1 gives 0: %+v", tl)
 	}

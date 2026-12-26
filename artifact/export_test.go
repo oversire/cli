@@ -19,8 +19,10 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // fakeRenderer is the renderer of a render in a test. It keeps the URL of each page that it loaded and the options
@@ -100,7 +102,7 @@ func (e *env) renderer() *fakeRenderer {
 
 // docFiles is a doc bundle, canvasFiles a canvas with one board, pageFiles a plain page.
 // human is a person who exports from the CLI; nobody is an actor with no field, for the tests that read no row.
-var human = Actor{Type: wire.ActorHuman, Name: "you", Via: "cli"}
+var human = Actor{Type: event.ActorHuman, Name: "you", Via: "cli"}
 
 var (
 	docFiles    = map[string]string{"trebi.json": `{"type":"doc"}`, "doc.md": "# Notes\n\nHello *world*.\n"}
@@ -111,7 +113,7 @@ var (
 // putPage stores a page version and gives its record.
 func putPage(t *testing.T, e *env, name string) Record {
 	t.Helper()
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), Name: name, Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, pageFiles), Name: name, Tickets: []string{"ACME-142"}})
 	rec, _ := e.svc.Book().ByName(name)
 	return rec
 }
@@ -122,7 +124,7 @@ func TestExportPagePDF(t *testing.T) {
 	e := newEnv(t, 0)
 	r := e.renderer()
 	putPage(t, e, "ui-preview")
-	file, err := e.svc.Export(context.Background(), "ui-preview", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, Actor{Type: wire.ActorHuman, Name: "you", Via: "cli"})
+	file, err := e.svc.Export(context.Background(), "ui-preview", art.ArtifactExport{Format: art.ArtifactExportPDF}, Actor{Type: event.ActorHuman, Name: "you", Via: "cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +140,7 @@ func TestExportPagePDF(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 	row := rows[0]
-	if row.Item != "ACME-142" || row.ActorType != wire.ActorHuman || row.Actor != "you" || row.Via != "cli" || row.Summary != "Exported ui-preview v1 as pdf" {
+	if row.Item != "ACME-142" || row.ActorType != event.ActorHuman || row.Actor != "you" || row.Via != "cli" || row.Summary != "Exported ui-preview v1 as pdf" {
 		t.Fatalf("row %+v", row)
 	}
 	var payload map[string]any
@@ -155,24 +157,24 @@ func TestExportPagePDF(t *testing.T) {
 func TestExportVersionAndRef(t *testing.T) {
 	e := newEnv(t, 0)
 	e.renderer()
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), Name: "two"})
+	e.put(art.ArtifactPut{Dir: bundle(t, pageFiles), Name: "two"})
 	r, _ := e.svc.Book().ByName("two")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
-	file, err := e.svc.Export(context.Background(), "two", wire.ArtifactExport{Format: wire.ArtifactExportPNG, Version: 1}, Actor{Type: wire.ActorHuman, Name: "you", Via: "cli"})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
+	file, err := e.svc.Export(context.Background(), "two", art.ArtifactExport{Format: art.ArtifactExportPNG, Version: 1}, Actor{Type: event.ActorHuman, Name: "you", Via: "cli"})
 	if err != nil || file.Name != "two-v1.png" || file.MIME != "image/png" {
 		t.Fatalf("%v %+v", err, file)
 	}
-	if file, err = e.svc.Export(context.Background(), "two", wire.ArtifactExport{Format: wire.ArtifactExportHTML}, human); err != nil || !strings.HasPrefix(file.Name, "two-v2.") {
+	if file, err = e.svc.Export(context.Background(), "two", art.ArtifactExport{Format: art.ArtifactExportHTML}, human); err != nil || !strings.HasPrefix(file.Name, "two-v2.") {
 		t.Fatalf("the latest: %v %+v", err, file)
 	}
 	for _, c := range []struct {
 		ref string
-		in  wire.ArtifactExport
+		in  art.ArtifactExport
 	}{
-		{"two", wire.ArtifactExport{Format: wire.ArtifactExportPDF, Version: 9}},
-		{"nope", wire.ArtifactExport{Format: wire.ArtifactExportPDF}},
+		{"two", art.ArtifactExport{Format: art.ArtifactExportPDF, Version: 9}},
+		{"nope", art.ArtifactExport{Format: art.ArtifactExportPDF}},
 	} {
-		if _, err := e.svc.Export(context.Background(), c.ref, c.in, human); !server.NotFound.Of(err) {
+		if _, err := e.svc.Export(context.Background(), c.ref, c.in, human); !app.NotFound.Of(err) {
 			t.Errorf("%s %+v: %v", c.ref, c.in, err)
 		}
 	}
@@ -185,7 +187,7 @@ func TestExportDraft(t *testing.T) {
 	out := newArtifact(t, e, "draft-notes")
 	draftWrite(t, out.Draft, "trebi.json", docFiles["trebi.json"])
 	draftWrite(t, out.Draft, "doc.md", docFiles["doc.md"])
-	file, err := e.svc.Export(context.Background(), "draft-notes", wire.ArtifactExport{Format: wire.ArtifactExportMD, Draft: true}, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})
+	file, err := e.svc.Export(context.Background(), "draft-notes", art.ArtifactExport{Format: art.ArtifactExportMD, Draft: true}, Actor{Type: event.ActorHuman, Name: "browser", Via: "web"})
 	if err != nil || file.Name != "draft-notes-draft.md" || string(file.Body) != docFiles["doc.md"] {
 		t.Fatalf("%v %+v %q", err, file, file.Body)
 	}
@@ -199,15 +201,15 @@ func TestExportDraft(t *testing.T) {
 	if !strings.Contains(string(rows[0].Payload), `"draft":true`) || strings.Contains(string(rows[0].Payload), `"version"`) {
 		t.Fatalf("payload %s", rows[0].Payload)
 	}
-	if _, err := e.svc.Export(context.Background(), "draft-notes", wire.ArtifactExport{Format: wire.ArtifactExportMD, Draft: true, Version: 1}, human); !server.Invalid.Of(err) {
+	if _, err := e.svc.Export(context.Background(), "draft-notes", art.ArtifactExport{Format: art.ArtifactExportMD, Draft: true, Version: 1}, human); !app.Invalid.Of(err) {
 		t.Fatalf("version with draft gave %v", err)
 	}
 	// The export of a draft loads the draft folder, so a file that lands shows in the next export.
 	draftWrite(t, out.Draft, "doc.md", "# Next\n")
-	if file, err = e.svc.Export(context.Background(), "draft-notes", wire.ArtifactExport{Format: wire.ArtifactExportMD, Draft: true}, human); err != nil || !strings.HasPrefix(string(file.Body), "# Next") {
+	if file, err = e.svc.Export(context.Background(), "draft-notes", art.ArtifactExport{Format: art.ArtifactExportMD, Draft: true}, human); err != nil || !strings.HasPrefix(string(file.Body), "# Next") {
 		t.Fatalf("%v %q", err, file.Body)
 	}
-	if _, err := e.svc.Export(context.Background(), "no-draft", wire.ArtifactExport{Format: wire.ArtifactExportMD, Draft: true}, human); !server.NotFound.Of(err) {
+	if _, err := e.svc.Export(context.Background(), "no-draft", art.ArtifactExport{Format: art.ArtifactExportMD, Draft: true}, human); !app.NotFound.Of(err) {
 		t.Fatalf("an unknown artifact gave %v", err)
 	}
 }
@@ -218,18 +220,18 @@ func TestExportRefusesFormat(t *testing.T) {
 	e := newEnv(t, 0)
 	r := e.renderer()
 	putPage(t, e, "page")
-	e.put(wire.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
+	e.put(art.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
 	for _, c := range []struct {
 		ref string
-		in  wire.ArtifactExport
+		in  art.ArtifactExport
 	}{
-		{"page", wire.ArtifactExport{Format: wire.ArtifactExportDOCX}},
-		{"page", wire.ArtifactExport{Format: wire.ArtifactExportPDF, Paper: "a3"}},
-		{"page", wire.ArtifactExport{Format: "zip"}},
-		{"flow", wire.ArtifactExport{Format: wire.ArtifactExportPNG, Board: "nope.html"}},
+		{"page", art.ArtifactExport{Format: art.ArtifactExportDOCX}},
+		{"page", art.ArtifactExport{Format: art.ArtifactExportPDF, Paper: "a3"}},
+		{"page", art.ArtifactExport{Format: "zip"}},
+		{"flow", art.ArtifactExport{Format: art.ArtifactExportPNG, Board: "nope.html"}},
 	} {
 		_, err := e.svc.Export(context.Background(), c.ref, c.in, human)
-		if !server.Invalid.Of(err) {
+		if !app.Invalid.Of(err) {
 			t.Errorf("%s %+v gave %v", c.ref, c.in, err)
 		}
 	}
@@ -237,7 +239,7 @@ func TestExportRefusesFormat(t *testing.T) {
 		t.Fatalf("a refused export rendered %d page(s)", n)
 	}
 	// One board of the canvas goes out as one PNG.
-	if file, err := e.svc.Export(context.Background(), "flow", wire.ArtifactExport{Format: wire.ArtifactExportPNG, Board: "b.html"}, human); err != nil || file.Name != "flow-v1.png" {
+	if file, err := e.svc.Export(context.Background(), "flow", art.ArtifactExport{Format: art.ArtifactExportPNG, Board: "b.html"}, human); err != nil || file.Name != "flow-v1.png" {
 		t.Fatalf("%v %+v", err, file)
 	}
 }
@@ -247,12 +249,12 @@ func TestExportNoBrowser(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "page")
 	e.svc.SetFindBrowser(func() (string, error) { return "", artifacts.ErrNoRenderer })
-	_, err := e.svc.Export(context.Background(), "page", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, human)
-	if !server.Unavailable.Of(err) || !strings.Contains(err.Error(), "mbp") || !strings.Contains(err.Error(), "Chrome") {
+	_, err := e.svc.Export(context.Background(), "page", art.ArtifactExport{Format: art.ArtifactExportPDF}, human)
+	if !app.Unavailable.Of(err) || !strings.Contains(err.Error(), "mbp") || !strings.Contains(err.Error(), "Chrome") {
 		t.Fatalf("%v", err)
 	}
-	e.put(wire.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes"})
-	if _, err := e.svc.Export(context.Background(), "notes", wire.ArtifactExport{Format: wire.ArtifactExportDOCX}, human); err != nil {
+	e.put(art.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes"})
+	if _, err := e.svc.Export(context.Background(), "notes", art.ArtifactExport{Format: art.ArtifactExportDOCX}, human); err != nil {
 		t.Fatalf("a docx export needs no browser: %v", err)
 	}
 }
@@ -268,12 +270,12 @@ func TestExportOneAtATime(t *testing.T) {
 	putPage(t, e, "one")
 	first := make(chan error, 1)
 	go func() {
-		_, err := e.svc.Export(context.Background(), "one", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, human)
+		_, err := e.svc.Export(context.Background(), "one", art.ArtifactExport{Format: art.ArtifactExportPDF}, human)
 		first <- err
 	}()
 	<-started
-	_, err := e.svc.Export(context.Background(), "one", wire.ArtifactExport{Format: wire.ArtifactExportPNG}, human)
-	if !server.Unavailable.Of(err) || !strings.Contains(err.Error(), "export is running") {
+	_, err := e.svc.Export(context.Background(), "one", art.ArtifactExport{Format: art.ArtifactExportPNG}, human)
+	if !app.Unavailable.Of(err) || !strings.Contains(err.Error(), "export is running") {
 		t.Fatalf("the second export gave %v", err)
 	}
 	close(block)
@@ -281,7 +283,7 @@ func TestExportOneAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.unblock()
-	if _, err := e.svc.Export(context.Background(), "one", wire.ArtifactExport{Format: wire.ArtifactExportPNG}, human); err != nil {
+	if _, err := e.svc.Export(context.Background(), "one", art.ArtifactExport{Format: art.ArtifactExportPNG}, human); err != nil {
 		t.Fatalf("the renderer stayed taken: %v", err)
 	}
 	if rows := e.events.of("artifact.exported"); len(rows) != 2 {
@@ -300,7 +302,7 @@ func TestExportRoute(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/artifacts/ui-preview/export", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		if agent != "" {
-			req.Header.Set(server.AgentHeader, agent)
+			req.Header.Set(webserver.AgentHeader, agent)
 		}
 		v1Mux(e).ServeHTTP(w, req)
 		return w
@@ -314,7 +316,7 @@ func TestExportRoute(t *testing.T) {
 		t.Fatalf("body %q", w.Body.String())
 	}
 	rows := e.events.of("artifact.exported")
-	if len(rows) != 1 || rows[0].ActorType != wire.ActorAgent || rows[0].Actor != "claude/s1" || rows[0].Via == "" {
+	if len(rows) != 1 || rows[0].ActorType != event.ActorAgent || rows[0].Actor != "claude/s1" || rows[0].Via == "" {
 		t.Fatalf("rows %+v", rows)
 	}
 	if w := post(`{"format":"docx"}`, ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "docx") {
@@ -338,9 +340,9 @@ func TestExportRoute(t *testing.T) {
 // unknown token gives 404 and a bad query gives 400 as {error, message}.
 func TestWebExportRoute(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes", Tickets: []string{"ACME-142"}})
 	r, _ := e.svc.Book().ByName("notes")
-	e.put(wire.ArtifactPut{Dir: bundle(t, docFiles), ID: r.ID})
+	e.put(art.ArtifactPut{Dir: bundle(t, docFiles), ID: r.ID})
 	token := r.LinkToken
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -352,7 +354,7 @@ func TestWebExportRoute(t *testing.T) {
 		t.Fatalf("%d %v %q", w.Code, w.Header(), w.Body.String())
 	}
 	rows := e.events.of("artifact.exported")
-	if len(rows) != 1 || rows[0].Actor != "browser" || rows[0].Via != "web" || rows[0].ActorType != wire.ActorHuman || rows[0].Summary != "Exported notes v1 as md" {
+	if len(rows) != 1 || rows[0].Actor != "browser" || rows[0].Via != "web" || rows[0].ActorType != event.ActorHuman || rows[0].Summary != "Exported notes v1 as md" {
 		t.Fatalf("rows %+v", rows)
 	}
 	if w := get("/artifacts/nope/export?format=md"); w.Code != http.StatusNotFound {
@@ -434,7 +436,7 @@ func TestServePageHeaderConfig(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "two")
 	r, _ := e.svc.Book().ByName("two")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
 	token := r.LinkToken
 	// A put from a folder copies the new version into the draft, so the stable link follows it.
 	cfg := pageConfig(t, e, "/artifacts/"+token)
@@ -456,8 +458,8 @@ func TestServePageHeaderConfig(t *testing.T) {
 // TestDetailExportFormats: the detail lists the formats of the latest version, else of the draft, else none.
 func TestDetailExportFormats(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
-	e.put(wire.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes"})
+	e.put(art.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
+	e.put(art.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes"})
 	d, err := e.svc.Detail("flow")
 	if err != nil || strings.Join(formatsOf(d), ",") != "pdf,png,html" {
 		t.Fatalf("%v %+v", err, d.ExportFormats)
@@ -477,7 +479,7 @@ func TestDetailExportFormats(t *testing.T) {
 	}
 }
 
-func formatsOf(d wire.ArtifactDetail) []string {
+func formatsOf(d art.ArtifactDetail) []string {
 	out := make([]string, len(d.ExportFormats))
 	for i, f := range d.ExportFormats {
 		out[i] = string(f)

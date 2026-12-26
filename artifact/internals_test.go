@@ -7,7 +7,8 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/wire"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/session"
 )
 
 // This file gives the tests of package artifact_test the private parts that they read or change.
@@ -89,7 +90,7 @@ func (s *Service) Scopes() []ShareScope                  { return s.scopes() }
 
 func (s *Service) Timeline(rec Record) artifacts.HostTimeline { return s.timeline(rec) }
 
-func (s *Service) PublishMac(rec *Record, version int) wire.ArtifactCopy {
+func (s *Service) PublishMac(rec *Record, version int) art.ArtifactCopy {
 	return s.publishMac(rec, version)
 }
 
@@ -104,11 +105,11 @@ func (f *Feedback) SendRuntime(ctx context.Context, artifact, batch string) {
 	f.sendRuntime(ctx, artifact, batch)
 }
 
-func (l *sessionLinks) View(artifact string, link *SessionLink) wire.ArtifactSessionLink {
+func (l *sessionLinks) View(artifact string, link *SessionLink) art.ArtifactSessionLink {
 	return l.view(artifact, link)
 }
 
-func (l *sessionLinks) Info(s wire.DaemonSession) wire.ArtifactSession { return l.info(s) }
+func (l *sessionLinks) Info(s session.DaemonSession) art.ArtifactSession { return l.info(s) }
 
 func (r *reanchorer) Versions() func(id string) []int     { return r.versions }
 func (r *reanchorer) SetVersions(f func(id string) []int) { r.versions = f }

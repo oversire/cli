@@ -14,7 +14,6 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	art "github.com/oversire/cli/internal/artifact"
-	"github.com/oversire/cli/wire"
 )
 
 // The pages of the re-anchor tests. v2 moves the first button and changes the text of the second. v3 drops the third.
@@ -155,16 +154,16 @@ func TestReanchorKickSerial(t *testing.T) {
 func TestPutReanchorsComments(t *testing.T) {
 	e := newEnv(t, 0)
 	dir := bundle(t, map[string]string{"index.html": pageV1})
-	e.put(wire.ArtifactPut{Dir: dir, Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: dir, Name: "ui-preview", Tickets: []string{"ACME-142"}})
 	rec, _ := e.svc.Book().ByName("ui-preview")
 	com := openComment(t, e, rec.ID, 1, "a")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
 	<-e.svc.Reanchor().Kick(rec.ID)
 	if got := statuses(t, e.comments, rec.ID); !maps.Equal(got, map[string]artifacts.AnchorStatus{com.ID + "@v2": artifacts.AnchorSame}) {
 		t.Fatalf("rows %v", got)
 	}
 	syncs := e.countSyncs()
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
 	<-e.svc.Reanchor().Kick(rec.ID)
 	if got := syncs.Load(); got != 1 {
 		t.Fatalf("%d runs after a put with no change, want 1", got)
@@ -177,7 +176,7 @@ func TestSnapshotReanchors(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "snap")
 	draftWrite(t, out.Draft, "index.html", pageV1)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	com := openComment(t, e, out.Artifact.ID, 1, "a")
 	draftWrite(t, out.Draft, "index.html", pageV2)
 	ans, err := e.svc.SaveSnapshot(context.Background(), out.Artifact.ID, human)
