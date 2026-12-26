@@ -2104,7 +2104,6 @@ The layout:
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
-| `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
 | `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
@@ -2154,7 +2153,7 @@ The layout:
 | `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
 | `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), and the routes and actions of each module (`routes_<area>.go`). |
+| `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), the record rules of the home store (`shapes.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seam of a tracker, the registry and the call gate. It has aliases for the seams of a code host and a CI. |
 | `internal/code` | The types of a code host, the seam `CodeHost`, the event rows of the pull requests and the rules that give the item of a run or a pull request. |

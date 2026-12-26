@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
@@ -28,6 +27,7 @@ import (
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/peertest"
@@ -36,7 +36,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -121,7 +120,7 @@ func (*journal) MarkSent(string) {}
 func serve(t *testing.T, machine string, caller server.Caller) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessionbook.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
+	book := sessionbook.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), engine.NewHints(10), clock)
 	direct := webserver.NewDirectOrders(orders.NewRunner(d, deny{}, &journal{res: map[string]wire.Result{}}, clock).WithKeys(book).WithEnv(d),
 		clock, func() string { return "mbp" })
 	direct.Log = slog.New(slog.DiscardHandler)
@@ -261,7 +260,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), read, nil))
 	r.docs, r.read = d, read
 
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: r.rows})

@@ -22,7 +22,6 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -675,7 +674,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 // With no app, the daemon lists the sessions of a machine.
 func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

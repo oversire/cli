@@ -24,7 +24,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -63,7 +62,7 @@ func TestGroomCommands(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/fleet"
@@ -18,6 +17,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
@@ -233,7 +233,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	fixer := finding.NewFixer(finding.FixOptions{Findings: finding.NewRunner(findings, nil, nil, nil, nil, nil)})
 	acts.Add(webserver.NewFindingRoutes(findings, nil, fixer).Actions()...)
 
-	events := session.NewBook("mbp", "", eventlog.New(10), nil)
+	events := session.NewBook("mbp", "", vendors.NewHints(10), nil)
 	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(context.Context, wire.RunbookRun) {}, nil)
 	engine.Log = c.log
 	app := appDaemon(t, c, append(acts.Routes(), runbook.NewRoutes(engine, func() string { return "" }).Routes()...)...)

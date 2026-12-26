@@ -33,7 +33,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -448,7 +447,7 @@ func TestCloudStateSync(t *testing.T) {
 	data := filepath.Join(dir, "data")
 
 	// The fake cloud: a real store, and the socket of the hints.
-	log, err := fleet.Open(filepath.Join(dir, "cloud.db"), store.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(dir, "cloud.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

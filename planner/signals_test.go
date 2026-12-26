@@ -13,20 +13,19 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -89,7 +88,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	log, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { log.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -103,7 +102,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	feed := docs.New(docs.Config{Store: m, Now: time.Now, Log: quiet})
 	must(feed.PutProject(t.Context(), poll.TrackerRead{Summary: provider.Project{Ref: p, Identifier: "FAKE"},
 		Items: []provider.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
-	book := session.NewBook("mbp", "", eventlog.New(10), nil)
+	book := session.NewBook("mbp", "", vendors.NewHints(10), nil)
 	state := wire.PhaseWorking
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Key: &key, Cwd: &cwd, State: &state})
 	bindings := binding.NewIndex("mbp", quiet)

@@ -20,9 +20,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 	webui "github.com/oversire/cli/web"
 	"github.com/oversire/cli/wire"
 )
@@ -75,7 +75,7 @@ func (f *fakeHooks) Ingest(_ context.Context, harness string, call session.HookC
 
 type fixture struct {
 	s     *Server
-	log   *eventlog.Log
+	log   *vendors.Hints
 	v     *fakeVerifier
 	hooks *fakeHooks
 	loop  *httptest.Server // loopback listener with the guard
@@ -84,7 +84,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, withVerifier bool) *fixture {
 	t.Helper()
-	f := &fixture{log: eventlog.New(10), hooks: &fakeHooks{}}
+	f := &fixture{log: vendors.NewHints(10), hooks: &fakeHooks{}}
 	f.v = &fakeVerifier{callers: map[string]Caller{
 		"good": {DeviceID: "D1", Name: "mba app", Kind: "app", Machine: "mba"},
 		"cli":  {DeviceID: "D2", Name: "oversire CLI on mba", Kind: "cli", Machine: "mba"},
@@ -681,7 +681,7 @@ func TestRun(t *testing.T) {
 	port := freePort(t)
 	off := false
 	s := NewServer(config.ServeConfig{Port: port, Tailscale: &off}, func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} },
-		nil, eventlog.New(10), fakeSessions{}, nil)
+		nil, vendors.NewHints(10), fakeSessions{}, nil)
 	s.Log = discardLog()
 	s.tailnet = staticAddrs{netip.MustParseAddr("127.0.0.1")} // unused: Tailscale is off
 	ctx, cancel := context.WithCancel(context.Background())

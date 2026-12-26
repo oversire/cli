@@ -12,7 +12,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/enhance"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/adapter/peer"
@@ -105,7 +104,7 @@ type parts struct {
 
 	// buildSessionBook
 	rows        *events.Store
-	hints       *eventlog.Log
+	hints       *vendors.Hints
 	book        *session.Book
 	places      *events.Resolver
 	capt        *session.Writer
@@ -476,7 +475,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"capture", p.capt.Run},
 		{"git watch", p.gitRows.Run},
 		{"web base", p.web.Run},
-		{"data files", p.dbs.run},
+		{"data files", func(ctx context.Context) error { return p.dbs.run(ctx, p.auto.Module(p.cfg.Machine())) }},
 		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), c.log).Run},
 		{"account book", p.accBook.Run},
 		{"account outbox", p.accOutbox.Run},

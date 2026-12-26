@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/notify/notices"
@@ -73,6 +74,7 @@ type rig struct {
 	desk      *notices.Desk
 	srv       *screens
 	events    *events.Store
+	core      *store.DB
 	now       time.Time
 	set       settings.Settings
 	home      bool
@@ -110,7 +112,9 @@ func newRig(t *testing.T) *rig {
 		server.Route{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.HostOnly, Handle: record},
 		server.Route{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: record},
 	)
+	r.events, r.core = eventstest.OpenCore(t, clock)
 	r.desk = notices.NewDesk(notices.Sources{
+		Log:       r.events.Log(),
 		Home:      func() bool { return r.home },
 		State:     func() wire.StateOwner { return r.state },
 		Settings:  func() settings.Settings { return r.set },
@@ -122,8 +126,6 @@ func newRig(t *testing.T) *rig {
 		Runs:      func(context.Context) []wire.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
 	}, r.srv, clock)
-	r.events = eventstest.Open(t, clock)
-	r.events.Subscribe(r.desk.Events)
 	return r
 }
 
@@ -264,6 +266,44 @@ func TestNotices(t *testing.T) {
 	r.step()
 	if len(r.desk.Page(shim.Viewer()).Notices) != 0 {
 		t.Fatalf("not home: %+v", r.desk.Page(shim.Viewer()))
+	}
+
+	// A new home gives no notice of the rows that it got before the move.
+	r.add(t, ciDraft("10", "failure"))
+	r.home = true
+	r.step()
+	if got := r.desk.Page(shim.Viewer()).Notices; len(got) != 0 {
+		t.Fatalf("new home: %+v", got)
+	}
+}
+
+// A failed write of the cursor, for example on a full disk, does not send a notice again.
+func TestNoticeCursorWriteFails(t *testing.T) {
+	r := newRig(t)
+	exec := func(query string) {
+		t.Helper()
+		if err := r.core.Tx(t.Context(), func(tx *store.Tx) error {
+			_, err := tx.ExecContext(tx.Context(), query)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.step()
+	exec("CREATE TRIGGER full BEFORE UPDATE ON event_cursors BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+	r.add(t, ciDraft("7", "failure"))
+	r.step()
+	r.step()
+	if len(r.srv.notices) != 1 {
+		t.Fatalf("%d notice frames: %+v", len(r.srv.notices), r.srv.notices)
+	}
+
+	// The next write that works puts the cursor past the row, so a restart does not read it.
+	exec("DROP TRIGGER full")
+	r.step()
+	rows, _, err := r.events.Log().Unread(t.Context(), "notify.notices", []string{"ci.completed"}, time.Time{})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unread %+v %v", rows, err)
 	}
 }
 

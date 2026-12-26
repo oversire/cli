@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
 func TestHintsLiveThroughARestart(t *testing.T) {
 	s, ctx := open(t), context.Background()
-	a := eventlog.New(3)
+	a := vendors.NewHints(3)
 	if err := a.Keep(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestHintsLiveThroughARestart(t *testing.T) {
 		a.Append(wire.ProviderEvent{ID: id, Provider: "github", Kind: "ci", Action: "completed", At: t0})
 	}
 	a.Flush(ctx)
-	b := eventlog.New(3)
+	b := vendors.NewHints(3)
 	if err := b.Keep(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestHintsLiveThroughARestart(t *testing.T) {
 func TestAppendDoesNotWaitForTheStore(t *testing.T) {
 	s := open(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	a := eventlog.New(3)
+	a := vendors.NewHints(3)
 	if err := a.Keep(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestAppendDoesNotWaitForTheStore(t *testing.T) {
 	}
 	cancel()
 	<-stopped
-	b := eventlog.New(3)
+	b := vendors.NewHints(3)
 	if err := b.Keep(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}

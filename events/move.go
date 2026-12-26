@@ -332,7 +332,7 @@ func (m *mover) catchUp(ctx context.Context) (rows int64, last time.Time, err er
 	defer func() { err = errors.Join(err, telemetry.Close()) }()
 	err = m.core.Import(ctx, m.old, func(tx *store.Tx) error {
 		ctx := tx.Context()
-		// The hint seqs stay the same for the readers of eventlog.
+		// The hint seqs stay the same for the readers of the hint ring.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO hints (seq, body) SELECT seq, body FROM old.hints
 			WHERE seq > (SELECT COALESCE(MAX(seq), 0) FROM main.hints)`); err != nil {
 			return err

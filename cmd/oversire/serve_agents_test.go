@@ -19,7 +19,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/usage/prices"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -57,7 +56,7 @@ func agentActions(t *testing.T) *webserver.ActionBook {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), nil)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

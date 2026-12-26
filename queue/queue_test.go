@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
@@ -29,6 +28,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/peertest"
@@ -39,7 +39,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -88,7 +87,7 @@ func (*journal) MarkSent(string)                {}
 func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessionbook.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
+	book := sessionbook.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), engine.NewHints(10), clock)
 	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
@@ -261,7 +260,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
 		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
-	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), webserver.RecordShapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(r.dir, "settings.json"), Machine: "mbp", Rows: r.rows})
@@ -320,7 +319,7 @@ func newRig(t *testing.T) *rig {
 // open makes a queue on a new open of the store, as a daemon start does.
 func (r *rig) open() {
 	r.t.Helper()
-	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), webserver.RecordShapes(), clock)
 	if err != nil {
 		r.t.Fatal(err)
 	}

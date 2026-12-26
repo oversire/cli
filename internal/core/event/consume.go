@@ -284,6 +284,41 @@ func (r *consumption) nextRetry(ctx context.Context) (time.Time, error) {
 	return time.UnixMilli(at.Int64), nil
 }
 
+// Unread gives the rows of the kinds after the cursor name, with a time of since or later, for a reader that does
+// its work outside a transaction. done moves the cursor past them. Call it after the work: a restart before that
+// gives the rows again. A new cursor starts at the head.
+func (l *Log) Unread(ctx context.Context, name string, kinds []string, since time.Time) (rows []Row, done func() error, err error) {
+	after, ok, err := l.cursor(ctx, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	head, err := l.Head(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		after = head
+		if err := l.moveCursor(ctx, name, head); err != nil {
+			return nil, nil, err
+		}
+	}
+	var f filter
+	f.add("seq > ? AND seq <= ? AND at >= ?", after, head, since.UnixMilli())
+	f.kinds("+kind", kinds)
+	rows, err = l.rows(ctx, f, "seq", -1) // no limit: since bounds the rows
+	if err != nil {
+		return nil, nil, err
+	}
+	// The work of the rows is done, also when ctx ends now.
+	ctx = context.WithoutCancel(ctx)
+	return rows, func() error {
+		if len(rows) == 0 && head-after < saveEvery {
+			return nil
+		}
+		return l.moveCursor(ctx, name, head)
+	}, nil
+}
+
 const (
 	FrameEvent = "event"
 	FrameLive  = "live" // the reader is at the head: at the start, after a gap and after rows of no topic
