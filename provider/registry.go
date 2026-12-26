@@ -8,13 +8,10 @@ import (
 )
 
 type (
-	Layer         = vendors.Layer
-	Field         = vendors.Field
-	Account       = vendors.Account
-	Descriptor    = vendors.Descriptor
-	VendorCLI     = vendors.VendorCLI
-	VendorRelease = vendors.VendorRelease
-	Registry      = vendors.Registry
+	Layer      = vendors.Layer
+	Account    = vendors.Account
+	Descriptor = vendors.Descriptor
+	Registry   = vendors.Registry
 )
 
 const (
@@ -25,10 +22,6 @@ const (
 	AuthBuiltin    = vendors.AuthBuiltin
 	BuiltinID      = vendors.BuiltinID
 	BuiltinAccount = vendors.BuiltinAccount
-
-	FieldText   = vendors.FieldText
-	FieldSecret = vendors.FieldSecret
-	FieldURL    = vendors.FieldURL
 )
 
 // NewRegistry makes the registry. Each Make also checks that the adapter has the interface of its layer. It panics on

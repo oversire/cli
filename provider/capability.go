@@ -16,20 +16,18 @@ type Capability = vendors.Capability
 
 // The capabilities of a tracker. internal/tracker/source holds them.
 const (
-	CapPriority            = source.CapPriority
-	CapSubItems            = source.CapSubItems
-	CapDates               = source.CapDates
-	CapEstimate            = source.CapEstimate
-	CapIntake              = source.CapIntake
-	CapLabels              = source.CapLabels
-	CapRelations           = source.CapRelations
-	CapProjectSettingsEdit = source.CapProjectSettingsEdit
-	CapEpics               = source.CapEpics
-	CapEpicHealth          = source.CapEpicHealth
-	CapAttachmentRemove    = source.CapAttachmentRemove
-	CapCommentEdit         = source.CapCommentEdit
-	CapLinkRemove          = source.CapLinkRemove
-	CapItemRemove          = source.CapItemRemove
+	CapPriority         = source.CapPriority
+	CapSubItems         = source.CapSubItems
+	CapDates            = source.CapDates
+	CapEstimate         = source.CapEstimate
+	CapIntake           = source.CapIntake
+	CapLabels           = source.CapLabels
+	CapEpics            = source.CapEpics
+	CapEpicHealth       = source.CapEpicHealth
+	CapAttachmentRemove = source.CapAttachmentRemove
+	CapCommentEdit      = source.CapCommentEdit
+	CapLinkRemove       = source.CapLinkRemove
+	CapItemRemove       = source.CapItemRemove
 )
 
 // The flags of a code host and a CI: they have no interface.

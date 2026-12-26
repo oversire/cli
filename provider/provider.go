@@ -1,5 +1,5 @@
 // Package provider holds the seams of a tracker, a code host and a CI: each is an alias of its new package. internal/vendors holds the registry of the
-// vendors. internal/adapter holds the GitHub and Plane adapters. Each other tracker adapter is a package below this one.
+// vendors. internal/adapter holds the adapters.
 package provider
 
 import (

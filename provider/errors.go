@@ -1,10 +1,6 @@
 package provider
 
-import (
-	"net/http"
-
-	"github.com/oversire/cli/internal/vendors"
-)
+import "github.com/oversire/cli/internal/vendors"
 
 // The kinds of an Error. Test with errors.Is, and read the details with errors.As(err, *Error).
 var (
@@ -13,7 +9,6 @@ var (
 	ErrNotFound     = vendors.ErrNotFound
 	ErrRateLimited  = vendors.ErrRateLimited
 	ErrUnsupported  = vendors.ErrUnsupported
-	ErrTransport    = vendors.ErrTransport
 	ErrDecoding     = vendors.ErrDecoding
 	ErrVendor       = vendors.ErrVendor
 	ErrStale        = vendors.ErrStale
@@ -25,19 +20,8 @@ var (
 	RateLimited = vendors.RateLimited
 	Vendor      = vendors.Vendor
 	Transport   = vendors.Transport
-	Decoding    = vendors.Decoding
 	Code        = vendors.Code
-)
-
-const (
-	CodeIntakeOff     = vendors.CodeIntakeOff
-	CodePendingIntake = vendors.CodePendingIntake
 )
 
 // Error is the error of each adapter.
 type Error = vendors.Error
-
-// StatusError maps an HTTP status. It gives nil for 2xx and 304. Only an ErrVendor keeps message.
-func StatusError(status int, h http.Header, message string) error {
-	return vendors.StatusError(status, vendors.RetryAfter(h.Get("Retry-After")), message)
-}

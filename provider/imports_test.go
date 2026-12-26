@@ -14,8 +14,6 @@ import (
 const module = "github.com/oversire/cli/"
 
 const (
-	// obs writes the line of a vendor call, so provider and each adapter can import it.
-	obsPkg = module + "internal/core/obs"
 	// vendorsPkg holds the adapter types, the registry and the call budget.
 	vendorsPkg = module + "internal/vendors"
 	// checksPkg holds the seam of a CI, codePkg that of a code host.
@@ -31,34 +29,11 @@ type goImport struct {
 	path string
 }
 
-// adapterOf gives the adapter folder that holds dir, or "".
-func adapterOf(dir string) string {
-	rest, ok := strings.CutPrefix(dir, "provider/")
-	name, _, _ := strings.Cut(rest, "/")
-	if !ok || name == "providertest" {
-		return ""
-	}
-	return "provider/" + name
-}
-
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
 		"provider imports only the standard library, wire, internal/vendors, internal/code, internal/checks and internal/tracker/source": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
 			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != codePkg && i.path != checksPkg && i.path != sourcePkg
-		},
-		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
-			local, ok := strings.CutPrefix(i.path, module)
-			a := adapterOf(i.dir)
-			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg
-		},
-		"no adapter imports os/exec": func(i goImport) bool {
-			return adapterOf(i.dir) != "" && i.path == "os/exec"
-		},
-		"only cmd/oversire imports an adapter": func(i goImport) bool {
-			local, _ := strings.CutPrefix(i.path, module)
-			a := adapterOf(local)
-			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a
 		},
 		"no production file imports providertest": func(i goImport) bool {
 			return !i.test && i.path == module+"provider/providertest"
