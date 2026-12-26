@@ -15,31 +15,32 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // fakeSource sends what the test puts into out.
 type fakeSource struct {
-	caps Caps
+	caps runtime.Caps
 
 	mu       sync.Mutex
 	attaches int
-	out      chan Chunk
+	out      chan runtime.Chunk
 	writes   []string
-	controls []*Viewport
+	controls []*runtime.Viewport
 }
 
-func newFakeSource(caps Caps) *fakeSource {
-	return &fakeSource{caps: caps, out: make(chan Chunk, 1024)}
+func newFakeSource(caps runtime.Caps) *fakeSource {
+	return &fakeSource{caps: caps, out: make(chan runtime.Chunk, 1024)}
 }
 
-func (f *fakeSource) Attach(ctx context.Context, v Viewport) (Snapshot, <-chan Chunk, error) {
+func (f *fakeSource) Attach(ctx context.Context, v runtime.Viewport) (runtime.Snapshot, <-chan runtime.Chunk, error) {
 	f.mu.Lock()
 	f.attaches++
 	n := f.attaches
 	f.mu.Unlock()
-	ch := make(chan Chunk)
+	ch := make(chan runtime.Chunk)
 	go func() {
 		defer close(ch)
 		for {
@@ -58,7 +59,7 @@ func (f *fakeSource) Attach(ctx context.Context, v Viewport) (Snapshot, <-chan C
 			}
 		}
 	}()
-	return Snapshot{Data: []byte("snap" + strings.Repeat("!", n-1)), Size: Viewport{80, 24}}, ch, nil
+	return runtime.Snapshot{Data: []byte("snap" + strings.Repeat("!", n-1)), Size: runtime.Viewport{Cols: 80, Rows: 24}}, ch, nil
 }
 
 func (f *fakeSource) Write(_ context.Context, p []byte) error {
@@ -68,19 +69,19 @@ func (f *fakeSource) Write(_ context.Context, p []byte) error {
 	return nil
 }
 
-func (f *fakeSource) Control(_ context.Context, v *Viewport) error {
+func (f *fakeSource) Control(_ context.Context, v *runtime.Viewport) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.controls = append(f.controls, v)
 	return nil
 }
 
-func (f *fakeSource) Caps() Caps { return f.caps }
+func (f *fakeSource) Caps() runtime.Caps { return f.caps }
 
-func (f *fakeSource) state() (int, []string, []*Viewport) {
+func (f *fakeSource) state() (int, []string, []*runtime.Viewport) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.attaches, append([]string(nil), f.writes...), append([]*Viewport(nil), f.controls...)
+	return f.attaches, append([]string(nil), f.writes...), append([]*runtime.Viewport(nil), f.controls...)
 }
 
 type fakeTurns struct {
@@ -120,20 +121,20 @@ func (f *fakeTurns) Send(_ context.Context, text string) error {
 }
 
 type fakeOpener struct {
-	terminal func() Source
-	chat     TurnSource
+	terminal func() runtime.Source
+	chat     runtime.TurnSource
 }
 
-func (o fakeOpener) Terminal(context.Context, wire.DaemonSession) (Source, error) {
+func (o fakeOpener) Terminal(context.Context, wire.DaemonSession) (runtime.Source, error) {
 	if o.terminal == nil {
-		return nil, ErrNoView
+		return nil, runtime.ErrNoView
 	}
 	return o.terminal(), nil
 }
 
-func (o fakeOpener) Chat(context.Context, wire.DaemonSession) (TurnSource, error) {
+func (o fakeOpener) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
 	if o.chat == nil {
-		return nil, ErrNoView
+		return nil, runtime.ErrNoView
 	}
 	return o.chat, nil
 }
@@ -164,7 +165,7 @@ func (c *clock) add(d time.Duration) {
 
 func noHold(server.Caller, *websocket.Conn) func() { return func() {} }
 
-func newServer(t *testing.T, open Opener, now func() time.Time) *httptest.Server {
+func newServer(t *testing.T, open runtime.Opener, now func() time.Time) *httptest.Server {
 	t.Helper()
 	api := NewAPI(book{"s-1": {ID: "s-1", Runtime: "orca"}}, open, noHold, now)
 	mux := http.NewServeMux()
@@ -289,8 +290,8 @@ func isLease(h wire.LeaseHolder) func(frame) bool {
 }
 
 func TestAttachSnapshotThenOutputInOrder(t *testing.T) {
-	src := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
-	srv := newServer(t, fakeOpener{terminal: func() Source { return src }}, time.Now)
+	src := newFakeSource(runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+	srv := newServer(t, fakeOpener{terminal: func() runtime.Source { return src }}, time.Now)
 	c := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal, Cols: 100, Rows: 30})
 
 	at, ok := c.next().msg.(wire.StreamAttached)
@@ -302,27 +303,27 @@ func TestAttachSnapshotThenOutputInOrder(t *testing.T) {
 		t.Fatalf("snapshot %+v", snap)
 	}
 	c.until(isLease(wire.HolderNone))
-	src.out <- Chunk{Output: []byte("ab")}
-	src.out <- Chunk{Output: []byte("cde")}
+	src.out <- runtime.Chunk{Output: []byte("ab")}
+	src.out <- runtime.Chunk{Output: []byte("cde")}
 	if f := c.next(); f.op != wire.OpOutput || f.data != "ab" || f.seq != 6 {
 		t.Fatalf("output %+v", f)
 	}
 	if f := c.next(); f.data != "cde" || f.seq != 9 {
 		t.Fatalf("output %+v", f)
 	}
-	src.out <- Chunk{Resized: &Viewport{90, 20}}
+	src.out <- runtime.Chunk{Resized: &runtime.Viewport{Cols: 90, Rows: 20}}
 	if r, ok := c.next().msg.(wire.StreamResized); !ok || r.Cols != 90 {
 		t.Fatalf("resized %+v", r)
 	}
-	src.out <- Chunk{Ended: "exited"}
+	src.out <- runtime.Chunk{Ended: "exited"}
 	if e, ok := c.next().msg.(wire.StreamEnded); !ok || e.Reason != "exited" {
 		t.Fatalf("ended %+v", e)
 	}
 }
 
 func TestInputAndWritable(t *testing.T) {
-	src := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
-	srv := newServer(t, fakeOpener{terminal: func() Source { return src }}, time.Now)
+	src := newFakeSource(runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+	srv := newServer(t, fakeOpener{terminal: func() runtime.Source { return src }}, time.Now)
 	c := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal})
 	c.until(isLease(wire.HolderNone))
 	c.input("ls\r")
@@ -332,8 +333,8 @@ func TestInputAndWritable(t *testing.T) {
 		t.Fatalf("writes %q", w)
 	}
 
-	ro := newFakeSource(Caps{Source: wire.SourcePoll})
-	srv2 := newServer(t, fakeOpener{terminal: func() Source { return ro }}, time.Now)
+	ro := newFakeSource(runtime.Caps{Source: wire.SourcePoll})
+	srv2 := newServer(t, fakeOpener{terminal: func() runtime.Source { return ro }}, time.Now)
 	c2 := dial(t, srv2, wire.StreamAttach{View: wire.ViewTerminal})
 	c2.input("x")
 	if e, ok := c2.until(func(f frame) bool { _, ok := f.msg.(wire.StreamError); return ok }).msg.(wire.StreamError); !ok || e.Code != "notWritable" {
@@ -346,8 +347,8 @@ func TestInputAndWritable(t *testing.T) {
 }
 
 func TestInputAndFramesKeepTheClientOrder(t *testing.T) {
-	src := newFakeSource(Caps{Source: wire.SourceStream, Writable: true})
-	srv := newServer(t, fakeOpener{terminal: func() Source { return src }}, time.Now)
+	src := newFakeSource(runtime.Caps{Source: wire.SourceStream, Writable: true})
+	srv := newServer(t, fakeOpener{terminal: func() runtime.Source { return src }}, time.Now)
 	c := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal})
 	c.until(isLease(wire.HolderNone))
 	var want []string
@@ -368,13 +369,13 @@ func TestInputAndFramesKeepTheClientOrder(t *testing.T) {
 }
 
 func TestCreditsStopAndStartTheFlow(t *testing.T) {
-	src := newFakeSource(Caps{Source: wire.SourceStream})
-	srv := newServer(t, fakeOpener{terminal: func() Source { return src }}, time.Now)
+	src := newFakeSource(runtime.Caps{Source: wire.SourceStream})
+	srv := newServer(t, fakeOpener{terminal: func() runtime.Source { return src }}, time.Now)
 	c := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal})
 	c.until(isLease(wire.HolderNone))
 	block := strings.Repeat("x", 64<<10)
 	for range 10 {
-		src.out <- Chunk{Output: []byte(block)}
+		src.out <- runtime.Chunk{Output: []byte(block)}
 	}
 	var last uint64
 	for range 8 { // 8 × 64 KiB plus the snapshot is over 512 KiB
@@ -391,13 +392,13 @@ func TestCreditsStopAndStartTheFlow(t *testing.T) {
 
 func TestLagGivesANewSnapshot(t *testing.T) {
 	clk := &clock{t: time.Unix(1000, 0)}
-	src := newFakeSource(Caps{Source: wire.SourceStream})
-	srv := newServer(t, fakeOpener{terminal: func() Source { return src }}, clk.now)
+	src := newFakeSource(runtime.Caps{Source: wire.SourceStream})
+	srv := newServer(t, fakeOpener{terminal: func() runtime.Source { return src }}, clk.now)
 	c := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal})
 	c.until(isLease(wire.HolderNone))
 	block := strings.Repeat("x", 64<<10)
 	for range 12 {
-		src.out <- Chunk{Output: []byte(block)}
+		src.out <- runtime.Chunk{Output: []byte(block)}
 	}
 	var last uint64
 	for range 8 {
@@ -417,13 +418,13 @@ func TestLagGivesANewSnapshot(t *testing.T) {
 }
 
 func TestLeaseRules(t *testing.T) {
-	a := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
-	b := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
-	srcs := make(chan Source, 2)
+	a := newFakeSource(runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+	b := newFakeSource(runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+	srcs := make(chan runtime.Source, 2)
 	srcs <- a
 	srcs <- b
 	clk := &clock{t: time.Unix(1000, 0)}
-	srv := newServer(t, fakeOpener{terminal: func() Source { return <-srcs }}, clk.now)
+	srv := newServer(t, fakeOpener{terminal: func() runtime.Source { return <-srcs }}, clk.now)
 	ca := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal})
 	ca.until(isLease(wire.HolderNone))
 	cb := dial(t, srv, wire.StreamAttach{View: wire.ViewTerminal})
@@ -432,10 +433,10 @@ func TestLeaseRules(t *testing.T) {
 	ca.json(wire.StreamControl{Cols: 120, Rows: 40})
 	ca.until(isLease(wire.HolderYou))
 	cb.until(isLease(wire.HolderOther))
-	if _, _, ctl := a.state(); len(ctl) != 1 || *ctl[0] != (Viewport{120, 40}) {
+	if _, _, ctl := a.state(); len(ctl) != 1 || *ctl[0] != (runtime.Viewport{Cols: 120, Rows: 40}) {
 		t.Fatalf("controls %v", ctl)
 	}
-	a.out <- Chunk{TakeBack: true}
+	a.out <- runtime.Chunk{TakeBack: true}
 	ca.until(isLease(wire.HolderDesktop))
 	cb.until(isLease(wire.HolderDesktop))
 
@@ -654,10 +655,10 @@ func TestStreamReadOnly(t *testing.T) {
 		{wire.WebFull, wire.ViewChat, true},
 	} {
 		t.Run(string(tc.access)+"/"+string(tc.view), func(t *testing.T) {
-			src := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+			src := newFakeSource(runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
 			chat := &fakeTurns{live: make(chan wire.SessionTurn)}
 			held := make(chan server.Caller, 1)
-			api := NewAPI(book{"s-1": {ID: "s-1"}}, fakeOpener{terminal: func() Source { return src }, chat: chat},
+			api := NewAPI(book{"s-1": {ID: "s-1"}}, fakeOpener{terminal: func() runtime.Source { return src }, chat: chat},
 				func(c server.Caller, _ *websocket.Conn) func() { held <- c; return func() {} }, time.Now)
 			mux := http.NewServeMux()
 			for _, r := range api.Routes() {
@@ -734,7 +735,7 @@ func TestStreamRelay(t *testing.T) {
 	// relay gives a home with one member and a viewer of the session of the member. held gets the viewer socket.
 	relay := func(t *testing.T, src *fakeSource, access wire.WebAccess, agent string) (*client, chan *websocket.Conn) {
 		t.Helper()
-		member := newServer(t, fakeOpener{terminal: func() Source { return src }}, time.Now)
+		member := newServer(t, fakeOpener{terminal: func() runtime.Source { return src }}, time.Now)
 		held := make(chan *websocket.Conn, 1)
 		api := NewAPI(book{}, fakeOpener{}, noHold, time.Now)
 		api.Relay = NewRelay(members{"mini": member.URL}, func(_ server.Caller, conn *websocket.Conn) func() {
@@ -771,7 +772,7 @@ func TestStreamRelay(t *testing.T) {
 		c.json(wire.StreamAttach{View: wire.ViewTerminal, Cols: 100, Rows: 30})
 		return c, held
 	}
-	caps := Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
+	caps := runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
 
 	for _, tc := range []struct {
 		name     string
@@ -808,7 +809,7 @@ func TestStreamRelay(t *testing.T) {
 			// The ack reaches the member: it sends no more than its credit without one.
 			block := strings.Repeat("x", 64<<10)
 			for range 10 {
-				src.out <- Chunk{Output: []byte(block)}
+				src.out <- runtime.Chunk{Output: []byte(block)}
 			}
 			var last uint64
 			for range 8 {
@@ -818,7 +819,7 @@ func TestStreamRelay(t *testing.T) {
 				t.Fatal("the member sent over the credit")
 			}
 			c.json(wire.StreamAck{Seq: last})
-			src.out <- Chunk{Ended: "exited"}
+			src.out <- runtime.Chunk{Ended: "exited"}
 			c.until(func(f frame) bool { _, ok := f.msg.(wire.StreamEnded); return ok })
 			if _, err := c.read(5 * time.Second); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
 				t.Fatal("the close of the member did not pass", err)

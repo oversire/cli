@@ -38,6 +38,7 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
@@ -58,7 +59,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
@@ -326,7 +326,7 @@ type parts struct {
 	ciNotify  *ci.Notifier
 
 	// buildSessionAPI
-	runtimeAPI *runtime.API
+	runtimeAPI *webserver.Runtimes
 
 	// buildRunners
 	workers  *worker.Engine

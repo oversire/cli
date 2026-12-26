@@ -8,7 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 )
 
 // The Capability raw values of the app that the parts of a runtime give.
@@ -43,7 +44,7 @@ func Capabilities(rt Runtime) []string {
 	if _, ok := rt.(WorkspaceRemover); ok {
 		caps = append(caps, CapRemoveWorkspace)
 	}
-	if _, ok := rt.(Streamer); ok {
+	if _, ok := rt.(Opener); ok {
 		caps = append(caps, CapSessionStream)
 	}
 	if _, ok := rt.(Handoverer); ok {
@@ -56,9 +57,9 @@ func Capabilities(rt Runtime) []string {
 }
 
 // Status gives each runtime in the order of IDs. A runtime with no Prober is installed and reachable.
-func (r *Registry) Status(ctx context.Context) []wire.DaemonRuntime {
+func (r *Registry) Status(ctx context.Context) []session.DaemonRuntime {
 	ids := r.IDs()
-	out := make([]wire.DaemonRuntime, len(ids))
+	out := make([]session.DaemonRuntime, len(ids))
 	r.each(ids, func(i int, rt Runtime) { out[i] = probe(ctx, rt) })
 	return out
 }
@@ -91,7 +92,7 @@ func (r *Registry) Pick(ctx context.Context, id string) (string, error) {
 }
 
 // Handover moves session id in the runtime that has it.
-func (r *Registry) Handover(ctx context.Context, id string, view wire.SessionView) error {
+func (r *Registry) Handover(ctx context.Context, id string, view session.SessionView) error {
 	for _, rid := range r.IDs() {
 		h, ok := r.byID[rid].(Handoverer)
 		if !ok {
@@ -105,7 +106,7 @@ func (r *Registry) Handover(ctx context.Context, id string, view wire.SessionVie
 }
 
 // Inspect reads the asks, tokens and times of session s from its runtime.
-func (r *Registry) Inspect(ctx context.Context, s wire.DaemonSession) (Inspection, error) {
+func (r *Registry) Inspect(ctx context.Context, s session.DaemonSession) (Inspection, error) {
 	o, ref, err := r.oversight(s)
 	if err != nil {
 		return Inspection{}, err
@@ -114,7 +115,7 @@ func (r *Registry) Inspect(ctx context.Context, s wire.DaemonSession) (Inspectio
 }
 
 // Escalate shows the open ask of session s (q nil), or sets q as its open question.
-func (r *Registry) Escalate(ctx context.Context, s wire.DaemonSession, q *wire.RunnerQuestion) error {
+func (r *Registry) Escalate(ctx context.Context, s session.DaemonSession, q *session.RunnerQuestion) error {
 	o, ref, err := r.oversight(s)
 	if err != nil {
 		return err
@@ -122,24 +123,24 @@ func (r *Registry) Escalate(ctx context.Context, s wire.DaemonSession, q *wire.R
 	return o.Escalate(ctx, ref, q)
 }
 
-func (r *Registry) oversight(s wire.DaemonSession) (Oversight, wire.SessionRef, error) {
+func (r *Registry) oversight(s session.DaemonSession) (Oversight, session.SessionRef, error) {
 	rt, ok := r.byID[s.Runtime]
 	if !ok {
-		return nil, wire.SessionRef{}, fmt.Errorf("%w: %s", ErrNoRuntime, s.Runtime)
+		return nil, session.SessionRef{}, fmt.Errorf("%w: %s", ErrNoRuntime, s.Runtime)
 	}
 	o, ok := rt.(Oversight)
 	if !ok {
-		return nil, wire.SessionRef{}, ErrUnsupported
+		return nil, session.SessionRef{}, ErrUnsupported
 	}
 	ref := s.Ref()
 	return o, ref, nil
 }
 
 // Retry connects the live view of runtime id again, when it can, and gives its new state.
-func (r *Registry) Retry(ctx context.Context, id string) (wire.DaemonRuntime, error) {
+func (r *Registry) Retry(ctx context.Context, id string) (session.DaemonRuntime, error) {
 	rt, ok := r.byID[id]
 	if !ok {
-		return wire.DaemonRuntime{}, ErrNoRuntime
+		return session.DaemonRuntime{}, ErrNoRuntime
 	}
 	if sr, ok := rt.(StreamRetrier); ok {
 		sr.RetryStream(ctx)
@@ -153,22 +154,22 @@ type ErrPair struct{ Err error }
 func (e ErrPair) Error() string { return e.Err.Error() }
 
 // Pair keeps the pairing link of runtime id, when it takes one, and gives its new state.
-func (r *Registry) Pair(ctx context.Context, id, link string) (wire.DaemonRuntime, error) {
+func (r *Registry) Pair(ctx context.Context, id, link string) (session.DaemonRuntime, error) {
 	sp, err := r.pairer(id)
 	if err != nil {
-		return wire.DaemonRuntime{}, err
+		return session.DaemonRuntime{}, err
 	}
 	if err := sp.PairStream(ctx, link); err != nil {
-		return wire.DaemonRuntime{}, ErrPair{err}
+		return session.DaemonRuntime{}, ErrPair{err}
 	}
 	return probe(ctx, r.byID[id]), nil
 }
 
 // Unpair forgets the pairing of runtime id.
-func (r *Registry) Unpair(ctx context.Context, id string) (wire.DaemonRuntime, error) {
+func (r *Registry) Unpair(ctx context.Context, id string) (session.DaemonRuntime, error) {
 	sp, err := r.pairer(id)
 	if err != nil {
-		return wire.DaemonRuntime{}, err
+		return session.DaemonRuntime{}, err
 	}
 	sp.UnpairStream(ctx)
 	return probe(ctx, r.byID[id]), nil
@@ -186,8 +187,8 @@ func (r *Registry) pairer(id string) (StreamPairer, error) {
 	return sp, nil
 }
 
-func probe(ctx context.Context, rt Runtime) wire.DaemonRuntime {
-	d := wire.DaemonRuntime{ID: rt.ID(), Name: rt.ID(), Installed: true, Reachable: true}
+func probe(ctx context.Context, rt Runtime) session.DaemonRuntime {
+	d := session.DaemonRuntime{ID: rt.ID(), Name: rt.ID(), Installed: true, Reachable: true}
 	if p, ok := rt.(Prober); ok {
 		d = p.Probe(ctx)
 		d.ID = rt.ID()
@@ -204,8 +205,8 @@ func probe(ctx context.Context, rt Runtime) wire.DaemonRuntime {
 }
 
 // Repos gives the repos of each Catalog runtime. A runtime that fails gives no repos.
-func (r *Registry) Repos(ctx context.Context) wire.DaemonReposPage {
-	page := wire.DaemonReposPage{Repos: []wire.DaemonRepo{}}
+func (r *Registry) Repos(ctx context.Context) session.DaemonReposPage {
+	page := session.DaemonReposPage{Repos: []session.DaemonRepo{}}
 	var mu sync.Mutex
 	r.each(r.IDs(), func(_ int, rt Runtime) {
 		c, ok := rt.(Catalog)
@@ -224,16 +225,16 @@ func (r *Registry) Repos(ctx context.Context) wire.DaemonReposPage {
 }
 
 // Workspaces gives the workspaces of each Catalog runtime. A runtime that fails is in Errors.
-func (r *Registry) Workspaces(ctx context.Context) wire.DaemonWorkspacesPage {
+func (r *Registry) Workspaces(ctx context.Context) session.DaemonWorkspacesPage {
 	ids := r.IDs()
-	lists := make([][]wire.DaemonWorkspace, len(ids))
+	lists := make([][]session.DaemonWorkspace, len(ids))
 	errs := make([]error, len(ids))
 	r.each(ids, func(i int, rt Runtime) {
 		if c, ok := rt.(Catalog); ok {
 			lists[i], errs[i] = r.cache.Workspaces(ctx, rt.ID(), c)
 		}
 	})
-	page := wire.DaemonWorkspacesPage{Workspaces: []wire.DaemonWorkspace{}}
+	page := session.DaemonWorkspacesPage{Workspaces: []session.DaemonWorkspace{}}
 	for i, id := range ids {
 		if errs[i] != nil {
 			if page.Errors == nil {
@@ -248,21 +249,21 @@ func (r *Registry) Workspaces(ctx context.Context) wire.DaemonWorkspacesPage {
 }
 
 // RemoveWorkspace removes the workspace id of the runtime in rm.
-func (r *Registry) RemoveWorkspace(ctx context.Context, id string, rm wire.WorkspaceRemove) (wire.WorkspaceRemoval, error) {
+func (r *Registry) RemoveWorkspace(ctx context.Context, id string, rm session.WorkspaceRemove) (session.WorkspaceRemoval, error) {
 	rt, ok := r.byID[rm.Runtime]
 	if !ok {
-		return wire.WorkspaceRemoval{}, fmt.Errorf("%w: %s", ErrNoRuntime, rm.Runtime)
+		return session.WorkspaceRemoval{}, fmt.Errorf("%w: %s", ErrNoRuntime, rm.Runtime)
 	}
 	wr, ok := rt.(WorkspaceRemover)
 	if !ok {
-		return wire.WorkspaceRemoval{}, ErrUnsupported
+		return session.WorkspaceRemoval{}, ErrUnsupported
 	}
 	defer r.cache.Changed(rm.Runtime)
 	return wr.RemoveWorkspace(ctx, id, rm.Force, rm.RunHooks)
 }
 
 // Reveal shows the session in the runtime of its account provider.
-func (r *Registry) Reveal(ctx context.Context, s wire.SessionRef) error {
+func (r *Registry) Reveal(ctx context.Context, s session.SessionRef) error {
 	rt, ok := r.byID[s.Workspace.Account.Provider]
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNoRuntime, s.Workspace.Account.Provider)
@@ -275,29 +276,29 @@ func (r *Registry) Reveal(ctx context.Context, s wire.SessionRef) error {
 }
 
 // Agents gives the agent kinds of the runtime id. An empty list has a reason.
-func (r *Registry) Agents(ctx context.Context, id string) (wire.RuntimeAgentsPage, error) {
+func (r *Registry) Agents(ctx context.Context, id string) (session.RuntimeAgentsPage, error) {
 	k, err := r.agentKinds(id)
 	if err != nil {
-		return wire.RuntimeAgentsPage{}, err
+		return session.RuntimeAgentsPage{}, err
 	}
 	agents, err := k.Agents(ctx)
 	if err != nil {
-		return wire.RuntimeAgentsPage{}, err
+		return session.RuntimeAgentsPage{}, err
 	}
-	page := wire.RuntimeAgentsPage{Runtime: id, Agents: agents}
+	page := session.RuntimeAgentsPage{Runtime: id, Agents: agents}
 	if len(agents) == 0 {
-		page.Agents, page.Reason = []wire.RuntimeAgent{}, "The runtime lists no agent."
+		page.Agents, page.Reason = []session.RuntimeAgent{}, "The runtime lists no agent."
 	}
 	return page, nil
 }
 
-// AgentModels gives the models of the agent kind agent on the runtime id. repo limits them to the workspace of that repo.
-func (r *Registry) AgentModels(ctx context.Context, id, agent, repo string) (wire.AgentModels, error) {
+// AgentModels gives the models of the agent kind on the runtime id. repo limits them to the workspace of that repo.
+func (r *Registry) AgentModels(ctx context.Context, id, kind, repo string) (agent.AgentModels, error) {
 	k, err := r.agentKinds(id)
 	if err != nil {
-		return wire.AgentModels{}, err
+		return agent.AgentModels{}, err
 	}
-	return k.AgentModels(ctx, agent, repo)
+	return k.AgentModels(ctx, kind, repo)
 }
 
 func (r *Registry) agentKinds(id string) (AgentKinds, error) {
@@ -340,22 +341,22 @@ const (
 // Many parallel calls make one fetch. A failed fetch gives the last good list. A call after the TTL gives an
 // old list at once when it is young enough, and a fetch runs in the background.
 type CatalogCache struct {
-	repos      *Shared[[]wire.DaemonRepo]
-	workspaces *Shared[[]wire.DaemonWorkspace]
+	repos      *Shared[[]session.DaemonRepo]
+	workspaces *Shared[[]session.DaemonWorkspace]
 }
 
 func NewCatalogCache(now func() time.Time) *CatalogCache {
 	return &CatalogCache{
-		repos:      NewShared[[]wire.DaemonRepo](reposTTL, catalogLimit, true, now).ServeStale(reposStale),
-		workspaces: NewShared[[]wire.DaemonWorkspace](workspacesTTL, catalogLimit, true, now).ServeStale(workspacesStale),
+		repos:      NewShared[[]session.DaemonRepo](reposTTL, catalogLimit, true, now).ServeStale(reposStale),
+		workspaces: NewShared[[]session.DaemonWorkspace](workspacesTTL, catalogLimit, true, now).ServeStale(workspacesStale),
 	}
 }
 
-func (c *CatalogCache) Repos(ctx context.Context, id string, cat Catalog) ([]wire.DaemonRepo, error) {
+func (c *CatalogCache) Repos(ctx context.Context, id string, cat Catalog) ([]session.DaemonRepo, error) {
 	return c.repos.Get(ctx, id, cat.Repos)
 }
 
-func (c *CatalogCache) Workspaces(ctx context.Context, id string, cat Catalog) ([]wire.DaemonWorkspace, error) {
+func (c *CatalogCache) Workspaces(ctx context.Context, id string, cat Catalog) ([]session.DaemonWorkspace, error) {
 	return c.workspaces.Get(ctx, id, cat.Workspaces)
 }
 

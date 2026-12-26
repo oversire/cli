@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/orders"
@@ -23,10 +24,8 @@ import (
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -212,7 +211,7 @@ func (p paceStop) Interrupt(ctx context.Context, s wire.DaemonSession) error {
 	ctx, cancel := context.WithCancel(ctx) // ends the live feed of this call
 	defer cancel()
 	src, err := p.reg.Chat(ctx, s)
-	if errors.Is(err, term.ErrNoView) {
+	if errors.Is(err, runtime.ErrNoView) {
 		return server.Refuse(server.Conflict, "The session %s has no turns.", s.ID)
 	}
 	if err != nil {

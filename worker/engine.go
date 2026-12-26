@@ -8,9 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -47,7 +46,7 @@ type Sessions interface {
 
 // Chats opens the turns of a session (runtime.Registry).
 type Chats interface {
-	Chat(ctx context.Context, s wire.DaemonSession) (term.TurnSource, error)
+	Chat(ctx context.Context, s wire.DaemonSession) (runtime.TurnSource, error)
 }
 
 // Differ reads the repos of a worktree group (review.Git).
@@ -200,7 +199,7 @@ func (e *Engine) Read(ctx context.Context, ref, reader string, limit int) (Read,
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	src, err := e.chats.Chat(ctx, ses)
-	if errors.Is(err, term.ErrNoView) {
+	if errors.Is(err, runtime.ErrNoView) {
 		return Read{}, server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
 	}
 	if err != nil {
@@ -503,7 +502,7 @@ func (e *Engine) stalled(ses wire.DaemonSession, t lastTurn) bool {
 // lastTurn follows the last turn of a session. A tool turn changes in place, so each update
 // reads again from the turn before the last.
 type lastTurn struct {
-	src   term.TurnSource
+	src   runtime.TurnSource
 	after int
 	turn  wire.SessionTurn
 	ok    bool
@@ -512,7 +511,7 @@ type lastTurn struct {
 func (l *lastTurn) update(ctx context.Context, chats Chats, ses wire.DaemonSession) error {
 	if l.src == nil {
 		src, err := chats.Chat(ctx, ses)
-		if errors.Is(err, term.ErrNoView) {
+		if errors.Is(err, runtime.ErrNoView) {
 			return server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
 		}
 		if err != nil {
@@ -555,7 +554,7 @@ func (e *Engine) Brief(ctx context.Context, ref string) (Brief, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	src, err := e.chats.Chat(ctx, ses)
-	if errors.Is(err, term.ErrNoView) {
+	if errors.Is(err, runtime.ErrNoView) {
 		return Brief{}, server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
 	}
 	if err != nil {

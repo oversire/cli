@@ -21,7 +21,6 @@ import (
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
@@ -123,21 +122,13 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// askRuntimes gives the read and send orders of the asker to the runtimes.
-type askRuntimes struct{ reg *runtime.Registry }
-
-func (a askRuntimes) Do(ctx context.Context, name, id string, p session.Payload) (*session.WorkOrderResult, error) {
-	return a.reg.Do(ctx, name, runtime.Order{ID: id}, p)
-}
-
 // buildSessionAPI builds the routes of the hooks, the updates, the runtimes, the agents and the terminals.
 func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 	data, models, reg, updates, book, installer := p.data, p.models, p.reg, p.updates, p.book, p.installer
 	ciFwd, store, srv := p.ciFwd, p.store, p.srv
 	srv.Handle(installer.Routes(hooks.NewSettings(c.paths))...)
 	srv.Handle(updates.Routes(ciFwd.Wrap)...)
-	runtimeAPI := runtime.NewAPI(reg, filepath.Join(data, "files"), time.Now)
-	runtimeAPI.Log = c.log
+	runtimeAPI := webserver.NewRuntimes(reg, filepath.Join(data, "files"), c.log, time.Now)
 	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "GET /v1/runtimes",
 		"POST /v1/runtimes/{id}/retry", "POST /v1/runtimes/{id}/pair", "DELETE /v1/runtimes/{id}/pair")...)
 	agentAPI := agents.NewAPI(models)

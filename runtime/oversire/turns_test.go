@@ -15,8 +15,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -327,14 +326,14 @@ func TestChatFromTranscript(t *testing.T) {
 	if _, err := again.Chat(ctx, wire.DaemonSession{ID: "../x"}); err == nil {
 		t.Fatal("a bad session id passed")
 	}
-	if _, err := again.Terminal(ctx, wire.DaemonSession{ID: ref.ID}); err != term.ErrNoView {
+	if _, err := again.Terminal(ctx, wire.DaemonSession{ID: ref.ID}); err != runtime.ErrNoView {
 		t.Fatal(err)
 	}
 }
 
 // The daemon opens the chat view through the runtime registry.
 var (
-	_ runtime.Streamer     = (*Runtime)(nil)
+	_ runtime.Opener       = (*Runtime)(nil)
 	_ runtime.StreamStater = (*Runtime)(nil)
 )
 

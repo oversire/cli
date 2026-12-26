@@ -8,6 +8,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -155,17 +156,17 @@ func (v *viewer) inFlight() uint64 { return v.sent - min(v.acked.Load(), v.sent)
 const readOnlyReason = "This browser can only read and answer."
 
 // terminal serves a terminal view until the terminal ends or the client goes.
-func (v *viewer) terminal(ctx context.Context, src Source, size Viewport) error {
+func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.Viewport) error {
 	caps := src.Caps()
 	if v.readOnly {
 		caps.Writable, caps.Resizable, caps.Reason = false, false, readOnlyReason
 	}
-	attach := func() (Snapshot, <-chan Chunk, context.CancelFunc, error) {
+	attach := func() (runtime.Snapshot, <-chan runtime.Chunk, context.CancelFunc, error) {
 		actx, cancel := context.WithCancel(ctx)
 		snap, chunks, err := src.Attach(actx, size)
 		if err != nil {
 			cancel()
-			return Snapshot{}, nil, nil, err
+			return runtime.Snapshot{}, nil, nil, err
 		}
 		return snap, chunks, cancel, nil
 	}
@@ -194,7 +195,7 @@ func (v *viewer) terminal(ctx context.Context, src Source, size Viewport) error 
 	var pausedAt time.Time
 	stale := false // the queue was dropped: attach again when the client catches up
 	for {
-		var in <-chan Chunk
+		var in <-chan runtime.Chunk
 		if v.inFlight() < MaxInFlight && !stale {
 			in = chunks
 			pausedAt = time.Time{}
@@ -254,7 +255,7 @@ func (v *viewer) terminal(ctx context.Context, src Source, size Viewport) error 
 	}
 }
 
-func (v *viewer) chunk(ctx context.Context, c Chunk) error {
+func (v *viewer) chunk(ctx context.Context, c runtime.Chunk) error {
 	switch {
 	case c.Output != nil:
 		return v.sendBinary(ctx, wire.OpOutput, c.Output)
@@ -268,7 +269,7 @@ func (v *viewer) chunk(ctx context.Context, c Chunk) error {
 	return nil
 }
 
-func (v *viewer) terminalInput(ctx context.Context, src Source, caps Caps, p []byte) {
+func (v *viewer) terminalInput(ctx context.Context, src runtime.Source, caps runtime.Caps, p []byte) {
 	if !caps.Writable {
 		v.fail(ctx, "notWritable", "This view cannot type into the terminal.")
 		return
@@ -279,14 +280,14 @@ func (v *viewer) terminalInput(ctx context.Context, src Source, caps Caps, p []b
 	}
 }
 
-func (v *viewer) terminalFrame(ctx context.Context, src Source, caps Caps, m wire.Message) {
+func (v *viewer) terminalFrame(ctx context.Context, src runtime.Source, caps runtime.Caps, m wire.Message) {
 	switch f := m.(type) {
 	case wire.StreamControl:
 		if !caps.Resizable {
 			v.fail(ctx, "notResizable", "This source cannot change the size of the terminal.")
 			return
 		}
-		if err := src.Control(ctx, &Viewport{Cols: f.Cols, Rows: f.Rows}); err != nil {
+		if err := src.Control(ctx, &runtime.Viewport{Cols: f.Cols, Rows: f.Rows}); err != nil {
 			v.fail(ctx, "sourceFailed", err.Error())
 			return
 		}
@@ -319,7 +320,7 @@ func (v *viewer) terminalFrame(ctx context.Context, src Source, caps Caps, m wir
 }
 
 // chat serves a chat view until the session ends or the client goes.
-func (v *viewer) chat(ctx context.Context, src TurnSource, after int) error {
+func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) error {
 	history, live, err := src.Turns(ctx, after)
 	if err != nil {
 		v.fail(ctx, "sourceFailed", err.Error())

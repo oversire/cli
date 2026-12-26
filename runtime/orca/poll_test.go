@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -27,14 +27,14 @@ func TestPollAttachRepaintsOnChange(t *testing.T) {
 	if c := p.Caps(); c.Source != wire.SourcePoll || !c.Writable || c.Resizable || c.Reason == "" {
 		t.Fatalf("caps %+v", c)
 	}
-	snap, chunks, err := p.Attach(context.Background(), term.Viewport{})
+	snap, chunks, err := p.Attach(context.Background(), runtime.Viewport{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(snap.Data), "\x1b[H\x1b[2J╭") || !strings.Contains(string(snap.Data), "\r\n> fix the test") {
 		t.Fatalf("snapshot %q", snap.Data)
 	}
-	if snap.Size != (term.Viewport{Cols: 29, Rows: 3}) {
+	if snap.Size != (runtime.Viewport{Cols: 29, Rows: 3}) {
 		t.Fatalf("size %+v", snap.Size)
 	}
 	// The same screen gives nothing; a new screen gives a repaint; a gone terminal ends the view.
@@ -60,7 +60,7 @@ func TestPollEndsAfterFailures(t *testing.T) {
 	src, _ := New("orca", r).Terminal(context.Background(), wire.DaemonSession{Terminal: "term_1"})
 	p := src.(*Poll)
 	p.every = time.Millisecond
-	_, chunks, err := p.Attach(context.Background(), term.Viewport{})
+	_, chunks, err := p.Attach(context.Background(), runtime.Viewport{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestPollWriteSplitsKeys(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("sends %q", got)
 	}
-	if err := src.Control(context.Background(), &term.Viewport{Cols: 1, Rows: 1}); !errors.Is(err, term.ErrNoView) {
+	if err := src.Control(context.Background(), &runtime.Viewport{Cols: 1, Rows: 1}); !errors.Is(err, runtime.ErrNoView) {
 		t.Fatalf("control %v", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestTerminalByPaneKey(t *testing.T) {
 	if err != nil || src.(*Poll).terminal != "term_new" {
 		t.Fatalf("%v %v", src, err)
 	}
-	if _, err := New("orca", r).Terminal(context.Background(), wire.DaemonSession{ID: "x:y"}); !errors.Is(err, term.ErrNoView) {
+	if _, err := New("orca", r).Terminal(context.Background(), wire.DaemonSession{ID: "x:y"}); !errors.Is(err, runtime.ErrNoView) {
 		t.Fatalf("err %v", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -34,7 +35,7 @@ type API struct {
 	Relay *Relay // the sessions of other machines; nil: none
 
 	sessions Sessions
-	open     Opener
+	open     runtime.Opener
 	hold     Hold
 	leases   *Leases
 	now      func() time.Time
@@ -43,7 +44,7 @@ type API struct {
 // Hold keeps a socket, so that a revoked device loses it (server.Server.Hold).
 type Hold func(c server.Caller, conn *websocket.Conn) (release func())
 
-func NewAPI(sessions Sessions, open Opener, hold Hold, now func() time.Time) *API {
+func NewAPI(sessions Sessions, open runtime.Opener, hold Hold, now func() time.Time) *API {
 	return &API{Log: slog.Default(), sessions: sessions, open: open, hold: hold, leases: NewLeases(now), now: now}
 }
 
@@ -76,7 +77,7 @@ func (a *API) turns(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	src, err := a.open.Chat(ctx, ses)
-	if errors.Is(err, ErrNoView) {
+	if errors.Is(err, runtime.ErrNoView) {
 		server.WriteError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -153,7 +154,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 			a.refuse(ctx, v, err)
 			return
 		}
-		err = v.terminal(ctx, src, Viewport{Cols: attach.Cols, Rows: attach.Rows})
+		err = v.terminal(ctx, src, runtime.Viewport{Cols: attach.Cols, Rows: attach.Rows})
 		log.Debug("stream end", "err", err)
 	case wire.ViewChat:
 		src, err := a.open.Chat(ctx, ses)
@@ -174,7 +175,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) refuse(ctx context.Context, v *viewer, err error) {
 	code := "sourceFailed"
-	if errors.Is(err, ErrNoView) {
+	if errors.Is(err, runtime.ErrNoView) {
 		code = "unsupported"
 	}
 	v.fail(ctx, code, err.Error())

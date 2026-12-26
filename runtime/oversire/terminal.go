@@ -14,8 +14,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -122,20 +121,20 @@ func (s *session) setKind(k agentvisor.Kind) {
 }
 
 // Terminal opens the terminal of a session that runs in a PTY after a handover.
-func (rt *Runtime) Terminal(ctx context.Context, d wire.DaemonSession) (term.Source, error) {
+func (rt *Runtime) Terminal(ctx context.Context, d wire.DaemonSession) (runtime.Source, error) {
 	s, err := rt.session(wire.SessionRef{ID: d.ID})
 	if err != nil {
-		return nil, term.ErrNoView
+		return nil, runtime.ErrNoView
 	}
 	s.mu.Lock()
 	vid := s.vid
 	s.mu.Unlock()
 	if vid == "" {
-		return nil, term.ErrNoView
+		return nil, runtime.ErrNoView
 	}
 	vs, err := rt.host.Session(ctx, vid)
 	if err != nil || vs.Kind != agentvisor.KindPTY {
-		return nil, term.ErrNoView
+		return nil, runtime.ErrNoView
 	}
 	return &visorTerm{host: rt.host, vid: vid}, nil
 }
@@ -151,19 +150,19 @@ type visorTerm struct {
 	stream *agentvisor.AttachStream
 }
 
-func (t *visorTerm) Caps() term.Caps {
-	return term.Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
+func (t *visorTerm) Caps() runtime.Caps {
+	return runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
 }
 
-func (t *visorTerm) Attach(ctx context.Context, _ term.Viewport) (term.Snapshot, <-chan term.Chunk, error) {
+func (t *visorTerm) Attach(ctx context.Context, _ runtime.Viewport) (runtime.Snapshot, <-chan runtime.Chunk, error) {
 	a, err := t.host.Attach(ctx, t.vid, agentvisor.AttachOptions{View: agentvisor.ViewTerminal})
 	if err != nil {
-		return term.Snapshot{}, nil, err
+		return runtime.Snapshot{}, nil, err
 	}
 	snap, err := firstSnapshot(ctx, a)
 	if err != nil {
 		_ = a.Close()
-		return term.Snapshot{}, nil, err
+		return runtime.Snapshot{}, nil, err
 	}
 	t.mu.Lock()
 	if t.stream != nil {
@@ -171,37 +170,37 @@ func (t *visorTerm) Attach(ctx context.Context, _ term.Viewport) (term.Snapshot,
 	}
 	t.stream = a
 	t.mu.Unlock()
-	out := make(chan term.Chunk, 64)
+	out := make(chan runtime.Chunk, 64)
 	go t.pump(ctx, a, snap.Size, out)
 	return snap, out, nil
 }
 
 // firstSnapshot reads the attached frame and the first snapshot of an attachment.
-func firstSnapshot(ctx context.Context, a *agentvisor.AttachStream) (term.Snapshot, error) {
-	var size term.Viewport
+func firstSnapshot(ctx context.Context, a *agentvisor.AttachStream) (runtime.Snapshot, error) {
+	var size runtime.Viewport
 	for {
 		f, err := a.Recv(ctx)
 		if err != nil {
-			return term.Snapshot{}, err
+			return runtime.Snapshot{}, err
 		}
 		switch {
 		case f.Op == agentvisor.OpSnapshot:
-			return term.Snapshot{Data: f.Data, Size: size}, nil
+			return runtime.Snapshot{Data: f.Data, Size: size}, nil
 		case f.Type == agentvisor.FrameAttached, f.Type == agentvisor.FrameResized:
-			size = term.Viewport{Cols: f.Cols, Rows: f.Rows}
+			size = runtime.Viewport{Cols: f.Cols, Rows: f.Rows}
 		case f.Type == agentvisor.FrameEnded:
-			return term.Snapshot{}, fmt.Errorf("%w: the terminal %s", term.ErrNoView, f.Reason)
+			return runtime.Snapshot{}, fmt.Errorf("%w: the terminal %s", runtime.ErrNoView, f.Reason)
 		case f.Type == agentvisor.FrameError:
-			return term.Snapshot{}, errors.New(cmp.Or(f.Message, f.Code))
+			return runtime.Snapshot{}, errors.New(cmp.Or(f.Message, f.Code))
 		}
 	}
 }
 
 // pump gives the frames of the attachment to the viewer until ctx ends or the terminal ends.
-func (t *visorTerm) pump(ctx context.Context, a *agentvisor.AttachStream, size term.Viewport, out chan<- term.Chunk) {
+func (t *visorTerm) pump(ctx context.Context, a *agentvisor.AttachStream, size runtime.Viewport, out chan<- runtime.Chunk) {
 	defer close(out)
 	defer a.Close() //nolint:errcheck // the attachment is done
-	send := func(c term.Chunk) bool {
+	send := func(c runtime.Chunk) bool {
 		select {
 		case out <- c:
 			return true
@@ -213,18 +212,18 @@ func (t *visorTerm) pump(ctx context.Context, a *agentvisor.AttachStream, size t
 		f, err := a.Recv(ctx)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				send(term.Chunk{Ended: "exited"})
+				send(runtime.Chunk{Ended: "exited"})
 			}
 			return
 		}
-		var c term.Chunk
+		var c runtime.Chunk
 		switch {
 		case f.Op == agentvisor.OpOutput:
 			c.Output = f.Data
 		case f.Op == agentvisor.OpSnapshot:
-			c.Repaint = &term.Snapshot{Data: f.Data, Size: size}
+			c.Repaint = &runtime.Snapshot{Data: f.Data, Size: size}
 		case f.Type == agentvisor.FrameResized:
-			size = term.Viewport{Cols: f.Cols, Rows: f.Rows}
+			size = runtime.Viewport{Cols: f.Cols, Rows: f.Rows}
 			c.Resized = &size
 		case f.Type == agentvisor.FrameEnded:
 			c.Ended = cmp.Or(string(f.Reason), "exited")
@@ -254,7 +253,7 @@ func (t *visorTerm) Write(ctx context.Context, p []byte) error {
 	return a.Input(ctx, p)
 }
 
-func (t *visorTerm) Control(ctx context.Context, v *term.Viewport) error {
+func (t *visorTerm) Control(ctx context.Context, v *runtime.Viewport) error {
 	a, err := t.current()
 	if err != nil {
 		return err

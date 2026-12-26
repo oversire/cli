@@ -1,4 +1,4 @@
-// Package runtime holds the agent runtimes that this runner drives, keyed by provider id.
+// Package runtime holds the agent runtimes that this machine drives, keyed by provider id, and the sources of their live views.
 package runtime
 
 import (
@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 )
 
 // MaxReadLines caps the lines of one sessionRead.
@@ -35,18 +36,18 @@ type Order struct {
 type Runtime interface {
 	ID() string
 	// Launch starts a session and tells how far the prompt got.
-	Launch(ctx context.Context, o Order, r wire.LaunchRequest) (Started, error)
-	Stop(ctx context.Context, s wire.SessionRef) error
-	Read(ctx context.Context, s wire.SessionRef, lines int) ([]string, error)
+	Launch(ctx context.Context, o Order, r session.LaunchRequest) (Started, error)
+	Stop(ctx context.Context, s session.SessionRef) error
+	Read(ctx context.Context, s session.SessionRef, lines int) ([]string, error)
 	// Send gives the text, or the permission answer, of p to the session p.Session.
-	Send(ctx context.Context, p wire.SendPayload) error
+	Send(ctx context.Context, p session.SendPayload) error
 	// History reads the history of the harness session behind s.
-	History(ctx context.Context, s wire.SessionRef, b wire.HistoryBudget) (wire.SessionDigest, error)
+	History(ctx context.Context, s session.SessionRef, b session.HistoryBudget) (session.SessionDigest, error)
 }
 
 // Started is what a Launch made.
 type Started struct {
-	Session     wire.SessionRef
+	Session     session.SessionRef
 	PaneKey     string // the DaemonSession id, when the runtime knows it
 	TurnStarted bool
 	Reused      bool   // the live session of the start key, not a new one
@@ -57,50 +58,50 @@ type Started struct {
 
 // Submitter sends like Send and tells if the agent started a turn. Do uses it in place of Send.
 type Submitter interface {
-	Submit(ctx context.Context, p wire.SendPayload) (bool, error)
+	Submit(ctx context.Context, p session.SendPayload) (bool, error)
 }
 
 // ScrollbackReader reads the scrollback with blank lines, not the visible screen.
 type ScrollbackReader interface {
-	ReadScrollback(ctx context.Context, s wire.SessionRef, lines int) ([]string, error)
+	ReadScrollback(ctx context.Context, s session.SessionRef, lines int) ([]string, error)
 }
 
 // Prober tells the state of the runtime program. Name, Installed, Reachable, Version and Error count.
 type Prober interface {
-	Probe(ctx context.Context) wire.DaemonRuntime
+	Probe(ctx context.Context) session.DaemonRuntime
 }
 
 // Catalog lists the repos and workspaces of the runtime. Each workspace has its terminals.
 type Catalog interface {
-	Repos(ctx context.Context) ([]wire.DaemonRepo, error)
-	Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error)
+	Repos(ctx context.Context) ([]session.DaemonRepo, error)
+	Workspaces(ctx context.Context) ([]session.DaemonWorkspace, error)
 }
 
 // WorkspaceRemover removes a workspace and its terminals.
 type WorkspaceRemover interface {
-	RemoveWorkspace(ctx context.Context, id string, force, runHooks bool) (wire.WorkspaceRemoval, error)
+	RemoveWorkspace(ctx context.Context, id string, force, runHooks bool) (session.WorkspaceRemoval, error)
 }
 
 // AgentKinds lists the agent kinds that the runtime detects, with the models of each kind. A start with
 // a LaunchRequest.RuntimeAgent goes only to a runtime with this part.
 type AgentKinds interface {
-	Agents(ctx context.Context) ([]wire.RuntimeAgent, error)
-	AgentModels(ctx context.Context, agent, repo string) (wire.AgentModels, error)
+	Agents(ctx context.Context) ([]session.RuntimeAgent, error)
+	AgentModels(ctx context.Context, agent, repo string) (agent.AgentModels, error)
 }
 
 // Revealer shows the terminal of a session to the user of this machine.
 type Revealer interface {
-	Reveal(ctx context.Context, s wire.SessionRef) error
+	Reveal(ctx context.Context, s session.SessionRef) error
 }
 
 // Handoverer moves a session between the chat and the terminal. It gives ErrNotFound for a session of another runtime.
 type Handoverer interface {
-	Handover(ctx context.Context, id string, view wire.SessionView) error
+	Handover(ctx context.Context, id string, view session.SessionView) error
 }
 
 // Inspection is what an overseer reads from a session: the open asks (also the hidden ones), the tokens and the times.
 type Inspection struct {
-	Session  wire.RunnerSession // has the open Permission and Question, also when the runtime hides them
+	Session  session.RunnerSession // has the open Permission and Question, also when the runtime hides them
 	Tokens   int64
 	LastTurn time.Time
 	AskedAt  time.Time // the oldest open ask; zero when none is open
@@ -108,9 +109,9 @@ type Inspection struct {
 
 // Oversight lets the daemon read and escalate the asks of an overseen session.
 type Oversight interface {
-	Inspect(ctx context.Context, s wire.SessionRef) (Inspection, error)
+	Inspect(ctx context.Context, s session.SessionRef) (Inspection, error)
 	// Escalate shows the open ask of the session (q nil), or sets q as its open question.
-	Escalate(ctx context.Context, s wire.SessionRef, q *wire.RunnerQuestion) error
+	Escalate(ctx context.Context, s session.SessionRef, q *session.RunnerQuestion) error
 }
 
 // ErrNoRuntime is the error of a call for a runtime that the registry does not have.
@@ -166,7 +167,7 @@ func (r *Registry) WithGroups(g GroupMaker) *Registry {
 }
 
 // checkTab refuses tab fields that do not go together.
-func checkTab(r wire.LaunchRequest) error {
+func checkTab(r session.LaunchRequest) error {
 	switch {
 	case r.Tab != nil && r.InPlace:
 		return errors.New("tab and inPlace do not go together.")
@@ -190,13 +191,13 @@ func absClean(p string) bool {
 }
 
 // Do runs the op of p in the runtime. A launch with a workDir gets its worktree group before the start.
-func (r *Registry) Do(ctx context.Context, runtime string, o Order, p wire.Payload) (*wire.WorkOrderResult, error) {
+func (r *Registry) Do(ctx context.Context, runtime string, o Order, p session.Payload) (*session.WorkOrderResult, error) {
 	rt, ok := r.byID[runtime]
 	if !ok {
 		return nil, fmt.Errorf("This runner has no runtime %s.", runtime)
 	}
 	switch p := p.(type) {
-	case wire.LaunchRequest:
+	case session.LaunchRequest:
 		if p.RuntimeAgent != "" {
 			if _, ok := rt.(AgentKinds); !ok {
 				return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, runtime, p.RuntimeAgent)
@@ -220,11 +221,11 @@ func (r *Registry) Do(ctx context.Context, runtime string, o Order, p wire.Paylo
 		if err != nil {
 			return nil, err
 		}
-		return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
-	case wire.StopPayload:
+		return &session.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
+	case session.StopPayload:
 		defer r.cache.Changed(runtime)
-		return &wire.WorkOrderResult{}, rt.Stop(ctx, p.Session)
-	case wire.ReadPayload:
+		return &session.WorkOrderResult{}, rt.Stop(ctx, p.Session)
+	case session.ReadPayload:
 		n := min(max(p.Lines, 1), MaxReadLines)
 		var lines []string
 		var err error
@@ -239,24 +240,24 @@ func (r *Registry) Do(ctx context.Context, runtime string, o Order, p wire.Paylo
 		if lines == nil {
 			lines = []string{}
 		}
-		return &wire.WorkOrderResult{Lines: lines}, nil
-	case wire.SendPayload:
+		return &session.WorkOrderResult{Lines: lines}, nil
+	case session.SendPayload:
 		if sub, ok := rt.(Submitter); ok {
 			started, err := sub.Submit(ctx, p)
 			if err != nil {
 				return nil, err
 			}
-			return &wire.WorkOrderResult{TurnStarted: started}, nil
+			return &session.WorkOrderResult{TurnStarted: started}, nil
 		}
-		return &wire.WorkOrderResult{}, rt.Send(ctx, p)
-	case wire.HistoryPayload:
+		return &session.WorkOrderResult{}, rt.Send(ctx, p)
+	case session.HistoryPayload:
 		earlier, full, chars := p.Budget.Values()
-		b := wire.NewHistoryBudget(min(max(earlier, 0), MaxHistoryEarlier), min(max(full, 0), MaxHistoryFull), min(max(chars, 1), MaxHistoryChars))
+		b := session.NewHistoryBudget(min(max(earlier, 0), MaxHistoryEarlier), min(max(full, 0), MaxHistoryFull), min(max(chars, 1), MaxHistoryChars))
 		d, err := rt.History(ctx, p.Session, b)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.WorkOrderResult{Digest: &d}, nil
+		return &session.WorkOrderResult{Digest: &d}, nil
 	}
 	return nil, fmt.Errorf("This runner does not know the op of order %s.", o.ID)
 }

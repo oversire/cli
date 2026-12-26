@@ -8,9 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
 
@@ -61,7 +60,7 @@ func (b *book) unkey(id string) {
 	b.byID[id] = s
 }
 
-// fakeTurns is a term.TurnSource with a fixed history. ints counts the interrupts.
+// fakeTurns is a runtime.TurnSource with a fixed history. ints counts the interrupts.
 type fakeTurns struct {
 	history []wire.SessionTurn
 	ints    *atomic.Int32
@@ -92,7 +91,7 @@ type chats struct {
 	err   error
 }
 
-func (c chats) Chat(context.Context, wire.DaemonSession) (term.TurnSource, error) {
+func (c chats) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
 	return c.turns, c.err
 }
 
@@ -419,7 +418,7 @@ func TestReadRefusesBadInput(t *testing.T) {
 	if _, err := r.e.Read(context.Background(), "nope", "x", 0); !errors.As(err, &e) || e.Kind != server.NotFound {
 		t.Fatalf("unknown: %v", err)
 	}
-	r.e.chats = chats{err: term.ErrNoView}
+	r.e.chats = chats{err: runtime.ErrNoView}
 	if _, err := r.e.Read(context.Background(), "s1", "x", 0); !errors.As(err, &e) || e.Kind != server.Conflict {
 		t.Fatalf("no view: %v", err)
 	}

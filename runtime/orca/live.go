@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runtime/orca/orcaws"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
 
@@ -29,8 +29,8 @@ func newLive(p *Pairing, terminal string) *Live {
 	return &Live{pair: p, terminal: terminal, client: "oversire-" + wire.RandomHex(8)}
 }
 
-func (l *Live) Caps() term.Caps {
-	return term.Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
+func (l *Live) Caps() runtime.Caps {
+	return runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
 }
 
 // The events of a terminal.subscribe stream.
@@ -44,37 +44,37 @@ type liveEvent struct {
 	Rows       int      `json:"rows"`
 }
 
-func (e liveEvent) snapshot() term.Snapshot {
+func (e liveEvent) snapshot() runtime.Snapshot {
 	data := e.Serialized
 	if data == "" {
 		data = "\x1b[H\x1b[2J" + strings.Join(e.Lines, "\r\n")
 	}
-	return term.Snapshot{Data: []byte(data), Size: term.Viewport{Cols: e.Cols, Rows: e.Rows}}
+	return runtime.Snapshot{Data: []byte(data), Size: runtime.Viewport{Cols: e.Cols, Rows: e.Rows}}
 }
 
 // Attach subscribes on a new socket. The view does not change the size until Control.
-func (l *Live) Attach(ctx context.Context, _ term.Viewport) (term.Snapshot, <-chan term.Chunk, error) {
+func (l *Live) Attach(ctx context.Context, _ runtime.Viewport) (runtime.Snapshot, <-chan runtime.Chunk, error) {
 	c, err := l.pair.Dial(ctx)
 	if err != nil {
-		return term.Snapshot{}, nil, err
+		return runtime.Snapshot{}, nil, err
 	}
 	replies, err := c.Stream(ctx, "terminal.subscribe", map[string]string{"terminal": l.terminal})
 	if err != nil {
 		c.Close()
-		return term.Snapshot{}, nil, err
+		return runtime.Snapshot{}, nil, err
 	}
 	first, err := next(replies, c)
 	if err != nil {
 		c.Close()
-		return term.Snapshot{}, nil, err
+		return runtime.Snapshot{}, nil, err
 	}
-	out := make(chan term.Chunk)
+	out := make(chan runtime.Chunk)
 	go func() {
 		defer close(out)
 		defer l.Close() // the keys and the size go only while a view is attached
 		defer c.Close()
 		if first.Type == "subscribed" { // no live pty: Orca gave the last lines and ends
-			l.emit(ctx, out, term.Chunk{Ended: "exited"})
+			l.emit(ctx, out, runtime.Chunk{Ended: "exited"})
 			return
 		}
 		l.loop(ctx, c, replies, out)
@@ -100,33 +100,33 @@ func next(replies <-chan orcaws.Reply, c *orcaws.Conn) (liveEvent, error) {
 	return e, json.Unmarshal(r.Result, &e)
 }
 
-func (l *Live) loop(ctx context.Context, c *orcaws.Conn, replies <-chan orcaws.Reply, out chan<- term.Chunk) {
+func (l *Live) loop(ctx context.Context, c *orcaws.Conn, replies <-chan orcaws.Reply, out chan<- runtime.Chunk) {
 	for {
 		e, err := next(replies, c)
 		if ctx.Err() != nil {
 			return
 		}
-		var chunks []term.Chunk
+		var chunks []runtime.Chunk
 		switch {
 		case err != nil:
 			var oe *orcaws.Error
 			if errors.As(err, &oe) && slices.Contains(goneTerminal, oe.Code) {
-				chunks = []term.Chunk{{Ended: "exited"}}
+				chunks = []runtime.Chunk{{Ended: "exited"}}
 			} else {
-				chunks = []term.Chunk{{Ended: "closed"}}
+				chunks = []runtime.Chunk{{Ended: "closed"}}
 			}
 		case e.Type == "data":
-			chunks = []term.Chunk{{Output: []byte(e.Chunk)}}
+			chunks = []runtime.Chunk{{Output: []byte(e.Chunk)}}
 		case e.Type == "scrollback":
 			snap := e.snapshot()
-			chunks = []term.Chunk{{Repaint: &snap}}
+			chunks = []runtime.Chunk{{Repaint: &snap}}
 		case e.Type == "fit-override-changed":
-			chunks = []term.Chunk{{Resized: &term.Viewport{Cols: e.Cols, Rows: e.Rows}}}
+			chunks = []runtime.Chunk{{Resized: &runtime.Viewport{Cols: e.Cols, Rows: e.Rows}}}
 			if e.Mode != "mobile-fit" && l.holding.Swap(false) {
-				chunks = append(chunks, term.Chunk{TakeBack: true})
+				chunks = append(chunks, runtime.Chunk{TakeBack: true})
 			}
 		case e.Type == "end":
-			chunks = []term.Chunk{{Ended: "exited"}}
+			chunks = []runtime.Chunk{{Ended: "exited"}}
 		}
 		for _, ch := range chunks {
 			if !l.emit(ctx, out, ch) || ch.Ended != "" {
@@ -136,7 +136,7 @@ func (l *Live) loop(ctx context.Context, c *orcaws.Conn, replies <-chan orcaws.R
 	}
 }
 
-func (l *Live) emit(ctx context.Context, out chan<- term.Chunk, c term.Chunk) bool {
+func (l *Live) emit(ctx context.Context, out chan<- runtime.Chunk, c runtime.Chunk) bool {
 	select {
 	case out <- c:
 		return true
@@ -204,7 +204,7 @@ func (l *Live) Write(ctx context.Context, in []byte) error {
 }
 
 // Control fits the terminal to v. nil gives the size back to Orca.
-func (l *Live) Control(ctx context.Context, v *term.Viewport) error {
+func (l *Live) Control(ctx context.Context, v *runtime.Viewport) error {
 	params := map[string]any{"terminal": l.terminal, "mode": "restore", "clientId": l.client}
 	if v != nil {
 		params["mode"], params["cols"], params["rows"] = "mobile-fit", v.Cols, v.Rows

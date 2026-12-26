@@ -3,6 +3,7 @@ package orca
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -55,7 +57,7 @@ func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
 	orca := &sleepyOrca{delay: 300 * time.Millisecond}
 	reg := runtime.NewRegistry(New("/bin/orca", orca))
 	mux := http.NewServeMux()
-	for _, r := range runtime.NewAPI(reg, t.TempDir(), time.Now).Routes() {
+	for _, r := range server.NewRuntimes(reg, t.TempDir(), slog.New(slog.DiscardHandler), time.Now).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)

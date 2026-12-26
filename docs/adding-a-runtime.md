@@ -20,7 +20,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 
 ## 2. Implement the base interface
 
-`runtime.Runtime` in `runtime/runtime.go`:
+`runtime.Runtime` in `internal/session/runtime/runtime.go`:
 
 | Method | What it does |
 |---|---|
@@ -33,7 +33,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 
 ## 3. Add the optional parts
 
-Each part is a small interface in `runtime/runtime.go`. `runtime.Capabilities` gives a client a capability for each part that the driver has. Each runtime has `sessionInput`, `sessionTail`, `sessionHistory`, `hostFiles` and `sessionKey`. The daemon writes the files and keeps the start keys itself.
+Each part is a small interface in `internal/session/runtime/`. `runtime.Capabilities` gives a client a capability for each part that the driver has. Each runtime has `sessionInput`, `sessionTail`, `sessionHistory`, `hostFiles` and `sessionKey`. The daemon writes the files and keeps the start keys itself.
 
 Enhance needs only a start and `History`: it starts one keyed session and reads the result from the last message. A runtime needs no extra part for it.
 
@@ -90,6 +90,6 @@ The daemon writes one usage row for each model message. A runtime whose harness 
 ## 9. Test
 
 - Record the output of the runtime CLI into `runtime/<name>/testdata/`, as `runtime/orca/testdata/` does. The tests replay it through a fake runner.
-- `runtime/routes_test.go` runs the routes against a small fake runtime. Add a case for each new part.
+- `internal/server/routes_runtimes_test.go` runs the routes against a small fake runtime. Add a case for each new part.
 - Run `go vet ./... && go test ./...`.
 - Manual check: run a second daemon with `OVERSIRE_DAEMON_HOME=<dir>` and its own `serve.port`. Do not test with the installed service.

@@ -12,8 +12,8 @@ import (
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
