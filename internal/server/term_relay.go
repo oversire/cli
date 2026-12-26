@@ -33,13 +33,13 @@ func (a termRoutes) relay(w http.ResponseWriter, req *http.Request, machine stri
 		relayRefused(w, res, machine)
 		return
 	}
-	defer member.CloseNow()
+	defer func() { _ = member.CloseNow() }()
 	member.SetReadLimit(-1) // a snapshot has the scrollback
 	conn, err := websocket.Accept(w, req, nil)
 	if err != nil {
 		return
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	caller, _ := CallerFrom(req.Context())
 	defer a.o.Hold(caller, conn)()
 	conn.SetReadLimit(termReadLimit)

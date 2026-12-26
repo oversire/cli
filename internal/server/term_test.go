@@ -201,7 +201,7 @@ func dial(t *testing.T, srv *httptest.Server, attach session.StreamAttach) *clie
 		t.Fatal(err)
 	}
 	conn.SetReadLimit(4 << 20)
-	t.Cleanup(func() { conn.CloseNow() })
+	t.Cleanup(func() { _ = conn.CloseNow() })
 	c := &client{t: t, conn: conn, frames: make(chan frame, 1024), err: make(chan error, 1)}
 	go c.pump()
 	c.json(attach)
@@ -684,7 +684,7 @@ func TestStreamReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { conn.CloseNow() })
+			t.Cleanup(func() { _ = conn.CloseNow() })
 			c := &client{t: t, conn: conn, frames: make(chan frame, 1024), err: make(chan error, 1)}
 			go c.pump()
 			c.json(session.StreamAttach{View: tc.view, Cols: 100, Rows: 30})
@@ -776,7 +776,7 @@ func TestStreamRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 		conn.SetReadLimit(4 << 20)
-		t.Cleanup(func() { conn.CloseNow() })
+		t.Cleanup(func() { _ = conn.CloseNow() })
 		c := &client{t: t, conn: conn, frames: make(chan frame, 1024), err: make(chan error, 1)}
 		go c.pump()
 		c.json(session.StreamAttach{View: session.ViewTerminal, Cols: 100, Rows: 30})

@@ -154,29 +154,33 @@ func (v *viewer) inFlight() uint64 { return v.sent - min(v.acked.Load(), v.sent)
 
 const readOnlyReason = "This browser can only read and answer."
 
+// termView is a terminal view of a viewer and the flow state of its client.
+type termView struct {
+	*viewer
+	src      runtime.Source
+	size     runtime.Viewport
+	caps     runtime.Caps
+	chunks   <-chan runtime.Chunk
+	stop     context.CancelFunc // ends the current attach
+	pausedAt time.Time          // zero while the client keeps up
+	stale    bool               // the queue was dropped: attach again when the client catches up
+}
+
 // terminal serves a terminal view until the terminal ends or the client goes.
 func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.Viewport) error {
-	caps := src.Caps()
+	t := &termView{viewer: v, src: src, size: size, caps: src.Caps()}
 	if v.readOnly {
-		caps.Writable, caps.Resizable, caps.Reason = false, false, readOnlyReason
+		t.caps.Writable, t.caps.Resizable, t.caps.Reason = false, false, readOnlyReason
 	}
-	attach := func() (runtime.Snapshot, <-chan runtime.Chunk, context.CancelFunc, error) {
-		actx, cancel := context.WithCancel(ctx)
-		snap, chunks, err := src.Attach(actx, size)
-		if err != nil {
-			cancel()
-			return runtime.Snapshot{}, nil, nil, err
-		}
-		return snap, chunks, cancel, nil
-	}
-	snap, chunks, stop, err := attach()
+	snap, chunks, stop, err := t.attach(ctx)
 	if err != nil {
 		v.fail(ctx, "sourceFailed", err.Error())
 		return err
 	}
-	defer func() { stop() }()
-	if err := v.send(ctx, session.StreamAttached{Source: caps.Source, Cols: snap.Size.Cols, Rows: snap.Size.Rows,
-		Writable: caps.Writable, Resizable: caps.Resizable, Reason: caps.Reason}); err != nil {
+	t.chunks, t.stop = chunks, stop
+	defer func() { t.stop() }()
+	if err := v.send(ctx, session.StreamAttached{Source: t.caps.Source, Cols: snap.Size.Cols, Rows: snap.Size.Rows,
+		Writable: t.caps.Writable, Resizable: t.caps.Resizable, Reason: t.caps.Reason}); err != nil {
 		return err
 	}
 	if err := v.sendBinary(ctx, session.OpSnapshot, snap.Data); err != nil {
@@ -188,27 +192,26 @@ func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.
 			_ = src.Control(context.WithoutCancel(ctx), nil)
 		}
 	}()
+	return t.serve(ctx)
+}
 
+func (t *termView) attach(ctx context.Context) (runtime.Snapshot, <-chan runtime.Chunk, context.CancelFunc, error) {
+	actx, cancel := context.WithCancel(ctx)
+	snap, chunks, err := t.src.Attach(actx, t.size)
+	if err != nil {
+		cancel()
+		return runtime.Snapshot{}, nil, nil, err
+	}
+	return snap, chunks, cancel, nil
+}
+
+func (t *termView) serve(ctx context.Context) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	var pausedAt time.Time
-	stale := false // the queue was dropped: attach again when the client catches up
 	for {
-		var in <-chan runtime.Chunk
-		if v.inFlight() < maxInFlight && !stale {
-			in = chunks
-			pausedAt = time.Time{}
-		} else if pausedAt.IsZero() {
-			pausedAt = v.now()
-		}
-		if stale && v.inFlight() < maxInFlight {
-			stop()
-			if snap, chunks, stop, err = attach(); err != nil {
-				v.fail(ctx, "sourceFailed", err.Error())
-				return err
-			}
-			stale = false
-			if err := v.sendBinary(ctx, session.OpSnapshot, snap.Data); err != nil {
+		in := t.next()
+		if t.stale && t.inFlight() < maxInFlight {
+			if err := t.reattach(ctx); err != nil {
 				return err
 			}
 			continue
@@ -216,42 +219,79 @@ func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-v.failed:
+		case err := <-t.failed:
 			return err
-		case <-v.ackSeen:
-		case h := <-v.holder:
-			if err := v.send(ctx, session.StreamLease{Holder: h}); err != nil {
+		case <-t.ackSeen:
+		case h := <-t.holder:
+			if err := t.send(ctx, session.StreamLease{Holder: h}); err != nil {
 				return err
 			}
 		case <-tick.C:
-			if !pausedAt.IsZero() && !stale && v.now().Sub(pausedAt) >= lagReset {
-				stale = true
-				stop()
-			}
-			if v.leases.expired(v.session, v) {
-				_ = src.Control(ctx, nil)
-			}
-		case f := <-v.frames:
+			t.checkLag(ctx)
+		case f := <-t.frames:
 			if f.msg == nil {
-				v.terminalInput(ctx, src, caps, f.input)
+				t.terminalInput(ctx, t.src, t.caps, f.input)
 			} else {
-				v.terminalFrame(ctx, src, caps, f.msg)
+				t.terminalFrame(ctx, t.src, t.caps, f.msg)
 			}
 		case c, ok := <-in:
-			if !ok {
-				if ctx.Err() != nil {
-					return nil
-				}
-				return v.end(ctx, "closed")
-			}
-			if err := v.chunk(ctx, c); err != nil {
+			if done, err := t.output(ctx, c, ok); done {
 				return err
-			}
-			if c.Ended != "" {
-				return v.end(ctx, c.Ended)
 			}
 		}
 	}
+}
+
+// next gives the chunks of the source, or nil while the client is behind.
+func (t *termView) next() <-chan runtime.Chunk {
+	if t.inFlight() < maxInFlight && !t.stale {
+		t.pausedAt = time.Time{}
+		return t.chunks
+	}
+	if t.pausedAt.IsZero() {
+		t.pausedAt = t.now()
+	}
+	return nil
+}
+
+func (t *termView) reattach(ctx context.Context) error {
+	t.stop()
+	snap, chunks, stop, err := t.attach(ctx)
+	t.chunks, t.stop = chunks, stop
+	if err != nil {
+		t.fail(ctx, "sourceFailed", err.Error())
+		return err
+	}
+	t.stale = false
+	return t.sendBinary(ctx, session.OpSnapshot, snap.Data)
+}
+
+// checkLag drops the queue of a client that stays behind, and ends an idle size lease.
+func (t *termView) checkLag(ctx context.Context) {
+	if !t.pausedAt.IsZero() && !t.stale && t.now().Sub(t.pausedAt) >= lagReset {
+		t.stale = true
+		t.stop()
+	}
+	if t.leases.expired(t.session, t.viewer) {
+		_ = t.src.Control(ctx, nil)
+	}
+}
+
+// output passes one chunk to the client. done says that the view ends.
+func (t *termView) output(ctx context.Context, c runtime.Chunk, ok bool) (done bool, err error) {
+	if !ok {
+		if ctx.Err() != nil {
+			return true, nil
+		}
+		return true, t.end(ctx, "closed")
+	}
+	if err := t.chunk(ctx, c); err != nil {
+		return true, err
+	}
+	if c.Ended != "" {
+		return true, t.end(ctx, c.Ended)
+	}
+	return false, nil
 }
 
 func (v *viewer) chunk(ctx context.Context, c runtime.Chunk) error {
@@ -344,27 +384,7 @@ func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) er
 		case err := <-v.failed:
 			return err
 		case cf := <-v.frames:
-			if cf.msg == nil {
-				v.fail(ctx, "notWritable", "The chat view takes text in a send frame.")
-				continue
-			}
-			if v.readOnly {
-				v.fail(ctx, "notWritable", readOnlyReason)
-				continue
-			}
-			var err error
-			switch f := cf.msg.(type) {
-			case session.StreamSend:
-				err = src.Send(ctx, f.Text)
-			case session.StreamInterrupt:
-				err = src.Interrupt(ctx)
-			default:
-				v.fail(ctx, "badFrame", "The chat view takes only send and interrupt frames.")
-				continue
-			}
-			if err != nil {
-				v.fail(ctx, "sourceFailed", err.Error())
-			}
+			v.chatFrame(ctx, src, cf)
 		case t, ok := <-live:
 			if !ok {
 				if ctx.Err() != nil {
@@ -376,6 +396,30 @@ func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) er
 				return err
 			}
 		}
+	}
+}
+
+func (v *viewer) chatFrame(ctx context.Context, src runtime.TurnSource, cf clientFrame) {
+	if cf.msg == nil {
+		v.fail(ctx, "notWritable", "The chat view takes text in a send frame.")
+		return
+	}
+	if v.readOnly {
+		v.fail(ctx, "notWritable", readOnlyReason)
+		return
+	}
+	var err error
+	switch f := cf.msg.(type) {
+	case session.StreamSend:
+		err = src.Send(ctx, f.Text)
+	case session.StreamInterrupt:
+		err = src.Interrupt(ctx)
+	default:
+		v.fail(ctx, "badFrame", "The chat view takes only send and interrupt frames.")
+		return
+	}
+	if err != nil {
+		v.fail(ctx, "sourceFailed", err.Error())
 	}
 }
 
