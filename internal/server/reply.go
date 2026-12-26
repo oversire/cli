@@ -104,6 +104,9 @@ const (
 	ForwardedHeader = app.ForwardedHeader
 )
 
+// RequestID is the header that the app sends on each request. The app log and the daemon log both show it.
+const RequestID = "X-Request-Id"
+
 // CSRFHeader is on each /v1 request of the web app. A page of another origin cannot set it, because the
 // daemon answers no preflight.
 const CSRFHeader = "X-OverSire-CSRF"

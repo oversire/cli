@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -443,7 +444,7 @@ func TestWorkerRowsWriteEachChangeOnce(t *testing.T) {
 func TestClaimRowFollowsTheCatalog(t *testing.T) {
 	st, w := open(t)
 	s := wire.DaemonSession{ID: "t1:l1", Key: "work:A-1", Harness: "claude", Runtime: "orca"}
-	NewClaimRows(w).OnClaim(session.Claim{Session: s, Previous: "plan:A-1", Freed: []string{"t2:l1"}, Changed: true}, "new")
+	orders.NewClaimRows(w).OnClaim(session.Claim{Session: s, Previous: "plan:A-1", Freed: []string{"t2:l1"}, Changed: true}, "new")
 	w.Flush(context.Background())
 	rows := item(t, st, "A-1")
 	if len(rows) != 1 {

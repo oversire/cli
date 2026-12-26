@@ -1,5 +1,4 @@
-// Package allow holds the local allow list. The runner checks each order against it.
-package allow
+package orders
 
 import (
 	"encoding/json"
@@ -12,11 +11,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
-// List is the content of allow.json.
-type List struct {
+// allowList is the content of allow.json: the local list of what an order with no trusted caller can do.
+type allowList struct {
 	Runtimes []string `json:"runtimes"`
 	Repos    []string `json:"repos"`
 	Agents   []string `json:"agents"`
@@ -25,27 +24,27 @@ type List struct {
 }
 
 // Check gives an error that tells why the list refuses o, else nil.
-func (l List) Check(o wire.WorkOrder) error {
+func (l allowList) Check(o WorkOrder) error {
 	if !slices.Contains(l.Runtimes, o.Runtime) {
-		return fmt.Errorf("The allow list does not have the runtime %s.", o.Runtime)
+		return fmt.Errorf("The allow list does not have the runtime %s.", o.Runtime) //nolint:staticcheck // a person reads the text
 	}
 	switch p := o.Payload.(type) {
-	case wire.LaunchRequest:
+	case session.LaunchRequest:
 		if !slices.Contains(l.Agents, p.Agent) {
-			return fmt.Errorf("The allow list does not have the agent %s.", p.Agent)
+			return fmt.Errorf("The allow list does not have the agent %s.", p.Agent) //nolint:staticcheck // a person reads the text
 		}
 		if !l.hasRepo(p.Repo) {
-			return fmt.Errorf("The allow list has no repo %s.", p.Repo)
+			return fmt.Errorf("The allow list has no repo %s.", p.Repo) //nolint:staticcheck // a person reads the text
 		}
 		return nil
-	case wire.StopPayload, wire.ReadPayload, wire.SendPayload, wire.HistoryPayload:
+	case session.StopPayload, session.ReadPayload, session.SendPayload, session.HistoryPayload:
 		return nil
 	}
-	return fmt.Errorf("The allow list does not know this order.")
+	return fmt.Errorf("The allow list does not know this order.") //nolint:staticcheck // a person reads the text
 }
 
 // hasRepo matches the exact path or a listed parent folder. A remote URL must match exactly.
-func (l List) hasRepo(repo string) bool {
+func (l allowList) hasRepo(repo string) bool {
 	if slices.Contains(l.Repos, repo) {
 		return true
 	}
@@ -66,8 +65,8 @@ func (l List) hasRepo(repo string) bool {
 }
 
 // Summary is the part of the list that the hub shows.
-func (l List) Summary() wire.AllowSummary {
-	return wire.AllowSummary{Runtimes: nonNil(l.Runtimes), Repos: len(l.Repos), Agents: nonNil(l.Agents)}
+func (l allowList) Summary() AllowSummary {
+	return AllowSummary{Runtimes: nonNil(l.Runtimes), Repos: len(l.Repos), Agents: nonNil(l.Agents)}
 }
 
 func nonNil(s []string) []string {
@@ -77,22 +76,22 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// File reads allow.json again for each check, so an edit applies without a restart.
-type File struct{ Path string }
+// AllowFile reads allow.json again for each check, so an edit applies without a restart.
+type AllowFile struct{ Path string }
 
-var environmentsWarning sync.Once
+var environmentsWarning sync.Once //nolint:gochecknoglobals // one warning in each process
 
-func (f File) Load() (List, error) {
-	var l List
+func (f AllowFile) load() (allowList, error) {
+	var l allowList
 	b, err := os.ReadFile(f.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return l, fmt.Errorf("The allow list %s does not exist. Make it to allow orders.", f.Path)
+		return l, fmt.Errorf("The allow list %s does not exist. Make it to allow orders.", f.Path) //nolint:staticcheck // a person reads the text
 	}
 	if err != nil {
 		return l, err
 	}
 	if err := json.Unmarshal(b, &l); err != nil {
-		return l, fmt.Errorf("The allow list %s is not valid JSON: %v", f.Path, err)
+		return l, fmt.Errorf("The allow list %s is not valid JSON: %v", f.Path, err) //nolint:staticcheck // a person reads the text
 	}
 	if len(l.Environments) > 0 {
 		environmentsWarning.Do(func() {
@@ -102,8 +101,8 @@ func (f File) Load() (List, error) {
 	return l, nil
 }
 
-func (f File) Check(o wire.WorkOrder) error {
-	l, err := f.Load()
+func (f AllowFile) Check(o WorkOrder) error {
+	l, err := f.load()
 	if err != nil {
 		return err
 	}
@@ -111,7 +110,7 @@ func (f File) Check(o wire.WorkOrder) error {
 }
 
 // Summary is empty when the file is missing or bad.
-func (f File) Summary() wire.AllowSummary {
-	l, _ := f.Load()
+func (f AllowFile) Summary() AllowSummary {
+	l, _ := f.load() // a bad file gives an empty summary
 	return l.Summary()
 }

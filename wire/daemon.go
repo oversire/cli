@@ -12,6 +12,9 @@ const (
 	RoleRunner = "runner"
 )
 
+// DaemonContract is the x-oversire-schema number of daemon.json.
+const DaemonContract = 4
+
 // DaemonInfo is the answer of GET /v1/whoami on a daemon.
 // Device is set only on a call with a credential. Group is empty before the machine has a group.
 type DaemonInfo struct {

@@ -14,13 +14,13 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/orders"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
@@ -89,10 +89,10 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	cfg, data, pageSignals, reg, reports, runner := p.cfg, p.data, p.pageSignals, p.reg, p.reports, p.runner
 	book, capt, accBook, apStore, ingest, res := p.book, p.capt, p.accBook, p.apStore, p.ingest, p.res
 	store, paceBook, bindings, srv := p.store, p.paceBook, p.bindings, p.srv
-	direct := orders.NewDirect(runner, time.Now, func() string { _, home := store.Info(); return home })
+	direct := webserver.NewDirectOrders(runner, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
-	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)
+	claims := webserver.NewClaimRoutes(runner, orders.NewClaimRows(capt).OnClaim)
 	claims.Log = c.log
 	srv.Handle(claims.Routes()...)
 	reports.add(book)

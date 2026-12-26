@@ -26,8 +26,9 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/flow/orders"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -792,7 +793,7 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 	srv := server.NewServer(cfg, info, nil, eventlog.New(10), book, nil)
 	srv.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	runner := orders.NewRunner(nil, nil, nil, time.Now).WithKeys(book)
-	srv.Handle(orders.NewClaims(runner, nil).Routes()...)
+	srv.Handle(webserver.NewClaimRoutes(runner, nil).Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { srv.Run(ctx); close(done) }()

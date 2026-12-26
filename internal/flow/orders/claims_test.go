@@ -1,4 +1,4 @@
-package orders
+package orders_test
 
 import (
 	"encoding/json"
@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestClaimRoute(t *testing.T) {
 	r, _, book := keyRig()
-	handStarted(book, "t1:l1", wire.RuntimeOrca)
+	handStarted(book, "t1:l1", agent.RuntimeOrca)
 	var rows []string
-	c := NewClaims(r, func(c session.Claim, role string) { rows = append(rows, c.Session.Key+" "+role) })
+	c := server.NewClaimRoutes(r, func(c session.Claim, role string) { rows = append(rows, c.Session.Key+" "+role) })
 	mux := http.NewServeMux()
 	mux.HandleFunc(c.Routes()[0].Pattern, c.Routes()[0].Handle)
 	post := func(body string) (int, session.Claim) {
@@ -42,7 +42,7 @@ func TestClaimRoute(t *testing.T) {
 }
 
 func TestClaimRouteIsLoopbackOnly(t *testing.T) {
-	if got := NewClaims(nil, nil).Routes()[0].Access; got != server.LoopbackOnly {
+	if got := server.NewClaimRoutes(nil, nil).Routes()[0].Access; got != server.LoopbackOnly {
 		t.Fatalf("access = %v", got)
 	}
 }

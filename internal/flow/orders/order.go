@@ -1,18 +1,17 @@
-package wire
+// Package orders holds the work orders and the messages of the hub, and runs each order at most one time.
+package orders
 
 import (
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 )
 
 // ContractVersion is the x-oversire-schema number of work-order.json.
 const ContractVersion = 1
-
-// DaemonContract is the x-oversire-schema number of daemon.json.
-const DaemonContract = 4
 
 type State string
 
@@ -27,11 +26,17 @@ const (
 	StateExpired State = "expired"
 )
 
+// OrderState is the answer of GET /v1/orders/{id}.
+type OrderState struct {
+	State  State                    `json:"state"`
+	Result *session.WorkOrderResult `json:"result,omitempty"`
+}
+
 // WorkOrderHold says why the hub holds an order.
 type WorkOrderHold struct {
-	Blockers []ItemRef `json:"blockers"`
-	Areas    []string  `json:"areas"`
-	Since    time.Time `json:"since"`
+	Blockers []session.ItemRef `json:"blockers"`
+	Areas    []string          `json:"areas"`
+	Since    time.Time         `json:"since"`
 }
 
 // WorkOrder is a typed order from the hub. The op comes from the payload type.
@@ -39,27 +44,27 @@ type WorkOrder struct {
 	ID         string
 	Runner     string
 	Runtime    string
-	Payload    Payload
+	Payload    session.Payload
 	Suggestion string
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	State      State
 	Hold       *WorkOrderHold
-	Result     *WorkOrderResult
+	Result     *session.WorkOrderResult
 }
 
 type orderJSON struct {
-	ID         string           `json:"id"`
-	Runner     string           `json:"runner"`
-	Runtime    string           `json:"runtime"`
-	Op         Op               `json:"op"`
-	Payload    json.RawMessage  `json:"payload"`
-	Suggestion string           `json:"suggestion"`
-	CreatedAt  time.Time        `json:"createdAt"`
-	ExpiresAt  time.Time        `json:"expiresAt"`
-	State      State            `json:"state"`
-	Hold       *WorkOrderHold   `json:"hold,omitempty"`
-	Result     *WorkOrderResult `json:"result,omitempty"`
+	ID         string                   `json:"id"`
+	Runner     string                   `json:"runner"`
+	Runtime    string                   `json:"runtime"`
+	Op         session.Op               `json:"op"`
+	Payload    json.RawMessage          `json:"payload"`
+	Suggestion string                   `json:"suggestion"`
+	CreatedAt  time.Time                `json:"createdAt"`
+	ExpiresAt  time.Time                `json:"expiresAt"`
+	State      State                    `json:"state"`
+	Hold       *WorkOrderHold           `json:"hold,omitempty"`
+	Result     *session.WorkOrderResult `json:"result,omitempty"`
 }
 
 func (o WorkOrder) MarshalJSON() ([]byte, error) {
@@ -78,34 +83,34 @@ func (o WorkOrder) MarshalJSON() ([]byte, error) {
 
 func (o *WorkOrder) UnmarshalJSON(data []byte) error {
 	var j orderJSON
-	if err := Decode(data, &j); err != nil {
+	if err := app.Decode(data, &j); err != nil {
 		return err
 	}
 	if j.ID == "" || j.Runner == "" || j.Suggestion == "" {
 		return fmt.Errorf("wire: order needs id, runner and suggestion")
 	}
-	var p Payload
+	var p session.Payload
 	var err error
 	switch j.Op {
-	case OpSessionStart:
-		var v LaunchRequest
-		err = Decode(j.Payload, &v)
+	case session.OpSessionStart:
+		var v session.LaunchRequest
+		err = app.Decode(j.Payload, &v)
 		p = v
 	case session.OpSessionStop:
-		var v StopPayload
-		err = Decode(j.Payload, &v)
+		var v session.StopPayload
+		err = app.Decode(j.Payload, &v)
 		p = v
-	case OpSessionRead:
-		var v ReadPayload
-		err = Decode(j.Payload, &v)
+	case session.OpSessionRead:
+		var v session.ReadPayload
+		err = app.Decode(j.Payload, &v)
 		p = v
 	case session.OpSessionSend:
-		var v SendPayload
-		err = Decode(j.Payload, &v)
+		var v session.SendPayload
+		err = app.Decode(j.Payload, &v)
 		p = v
-	case OpSessionHistory:
-		var v HistoryPayload
-		err = Decode(j.Payload, &v)
+	case session.OpSessionHistory:
+		var v session.HistoryPayload
+		err = app.Decode(j.Payload, &v)
 		p = v
 	default:
 		return fmt.Errorf("wire: unknown op %q", j.Op)

@@ -1,4 +1,4 @@
-package wire
+package orders
 
 import "github.com/oversire/cli/internal/session"
 
@@ -29,14 +29,14 @@ const (
 )
 
 type Result struct {
-	Order  string           `json:"order"`
-	State  ResultState      `json:"state"`
-	Result *WorkOrderResult `json:"result,omitempty"`
+	Order  string                   `json:"order"`
+	State  ResultState              `json:"state"`
+	Result *session.WorkOrderResult `json:"result,omitempty"`
 }
 
 // Session is the new state of one session of the oversire runtime.
 type Session struct {
-	Session RunnerSession `json:"session"`
+	Session session.RunnerSession `json:"session"`
 }
 
 type Welcome struct {
@@ -67,7 +67,7 @@ func (Order) Type() string   { return "order" }
 func (Update) Type() string  { return "update" }
 
 // DecodeMessage reads one message. A type that the runner does not know gives Unknown.
-func DecodeMessage(data []byte) (Message, error) {
+func DecodeMessage(data []byte) (session.Message, error) {
 	kind, body, err := session.SplitType(data)
 	if err != nil {
 		return nil, err
@@ -92,5 +92,13 @@ func DecodeMessage(data []byte) (Message, error) {
 	case "paths":
 		return session.DecodeAs[Paths](body)
 	}
-	return Unknown{Kind: kind}, nil
+	return session.Unknown{Kind: kind}, nil
 }
+
+// Paths is the changed paths of the worktree of one sessionStart order.
+type Paths struct {
+	Order string               `json:"order"`
+	Paths session.ChangedPaths `json:"paths"`
+}
+
+func (Paths) Type() string { return "paths" }

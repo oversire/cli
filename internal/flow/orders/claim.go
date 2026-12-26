@@ -1,18 +1,19 @@
-package capture
+package orders
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // ClaimRows writes the session.claimed row when a session gets a start key.
-type ClaimRows struct{ w *Writer }
+type ClaimRows struct{ w session.RowWriter }
 
-func NewClaimRows(w *Writer) *ClaimRows { return &ClaimRows{w: w} }
+func NewClaimRows(w session.RowWriter) *ClaimRows { return &ClaimRows{w: w} }
 
 // OnClaim writes one row for a claim that changed the key.
 func (r *ClaimRows) OnClaim(c session.Claim, role string) {
@@ -31,9 +32,10 @@ func (r *ClaimRows) OnClaim(c session.Claim, role string) {
 	if len(c.Freed) > 0 {
 		pl["freed"] = c.Freed
 	}
-	r.w.AddFor(context.Background(), s, wire.EventDraft{
+	payload, _ := json.Marshal(pl) // strings and lists of strings always encode
+	r.w.AddFor(context.Background(), s, event.Draft{
 		ID:   session.ID("claim", s.ID, s.Key, strconv.FormatInt(now.UnixMilli(), 10)),
-		Kind: wire.KindSessionClaimed, ActorType: wire.ActorAgent, Via: "cli", At: now,
-		Summary: summary, Payload: payload(pl),
+		Kind: session.KindSessionClaimed, ActorType: event.ActorAgent, Via: "cli", At: now,
+		Summary: summary, Payload: payload,
 	})
 }
