@@ -47,44 +47,55 @@ func OnMember(m Members, limit time.Duration, next http.HandlerFunc) http.Handle
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
-		proxy := &httputil.ReverseProxy{
-			Rewrite: func(p *httputil.ProxyRequest) {
-				p.SetURL(target)
-				p.Out.Host = target.Host
-				// Nothing that the member reads as a fact comes from the caller.
-				for _, name := range slices.Collect(maps.Keys(p.Out.Header)) {
-					if lower := strings.ToLower(name); strings.HasPrefix(lower, "sec-fetch-") || lower == "cookie" || lower == "origin" ||
-						lower == strings.ToLower(CSRFHeader) || lower == strings.ToLower(ForwardedHeader) || lower == strings.ToLower(ViaHeader) {
-						p.Out.Header.Del(name)
-					}
-				}
-				p.Out.Header.Set("Authorization", "Bearer "+token)
-			},
-			ModifyResponse: func(res *http.Response) error {
-				// The home sets its own headers. A member sets no cookie on the address of the home.
-				for _, name := range slices.Collect(maps.Keys(res.Header)) {
-					if name == "Set-Cookie" || name == "X-Content-Type-Options" || name == "Content-Security-Policy" ||
-						name == "Cross-Origin-Resource-Policy" || strings.HasPrefix(name, "Access-Control-") {
-						res.Header.Del(name)
-					}
-				}
-				// A route that the member does not have answers with the plain text of the router.
-				if (res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed) &&
-					!strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
-					return errOldMember
-				}
-				return nil
-			},
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-				if errors.Is(err, errOldMember) {
-					WriteError(w, http.StatusConflict, "Update oversire on "+machine+".")
-					return
-				}
-				WriteError(w, http.StatusBadGateway, machine+" does not answer.")
-			},
-		}
-		proxy.ServeHTTP(w, r.WithContext(ctx))
+		memberProxy(machine, target, token).ServeHTTP(w, r.WithContext(ctx))
 	}
+}
+
+// memberProxy passes one call to the member at target.
+func memberProxy(machine string, target *url.URL, token string) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(target)
+			p.Out.Host = target.Host
+			// Nothing that the member reads as a fact comes from the caller.
+			for _, name := range slices.Collect(maps.Keys(p.Out.Header)) {
+				if fromCaller(strings.ToLower(name)) {
+					p.Out.Header.Del(name)
+				}
+			}
+			p.Out.Header.Set("Authorization", "Bearer "+token)
+		},
+		ModifyResponse: cleanMemberResponse,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if errors.Is(err, errOldMember) {
+				WriteError(w, http.StatusConflict, "Update oversire on "+machine+".")
+				return
+			}
+			WriteError(w, http.StatusBadGateway, machine+" does not answer.")
+		},
+	}
+}
+
+// fromCaller tells if the request header of the lower case name speaks about the caller.
+func fromCaller(name string) bool {
+	return strings.HasPrefix(name, "sec-fetch-") || name == "cookie" || name == "origin" ||
+		name == strings.ToLower(CSRFHeader) || name == strings.ToLower(ForwardedHeader) || name == strings.ToLower(ViaHeader)
+}
+
+func cleanMemberResponse(res *http.Response) error {
+	// The home sets its own headers. A member sets no cookie on the address of the home.
+	for _, name := range slices.Collect(maps.Keys(res.Header)) {
+		if name == "Set-Cookie" || name == "X-Content-Type-Options" || name == "Content-Security-Policy" ||
+			name == "Cross-Origin-Resource-Policy" || strings.HasPrefix(name, "Access-Control-") {
+			res.Header.Del(name)
+		}
+	}
+	// A route that the member does not have answers with the plain text of the router.
+	if (res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed) &&
+		!strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
+		return errOldMember
+	}
+	return nil
 }
 
 // Writes tells if a request of the method changes something.
