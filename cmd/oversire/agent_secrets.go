@@ -35,13 +35,6 @@ const secretsUsage = `usage:
 --account ID is a defined account: the full id (claude:btd) or the name after the colon. The home daemon keeps the values.
 A command never prints a value.`
 
-func init() {
-	addAgentCmd(agentCmd{path: "secret ls", order: 70, usage: secretLsLine, run: (*cli).secretsLs})
-	addAgentCmd(agentCmd{path: "secret set", order: 71, usage: secretSetLine, human: true, run: (*cli).secretsSet})
-	addAgentCmd(agentCmd{path: "secret rm", order: 72, usage: secretRmLine, human: true, run: (*cli).secretsRm})
-	addFamily(family{name: "secrets", order: 335, run: (*cli).secretsOld})
-}
-
 // secretsOld runs the old name oversire secrets. It names the new command, then runs it.
 func (c *cli) secretsOld(ctx context.Context, args []string) error {
 	fmt.Fprintln(c.stderr(), "oversire secrets is an old name. Use: oversire agent secret")

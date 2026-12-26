@@ -63,7 +63,3 @@ func (c *cli) problems(ctx context.Context, args []string) error {
 const problemsHelp = `  oversire problems [--json]                           list the things that do not work now
   oversire problems dismiss ID                         hide a problem until its message changes
 `
-
-func init() {
-	addFamily(family{name: "problems", order: 386, usage: problemsHelp, run: (*cli).problems})
-}

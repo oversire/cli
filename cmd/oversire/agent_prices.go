@@ -54,19 +54,6 @@ All money is USD. A value with ≈ is not final. Exit codes: 0 ok, 1 failed, 2 u
 	oldHomePrices = "The home daemon does not keep prices. Update it: oversire update"
 )
 
-func init() {
-	addAgentCmd(agentCmd{path: "account price", order: 40, usage: accountPriceLine, run: (*cli).accountPrice})
-	addAgentCmd(agentCmd{path: "prices ls", order: 60, usage: pricesLsLine, run: (*cli).pricesLs})
-	addAgentCmd(agentCmd{path: "prices show", order: 61, usage: pricesShowLine, run: (*cli).pricesShow})
-	addAgentCmd(agentCmd{path: "prices set", order: 62, usage: pricesSetLine, run: (*cli).pricesSet})
-	addAgentCmd(agentCmd{path: "prices rm", order: 63, usage: pricesRmLine, run: (*cli).pricesRm})
-	addAgentCmd(agentCmd{path: "prices import", order: 64, usage: pricesImportLine, run: (*cli).pricesImport})
-	addAgentCmd(agentCmd{path: "prices export", order: 65, usage: pricesExportLine, run: (*cli).pricesExport})
-	addAgentCmd(agentCmd{path: "prices card add", order: 66, usage: cardAddLine, run: (*cli).cardAdd})
-	addAgentCmd(agentCmd{path: "prices card set", order: 67, usage: cardSetLine, run: (*cli).cardSet})
-	addAgentCmd(agentCmd{path: "prices card rm", order: 68, usage: cardRmLine, human: true, run: (*cli).cardRm})
-}
-
 // pricesErr is agentErr with the text for a home that has no prices.
 func pricesErr(err error) error {
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {

@@ -12,11 +12,6 @@ import (
 	"github.com/oversire/cli/internal/tracker"
 )
 
-func init() {
-	internalRoute("GET /v1/tickets/export", "a new home copies the tickets of the old home")
-	internalRoute("GET /v1/tickets/files/{sha}", "a new home copies the files of the tickets of the old home")
-}
-
 // The commands copy a real ticket store, and restore puts the copy back.
 func TestBackupCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")

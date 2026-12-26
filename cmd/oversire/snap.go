@@ -30,13 +30,11 @@ and the marks with a JSON file of the shape of contract/schema/snap.json (SnapSe
 mode of the settings. A person only can send to agent and to session.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
-func init() {
-	addFamily(family{name: "snap", order: 387, run: (*cli).snap, usage: `  oversire snap add FILE|- [--basket ID] [--project P] [--json]
+const snapHelp = `  oversire snap add FILE|- [--basket ID] [--project P] [--json]
   oversire snap ls|show ID|export ID DIR|set ID --file F|rm ID
   oversire snap send ID [--to intake|agent|item|session] [--key K] [--session S] [--json]
                                                        the screenshot baskets, and send one
-`})
-}
+`
 
 func (c *cli) snap(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("snap", flag.ContinueOnError)

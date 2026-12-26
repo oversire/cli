@@ -13,17 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/runtimes", "runtime ls")
-	coverRoute("POST /v1/runtimes/{id}/retry", "runtime retry")
-	coverRoute("GET /v1/repos", "runtime repos")
-	coverRoute("GET /v1/agents/{agent}/models", "runtime models")
-	coverRoute("GET /v1/runtimes/{id}/agents", "runtime agents")
-	coverRoute("GET /v1/runtimes/{id}/agents/{agent}/models", "runtime models")
-	coverRoute("GET /v1/workspaces", "workspace ls")
-	coverRoute("DELETE /v1/workspaces/{id}", "workspace rm")
-}
-
 // rtDaemon answers each route with the canned JSON of its "METHOD path" key and records the requests.
 type rtDaemon struct {
 	mu     sync.Mutex

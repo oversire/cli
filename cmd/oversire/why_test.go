@@ -14,8 +14,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() { coverRoute("GET /v1/traces/{trace}", "why") }
-
 func TestWhy(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	book := obs.NewBook(&strings.Builder{}, &slog.LevelVar{})

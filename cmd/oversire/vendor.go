@@ -255,7 +255,3 @@ const vendorHelp = `  oversire vendor ls [--json]                          list 
   oversire vendor account check ACCOUNT                test the token of an account
   oversire vendor account rm ACCOUNT                   remove a Plane or Big Timer account and its token (person only)
 `
-
-func init() {
-	addFamily(family{name: "vendor", order: 160, usage: vendorHelp, run: (*cli).vendor})
-}

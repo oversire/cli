@@ -99,10 +99,3 @@ func TestProjectLookAndMemoryActions(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
-
-func init() {
-	coverRoute("GET /v1/project-looks", "project look")
-	coverRoute("GET /v1/projects/{key}/icon", "project icon --out")
-	coverRoute("PUT /v1/projects/{key}/icon", "project icon --set")
-	coverRoute("DELETE /v1/projects/{key}/icon", "project icon --clear")
-}

@@ -16,14 +16,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	internalRoutesFor("the daemons send their agent account rows to home", "POST /v1/agent-accounts/report")
-	internalRoutesFor("home asks a member to read its agent accounts for a refresh", "POST /v1/agent-accounts/read")
-	coverRoute("GET /v1/agent-accounts", "agent account limits")
-	coverRoute("POST /v1/agent-accounts/ack", "agent account limits ack")
-	coverRoute("PUT /v1/agent-accounts/levels", "agent account limits levels")
-}
-
 // limitsDaemon serves the agent account routes from a fixture page and keeps the calls.
 type limitsDaemon struct {
 	mu     sync.Mutex

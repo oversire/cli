@@ -14,11 +14,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/group/peers", "group peers")
-	coverRoute("POST /v1/group/ask", "group ask")
-}
-
 // macDaemon serves mux as the daemon of c on a free port of a test server. No test reaches port 7690.
 func macDaemon(t *testing.T, c *cli, mux *http.ServeMux) {
 	t.Helper()

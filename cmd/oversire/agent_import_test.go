@@ -14,10 +14,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("POST /v1/agent-accounts/import", "agent account import")
-}
-
 const importFakeToken = "fake-import-token-KK4242"
 
 // importDaemon answers the import route with a fixed result and keeps the requests.

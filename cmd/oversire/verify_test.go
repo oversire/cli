@@ -479,10 +479,6 @@ func TestVerifyPlace(t *testing.T) {
 	}
 }
 
-func init() {
-	coverRoute("GET /v1/verify/stats", "verify stats")
-}
-
 func TestVerifyStats(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var query string

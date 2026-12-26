@@ -78,7 +78,3 @@ func (c *cli) printOrca(rt wire.DaemonRuntime) error {
 // orcaHelp is the part of the main usage text for orca.
 const orcaHelp = `  oversire orca pair | unpair | status [--json]        pair the live Orca view (the link goes on stdin)
 `
-
-func init() {
-	addFamily(family{name: "orca", order: 60, usage: orcaHelp, run: (*cli).orca, local: true})
-}

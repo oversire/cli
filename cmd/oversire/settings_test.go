@@ -18,10 +18,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	internalRoute("GET /v1/settings", "a new home copies the settings of the old home")
-}
-
 type settingsDrafts []wire.EventDraft
 
 func (d *settingsDrafts) Add(_ context.Context, row wire.EventDraft) { *d = append(*d, row) }

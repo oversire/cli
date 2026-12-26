@@ -319,7 +319,3 @@ func arborWorker(args []string) error {
 	defer stop()
 	return arborhub.RunWorker(ctx, args, arborhub.WorkerOptions{Stdin: os.Stdin})
 }
-
-func init() {
-	addFamily(family{name: "arbor", order: 376, usage: arborHelp, run: (*cli).arbor, local: true})
-}

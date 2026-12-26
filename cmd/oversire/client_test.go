@@ -27,10 +27,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("POST /v1/group/leave", "client unpair")
-}
-
 // fakeTarget is a daemon of the group on the tailnet, as a paired CLI sees it.
 type fakeTarget struct {
 	srv      *httptest.Server
@@ -371,12 +367,12 @@ func TestClientModeOffEnvUsesLoopback(t *testing.T) {
 
 func TestLocalFamiliesStayLocalInClientMode(t *testing.T) {
 	for _, name := range []string{"daemon", "status", "hub", "hooks", "orca", "join", "update", "client"} {
-		if !families[name].local {
+		if f, _ := familyNamed(name); !f.local {
 			t.Errorf("the family %s is not local", name)
 		}
 	}
 	for _, name := range []string{"item", "group", "vendor", "epic", "ci"} {
-		if families[name].local {
+		if f, _ := familyNamed(name); f.local {
 			t.Errorf("the family %s is local", name)
 		}
 	}

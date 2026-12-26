@@ -245,11 +245,6 @@ const daemonHelp = `  oversire daemon run                                  run t
   oversire daemon status [--json]                      show the state (short form: oversire status)
 `
 
-func init() {
-	addFamily(family{name: "daemon", order: 10, usage: daemonHelp, run: (*cli).daemon, local: true})
-	addFamily(family{name: "status", order: 15, run: (*cli).status, local: true})
-}
-
 // daemon runs the daemon commands.
 func (c *cli) daemon(ctx context.Context, args []string) error {
 	sub := ""

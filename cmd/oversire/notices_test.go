@@ -21,17 +21,6 @@ import (
 	"github.com/oversire/cli/work"
 )
 
-func init() {
-	coverRoute("GET /v1/notices", "notice ls")
-	coverRoute("POST /v1/notices/{id}/press", "notice press")
-	coverRoute("POST /v1/notices/test", "notice test")
-	coverRoute("GET /v1/status-light", "light")
-	coverRoute("GET /v1/popover", "popover")
-	coverRoute("POST /v1/open-in", "open-in")
-	internalRoute("POST /v1/handoff", "the shim gives a text to the page that it opens")
-	internalRoute("GET /v1/handoff/{id}", "the page that the shim opens reads its text one time")
-}
-
 func TestNoticeCommands(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	srv := server.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil)

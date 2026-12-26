@@ -1353,7 +1353,3 @@ const conductHelp = `  oversire conduct status [RUN] [--json]              show 
   oversire conduct finish [--run R] [--merge]         run gate 3, then merge the run branch into main on this Mac (no push)
   oversire conduct playbook [--harness H] [--run RUN]  print the conductor playbook for the harness; it needs no daemon
 `
-
-func init() {
-	addFamily(family{name: "conduct", order: 312, usage: conductHelp, run: (*cli).conduct})
-}

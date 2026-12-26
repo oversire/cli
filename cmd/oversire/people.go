@@ -189,8 +189,3 @@ const peopleHelp = `  oversire people list [--project P] [--json]          list 
 const activityHelp = `  oversire activity list [--project P] [--unread] [--limit N] [--json]
                                                        list the tracker activity, newest first
 `
-
-func init() {
-	addFamily(family{name: "people", order: 130, usage: peopleHelp, run: (*cli).people})
-	addFamily(family{name: "activity", order: 140, usage: activityHelp, run: (*cli).activity})
-}

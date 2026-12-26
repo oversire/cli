@@ -21,16 +21,6 @@ import (
 	"github.com/oversire/cli/work"
 )
 
-func init() {
-	coverRoute("POST /v1/snaps/shots", "snap add")
-	coverRoute("GET /v1/snaps", "snap ls")
-	coverRoute("GET /v1/snaps/{id}", "snap show")
-	coverRoute("GET /v1/snaps/{id}/shots/{shot}/image", "snap export")
-	coverRoute("PUT /v1/snaps/{id}", "snap set")
-	coverRoute("DELETE /v1/snaps/{id}", "snap rm")
-	coverRoute("POST /v1/snaps/{id}/send", "snap send")
-}
-
 func TestSnap(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	dir := t.TempDir()

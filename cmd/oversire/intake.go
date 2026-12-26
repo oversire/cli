@@ -499,7 +499,3 @@ const intakeHelp = `  oversire intake create --project P --title T [--body-file 
   oversire intake triage-all <PROJECT>                 start Enhance for each pending intake item
   oversire intake delete <KEY>                         delete an intake item and its work item (a human only)
 `
-
-func init() {
-	addFamily(family{name: "intake", order: 120, usage: intakeHelp, run: (*cli).intake})
-}

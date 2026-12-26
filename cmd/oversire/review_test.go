@@ -33,10 +33,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("POST /v1/reviews/backfill", "review backfill")
-}
-
 type noRepos struct{}
 
 func (noRepos) Repos(context.Context) wire.DaemonReposPage { return wire.DaemonReposPage{} }

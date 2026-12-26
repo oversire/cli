@@ -742,7 +742,3 @@ const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|ship|ru
   oversire ticket stop <SESSION> [--session ID] [--force]  end a daemon session of a finished ticket
   oversire ticket done [KEY] [--session ID] [--out DIR]  pack the session transcript for the ticket
 `
-
-func init() {
-	addFamily(family{name: "ticket", order: 210, usage: ticketHelp, run: nil})
-}

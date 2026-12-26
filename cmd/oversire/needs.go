@@ -19,12 +19,10 @@ ls gives what waits for you: questions, gates, sessions, results, failed runs, r
 for each item, the most urgent first. snooze hides one row for one day, or for N hours. A new event shows again.
 The home daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
-func init() {
-	addFamily(family{name: "needs", order: 115, run: (*cli).needs, usage: `  oversire needs ls [--json]
+const needsHelp = `  oversire needs ls [--json]
   oversire needs snooze ID [--hours N]
                                                        what waits for you, and hide one row for a time
-`})
-}
+`
 
 func (c *cli) needs(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("needs", flag.ContinueOnError)

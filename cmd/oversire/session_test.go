@@ -27,29 +27,6 @@ import (
 	"github.com/oversire/cli/work"
 )
 
-func init() {
-	coverRoute("GET /v1/sessions", "session ls")
-	coverRoute("GET /v1/sessions/{id}", "session show")
-	coverRoute("POST /v1/sessions/{id}/ask", "session ask")
-	coverRoute("POST /v1/sessions/{id}/handover", "session handover")
-	// The daemon action session.reveal does the same as this route.
-	coverRoute("POST /v1/reveal", "session reveal")
-	coverRoute("GET /v1/sessions/{id}/stream", "session watch")
-	coverRoute("GET /v1/sessions/{id}/turns", "session turns")
-	coverRoutes("session answer", "POST /v1/runner-sessions/{id}/permission", "POST /v1/runner-sessions/{id}/answer")
-	coverRoute("GET /v1/questions", "question ls")
-	coverRoute("POST /v1/questions/{id}/answer", "question answer")
-	coverRoute("GET /v1/questions/{id}/given", "question show")
-	coverRoute("POST /v1/questions/{id}/hold", "question hold")
-	coverRoute("POST /v1/questions/{id}/dismiss", "question dismiss")
-	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
-	coverRoute("POST /v1/sessions/{id}/resume", "session resume")
-	coverRoutes("session summary", "GET /v1/sessions/{id}/summary", "POST /v1/sessions/{id}/summary")
-	coverRoute("POST /v1/sessions/{id}/about", "session about")
-	coverRoute("PUT /v1/session-accounts/{session}", "session account")
-	coverRoute("GET /v1/session-accounts/{session}", "session account")
-}
-
 // sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".
 type sesDaemon struct {
 	mu        sync.Mutex

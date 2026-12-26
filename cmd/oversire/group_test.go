@@ -196,10 +196,6 @@ func TestJoinCommand(t *testing.T) {
 	}
 }
 
-func init() {
-	internalRoute("GET /v1/automations/memory", "a new home copies the memory of the automations of the old home")
-}
-
 func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	daemonOS := "windows"

@@ -15,7 +15,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// agentCmd is one command of the family `agent`. Each ticket registers its own commands with addAgentCmd from init().
+// agentCmd is one command of the family `agent`.
 type agentCmd struct {
 	path  string // the words after "agent", for example "usage" or "account usage"
 	order int    // the place of its usage lines
@@ -24,33 +24,47 @@ type agentCmd struct {
 	run   func(c *cli, ctx context.Context, args []string) error
 }
 
-var agentCmds = map[string]agentCmd{}
+// agentTable is a list of agent commands.
+type agentTable []agentCmd
 
-// addAgentCmd registers a command. It panics when the path or the order is taken.
-func addAgentCmd(a agentCmd) {
-	if _, ok := agentCmds[a.path]; ok {
-		panic("oversire: the agent command " + a.path + " is registered twice")
+// agentCmds lists the commands of the family `agent` by order.
+func agentCmds() agentTable {
+	return agentTable{
+		{path: "ls", order: 10, usage: agentLsLine, run: (*cli).agentLs},
+		{path: "show", order: 11, usage: agentShowLine, run: (*cli).agentShow},
+		{path: "set", order: 12, usage: agentSetLine, run: (*cli).agentSet},
+		{path: "rm", order: 13, usage: agentRmLine, human: true, run: (*cli).agentRm},
+		{path: "test", order: 14, usage: agentTestLine, run: (*cli).agentTest},
+		{path: "usage", order: 20, usage: agentUsageLine, run: (*cli).agentUsage},
+		{path: "account ls", order: 30, usage: accountLsLine, run: (*cli).accountLs},
+		{path: "account show", order: 31, usage: accountShowLine, run: (*cli).accountShow},
+		{path: "account set", order: 32, usage: accountSetLine, run: (*cli).accountSet},
+		{path: "account rm", order: 33, usage: accountRmLine, human: true, run: (*cli).accountRm},
+		{path: "account check", order: 34, usage: accountCheckLine, run: (*cli).accountCheck},
+		{path: "account import", order: 35, usage: accountImportLine, run: (*cli).accountImport},
+		{path: "account price", order: 40, usage: accountPriceLine, run: (*cli).accountPrice},
+		{path: "account limits", order: 41, usage: accountLimitsLine, run: (*cli).limits},
+		{path: "account limits ack", order: 42, usage: accountAckLine, run: (*cli).limitsAck},
+		{path: "account limits levels", order: 43, usage: accountLevelsLine, run: (*cli).limitsLevels},
+		{path: "account usage", order: 50, usage: agentAccountUsageLine, run: (*cli).agentAccountUsage},
+		{path: "prices ls", order: 60, usage: pricesLsLine, run: (*cli).pricesLs},
+		{path: "prices show", order: 61, usage: pricesShowLine, run: (*cli).pricesShow},
+		{path: "prices set", order: 62, usage: pricesSetLine, run: (*cli).pricesSet},
+		{path: "prices rm", order: 63, usage: pricesRmLine, run: (*cli).pricesRm},
+		{path: "prices import", order: 64, usage: pricesImportLine, run: (*cli).pricesImport},
+		{path: "prices export", order: 65, usage: pricesExportLine, run: (*cli).pricesExport},
+		{path: "prices card add", order: 66, usage: cardAddLine, run: (*cli).cardAdd},
+		{path: "prices card set", order: 67, usage: cardSetLine, run: (*cli).cardSet},
+		{path: "prices card rm", order: 68, usage: cardRmLine, human: true, run: (*cli).cardRm},
+		{path: "secret ls", order: 70, usage: secretLsLine, run: (*cli).secretsLs},
+		{path: "secret set", order: 71, usage: secretSetLine, human: true, run: (*cli).secretsSet},
+		{path: "secret rm", order: 72, usage: secretRmLine, human: true, run: (*cli).secretsRm},
 	}
-	for _, o := range agentCmds {
-		if o.order == a.order {
-			panic(fmt.Sprintf("oversire: the agent commands %s and %s have the order %d", o.path, a.path, a.order))
-		}
-	}
-	agentCmds[a.path] = a
 }
 
-// The orders of the agent commands: ls 10 to test 14, usage 20, account ls 30 to account import 35, account price 40 (OVERSIRE-901),
-// account limits 41 to 43, account usage 50, prices ls 60 to prices card rm 68 (OVERSIRE-901), secret ls 70 to secret rm 72.
-func init() {
-	addFamily(family{name: "agent", order: 334, usageFn: agentUsageLines, run: (*cli).agent})
-}
-
-// agentUsageLines joins the usage of the agent commands by order.
-func agentUsageLines() string {
-	list := make([]agentCmd, 0, len(agentCmds))
-	for _, a := range agentCmds {
-		list = append(list, a)
-	}
+// usage joins the usage lines of the commands by order.
+func (t agentTable) usage() string {
+	list := slices.Clone(t)
 	slices.SortFunc(list, func(a, b agentCmd) int { return cmp.Compare(a.order, b.order) })
 	var b strings.Builder
 	for _, a := range list {
@@ -59,19 +73,25 @@ func agentUsageLines() string {
 	return b.String()
 }
 
-// agent runs `oversire agent <path> ...` with the longest registered path.
-func (c *cli) agent(ctx context.Context, args []string) error {
+// run runs `oversire agent <path> ...` with the longest path of the table.
+func (t agentTable) run(c *cli, ctx context.Context, args []string) error {
 	for n := len(args); n > 0; n-- {
-		a, ok := agentCmds[strings.Join(args[:n], " ")]
-		if !ok {
+		path := strings.Join(args[:n], " ")
+		i := slices.IndexFunc(t, func(a agentCmd) bool { return a.path == path })
+		if i < 0 {
 			continue
 		}
-		if a.human && c.agentCaller() != "" {
-			return errors.New("An agent cannot run oversire agent " + a.path + ". Ask the user to run it.")
+		if t[i].human && c.agentCaller() != "" {
+			return errors.New("An agent cannot run oversire agent " + path + ". Ask the user to run it.")
 		}
-		return a.run(c, ctx, args[n:])
+		return t[i].run(c, ctx, args[n:])
 	}
-	return &exitError{2, errors.New("usage:\n" + agentUsageLines() + "Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.")}
+	return &exitError{2, errors.New("usage:\n" + t.usage() + "Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.")}
+}
+
+// agent runs `oversire agent <path> ...`.
+func (c *cli) agent(ctx context.Context, args []string) error {
+	return agentCmds().run(c, ctx, args)
 }
 
 // agentCaller names the agent session that runs the command, as harness/session. A person gets "".

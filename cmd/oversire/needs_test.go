@@ -16,11 +16,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/needs", "needs ls")
-	coverRoute("POST /v1/needs/snooze", "needs snooze")
-}
-
 func TestNeeds(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)

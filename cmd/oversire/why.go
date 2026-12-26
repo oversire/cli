@@ -82,7 +82,3 @@ func (c *cli) why(ctx context.Context, args []string) error {
 
 const whyHelp = `  oversire why <trace> [--json]                        show the events and the log lines of one trace
 `
-
-func init() {
-	addFamily(family{name: "why", order: 388, usage: whyHelp, run: (*cli).why, local: true})
-}

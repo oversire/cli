@@ -1113,7 +1113,3 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item epic <KEY> <EPIC|none>                 put the item in an epic, or take it out
   oversire item close-sub-items <KEY> [--only KEY]...  set the open sub-items to done (a human only)
 `
-
-func init() {
-	addFamily(family{name: "item", order: 110, usage: itemHelp, run: (*cli).item})
-}

@@ -66,7 +66,3 @@ func (c *cli) step(ctx context.Context, args []string) error {
 const stepHelp = `  oversire step done --run <id> --step <step> --verdict pass|gaps|done|skipped|blocked [--note <text>]
                                                        end a runbook step (the agent of the step runs it)
 `
-
-func init() {
-	addFamily(family{name: "step", order: 80, usage: stepHelp, run: (*cli).step})
-}

@@ -25,11 +25,11 @@ func (c *cli) help(ctx context.Context, args []string) error {
 	}
 	usage := usageText()
 	if len(words) > 0 {
-		f, ok := families[words[0]]
+		f, ok := familyNamed(words[0])
 		if !ok {
 			return unknownCommand(words[0])
 		}
-		usage = cmp.Or(f.usageLines(), usage)
+		usage = cmp.Or(f.usage, usage)
 	} else if !*asJSON {
 		fmt.Fprint(c.out, usage)
 		return nil

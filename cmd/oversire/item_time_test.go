@@ -14,11 +14,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/items/{key}/time", "item time")
-	coverRoute("GET /v1/items/{key}/spans", "item time")
-}
-
 // timeDaemon answers the two time routes of OVERSIRE-862 and keeps the queries.
 type timeDaemon struct {
 	mu      sync.Mutex

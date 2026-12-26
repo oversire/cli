@@ -13,12 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/agent-secrets", "agent secret ls")
-	coverRoute("PUT /v1/agent-secrets/{scope}/{agent}/{key}", "agent secret set")
-	coverRoute("DELETE /v1/agent-secrets/{scope}/{agent}/{key}", "agent secret rm")
-}
-
 // secretsDaemon serves the secret routes and keeps what it gets.
 type secretsDaemon struct {
 	mu     sync.Mutex

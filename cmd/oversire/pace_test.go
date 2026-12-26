@@ -23,13 +23,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/pace", "pace")
-	coverRoute("PUT /v1/pace/settings", "pace set")
-	coverRoute("POST /v1/pace/gate", "pace gate")
-	coverRoute("GET /v1/pace/wait", "pace wait")
-}
-
 // paceDaemon serves the pace routes from the fixture page and keeps the settings and the calls.
 type paceDaemon struct {
 	mu       sync.Mutex

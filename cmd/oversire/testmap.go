@@ -557,7 +557,3 @@ const testmapHelp = `  oversire testmap show [--repo OWNER/NAME] [--json]   show
   oversire testmap decide accept|reject [--file F] [--base N]  accept or reject the proposal (--file: the edited suites)
   oversire testmap ask [OWNER/NAME] [--mode draft|check]  ask the AI engine for a proposal
 `
-
-func init() {
-	addFamily(family{name: "testmap", order: 240, usage: testmapHelp, run: (*cli).testmap})
-}

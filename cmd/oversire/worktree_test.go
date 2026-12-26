@@ -11,11 +11,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/worktrees", "worktree ls")
-	coverRoute("GET /v1/worktree-bindings", "worktree bindings")
-}
-
 func TestWorktreeLs(t *testing.T) {
 	c, out, _ := rtSetup(t, map[string]any{"GET /v1/worktrees": wire.WorktreesPage{Worktrees: []wire.WorktreeInfo{
 		{Path: "/w/.wt/a/oversire", Repo: "oversire", Branch: "oversire-1", Base: "main", Uncommitted: 2, Ahead: 3,

@@ -19,10 +19,6 @@ const settingsHelp = `The sections: repos, ci, projects, linking, agents, aiJobs
 A KEY is a path in the section, for example ci.approve. A VALUE is JSON when it parses as JSON, else text. null removes the key.
 patch reads the section first, then replaces it. It refuses when the section changed in between.`
 
-func init() {
-	addFamily(family{name: "settings", order: 380, usage: settingsUsage, run: (*cli).settingsCommand})
-}
-
 type shownSections struct {
 	Sections map[string]struct {
 		Value json.RawMessage `json:"value"`

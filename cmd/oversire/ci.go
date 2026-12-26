@@ -1627,7 +1627,3 @@ const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
   oversire ci digest [--json]                          show the digest of the morning
                   all ci commands take --repo owner/name; the default is the origin of the git folder
 `
-
-func init() {
-	addFamily(family{name: "ci", order: 220, usage: ciHelp, run: (*cli).ci})
-}

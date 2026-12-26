@@ -65,11 +65,6 @@ const planHelp = `  oversire plan ls [--json]                            list th
   oversire plan dismiss ID                             dismiss a Planner change
 `
 
-func init() {
-	addFamily(family{name: "queue", order: 340, usage: queueHelp, run: (*cli).queue})
-	addFamily(family{name: "plan", order: 345, usage: planHelp, run: (*cli).plan})
-}
-
 // queue runs `oversire queue <ls|show|add|rm|pin|move|start|slots|rules>`. add takes one or more keys.
 func (c *cli) queue(ctx context.Context, args []string) error {
 	if len(args) == 0 {

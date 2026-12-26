@@ -48,7 +48,3 @@ func (c *cli) area(ctx context.Context, args []string) error {
 
 const areaHelp = `  oversire area scan [PROJECT] [--json]                propose code areas to the Planner from the imports
 `
-
-func init() {
-	addFamily(family{name: "area", order: 371, usage: areaHelp, run: (*cli).area})
-}

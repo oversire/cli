@@ -90,7 +90,3 @@ const logsHelp = `  oversire logs [--level L] [--source S] [--trace ID] [--grep 
   oversire logs level [debug|info]                     show or set the log level
   oversire logs clear                                  empty the log
 `
-
-func init() {
-	addFamily(family{name: "logs", order: 385, usage: logsHelp, run: (*cli).logs, local: true})
-}

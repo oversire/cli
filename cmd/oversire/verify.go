@@ -820,7 +820,3 @@ const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a
   oversire verify findings fix ID [--mode item|session] [--project P]  make an item for a finding, and start the Fix runbook (not for agents)
   oversire verify stats [--days 7|30] [--json]         show the use of Verify: requests, cache hits, saved time, waits
 `
-
-func init() {
-	addFamily(family{name: "verify", order: 230, usage: verifyHelp, run: (*cli).verify})
-}

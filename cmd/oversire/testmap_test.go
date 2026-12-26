@@ -75,17 +75,6 @@ func TestTestmapShow(t *testing.T) {
 	}
 }
 
-func init() {
-	coverRoute("PUT /v1/test-maps", "testmap set")
-	coverRoute("GET /v1/test-maps/history", "testmap history")
-	coverRoute("GET /v1/test-maps/revision", "testmap show --revision")
-	coverRoute("GET /v1/test-maps/outline", "testmap outline")
-	coverRoute("POST /v1/test-maps/restore", "testmap restore")
-	coverRoute("POST /v1/test-maps/proposal", "testmap propose")
-	coverRoute("POST /v1/test-maps/decide", "testmap decide")
-	coverRoute("POST /v1/test-maps/ask", "testmap ask")
-}
-
 // mapDaemon serves the test map routes at revision 3 and records each write.
 type mapDaemon struct {
 	method, path, query string

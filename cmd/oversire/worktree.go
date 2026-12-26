@@ -244,7 +244,3 @@ const worktreeHelp = `  oversire worktree ls [--json]                        lis
   oversire worktree rm KEY [--force] [--line ID]...    remove the finished worktrees of an item (a human runs it)
   oversire worktree rm KEY --dry-run                   show what the removal takes and why; removes nothing
 `
-
-func init() {
-	addFamily(family{name: "worktree", order: 330, usage: worktreeHelp, run: (*cli).worktree})
-}

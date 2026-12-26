@@ -791,7 +791,3 @@ const workerHelp = `  oversire worker start <KEY> (--harness H | --agent A) [--m
                                                        block until the worker needs an action, then show the new turns (exit 3: timeout)
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
 `
-
-func init() {
-	addFamily(family{name: "worker", order: 190, usage: workerHelp, run: (*cli).worker})
-}

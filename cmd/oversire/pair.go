@@ -199,10 +199,6 @@ const hubHelp = `  oversire hub pair <code> [--hub URL] [--name NAME]   pair wit
   oversire hub pair --account [--name NAME]            pair as a runner with a code of the cloud account (person only)
 `
 
-func init() {
-	addFamily(family{name: "hub", order: 20, usage: hubHelp, run: (*cli).hub, local: true})
-}
-
 // hub runs the hub commands.
 func (c *cli) hub(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "pair" {

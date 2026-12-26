@@ -15,10 +15,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/usage", "agent usage")
-}
-
 var usageNow = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 
 // usageDaemon answers GET /v1/usage with a page and keeps the queries.
@@ -265,10 +261,7 @@ func TestUsageDaemonRefusal(t *testing.T) {
 	}
 }
 
-func TestAgentCmdRegistry(t *testing.T) {
-	saved := agentCmds
-	agentCmds = map[string]agentCmd{}
-	t.Cleanup(func() { agentCmds = saved })
+func TestAgentTable(t *testing.T) {
 	var ran []string
 	mk := func(path string, order int, human bool) agentCmd {
 		return agentCmd{path: path, order: order, usage: "  oversire agent " + path + "\n", human: human,
@@ -277,21 +270,19 @@ func TestAgentCmdRegistry(t *testing.T) {
 				return nil
 			}}
 	}
-	addAgentCmd(mk("account usage", 50, false))
-	addAgentCmd(mk("usage", 20, false))
-	addAgentCmd(mk("account", 40, true))
-	if got := agentUsageLines(); got != "  oversire agent usage\n  oversire agent account\n  oversire agent account usage\n" {
+	table := agentTable{mk("account usage", 50, false), mk("usage", 20, false), mk("account", 40, true)}
+	if got := table.usage(); got != "  oversire agent usage\n  oversire agent account\n  oversire agent account usage\n" {
 		t.Fatalf("%q", got)
 	}
 	c, _, _ := testCLI(t, "")
 	ctx := context.Background()
-	c.agent(ctx, []string{"account", "usage", "x"})
-	c.agent(ctx, []string{"account", "set"})
-	c.agent(ctx, []string{"usage"})
+	table.run(c, ctx, []string{"account", "usage", "x"})
+	table.run(c, ctx, []string{"account", "set"})
+	table.run(c, ctx, []string{"usage"})
 	if strings.Join(ran, " ") != "account usage|x account|set usage|" {
 		t.Fatalf("%v", ran)
 	}
-	if err := c.agent(ctx, []string{"nope"}); exitCode(err) != 2 {
+	if err := table.run(c, ctx, []string{"nope"}); exitCode(err) != 2 {
 		t.Fatalf("%v", err)
 	}
 	c.getenv = func(k string) string {
@@ -300,21 +291,8 @@ func TestAgentCmdRegistry(t *testing.T) {
 		}
 		return ""
 	}
-	if err := c.agent(ctx, []string{"account", "set"}); err == nil || exitCode(err) != -1 {
+	if err := table.run(c, ctx, []string{"account", "set"}); err == nil || exitCode(err) != -1 {
 		t.Fatalf("%v", err)
-	}
-	for name, f := range map[string]func(){
-		"path":  func() { addAgentCmd(mk("usage", 99, false)) },
-		"order": func() { addAgentCmd(mk("other", 20, false)) },
-	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("a repeat %s did not panic", name)
-				}
-			}()
-			f()
-		}()
 	}
 }
 

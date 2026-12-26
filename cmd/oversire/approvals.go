@@ -56,10 +56,6 @@ const approvalsHelp = `  oversire approvals show [--local] [--json]           sh
                                                        show what the rules decide for a tool call
 `
 
-func init() {
-	addFamily(family{name: "approvals", order: 368, usage: approvalsHelp, run: (*cli).approvals})
-}
-
 // approvalRuleNames and approvalGroupNames map the words of the command to the wire values.
 var (
 	approvalRuleNames = map[string]wire.ApprovalRule{

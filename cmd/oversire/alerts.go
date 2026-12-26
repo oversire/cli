@@ -358,7 +358,3 @@ const alertsHelp = `  oversire alerts show [--json]                        show 
   oversire alerts channel remove <id>                  remove an alert channel
   oversire alerts history [--days N] [--json]          list the alerts of the last days (1 to 7) and why some did not go out
 `
-
-func init() {
-	addFamily(family{name: "alerts", order: 366, usage: alertsHelp, run: (*cli).alerts})
-}

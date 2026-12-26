@@ -661,7 +661,3 @@ const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]
                                                        merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
 `
-
-func init() {
-	addFamily(family{name: "review", order: 170, usage: reviewHelp + reviewHumanHelp, run: (*cli).review})
-}

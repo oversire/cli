@@ -41,11 +41,6 @@ A group with no agent shows (no agent), with no account unknown, and with no pro
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 )
 
-func init() {
-	addAgentCmd(agentCmd{path: "usage", order: 20, usage: agentUsageLine, run: (*cli).agentUsage})
-	addAgentCmd(agentCmd{path: "account usage", order: 50, usage: agentAccountUsageLine, run: (*cli).agentAccountUsage})
-}
-
 // usageScope is the filter of a usage command.
 type usageScope struct {
 	agent, account, item, epic, project string

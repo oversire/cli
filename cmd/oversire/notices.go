@@ -33,20 +33,18 @@ Shows a folder of this machine in the file manager or in a terminal: the worktre
 session, the draft of an artifact or the log folder. --file is a path in that folder.`
 )
 
-func init() {
-	addFamily(family{name: "notice", order: 116, run: (*cli).notice, usage: `  oversire notice ls [--json]
+const noticeHelp = `  oversire notice ls [--json]
   oversire notice press ID BUTTON [--text T]
   oversire notice test                                 the open notices, press a button, and a test notice
-`})
-	addFamily(family{name: "light", order: 117, run: (*cli).light, usage: `  oversire light [--json]                              the light of the menu bar
-`})
-	addFamily(family{name: "popover", order: 118, run: (*cli).popover, usage: `  oversire popover [--tab now|runs|work|limits] [--json]
+`
+const lightHelp = `  oversire light [--json]                              the light of the menu bar
+`
+const popoverHelp = `  oversire popover [--tab now|runs|work|limits] [--json]
                                                        the rows of the menu bar popover
-`})
-	addFamily(family{name: "open-in", order: 181, run: (*cli).openIn, usage: `  oversire open-in finder|terminal (KEY|--session ID|--artifact ID|--logs) [--file F]
+`
+const openInHelp = `  oversire open-in finder|terminal (KEY|--session ID|--artifact ID|--logs) [--file F]
                                                        show a folder of this machine
-`})
-}
+`
 
 func (c *cli) notice(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("notice", flag.ContinueOnError)

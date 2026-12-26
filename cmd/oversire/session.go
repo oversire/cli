@@ -1050,10 +1050,6 @@ func (c *cli) sessionAccount(ctx context.Context, args []string) error {
 	return nil
 }
 
-func init() {
-	addFamily(family{name: "session", order: 300, usage: sessionHelp, run: (*cli).session})
-}
-
 // sessionHelp is the part of the main usage text for session.
 const sessionHelp = `  oversire session ls [--machine M] [--json]           list the agent sessions of this machine, or of another machine of the group
   oversire session show <id|KEY> [--json]              show one session (a key finds the session of an item)

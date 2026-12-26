@@ -14,11 +14,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("POST /v1/spans/ties", "item time tie")
-	coverRoute("GET /v1/spans/untied", "item time untied")
-}
-
 // tieDaemon answers the tie routes of OVERSIRE-930 and keeps the calls.
 type tieDaemon struct {
 	mu     sync.Mutex

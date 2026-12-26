@@ -36,8 +36,3 @@ func TestProblemsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-func init() {
-	coverRoute("GET /v1/problems", "problems")
-	coverRoute("POST /v1/problems/{id}/dismiss", "problems dismiss")
-}

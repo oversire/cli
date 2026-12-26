@@ -56,9 +56,3 @@ func TestLogsCommand(t *testing.T) {
 		}
 	}
 }
-
-func init() {
-	coverRoute("GET /v1/logs", "logs")
-	coverRoute("DELETE /v1/logs", "logs clear")
-	coverRoute("PUT /v1/logs/settings", "logs level")
-}

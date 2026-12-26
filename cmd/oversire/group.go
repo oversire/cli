@@ -512,8 +512,3 @@ const groupHelp = `  oversire group show [--json]                         show t
 // joinHelp is the part of the main usage text for join.
 const joinHelp = `  oversire join <host> <code>|-                        join the group of the member at host
 `
-
-func init() {
-	addFamily(family{name: "group", order: 40, usage: groupHelp, run: (*cli).group})
-	addFamily(family{name: "join", order: 50, usage: joinHelp, run: (*cli).join, local: true})
-}

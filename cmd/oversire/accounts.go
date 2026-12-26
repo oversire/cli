@@ -205,7 +205,3 @@ func agentLevel(page wire.AgentAccountsPage, v wire.AgentAccountView) (wire.Agen
 
 const accountsHelp = `  oversire accounts [--json]                           list the vendor, cloud and agent accounts with their state (read only)
 `
-
-func init() {
-	addFamily(family{name: "accounts", order: 369, usage: accountsHelp, run: (*cli).accounts})
-}

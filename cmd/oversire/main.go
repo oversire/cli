@@ -36,7 +36,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-// usageHead starts the usage text. Each family adds its own lines (see family).
+// usageHead starts the usage text. Each family adds its own lines (see families).
 const usageHead = `oversire is the OverSire CLI.
 
 Usage:
@@ -47,56 +47,108 @@ const usageTail = `  oversire help [COMMAND] [--json]                     show t
   oversire version                                     show the version
 `
 
-// family is one group of commands. Each family has its own file, and it calls addFamily in init().
-// A new family needs no change in main.go. The orders of the families that exist: daemon 10 to testmap 240, update 900.
-// New families (OVERSIRE-652) take the reserved orders: session 300, question 305, runbook 310, events 315, runtime 320,
-// workspace 325, worktree 330, agent 334, secrets 335, queue 340, autopilot 342, plan 345, pr 350, machine 355, insights 360, cloud 365, alerts 366, limits 367, approvals 368, pace 372, data 374
+// family is one group of commands. Each family has its own file, and families lists it.
 type family struct {
 	name  string // the first word of the commands
 	order int    // the place of its usage lines in the usage text
 	usage string // the usage lines, as in usageHead, with a new line at the end
-	// usageFn builds the usage lines when usage is empty. A family whose commands register in other files uses it.
-	usageFn func() string
 	// run does the command. Nil: main() runs the command before dispatch (digest, ticket, visor).
 	run func(c *cli, ctx context.Context, args []string) error
 	// local: the commands act on this machine, so they use the local daemon also in client mode.
 	local bool
 }
 
-// usageLines gives the usage lines of the family.
-func (f family) usageLines() string {
-	if f.usageFn != nil {
-		return f.usageFn()
+// families lists each family by order. A new family takes a free order.
+func families() []family {
+	return []family{
+		{name: "daemon", order: 10, usage: daemonHelp, run: (*cli).daemon, local: true},
+		{name: "status", order: 15, run: (*cli).status, local: true},
+		{name: "hub", order: 20, usage: hubHelp, run: (*cli).hub, local: true},
+		{name: "hooks", order: 30, usage: hooksHelp, run: (*cli).hooks, local: true},
+		{name: "group", order: 40, usage: groupHelp, run: (*cli).group},
+		{name: "join", order: 50, usage: joinHelp, run: (*cli).join, local: true},
+		{name: "client", order: 55, usage: clientHelp, run: (*cli).client, local: true},
+		{name: "orca", order: 60, usage: orcaHelp, run: (*cli).orca, local: true},
+		{name: "digest", order: 70, usage: digestHelp},
+		{name: "step", order: 80, usage: stepHelp, run: (*cli).step},
+		{name: "epic", order: 90, usage: epicHelp, run: (*cli).epic},
+		{name: "project", order: 100, usage: projectHelp, run: (*cli).project},
+		{name: "item", order: 110, usage: itemHelp, run: (*cli).item},
+		{name: "needs", order: 115, usage: needsHelp, run: (*cli).needs},
+		{name: "notice", order: 116, usage: noticeHelp, run: (*cli).notice},
+		{name: "light", order: 117, usage: lightHelp, run: (*cli).light},
+		{name: "popover", order: 118, usage: popoverHelp, run: (*cli).popover},
+		{name: "intake", order: 120, usage: intakeHelp, run: (*cli).intake},
+		{name: "people", order: 130, usage: peopleHelp, run: (*cli).people},
+		{name: "activity", order: 140, usage: activityHelp, run: (*cli).activity},
+		{name: "app", order: 150, usage: appHelp, run: (*cli).app},
+		{name: "vendor", order: 160, usage: vendorHelp, run: (*cli).vendor},
+		{name: "review", order: 170, usage: reviewHelp + reviewHumanHelp, run: (*cli).review},
+		{name: "open", order: 180, usage: openHelp, run: (*cli).open},
+		{name: "open-in", order: 181, usage: openInHelp, run: (*cli).openIn},
+		{name: "worker", order: 190, usage: workerHelp, run: (*cli).worker},
+		{name: "visor", order: 200, usage: visorHelp},
+		{name: "ticket", order: 210, usage: ticketHelp},
+		{name: "ci", order: 220, usage: ciHelp, run: (*cli).ci},
+		{name: "verify", order: 230, usage: verifyHelp, run: (*cli).verify},
+		{name: "testmap", order: 240, usage: testmapHelp, run: (*cli).testmap},
+		{name: "session", order: 300, usage: sessionHelp, run: (*cli).session},
+		{name: "question", order: 305, usage: questionHelp, run: (*cli).question},
+		{name: "runbook", order: 310, usage: runbookHelp, run: (*cli).runbook},
+		{name: "conduct", order: 312, usage: conductHelp, run: (*cli).conduct},
+		{name: "events", order: 315, usage: eventsHelp, run: (*cli).events},
+		{name: "runtime", order: 320, usage: runtimeHelp, run: (*cli).runtime},
+		{name: "workspace", order: 325, usage: workspaceHelp, run: (*cli).workspace},
+		{name: "worktree", order: 330, usage: worktreeHelp, run: (*cli).worktree},
+		{name: "agent", order: 334, usage: agentCmds().usage(), run: (*cli).agent},
+		{name: "secrets", order: 335, run: (*cli).secretsOld},
+		{name: "queue", order: 340, usage: queueHelp, run: (*cli).queue},
+		{name: "autopilot", order: 342, usage: autopilotHelp, run: (*cli).autopilot},
+		{name: "plan", order: 345, usage: planHelp, run: (*cli).plan},
+		{name: "pr", order: 350, usage: prHelp, run: (*cli).pr},
+		{name: "machine", order: 355, usage: machineHelp, run: (*cli).machineCmd},
+		{name: "insights", order: 360, usage: insightsHelp, run: (*cli).insights},
+		{name: "cloud", order: 365, usage: cloudHelp, run: (*cli).cloud},
+		{name: "alerts", order: 366, usage: alertsHelp, run: (*cli).alerts},
+		{name: "limits", order: 367, run: (*cli).limitsOld},
+		{name: "approvals", order: 368, usage: approvalsHelp, run: (*cli).approvals},
+		{name: "accounts", order: 369, usage: accountsHelp, run: (*cli).accounts},
+		{name: "groom", order: 370, usage: groomHelp, run: (*cli).groom},
+		{name: "area", order: 371, usage: areaHelp, run: (*cli).area},
+		{name: "pace", order: 372, usage: paceHelp, run: (*cli).pace},
+		{name: "data", order: 374, usage: dataHelp, run: (*cli).data},
+		{name: "artifact", order: 375, usage: artifactHelp, run: (*cli).artifact},
+		{name: "arbor", order: 376, usage: arborHelp, run: (*cli).arbor, local: true},
+		{name: "ai", order: 378, usage: aiHelp, run: (*cli).ai},
+		{name: "settings", order: 380, usage: settingsUsage, run: (*cli).settingsCommand},
+		{name: "repo", order: 382, usage: repoUsage, run: (*cli).repo},
+		{name: "web", order: 384, usage: webHelp, run: (*cli).web},
+		{name: "logs", order: 385, usage: logsHelp, run: (*cli).logs, local: true},
+		{name: "problems", order: 386, usage: problemsHelp, run: (*cli).problems},
+		{name: "snap", order: 387, usage: snapHelp, run: (*cli).snap},
+		{name: "why", order: 388, usage: whyHelp, run: (*cli).why, local: true},
+		{name: "backup", order: 389, usage: backupUsage, run: (*cli).backup},
+		{name: "update", order: 900, usage: updateHelp, run: func(c *cli, ctx context.Context, _ []string) error { return c.update(ctx) }, local: true},
 	}
-	return f.usage
 }
 
-var families = map[string]family{}
-
-// addFamily registers a family. It panics when the name or the order is taken.
-func addFamily(f family) {
-	if _, ok := families[f.name]; ok {
-		panic("oversire: the family " + f.name + " is registered twice")
+// familyNamed gives the family that owns a command word.
+func familyNamed(name string) (family, bool) {
+	list := families()
+	if i := slices.IndexFunc(list, func(f family) bool { return f.name == name }); i >= 0 {
+		return list[i], true
 	}
-	for _, o := range families {
-		if o.order == f.order {
-			panic(fmt.Sprintf("oversire: the families %s and %s have the order %d", o.name, f.name, f.order))
-		}
-	}
-	families[f.name] = f
+	return family{}, false
 }
 
 // usageText is the usage head, the usage of each family by order, and the usage tail.
 func usageText() string {
-	list := make([]family, 0, len(families))
-	for _, f := range families {
-		list = append(list, f)
-	}
+	list := families()
 	slices.SortFunc(list, func(a, b family) int { return cmp.Compare(a.order, b.order) })
 	var b strings.Builder
 	b.WriteString(usageHead)
 	for _, f := range list {
-		b.WriteString(f.usageLines())
+		b.WriteString(f.usage)
 	}
 	b.WriteString(usageTail)
 	return b.String()
@@ -285,7 +337,7 @@ func main() {
 func (c *cli) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
 	ctx = obs.WithTrace(ctx, obs.EnvironTrace())
-	if f, ok := families[cmd]; ok && f.run != nil {
+	if f, ok := familyNamed(cmd); ok && f.run != nil {
 		c.local = c.local || f.local
 		return f.run(c, ctx, rest)
 	}

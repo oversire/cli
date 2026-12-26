@@ -468,7 +468,3 @@ func (c *cli) clientUnpair(ctx context.Context) error {
 	fmt.Fprintf(c.out, "Unpaired from %s. The device %s is revoked. The commands go to the local daemon again.\n", l.Target, l.Device)
 	return nil
 }
-
-func init() {
-	addFamily(family{name: "client", order: 55, usage: clientHelp, run: (*cli).client, local: true})
-}

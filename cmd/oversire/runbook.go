@@ -539,7 +539,3 @@ const runbookHelp = `  oversire runbook ls                                  list
   oversire runbook step RUN STEP [--agent A] [--prompt-file F|-] [--launch-file F|-]
                                                        change a step that did not start
 `
-
-func init() {
-	addFamily(family{name: "runbook", order: 310, usage: runbookHelp, run: (*cli).runbook})
-}

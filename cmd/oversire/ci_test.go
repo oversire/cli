@@ -1032,10 +1032,6 @@ func TestCIProgressNewETAAloneAndJobEnd(t *testing.T) {
 	}
 }
 
-func init() {
-	coverRoute("GET /v1/ci/stats", "ci stats")
-}
-
 func TestCIStats(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var query string

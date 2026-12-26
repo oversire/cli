@@ -31,21 +31,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoutes("conduct status", "GET /v1/runs", "GET /v1/runs/{id}")
-	coverRoutes("conduct start", "POST /v1/runs")
-	coverRoute("POST /v1/runs/{id}/pause", "conduct pause")
-	coverRoute("POST /v1/runs/{id}/resume", "conduct resume")
-	coverRoute("POST /v1/runs/{id}/stop", "conduct stop")
-	coverRoute("POST /v1/runs/{id}/next", "conduct next")
-	coverRoute("PATCH /v1/runs/{id}/workers/{key}", "conduct bind")
-	coverRoute("POST /v1/runs/{id}/workers/{key}/merge", "conduct merge")
-	coverRoute("POST /v1/runs/{id}/finish", "conduct finish")
-	// The fetch copies the branch of a ticket on another machine back before its merge.
-	// `conduct merge` comes with OVERSIRE-1155: it copies the branch of a ticket on another machine back first.
-	coverRoute("POST /v1/conduct/fetch", "conduct merge")
-}
-
 var conductT0 = time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
 
 // homeIs is a server.Homes: this machine is home.

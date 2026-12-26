@@ -13,10 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/item-files/{id}", "item attachment get")
-}
-
 func TestItemPartCommands(t *testing.T) {
 	for _, tc := range []struct {
 		args         []string

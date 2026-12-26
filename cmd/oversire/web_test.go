@@ -13,17 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("POST /v1/web/codes", "web pair")
-	coverRoute("GET /v1/web/devices", "web ls")
-	coverRoute("PUT /v1/web/devices/{id}", "web access")
-	coverRoute("GET /v1/web/https", "web https")
-	coverRoute("PUT /v1/web/https", "web https")
-	for _, pattern := range []string{"GET /v1/web/session", "DELETE /v1/web/session", "POST /v1/web/pair"} {
-		internalRoute(pattern, "the protocol of the browser")
-	}
-}
-
 func TestWebCommands(t *testing.T) {
 	seen := time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)
 	var calls []string

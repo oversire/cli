@@ -121,7 +121,3 @@ func (c *cli) isTTY() bool {
 // openHelp is the part of the main usage text for open.
 const openHelp = `  oversire open <KEY|route> [--on <machine>] [--json]  open a page where the user is, or on a machine, else in this browser
 `
-
-func init() {
-	addFamily(family{name: "open", order: 180, usage: openHelp, run: (*cli).open})
-}

@@ -22,12 +22,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/items/{key}/events", "events ls")
-	coverRoute("GET /v1/events/rows", "events ls")
-	coverRoute("GET /v1/stream", "events tail")
-}
-
 func eventRow(seq int64, kind, item, actor, summary string) wire.Event {
 	return wire.Event{Seq: seq, EventDraft: wire.EventDraft{ID: "t:" + kind, At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Kind: kind, Item: item, Actor: actor, ActorType: wire.ActorAgent, Summary: summary}}

@@ -13,8 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() { coverRoute("GET /v1/health", "daemon status") }
-
 func TestStatusShowsHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/health" {

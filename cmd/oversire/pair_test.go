@@ -13,10 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	internalRoute("POST /v1/alerts/link", "protocol: the app gives the home daemon a pairing code of the cloud")
-}
-
 // fakeLinkDaemon answers POST /v1/alerts/link on the port of the config.
 func fakeLinkDaemon(t *testing.T, c *cli, cfg config.Config, got *wire.AlertsLink) {
 	t.Helper()

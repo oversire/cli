@@ -155,7 +155,3 @@ const aiHelp = `  oversire ai status [--json]                          show the 
   oversire ai test [--engine api-key|local-cli]        test an AI engine and trust the AI address (person only)
   oversire ai key set|rm                               keep or delete the AI API key; set reads stdin (person only)
 `
-
-func init() {
-	addFamily(family{name: "ai", order: 378, usage: aiHelp, run: (*cli).ai})
-}

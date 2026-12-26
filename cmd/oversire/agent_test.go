@@ -17,18 +17,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/agents", "agent ls")
-	coverRoute("GET /v1/agents/{name}", "agent show")
-	coverRoute("PUT /v1/agents/{name}", "agent set")
-	coverRoute("DELETE /v1/agents/{name}", "agent rm")
-	coverRoute("POST /v1/agents/{name}/test", "agent test")
-	coverRoute("GET /v1/agent-accounts/{id}", "agent account show")
-	coverRoute("PUT /v1/agent-accounts/{id}", "agent account set")
-	coverRoute("DELETE /v1/agent-accounts/{id}", "agent account rm")
-	coverRoute("POST /v1/agent-accounts/{id}/check", "agent account check")
-}
-
 // agentsDaemon is a fake home daemon for the agent, account and secret routes.
 type agentsDaemon struct {
 	mu       sync.Mutex
@@ -676,23 +664,21 @@ func TestAgentSecretLsAccount(t *testing.T) {
 	}
 }
 
-func TestAddAgentCmdPanicsOnTwice(t *testing.T) {
-	for name, a := range map[string]agentCmd{"path": {path: "ls", order: 9999}, "order": {path: "zzz", order: 10}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: no panic", name)
-				}
-			}()
-			addAgentCmd(a)
-		}()
+func TestAgentCmdsAreUnique(t *testing.T) {
+	paths, orders := map[string]bool{}, map[int]string{}
+	for _, a := range agentCmds() {
+		if paths[a.path] {
+			t.Errorf("the agent command %s is in the list twice", a.path)
+		}
+		if other, ok := orders[a.order]; ok {
+			t.Errorf("the agent commands %s and %s have the order %d", other, a.path, a.order)
+		}
+		paths[a.path], orders[a.order] = true, a.path
 	}
 }
 
 func TestAgentUsageOrder(t *testing.T) {
-	agentCmds["fake"] = agentCmd{path: "fake", order: 15, usage: "  oversire agent fake\n"}
-	defer delete(agentCmds, "fake")
-	text := agentUsageLines()
+	text := append(agentCmds(), agentCmd{path: "fake", order: 15, usage: "  oversire agent fake\n"}).usage()
 	i, j, k := strings.Index(text, "oversire agent test"), strings.Index(text, "oversire agent fake"), strings.Index(text, "oversire agent usage")
 	if !(i < j && j < k) {
 		t.Fatalf("order %d %d %d", i, j, k)

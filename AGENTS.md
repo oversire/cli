@@ -22,13 +22,12 @@ Each operation that a user or an agent does must have an `oversire` command. The
 
 This section holds only for the old tree in `cmd/oversire`. A new area in `internal/cli` has no `init()`.
 
-Each family of commands has its own file in `cmd/oversire/`. A new family changes no shared file.
+Each family of commands has its own file in `cmd/oversire/`. A new family adds one row in each of two shared lists.
 
-1. Make `<family>.go`. Add a usage const and a `func init()` that calls `addFamily(family{name, order, usage, run})`. `run` is a method of `*cli`, for example `(*cli).session`. `main.go` finds it by `name`. Take a free `order` (see the comment of `family` in `main.go`). `usageText()` joins the usage of the families by `order`.
-2. Make `<family>_test.go`. Its `init()` calls `coverRoute(pattern, cmd)` for each daemon route. A route that is a protocol goes in `internalRoute(pattern, reason)`.
-3. Delete `parity_gaps_<family>_test.go` in the same change. It holds the `gap(...)` entries of the family.
-4. Keep `testdata/usage.golden`. Each line of that file must stay in the usage text, in the same order. Change a line there only when you change that line of the usage.
-5. `main()` runs `ticket`, `hook`, `visor` and `digest` before `dispatch`. Their families have no `run`.
+1. Make `<family>.go`. Add a usage const and a method of `*cli`, for example `(*cli).session`. Add one row to `families()` in `main.go`. Take a free `order`. `usageText()` joins the usage of the families by `order`. A new command of the family `agent` is one row in `agentCmds()` in `agent.go`.
+2. Make `<family>_test.go`. Add each daemon route of the family to `routeCovers` in `parity_test.go`. A route that is a protocol goes in `internalRoutes` with its reason.
+3. Keep `testdata/usage.golden`. Each line of that file must stay in the usage text, in the same order. Change a line there only when you change that line of the usage.
+4. `main()` runs `ticket`, `hook`, `visor` and `digest` before `dispatch`. Their families have no `run`.
 
 Test a command with `testCLI`, `appDaemon` and `fakeApp`. See `epic_test.go` and `item_test.go`.
 

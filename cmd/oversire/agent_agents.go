@@ -40,14 +40,6 @@ The agent * is the env of all agents: only --env, --env-secret and --unset-env a
 // agentTestWait is the HTTP time limit of a test: the daemon waits up to 90 s for the turn.
 const agentTestWait = 2 * time.Minute
 
-func init() {
-	addAgentCmd(agentCmd{path: "ls", order: 10, usage: agentLsLine, run: (*cli).agentLs})
-	addAgentCmd(agentCmd{path: "show", order: 11, usage: agentShowLine, run: (*cli).agentShow})
-	addAgentCmd(agentCmd{path: "set", order: 12, usage: agentSetLine, run: (*cli).agentSet})
-	addAgentCmd(agentCmd{path: "rm", order: 13, usage: agentRmLine, human: true, run: (*cli).agentRm})
-	addAgentCmd(agentCmd{path: "test", order: 14, usage: agentTestLine, run: (*cli).agentTest})
-}
-
 var agentModes = []wire.AgentMode{wire.ModeAsk, wire.ModePlan, wire.ModeAcceptEdits, wire.ModeSkip}
 
 // printRaw writes a daemon answer as it is.

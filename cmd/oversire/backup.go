@@ -27,10 +27,6 @@ restore acts on this machine. Stop the daemon first. The database from before st
 Only a person runs folder PATH and restore. An agent cannot run them.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
-func init() {
-	addFamily(family{name: "backup", order: 389, usage: backupUsage, run: (*cli).backup})
-}
-
 // backup runs `oversire backup now|ls|status|check|folder|restore`.
 func (c *cli) backup(ctx context.Context, args []string) error {
 	usage := backupUsage + "\n" + backupHelp

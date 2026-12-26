@@ -81,7 +81,3 @@ func (c *cli) printInsights(data json.RawMessage) error {
 
 const insightsHelp = `  oversire insights [--json]                           show the counters of Home and Insights
 `
-
-func init() {
-	addFamily(family{name: "insights", order: 360, usage: insightsHelp, run: (*cli).insights})
-}

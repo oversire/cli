@@ -16,14 +16,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/arbor", "arbor status")
-	coverRoute("PUT /v1/arbor/settings", "arbor on")
-	coverRoute("POST /v1/arbor/sync", "arbor sync")
-	coverRoute("GET /v1/reviews/{key}/links", "arbor link")
-	internalCommand("arbor worker", "the Arbor hub of the daemon starts it as a child process for each workspace; no human or agent runs it")
-}
-
 type arborFake struct {
 	mu       sync.Mutex
 	state    wire.ArborState

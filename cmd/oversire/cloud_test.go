@@ -38,10 +38,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	internalRoute("PUT /v1/cloud/account", "hand-over of the app")
-}
-
 const loginAnswer = `{"url":"https://c.example","device":"0A1B2C3D4E5F6071","role":"client"}`
 
 func cloudCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *bytes.Buffer, *fakeApp) {

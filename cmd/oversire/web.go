@@ -18,10 +18,6 @@ const webHelp = `  oversire web pair [--json]                           show a c
   oversire web https [on|off] [--json]                 HTTPS over Tailscale (on: the machine name becomes public)
 `
 
-func init() {
-	addFamily(family{name: "web", order: 384, usage: webHelp, run: (*cli).web})
-}
-
 func (c *cli) web(ctx context.Context, args []string) error {
 	wrong := &exitError{2, errors.New("usage:\n" + webHelp)}
 	if len(args) == 0 {

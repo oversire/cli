@@ -31,10 +31,6 @@ Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 // limitsRefreshWait is the HTTP time limit of a list with --refresh: home asks each machine of the group.
 const limitsRefreshWait = 40 * time.Second
 
-func init() {
-	addFamily(family{name: "limits", order: 367, run: (*cli).limitsOld})
-}
-
 // limitsOld runs the old name oversire limits. It names the new command, then runs it.
 func (c *cli) limitsOld(ctx context.Context, args []string) error {
 	fmt.Fprintln(c.stderr(), "oversire limits is an old name. Use: oversire agent account limits")

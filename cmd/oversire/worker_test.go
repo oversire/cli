@@ -23,14 +23,6 @@ import (
 	"github.com/oversire/cli/worker"
 )
 
-// waitFloor is short in the tests. The report route of a run is the route of `worker done` (OVERSIRE-1156), and the
-// route of the start on another machine is the route of `worker start` (OVERSIRE-1158).
-func init() {
-	waitFloor = 5 * time.Millisecond
-	coverRoute("POST /v1/runs/{id}/workers/{key}/report", "worker done")
-	coverRoute("POST /v1/conduct/remote-workers", "worker start")
-}
-
 // workerDaemon serves the read and cursor routes of a worker. status is the code of the read.
 type workerDaemon struct {
 	mu     sync.Mutex

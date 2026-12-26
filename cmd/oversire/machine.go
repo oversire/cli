@@ -186,7 +186,3 @@ const machineHelp = `  oversire machine sessions M [--json]                 list
   oversire machine answer M QUESTION ("<text>" | --choice LABEL...) --item I [--note N]
                                                        answer an agent question on a machine
 `
-
-func init() {
-	addFamily(family{name: "machine", order: 355, usage: machineHelp, run: (*cli).machineCmd})
-}

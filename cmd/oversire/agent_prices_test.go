@@ -13,15 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/prices", "agent prices ls")
-	coverRoute("GET /v1/prices/cards/{card}", "agent prices show")
-	coverRoute("PUT /v1/prices/cards/{card}", "agent prices set")
-	coverRoute("DELETE /v1/prices/cards/{card}", "agent prices card rm")
-	coverRoute("GET /v1/agent-accounts/{id}/price", "agent account price")
-	coverRoute("PUT /v1/agent-accounts/{id}/price", "agent account price")
-}
-
 type priceCall struct {
 	method, uri, agent string
 	body               string

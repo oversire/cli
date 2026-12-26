@@ -303,7 +303,3 @@ const cloudHelp = `  oversire cloud status [--json]                       show t
   oversire cloud hooks repair [TARGET...]              make or repair webhooks (person only)
   oversire cloud retention HOURS                       set how long the cloud keeps the events, 1 to 720
 `
-
-func init() {
-	addFamily(family{name: "cloud", order: 365, usage: cloudHelp, run: (*cli).cloud})
-}

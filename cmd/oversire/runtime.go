@@ -325,8 +325,3 @@ const workspaceHelp = `  oversire workspace ls [--json]                       li
   oversire workspace rm <id> [--runtime R] [--force] [--run-hooks]
                                                        remove a worktree workspace and its folder on the disk
 `
-
-func init() {
-	addFamily(family{name: "runtime", order: 320, usage: runtimeHelp, run: (*cli).runtime})
-	addFamily(family{name: "workspace", order: 325, usage: workspaceHelp, run: (*cli).workspace})
-}

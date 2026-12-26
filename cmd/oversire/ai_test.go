@@ -15,10 +15,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("PUT /v1/ai/key", "ai key set")
-}
-
 func TestAICommand(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

@@ -81,10 +81,6 @@ var (
 	autopilotAskWait = 10 * time.Minute
 )
 
-func init() {
-	addFamily(family{name: "autopilot", order: 342, usage: autopilotHelp, run: (*cli).autopilot})
-}
-
 // autopilot runs `oversire autopilot <on|off|pause|resume|skip|answer|agents|log>`. With no word it shows the state.
 func (c *cli) autopilot(ctx context.Context, args []string) error {
 	sub := ""

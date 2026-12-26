@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
@@ -25,6 +26,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	waitFloor = 5 * time.Millisecond // short waits between the polls of the worker commands
 	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PI_SESSION_ID", "OMP_BASH_SESSION", "OVERSIRE_SESSION"} {
 		os.Unsetenv(k)
 	}

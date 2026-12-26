@@ -1027,8 +1027,3 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
   oversire project track|untrack ACCOUNT --all         track all projects of an account, also new ones, or stop
   oversire project catalog-refresh [ACCOUNT]           fetch the projects of the tracker accounts again
 `
-
-func init() {
-	addFamily(family{name: "epic", order: 90, usage: epicHelp, run: (*cli).epic})
-	addFamily(family{name: "project", order: 100, usage: projectHelp, run: (*cli).project})
-}

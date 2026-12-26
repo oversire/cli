@@ -11,13 +11,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/items/{key}/catch-up", "item catch-up")
-	coverRoute("POST /v1/items/{key}/catch-up/recap", "item catch-up")
-	coverRoute("POST /v1/items/{key}/catch-up/confirm", "item confirm")
-	coverRoute("POST /v1/items/{key}/seen", "item seen")
-}
-
 func TestItemCatchUp(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)

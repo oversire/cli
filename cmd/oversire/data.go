@@ -28,10 +28,6 @@ const dataHelp = `  oversire data status [--json]                        show wh
                                                        let the daemon read again now (home machine)
 `
 
-func init() {
-	addFamily(family{name: "data", order: 374, usage: dataHelp, run: (*cli).data})
-}
-
 func (c *cli) data(ctx context.Context, args []string) error {
 	usage := &exitError{2, errors.New(dataUsage)}
 	if len(args) == 0 || args[0] != "status" && args[0] != "refresh" {

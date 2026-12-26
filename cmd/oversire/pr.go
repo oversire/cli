@@ -211,7 +211,3 @@ const prHelp = `  oversire pr ls [--repo R] [--state S] [--mine] [--limit N]  li
   oversire pr close N [--repo R]                       close a pull request (an agent needs the close right)
   oversire pr delete-branch N [--repo R]               delete the head branch of a merged or closed PR
 `
-
-func init() {
-	addFamily(family{name: "pr", order: 350, usage: prHelp, run: (*cli).pr})
-}

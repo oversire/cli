@@ -48,17 +48,6 @@ const (
 	accountCheckWait = time.Minute
 )
 
-func init() {
-	addAgentCmd(agentCmd{path: "account ls", order: 30, usage: accountLsLine, run: (*cli).accountLs})
-	addAgentCmd(agentCmd{path: "account show", order: 31, usage: accountShowLine, run: (*cli).accountShow})
-	addAgentCmd(agentCmd{path: "account set", order: 32, usage: accountSetLine, run: (*cli).accountSet})
-	addAgentCmd(agentCmd{path: "account rm", order: 33, usage: accountRmLine, human: true, run: (*cli).accountRm})
-	addAgentCmd(agentCmd{path: "account check", order: 34, usage: accountCheckLine, run: (*cli).accountCheck})
-	addAgentCmd(agentCmd{path: "account limits", order: 41, usage: accountLimitsLine, run: (*cli).limits})
-	addAgentCmd(agentCmd{path: "account limits ack", order: 42, usage: accountAckLine, run: (*cli).limitsAck})
-	addAgentCmd(agentCmd{path: "account limits levels", order: 43, usage: accountLevelsLine, run: (*cli).limitsLevels})
-}
-
 // resolveAccount gives the full id of a defined account. q is the full id or the name after the colon.
 // create: a name that no account has is an error of usage, because a new account needs the full id.
 func (c *cli) resolveAccount(ctx context.Context, d daemonClient, q string, create bool) (string, error) {

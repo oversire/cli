@@ -87,7 +87,3 @@ const digestHelp = `  oversire digest --harness claude|codex --session <id or fi
                   [--source S] [--earlier N] [--full N] [--max-chars N]
                                                        print the history digest of a session
 `
-
-func init() {
-	addFamily(family{name: "digest", order: 70, usage: digestHelp, run: nil})
-}

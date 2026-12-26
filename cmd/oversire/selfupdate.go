@@ -110,7 +110,3 @@ func askUpdate(ctx context.Context, cfg config.Config) (wire.UpdateStatus, error
 // updateHelp is the part of the main usage text for update.
 const updateHelp = `  oversire update                                      install the latest release now
 `
-
-func init() {
-	addFamily(family{name: "update", order: 900, usage: updateHelp, run: func(c *cli, ctx context.Context, _ []string) error { return c.update(ctx) }, local: true})
-}

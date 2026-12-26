@@ -41,10 +41,6 @@ const paceHelp = `  oversire pace [ACCOUNT] [--json]                     show th
                                                        block until the pace says go, then list the parked workers to continue (exit 3: timeout)
 `
 
-func init() {
-	addFamily(family{name: "pace", order: 372, usage: paceHelp, run: (*cli).pace})
-}
-
 // paceWorkNames maps the words of --for to the kinds of work.
 var paceWorkNames = map[string]wire.PaceWork{"runs": wire.PaceWorkRun, "autopilot": wire.PaceWorkAutopilot, "delegated": wire.PaceWorkDelegated}
 

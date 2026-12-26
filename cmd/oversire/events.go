@@ -40,14 +40,12 @@ tail prints each new row until Ctrl-C. It connects again after a loss. It tells 
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 `
 
-func init() {
-	addFamily(family{name: "events", order: 315, run: (*cli).events, usage: `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
+const eventsHelp = `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
                                                        list the rows of the events table
   oversire events ls --newest [--before N]             list the newest rows first
   oversire events ls --trace ID                        list the rows of one trace
   oversire events tail [--item KEY] [--kinds a,b]      print each new row until Ctrl-C
-`})
-}
+`
 
 func eventsUsageErr(err error) error {
 	if err != nil {

@@ -16,17 +16,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/reviews/{key}", "review show")
-	coverRoute("GET /v1/reviews/{key}/diff", "review diff")
-	coverRoute("POST /v1/reviews/{key}/comments", "review comment")
-	coverRoute("PATCH /v1/reviews/{key}/comments/{id}", "review comment edit")
-	coverRoute("DELETE /v1/reviews/{key}/comments/{id}", "review comment rm")
-	coverRoute("POST /v1/reviews/{key}/submit", "review submit")
-	coverRoute("POST /v1/reviews/{key}/fix", "review fix")
-	coverRoute("DELETE /v1/reviews/{key}/approval", "review unapprove")
-}
-
 // reviewReadyGroup makes the group APP-1 and hands it off, so that the daemon knows its review.
 func reviewReadyGroup(t *testing.T, c *cli) {
 	t.Helper()

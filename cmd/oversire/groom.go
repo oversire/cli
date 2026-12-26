@@ -227,7 +227,3 @@ const groomHelp = `  oversire groom show [PROJECT] [--json]               show t
   oversire groom undo <PROJECT> [--json]               put back the items that the last Groom changed
   oversire groom last [PROJECT] [--json]               show the Grooms that you can undo
 `
-
-func init() {
-	addFamily(family{name: "groom", order: 370, usage: groomHelp, run: (*cli).groom})
-}

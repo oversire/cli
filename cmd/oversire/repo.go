@@ -16,10 +16,6 @@ const repoUsage = `  oversire repo ls --available [OWNER] [--json]        list t
   oversire repo catalog-refresh [OWNER]                fetch the owners and their repos again
 `
 
-func init() {
-	addFamily(family{name: "repo", order: 382, usage: repoUsage, run: (*cli).repo})
-}
-
 func (c *cli) repo(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(repoUsage)}

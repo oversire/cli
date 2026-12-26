@@ -117,7 +117,3 @@ func parseOnOff(s string) (on, ok bool) {
 	}
 	return false, false
 }
-
-func init() {
-	addFamily(family{name: "app", order: 150, usage: appHelp, run: (*cli).app})
-}

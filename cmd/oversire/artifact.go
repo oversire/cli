@@ -222,10 +222,6 @@ Exit codes: 0 published or ready for the MCP publish, 4 saved but not published 
 the reason is on stderr), 2 usage, 3 no daemon.
 `
 
-func init() {
-	addFamily(family{name: "artifact", order: 375, usage: artifactHelp, run: (*cli).artifact})
-}
-
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 

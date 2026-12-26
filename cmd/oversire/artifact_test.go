@@ -21,39 +21,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("POST /v1/artifacts", "artifact new")
-	coverRoute("POST /v1/artifacts/put", "artifact put")
-	coverRoute("POST /v1/artifacts/{id}/snapshot", "artifact snapshot")
-	coverRoute("GET /v1/artifacts", "artifact ls")
-	coverRoute("GET /v1/artifacts/{id}", "artifact ls")
-	coverRoute("POST /v1/artifacts/{id}/publish", "artifact publish")
-	coverRoute("POST /v1/artifacts/move", "artifact move")
-	coverRoute("POST /v1/artifacts/{id}/link", "artifact link")
-	coverRoute("GET /v1/artifacts/pending", "artifact pending")
-	coverRoute("POST /v1/artifacts/pull", "artifact pull")
-	coverRoute("POST /v1/artifacts/{id}/export", "artifact export")
-	coverRoute("POST /v1/artifacts/{id}/shared", "artifact shared")
-	coverRoute("POST /v1/artifacts/{id}/shares", "artifact share new")
-	coverRoute("GET /v1/artifacts/{id}/shares", "artifact share ls")
-	coverRoute("POST /v1/artifacts/{id}/shares/{share}/revoke", "artifact share revoke")
-	coverRoute("POST /v1/artifacts/{id}/tickets", "artifact tickets")
-	coverRoute("GET /v1/artifacts/{id}/session", "artifact session")
-	coverRoute("POST /v1/artifacts/{id}/session", "artifact session")
-	coverRoute("GET /v1/artifacts/{id}/comments", "artifact comment ls")
-	coverRoute("POST /v1/artifacts/{id}/comments", "artifact comment add")
-	coverRoute("POST /v1/artifact-comments/{comment}/reply", "artifact comment reply")
-	coverRoute("POST /v1/artifact-comments/{comment}/resolve", "artifact comment resolve")
-	coverRoute("POST /v1/artifacts/{id}/feedback/wait", "artifact feedback wait")
-	coverRoute("GET /v1/artifact-feedback", "artifact feedback show")
-	coverRoute("GET /v1/artifact-feedback/{batch}", "artifact feedback show")
-	coverRoute("GET /v1/artifact-comments/{comment}/crop", "artifact feedback show")
-	coverRoute("POST /v1/artifacts/{id}/systems", "artifact system install")
-	coverRoute("GET /v1/artifact-settings", "artifact system default")
-	coverRoute("PUT /v1/artifact-settings", "artifact system default")
-	internalRoutesFor("the app pushes the project targets", "GET /v1/artifact-targets", "PUT /v1/artifact-targets")
-}
-
 // squashSpaces makes the padding of a table one space, so a test can read the cells.
 func squashSpaces(s string) string {
 	lines := strings.Split(s, "\n")

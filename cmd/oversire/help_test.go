@@ -26,7 +26,9 @@ func TestHelp(t *testing.T) {
 		get    = "\nitem.get  change  oversire item show\n  Help of item.get.\n"
 		start  = "Start the OverSire daemon to see the arguments.\n"
 	)
-	item, pace := families["item"].usageLines(), families["pace"].usageLines()
+	itemFamily, _ := familyNamed("item")
+	paceFamily, _ := familyNamed("pace")
+	item, pace := itemFamily.usage, paceFamily.usage
 	for _, tc := range []struct {
 		name string
 		args []string

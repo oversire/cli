@@ -24,10 +24,6 @@ The secret values go to the home daemon. A dry run shows keys, never a value. Th
 --agents also makes an agent for each script. --name sets the account id, --agent-name the agent name.
 `
 
-func init() {
-	addAgentCmd(agentCmd{path: "account import", order: 35, usage: accountImportLine, run: (*cli).accountImport})
-}
-
 // splitPair reads SCRIPT=VALUE flags into a map.
 func splitPair(flagName string, pairs []string) (map[string]string, error) {
 	var out map[string]string

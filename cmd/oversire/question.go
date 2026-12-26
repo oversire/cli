@@ -324,7 +324,3 @@ const questionHelp = `  oversire question ls [--all] [--json]                lis
   oversire question dismiss <id>                       hide an open question in OverSire (the agent still waits)
   oversire question hold <id> [--machine M] [--json]   stop Keep going for one question (it waits for you)
 `
-
-func init() {
-	addFamily(family{name: "question", order: 305, usage: questionHelp, run: (*cli).question})
-}

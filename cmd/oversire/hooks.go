@@ -267,7 +267,3 @@ const hooksHelp = `  oversire hooks install [--harness NAMES]             add or
   oversire hooks verify-redirect [on|off]              show or set the refusal of test and build commands
                                                        NAMES: claude, codex, opencode, omp (comma-separated)
 `
-
-func init() {
-	addFamily(family{name: "hooks", order: 30, usage: hooksHelp, run: (*cli).hooks, local: true})
-}

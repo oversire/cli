@@ -14,12 +14,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/approvals/settings", "approvals show")
-	coverRoute("PUT /v1/approvals/settings", "approvals set")
-	coverRoute("GET /v1/approvals/activity", "approvals recent")
-}
-
 // approvalsDaemon is a fake home with the three approvals routes.
 type approvalsDaemon struct {
 	mu       sync.Mutex

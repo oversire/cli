@@ -12,11 +12,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverRoute("GET /v1/vendor-data", "data status")
-	coverRoute("POST /v1/vendor-data/refresh", "data refresh")
-}
-
 func TestData(t *testing.T) {
 	acme := wire.AccountID{Provider: "plane", ID: "acme"}
 	for _, tc := range []struct {

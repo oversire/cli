@@ -27,19 +27,6 @@ import (
 	"github.com/oversire/cli/work"
 )
 
-func init() {
-	coverRoute("POST /v1/runbook-runs", "runbook start")
-	coverRoutes("runbook runs", "GET /v1/runbook-runs", "GET /v1/runbook-runs/{id}")
-	coverRoute("POST /v1/runbook-runs/{id}/approve", "runbook approve")
-	coverRoute("POST /v1/runbook-runs/{id}/pause", "runbook pause")
-	coverRoute("POST /v1/runbook-runs/{id}/resume", "runbook resume")
-	coverRoute("POST /v1/runbook-runs/{id}/stop", "runbook stop")
-	coverRoute("POST /v1/runbook-runs/{id}/steps/{step}/retry", "runbook retry")
-	coverRoute("POST /v1/runbook-runs/{id}/steps/{step}/skip", "runbook skip")
-	coverRoute("PATCH /v1/runbook-runs/{id}/steps/{step}", "runbook step")
-
-}
-
 func writeTemp(t *testing.T, name, text string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
