@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +38,7 @@ func homeServer(t *testing.T, s *seen) *httptest.Server {
 func TestHomeClientSelf(t *testing.T) {
 	var s seen
 	local := homeServer(t, &s)
-	h := NewHomeClient(homeIs{machine: "mbp", home: "mbp"}, local.URL, http.DefaultClient)
+	h := NewHomeClient(homeIs{machine: "mbp", home: "mbp"}, local.URL, peer.New(http.DefaultClient), nil)
 	r, err := h.Wait(context.Background(), WaitQuery{Repo: "o/r", Ref: "main", Since: "r0", Timeout: 30 * time.Second, Settle: time.Minute, Until: wire.CIUntilRun,
 		Started: time.Unix(100, 0), Workflows: []string{"CI"}})
 	if err != nil || r.Rev != "r1" {
@@ -63,7 +64,7 @@ func TestHomeClientSelf(t *testing.T) {
 func TestHomeClientForward(t *testing.T) {
 	var s seen
 	home := homeServer(t, &s)
-	h := NewHomeClient(homeIs{machine: "mba", home: "mbp", base: home.URL, token: "tok"}, "http://127.0.0.1:1", http.DefaultClient)
+	h := NewHomeClient(homeIs{machine: "mba", home: "mbp", base: home.URL, token: "tok"}, "http://127.0.0.1:1", nil, peer.NewForwarded(http.DefaultClient))
 	if _, err := h.AddWatch(context.Background(), wire.CIWatchRequest{Repo: "o/r", Ref: "main"}); err != nil {
 		t.Fatal(err)
 	}
@@ -76,12 +77,12 @@ func TestHomeClientForward(t *testing.T) {
 func TestHomeClientErrors(t *testing.T) {
 	var s seen
 	home := homeServer(t, &s)
-	h := NewHomeClient(homeIs{machine: "mba", home: "mbp", base: home.URL, token: "tok"}, "", http.DefaultClient)
+	h := NewHomeClient(homeIs{machine: "mba", home: "mbp", base: home.URL, token: "tok"}, "", nil, peer.NewForwarded(http.DefaultClient))
 	var he *HomeError
 	if _, err := h.Wait(context.Background(), WaitQuery{Repo: "o/x", Ref: "main"}); !errors.As(err, &he) || he.Status != 404 || he.Text != "OverSire does not track o/x." {
 		t.Fatalf("%v", err)
 	}
-	off := NewHomeClient(homeIs{machine: "mba", home: "mbp", base: "http://127.0.0.1:1", token: "tok"}, "", http.DefaultClient)
+	off := NewHomeClient(homeIs{machine: "mba", home: "mbp", base: "http://127.0.0.1:1", token: "tok"}, "", nil, peer.NewForwarded(http.DefaultClient))
 	if _, err := off.Wait(context.Background(), WaitQuery{Repo: "o/r", Ref: "main"}); !errors.As(err, &he) || he.Status != 0 || he.Text != "mbp (home) is offline." {
 		t.Fatalf("%v", err)
 	}

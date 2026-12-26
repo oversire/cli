@@ -127,7 +127,7 @@ func (c *cli) buildCIWatches(ctx context.Context, p *parts) error {
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = p.ciRead
 	srv.Handle(ciWatches.Routes(ciFwd)...)
-	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), ciClient)
+	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), peer.New(ciClient), peer.NewForwarded(ciClient))
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
 	ciNotify.Log = c.log
 	srv.Handle(ciNotify.Routes()...)
