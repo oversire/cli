@@ -28,8 +28,15 @@ func (c *Keepers) readChecks(ctx context.Context, repo string, l noted) {
 		return
 	}
 	now := c.c.Now()
-	var shas []string
-	numbers, stamps := map[string][]int{}, map[string]string{}
+	shas, numbers, stamps := l.commits(now)
+	for _, sha := range shas[:min(len(shas), checksCap)] {
+		c.readCommit(ctx, checker, repo, sha, stamps[sha], numbers[sha], now)
+	}
+}
+
+// commits gives the commits to read, in their order, with the pull requests and the newest run time of each.
+func (l noted) commits(now time.Time) (shas []string, numbers map[string][]int, stamps map[string]string) {
+	numbers, stamps = map[string][]int{}, map[string]string{}
 	add := func(sha string) {
 		if sha != "" && !slices.Contains(shas, sha) {
 			shas = append(shas, sha)
@@ -48,33 +55,36 @@ func (c *Keepers) readChecks(ctx context.Context, repo string, l noted) {
 			add(r.HeadSha)
 		}
 	}
-	for _, sha := range shas[:min(len(shas), checksCap)] {
-		id, stamp := repo+"/"+sha, stamps[sha]
+	return shas, numbers, stamps
+}
+
+// readCommit reads the checks of one commit, if they can have news, and writes their doc.
+func (c *Keepers) readCommit(ctx context.Context, checker Checker, repo, sha, stamp string, prs []int, now time.Time) {
+	id := repo + "/" + sha
+	c.mu.Lock()
+	h, held := c.checks[id]
+	if held {
+		h.interestedAt = now
+		if h.runStamp == "" {
+			h.runStamp = stamp
+		}
+		c.checks[id] = h
+	}
+	c.mu.Unlock()
+	if held && h.doc.Final && h.runStamp == stamp || c.degraded() {
+		return
+	}
+	found, err := checker.Checks(ctx, checker.RepoRef(repo), sha)
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+	done := !slices.ContainsFunc(found, func(x checks.CICheck) bool {
+		return x.State == checks.CICheckPending || x.State == checks.CICheckRunning
+	})
+	doc := checks.CIChecksDoc{Repo: repo, Sha: sha, PRs: list(prs), Checks: list(found), Final: done, FetchedAt: now.UTC()}
+	if c.put(ctx, []Doc{{kindChecks, id, doc}}) {
 		c.mu.Lock()
-		h, held := c.checks[id]
-		if held {
-			h.interestedAt = now
-			if h.runStamp == "" {
-				h.runStamp = stamp
-			}
-			c.checks[id] = h
-		}
+		c.checks[id] = heldChecks{doc, stamp, now}
 		c.mu.Unlock()
-		if held && h.doc.Final && h.runStamp == stamp || c.degraded() {
-			continue
-		}
-		found, err := checker.Checks(ctx, checker.RepoRef(repo), sha)
-		if err != nil || ctx.Err() != nil {
-			continue
-		}
-		done := !slices.ContainsFunc(found, func(x checks.CICheck) bool {
-			return x.State == checks.CICheckPending || x.State == checks.CICheckRunning
-		})
-		doc := checks.CIChecksDoc{Repo: repo, Sha: sha, PRs: list(numbers[sha]), Checks: list(found), Final: done, FetchedAt: now.UTC()}
-		if c.put(ctx, []Doc{{kindChecks, id, doc}}) {
-			c.mu.Lock()
-			c.checks[id] = heldChecks{doc, stamp, now}
-			c.mu.Unlock()
-		}
 	}
 }
