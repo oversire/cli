@@ -1,4 +1,4 @@
-package work
+package views
 
 import (
 	"cmp"
@@ -10,35 +10,35 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	twork "github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // Search finds one text in the loaded work, then in the trackers and the code hosts.
 type Search struct {
 	b        *twork.Board
-	docs     *docs.Book
-	repos    Repos
+	docs     loadedDocs
+	repos    repoAdapters
 	sessions *session.Book
 	wait     time.Duration
 }
 
 // NewSearch makes the search. wait is the longest wait for one service; 0 is 8 s.
-func NewSearch(b *twork.Board, d *docs.Book, repos Repos, sessions *session.Book, wait time.Duration) *Search {
+func NewSearch(b *twork.Board, d loadedDocs, repos repoAdapters, sessions *session.Book, wait time.Duration) *Search {
 	return &Search{b: b, docs: d, repos: repos, sessions: sessions, wait: cmp.Or(wait, 8*time.Second)}
 }
 
 // Actions gives the entries of the table.
-func (s *Search) Actions() []action.Spec {
-	return []action.Spec{{ID: "search.all", Title: "Search", Kind: action.Read, Command: "item search", Run: s.all,
+func (s *Search) Actions() []app.Action {
+	return []app.Action{{ID: "search.all", Title: "Search", Kind: app.ActionRead, Command: "item search", Run: s.all,
 		Help: "Searches items, pull requests, CI runs and agent sessions for the text. The results come grouped by source.",
-		Args: []action.Arg{{Name: "query", Type: action.String, Help: "The text.", Required: true},
-			{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE."},
-			{Name: "limit", Type: action.Int, Help: "Results for each source, at most 25. Default 10."}}}}
+		Args: []app.ActionArg{{Name: "query", Type: app.ArgString, Help: "The text.", Required: true},
+			{Name: "project", Type: app.ArgString, Help: "The project identifier, for example OVERSIRE."},
+			{Name: "limit", Type: app.ArgInt, Help: "Results for each source, at most 25. Default 10."}}}}
 }
 
 type row = map[string]any
@@ -49,18 +49,18 @@ type remote struct {
 	fetch       func(context.Context) ([]row, error)
 }
 
-func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) {
+func (s *Search) all(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Query   string `json:"query"`
 		Project string `json:"project"`
 		Limit   *int   `json:"limit"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
-		return action.Answer{}, action.NotAllowed("The query is empty.")
+		return app.Answer{}, app.NotAllowed("The query is empty.")
 	}
 	projects, err := s.b.Projects()
 	if in.Project != "" {
@@ -69,7 +69,7 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		projects = []twork.Snap{p}
 	}
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 
 	h := &hits{query: query, lower: strings.ToLower(query), limit: min(25, twork.LimitOf(in.Limit, 10)),
@@ -103,8 +103,8 @@ func (h *hits) add(group string, r row) {
 }
 
 // items adds the loaded items. It gives the tracker accounts of the projects, and the projects of each account.
-func (h *hits) items(projects []twork.Snap) ([]wire.AccountID, map[wire.AccountID][]wire.ProjectRef) {
-	accounts, refs := []wire.AccountID{}, map[wire.AccountID][]wire.ProjectRef{}
+func (h *hits) items(projects []twork.Snap) ([]vendors.AccountID, map[vendors.AccountID][]session.ProjectRef) {
+	accounts, refs := []vendors.AccountID{}, map[vendors.AccountID][]session.ProjectRef{}
 	for _, p := range projects {
 		ref := p.Summary.Ref
 		if refs[ref.Account] == nil {
@@ -122,8 +122,8 @@ func (h *hits) items(projects []twork.Snap) ([]wire.AccountID, map[wire.AccountI
 }
 
 // repoHits adds the loaded pull requests and runs. It gives the owners of the repos, and one code host for each owner.
-func (s *Search) repoHits(h *hits) ([]string, map[string]provider.CodeHost) {
-	owners, hosts := []string{}, map[string]provider.CodeHost{}
+func (s *Search) repoHits(h *hits) ([]string, map[string]code.CodeHost) {
+	owners, hosts := []string{}, map[string]code.CodeHost{}
 	for _, repo := range s.docs.TrackedRepos(s.b.Options().Settings.Now()) {
 		owner, _, _ := strings.Cut(repo, "/")
 		if host, ok := s.repos.Host(repo); ok && hosts[strings.ToLower(owner)] == nil {
@@ -147,7 +147,7 @@ func (s *Search) repoHits(h *hits) ([]string, map[string]provider.CodeHost) {
 
 func (s *Search) sessionHits(h *hits) {
 	open := s.sessions.All()
-	slices.SortStableFunc(open, func(x, y wire.DaemonSession) int { return strings.Compare(x.Key, y.Key) })
+	slices.SortStableFunc(open, func(x, y session.DaemonSession) int { return strings.Compare(x.Key, y.Key) })
 	for _, a := range open {
 		if a.Key != "" && h.match(a.Key, a.Prompt, a.LastMessage, a.Repo) {
 			h.add("sessions", row{"key": a.Key, "agent": a.Harness, "phase": a.State, "repo": a.Repo})
@@ -156,7 +156,7 @@ func (s *Search) sessionHits(h *hits) {
 }
 
 // itemSources gives one remote search for each tracker account that can search.
-func (s *Search) itemSources(ctx context.Context, h *hits, accounts []wire.AccountID, refs map[wire.AccountID][]wire.ProjectRef) []remote {
+func (s *Search) itemSources(ctx context.Context, h *hits, accounts []vendors.AccountID, refs map[vendors.AccountID][]session.ProjectRef) []remote {
 	var sources []remote
 	for _, account := range accounts {
 		name := account.Provider + "/" + account.ID
@@ -165,7 +165,7 @@ func (s *Search) itemSources(ctx context.Context, h *hits, accounts []wire.Accou
 			sources = append(sources, remote{"items", name, func(context.Context) ([]row, error) { return nil, err }})
 			continue
 		}
-		if searcher, ok := t.(provider.ItemSearcher); ok {
+		if searcher, ok := t.(source.ItemSearcher); ok {
 			sources = append(sources, remote{"items", name, func(ctx context.Context) ([]row, error) {
 				items, err := searcher.SearchItems(ctx, h.query, refs[account], h.limit)
 				var out []row
@@ -180,11 +180,11 @@ func (s *Search) itemSources(ctx context.Context, h *hits, accounts []wire.Accou
 }
 
 // changeSources gives one remote search for each owner whose code host can search.
-func changeSources(h *hits, owners []string, hosts map[string]provider.CodeHost) []remote {
+func changeSources(h *hits, owners []string, hosts map[string]code.CodeHost) []remote {
 	var sources []remote
 	for _, owner := range owners {
 		host := hosts[strings.ToLower(owner)]
-		if searcher, ok := host.(provider.ChangeSearcher); ok {
+		if searcher, ok := host.(code.ChangeSearcher); ok {
 			sources = append(sources, remote{"prs", host.Account().Provider + "/" + owner, func(ctx context.Context) ([]row, error) {
 				prs, err := searcher.SearchChanges(ctx, h.query, h.limit)
 				var out []row
@@ -212,7 +212,7 @@ func (h *hits) join(sources []remote, found [][]row) {
 }
 
 // answer counts the rows and names the sources that are slow or failed.
-func (h *hits) answer(wait time.Duration, slow []row) action.Answer {
+func (h *hits) answer(wait time.Duration, slow []row) app.Answer {
 	n, data := 0, map[string]any{}
 	for name, list := range h.groups {
 		n, data[name] = n+len(list), list
@@ -239,13 +239,13 @@ func (h *hits) answer(wait time.Duration, slow []row) action.Answer {
 			summary += fmt.Sprintf(" Failed: %s.", list)
 		}
 	}
-	return action.Answer{Summary: summary, Data: data}
+	return app.Answer{Summary: summary, Data: data}
 }
 
 // gather runs the sources at the same time. The rows come in source order. A source that fails or is not done
 // in time gives no rows and is named in slow.
 func (s *Search) gather(ctx context.Context, sources []remote) ([][]row, []row) {
-	ctx, cancel := context.WithTimeout(provider.WithUser(ctx), s.wait)
+	ctx, cancel := context.WithTimeout(vendors.WithUser(ctx), s.wait)
 	defer cancel()
 	type result struct {
 		rows []row
