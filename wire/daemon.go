@@ -173,22 +173,6 @@ const (
 	MaxSessionLastMessage = 4000
 )
 
-// Clip gives s, or its first n runes when s is longer.
-func Clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
-// ClipWithEllipsis gives s, or its first n-1 runes and "…" when s is longer than n runes. n must be 1 or more.
-func ClipWithEllipsis(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
-}
-
 // Ref is the runtime reference of the session. The account is the local machine.
 func (s DaemonSession) Ref() SessionRef {
 	return SessionRef{Workspace: WorkspaceRef{Account: AccountID{Provider: s.Runtime, ID: "local"}, ID: s.Workspace}, ID: s.ID}
