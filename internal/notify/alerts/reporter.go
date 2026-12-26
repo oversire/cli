@@ -211,7 +211,7 @@ func (r *Reporter) Tick(ctx context.Context) time.Duration {
 		}
 		r.fails++
 		r.cfg.Log.Debug("alerts: report", "err", err, "fails", r.fails) //nolint:sloglint // the line stays as it was
-		return min(retryMin<<(r.fails-1), retryMax)
+		return min(retryMin<<min(r.fails-1, 4), retryMax)
 	}
 	return r.answered(ctx, st, ans)
 }

@@ -299,6 +299,20 @@ func TestReporterStopsOnUnauthorized(t *testing.T) {
 	}
 }
 
+func TestReporterPausesAfterEachFailure(t *testing.T) {
+	g := newRig(t)
+	g.enable(false)
+	g.hub.err = errors.New("offline")
+	last := 30 * time.Second
+	for i := range 70 {
+		wait := g.r.Tick(context.Background())
+		if wait < last || wait > 5*time.Minute {
+			t.Fatalf("wait %d is %v, the one before is %v", i+1, wait, last)
+		}
+		last = wait
+	}
+}
+
 func TestReporterKeepsEndsAfterAFailedPost(t *testing.T) {
 	g := newRig(t)
 	g.enable(false)
