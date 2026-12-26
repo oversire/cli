@@ -184,7 +184,7 @@ func (p *Poller) signal(id AccountID, kind LiveKind, first bool) {
 }
 
 // changeFeed gives the job of the change feed of an account, or nil. The caller holds mu.
-func (p *Poller) changeFeed(id AccountID) *job {
+func (p *Poller) changeFeed(id AccountID) *feedJob {
 	if s := p.streams[id]; s != nil {
 		return p.jobs[s.feed.Key]
 	}
@@ -200,7 +200,7 @@ func (p *Poller) addPoll(id AccountID, adapter Adapter) {
 	if s == nil || p.jobs[s.feed.Key] != nil {
 		return
 	}
-	j := &job{feed: s.feed, source: s.source, pace: newSchedule(adapter.PollPolicy(), p.now)}
+	j := &feedJob{feed: s.feed, source: s.source, pace: newSchedule(adapter.PollPolicy(), p.now)}
 	p.jobs[s.feed.Key] = j
 	j.request(p.now().Add(downEvery)) // the first signal asks sooner
 	for _, o := range p.jobs {

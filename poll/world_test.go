@@ -13,10 +13,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 

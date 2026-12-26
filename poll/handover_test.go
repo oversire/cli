@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -43,7 +43,7 @@ var errHangs = errors.New("hangs")
 type hand struct {
 	t    *testing.T
 	book *fleet.LeaseBook
-	h    *poll.Handover
+	h    *vendors.Handover
 
 	mu      sync.Mutex
 	away    bool // this machine is not home
@@ -89,13 +89,12 @@ func (h *hand) start() {
 	if h.current != nil {
 		current = h.current
 	}
-	h.h = poll.NewHandover(poll.HandoverConfig{
+	h.h = vendors.NewHandover(vendors.HandoverConfig{
 		Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
 		IsHome: read(&h.away, true), HasDocs: read(&h.noDocs, true), Current: current,
-		Accounts: func() []vendors.Record { return nil },
-		Plan: func() poll.Plan {
+		Logins: func() []wire.AccountID {
 			return poll.Plan{Projects: []poll.Project{{Project: provider.Project{Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}}}}},
-				Repos: []poll.Repo{{Path: "o/r"}}}
+				Repos: []poll.Repo{{Path: "o/r"}}}.Logins(nil)
 		},
 		Desk: h,
 		Run: func(ctx context.Context) error {
@@ -359,11 +358,11 @@ func TestHandoverStopWaits(t *testing.T) {
 		w.build()
 		h := newHand(t)
 		h.renew(daemonReads)
-		h.h = poll.NewHandover(poll.HandoverConfig{
+		h.h = vendors.NewHandover(vendors.HandoverConfig{
 			Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
 			IsHome: func() bool { return true }, HasDocs: func() bool { return true }, Current: func() bool { return true },
-			Accounts: func() []vendors.Record { return nil }, Plan: func() poll.Plan { return poll.Plan{} },
-			Desk: h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
+			Logins: func() []wire.AccountID { return nil },
+			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
 		run(t, h.h.Run)
 		wait(time.Second)

@@ -168,14 +168,13 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 	noHome, store, leases, prefs, desk, feed := p.noHome, p.store, p.leases, p.prefs, p.desk, p.feed
 	registry, vendorAccounts, hasDocs, keepers, plan := p.registry, p.vendorAccounts, p.hasDocs, p.keepers, p.plan
 	planChanged := make(chan struct{}, 1)
-	p.handover = poll.NewHandover(poll.HandoverConfig{
-		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
-		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
-		HasDocs:  hasDocs,
-		Current:  vendorAccounts.Current,
-		Accounts: vendorAccounts.List,
-		Plan:     plan,
-		Desk:     desk,
+	p.handover = vendors.NewHandover(vendors.HandoverConfig{
+		Lease:   func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
+		IsHome:  func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
+		HasDocs: hasDocs,
+		Current: vendorAccounts.Current,
+		Logins:  func() []wire.AccountID { return plan().Logins(vendorAccounts.List()) },
+		Desk:    desk,
 		Run: func(ctx context.Context) error {
 			var wg sync.WaitGroup
 			wg.Go(func() {

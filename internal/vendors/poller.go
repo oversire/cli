@@ -84,8 +84,8 @@ type PollerOptions struct {
 	Sleep func(context.Context, time.Duration) error // nil: a timer
 }
 
-// job is the schedule of one feed.
-type job struct {
+// feedJob is the schedule of one feed.
+type feedJob struct {
 	feed   Feed
 	source Source
 	pace   *schedule
@@ -106,7 +106,7 @@ type job struct {
 }
 
 // request asks for a read at at, or earlier.
-func (j *job) request(at time.Time) {
+func (j *feedJob) request(at time.Time) {
 	p := &j.due
 	if j.running {
 		p = &j.again
@@ -117,7 +117,7 @@ func (j *job) request(at time.Time) {
 }
 
 // retry reads a failed read of a person again soon, three times at most.
-func (j *job) retry(now time.Time) {
+func (j *feedJob) retry(now time.Time) {
 	waits := [...]time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second}
 	if j.retries < len(waits) {
 		j.due, j.user = now.Add(waits[j.retries]), true
@@ -127,7 +127,7 @@ func (j *job) retry(now time.Time) {
 
 // read is one read of a job, with the data of the job at its start.
 type read struct {
-	job     *job
+	job     *feedJob
 	gate    string
 	call    Call
 	waiters []chan<- []VendorFailure
@@ -152,8 +152,8 @@ type Poller struct {
 	dirty     bool               // a source or an account changed
 	started   bool               // the first load of this Run is done
 	remade    []AccountID
-	jobs      map[string]*job
-	streams   map[AccountID]*job // the change feed of each account, also before its live feed is up
+	jobs      map[string]*feedJob
+	streams   map[AccountID]*feedJob // the change feed of each account, also before its live feed is up
 	accounts  map[AccountID]*accountState
 	live      map[AccountID]*liveFeed
 	reads     int // the reads that ended
@@ -181,7 +181,7 @@ func NewPoller(o PollerOptions) *Poller {
 			}
 		}
 	}
-	return &Poller{o: o, jobs: map[string]*job{}, accounts: map[AccountID]*accountState{}, live: map[AccountID]*liveFeed{}}
+	return &Poller{o: o, jobs: map[string]*feedJob{}, accounts: map[AccountID]*accountState{}, live: map[AccountID]*liveFeed{}}
 }
 
 // now is the wall clock: after a sleep of the machine each old feed is due.
@@ -192,7 +192,7 @@ func (p *Poller) Run(ctx context.Context) error {
 	p.mu.Lock()
 	p.base = func() context.Context { return ctx }
 	p.dirty, p.started, p.triedAt, p.triedDone = true, false, -1, false
-	p.jobs, p.live = map[string]*job{}, map[AccountID]*liveFeed{}
+	p.jobs, p.live = map[string]*feedJob{}, map[AccountID]*liveFeed{}
 	p.mu.Unlock()
 	defer func() {
 		p.wg.Wait()
@@ -242,7 +242,7 @@ func (p *Poller) startDue(ctx context.Context) time.Duration {
 }
 
 // start runs the next read of a job. The caller holds mu.
-func (p *Poller) start(ctx context.Context, j *job) {
+func (p *Poller) start(ctx context.Context, j *feedJob) {
 	r := read{job: j, gate: j.feed.gate(), call: Call{User: j.user, Resync: j.resync, Stagger: j.stagger}, waiters: j.waiters}
 	if j.user {
 		ctx = WithUser(ctx)
@@ -289,7 +289,7 @@ func (p *Poller) end(ctx context.Context, r read, res Result, err error) {
 }
 
 // note keeps what a read tells about its job and its account, and gives the failure of the read. The caller holds mu.
-func (p *Poller) note(j *job, res Result, err error, online bool) []VendorFailure {
+func (p *Poller) note(j *feedJob, res Result, err error, online bool) []VendorFailure {
 	a := p.account(j.feed.Account)
 	if err == nil {
 		j.pace.succeeded(res.Page)
@@ -310,7 +310,7 @@ func (p *Poller) note(j *job, res Result, err error, online bool) []VendorFailur
 }
 
 // next sets the time of the next read. The caller holds mu.
-func (p *Poller) next(j *job, res Result, budget *Budget, err error, user bool) {
+func (p *Poller) next(j *feedJob, res Result, budget *Budget, err error, user bool) {
 	now := p.now()
 	wait := max(j.pace.next(res.Mode, lowest(budget, j.budget, now)), res.Floor)
 	wait = p.liveWait(j.feed, wait, err)
@@ -411,8 +411,8 @@ func (p *Poller) forget(remade []AccountID) {
 
 // list asks each source for its feeds, and starts the live feed of each new account with a change feed. fresh are the
 // jobs with a new key, in the order of the feeds. The caller holds mu.
-func (p *Poller) list(remade []AccountID) (next map[string]*job, fresh []*job, cursors []string) {
-	next, p.streams = map[string]*job{}, map[AccountID]*job{}
+func (p *Poller) list(remade []AccountID) (next map[string]*feedJob, fresh []*feedJob, cursors []string) {
+	next, p.streams = map[string]*feedJob{}, map[AccountID]*feedJob{}
 	for _, s := range p.o.Sources {
 		for _, f := range s.Feeds(remade) {
 			if f.Err != nil {
@@ -424,7 +424,7 @@ func (p *Poller) list(remade []AccountID) (next map[string]*job, fresh []*job, c
 				cursors = append(cursors, f.Cursor)
 			}
 			if f.Stream {
-				p.streams[f.Account] = &job{feed: f, source: s}
+				p.streams[f.Account] = &feedJob{feed: f, source: s}
 				if p.live[f.Account] == nil {
 					p.startLive(f.Account)
 				}
@@ -432,7 +432,7 @@ func (p *Poller) list(remade []AccountID) (next map[string]*job, fresh []*job, c
 			}
 			j := p.jobs[f.Key]
 			if j == nil {
-				j = &job{source: s, pace: newSchedule(f.Policy, p.now)}
+				j = &feedJob{source: s, pace: newSchedule(f.Policy, p.now)}
 				fresh = append(fresh, j)
 			}
 			j.feed = f
@@ -443,7 +443,7 @@ func (p *Poller) list(remade []AccountID) (next map[string]*job, fresh []*job, c
 }
 
 // firstDue sets the first read of the new jobs. At the start of Run the reads are spread. The caller holds mu.
-func (p *Poller) firstDue(fresh []*job) {
+func (p *Poller) firstDue(fresh []*feedJob) {
 	now := p.now()
 	for i, j := range fresh {
 		due := now

@@ -13,7 +13,6 @@ import (
 
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -63,7 +62,29 @@ type Rows interface {
 	SetLinks(ctx context.Context, links []wire.ItemLink) (int, error)
 }
 
-// Desk gives the adapter of a tracker account. *vendors.Desk is one.
+// Logins gives the logins that the plan reads with, in the order of their names.
+func (p Plan) Logins(records []engine.Record) []wire.AccountID {
+	logins := map[string]wire.AccountID{}
+	for _, pr := range p.Projects {
+		logins[pr.Ref.Account.Provider+":"+pr.Ref.Account.ID] = pr.Ref.Account
+	}
+	// gh has one login for all GitHub accounts.
+	if len(p.Repos) > 0 {
+		owner, _, _ := strings.Cut(p.Repos[0].Path, "/")
+		id := wire.AccountID{Provider: "github", ID: owner}
+		if i := slices.IndexFunc(records, func(r engine.Record) bool { return repoFeed(r.Account.Provider) }); i >= 0 {
+			id = records[i].Account
+		}
+		logins["github"] = id
+	}
+	var out []wire.AccountID
+	for _, key := range slices.Sorted(maps.Keys(logins)) {
+		out = append(out, logins[key])
+	}
+	return out
+}
+
+// Desk gives the adapter of a tracker account. *engine.Desk is one.
 type Desk interface {
 	Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error)
 }
@@ -71,7 +92,7 @@ type Desk interface {
 type Config struct {
 	Registry *provider.Registry
 	Env      provider.Env
-	Accounts func() []vendors.Record
+	Accounts func() []engine.Record
 	Desk     Desk
 	Plan     func() Plan
 	Docs     Docs
@@ -217,7 +238,7 @@ func (p *Poller) Feeds(remade []wire.AccountID) []engine.Feed {
 	return l.out
 }
 
-func (p *Poller) addRepo(l *listing, kind feedKind, layer provider.Layer, repo string, records []vendors.Record) {
+func (p *Poller) addRepo(l *listing, kind feedKind, layer provider.Layer, repo string, records []engine.Record) {
 	ds := p.c.Registry.Descriptors(layer)
 	if len(ds) == 0 {
 		return
@@ -247,7 +268,7 @@ func (p *Poller) addRepo(l *listing, kind feedKind, layer provider.Layer, repo s
 }
 
 // open makes the adapter of a repo, with the values of the account of its owner.
-func (p *Poller) open(d provider.Descriptor, repo string, records []vendors.Record) (wire.AccountID, provider.Provider, error) {
+func (p *Poller) open(d provider.Descriptor, repo string, records []engine.Record) (wire.AccountID, provider.Provider, error) {
 	owner, _, _ := strings.Cut(repo, "/")
 	values, name := map[string]string{"owner": owner}, owner
 	for _, r := range records {

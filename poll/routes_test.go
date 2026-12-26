@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,11 +32,11 @@ func TestVendorDataRoutes(t *testing.T) {
 		w.build()
 		h := newHand(t)
 		h.noList = true
-		handover := poll.NewHandover(poll.HandoverConfig{
+		handover := vendors.NewHandover(vendors.HandoverConfig{
 			Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
 			IsHome: func() bool { return true }, HasDocs: func() bool { return true }, Current: func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.noList },
-			Accounts: func() []vendors.Record { return nil }, Plan: func() poll.Plan { return poll.Plan{} },
-			Desk: h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
+			Logins: func() []wire.AccountID { return nil },
+			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
 		list := poll.NewRoutes(w.poller, handover, ci.NewForward(homeAt(""), http.DefaultClient)).Routes()
 		if list[1].Access != server.HostOnly {
