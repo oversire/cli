@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -215,28 +216,7 @@ func (b *Book) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(b.path), ".records-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, b.path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return config.WriteFile(b.path, raw, 0o600)
 }
 
 // Filter selects the rows of List.

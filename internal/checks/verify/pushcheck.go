@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/gitremote"
 )
 
@@ -116,7 +117,8 @@ func (h *HookInstaller) Ensure(ctx context.Context, gitdir string, mode checks.V
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return HookNone, err
 	}
-	if err := os.WriteFile(file, []byte(prePushScript), 0o755); err != nil {
+	// A part of a hook has no marker, and then the daemon never writes the hook again.
+	if err := config.WriteFile(file, []byte(prePushScript), 0o755); err != nil {
 		return HookNone, err
 	}
 	return HookInstalled, os.Chmod(file, 0o755)

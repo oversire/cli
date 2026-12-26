@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 )
 
@@ -345,8 +346,8 @@ func (g *Gate) save() {
 		return
 	}
 	data, err := json.Marshal(g.block)
-	if err == nil && os.MkdirAll(g.o.Dir, 0o700) == nil {
-		_ = os.WriteFile(g.file(), data, 0o600)
+	if err == nil {
+		_ = config.WriteFile(g.file(), data, 0o600)
 	}
 }
 

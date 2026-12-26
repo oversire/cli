@@ -22,6 +22,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 )
@@ -179,7 +180,9 @@ func (t *Target) EnsureRepo(ctx context.Context, owner, name string) error {
 	repo := t.repoDir(owner, name)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, err := os.Stat(filepath.Join(repo, "HEAD")); err == nil {
+	// The hook is the last step. A repo without it is not complete.
+	hook := filepath.Join(repo, "hooks", "update")
+	if _, err := os.Stat(hook); err == nil {
 		return nil
 	}
 	if err := os.MkdirAll(repo, 0o700); err != nil {
@@ -191,10 +194,7 @@ func (t *Target) EnsureRepo(ctx context.Context, owner, name string) error {
 	if _, err := t.git.Run(ctx, repo, nil, "config", "http.receivepack", "true"); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(repo, "hooks"), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(repo, "hooks", "update"), []byte(updateHook), 0o700)
+	return config.WriteFile(hook, []byte(updateHook), 0o700)
 }
 
 // Take takes a run that the machine requester placed here. The text of a refusal goes to that machine.
@@ -766,10 +766,7 @@ func (t *Target) fitSlot(slot string, parts []checkoutPart) error {
 	if err := os.RemoveAll(slot); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(slot, 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(marker, []byte(want), 0o600)
+	return config.WriteFile(marker, []byte(want), 0o600)
 }
 
 // checkout puts the commit into the slot. Ignored files stay, so build folders stay warm. Other untracked files go.

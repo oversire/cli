@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/config"
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 )
 
@@ -40,7 +41,7 @@ func Migrate(root string, now func() time.Time) (MigrateReport, error) {
 	}
 	// A copy of the v1 book, so a crash before the rename loses nothing.
 	v1 := filepath.Join(root, "records.v1.json")
-	if err := os.WriteFile(v1, raw, 0o600); err != nil {
+	if err := config.WriteFile(v1, raw, 0o600); err != nil {
 		return rep, err
 	}
 	made := map[string]bool{}
@@ -190,5 +191,5 @@ func migrateComments(root string, old map[string]v1Record, records map[string]Re
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o600)
+	return config.WriteFile(path, raw, 0o600)
 }

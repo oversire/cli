@@ -792,6 +792,38 @@ func TestTargetsPush(t *testing.T) {
 	}
 }
 
+// A full disk left an empty targets.json, and the daemon did not start.
+func TestStartWithDamagedTargets(t *testing.T) {
+	for name, content := range map[string]string{"empty": "", "cut": `{"projects":{"AC`} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			file := filepath.Join(root, "targets.json")
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			comments, err := artifact.OpenCommentStore(root, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = comments.Close() })
+			host, store, err := artifact.NewHost(root, artifact.HostParts{Comments: comments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc, err := artifact.NewService(artifact.Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Comments: comments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := svc.Targets().Projects; got == nil || len(got) != 0 {
+				t.Fatalf("targets %v", got)
+			}
+			if kept, err := os.ReadFile(file + ".bad"); err != nil || string(kept) != content {
+				t.Fatalf("kept %q %v", kept, err)
+			}
+		})
+	}
+}
+
 func TestPublishAgain(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(artifact.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})

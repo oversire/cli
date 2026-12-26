@@ -211,6 +211,7 @@ func (j *Journal) parse(path string) (*record, error) {
 }
 
 // save adds lines to the file of a project, or replaces the file. The lines are on the disk when it returns.
+// A replace goes through a temporary file, so a full disk does not empty the journal.
 func (j *Journal) save(project string, replace bool, lines ...line) error {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
@@ -222,11 +223,12 @@ func (j *Journal) save(project string, replace bool, lines ...line) error {
 	if err := os.MkdirAll(j.dir, 0o700); err != nil {
 		return err
 	}
-	flag := os.O_CREATE | os.O_RDWR | os.O_APPEND
+	path := j.path(project)
+	out, flag := path, os.O_CREATE|os.O_RDWR|os.O_APPEND
 	if replace {
-		flag |= os.O_TRUNC
+		out, flag = path+".tmp", flag|os.O_TRUNC
 	}
-	f, err := os.OpenFile(j.path(project), flag, 0o600)
+	f, err := os.OpenFile(out, flag, 0o600)
 	if err != nil {
 		return err
 	}
@@ -245,7 +247,10 @@ func (j *Journal) save(project string, replace bool, lines ...line) error {
 	if err == nil {
 		err = f.Sync()
 	}
-	return errors.Join(err, f.Close())
+	if err := errors.Join(err, f.Close()); err != nil || !replace {
+		return err
+	}
+	return os.Rename(out, path)
 }
 
 // takeApp takes the journal of the app when the app changed it.

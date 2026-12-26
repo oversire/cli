@@ -232,7 +232,7 @@ func (c *cli) reloadServiceIfOld(ctx context.Context, data string) bool {
 	if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) == hash {
 		return false
 	}
-	if err := os.WriteFile(marker, []byte(hash+"\n"), 0o600); err != nil {
+	if err := config.WriteFile(marker, []byte(hash+"\n"), 0o600); err != nil {
 		c.log.Warn("service reload marker not written", "err", err)
 		return false
 	}

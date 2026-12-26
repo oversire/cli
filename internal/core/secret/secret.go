@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/oversire/cli/internal/core/config"
 )
 
 // Keychain services.
@@ -133,10 +135,7 @@ func (s *Store) Delete(ctx context.Context, device string) {
 }
 
 func (s *Store) writeFile(token string) error {
-	if err := os.WriteFile(s.file, []byte(token+"\n"), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(s.file, 0o600)
+	return config.WriteFile(s.file, []byte(token+"\n"), 0o600)
 }
 
 func quote(v string) string {

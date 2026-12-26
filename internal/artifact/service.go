@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -223,20 +225,26 @@ func (s *Service) startParts() {
 	s.elements, _ = elements.New(elements.FS())
 }
 
-// loadTargets reads the project targets that the daemon kept.
+// loadTargets reads the project targets that the daemon kept. A damaged file does not stop the daemon: it moves to
+// <path>.bad, and the daemon starts with no targets. The home sends the targets again.
 func (s *Service) loadTargets() error {
 	raw, err := os.ReadFile(s.targetsPath)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
-	default:
-		if err := json.Unmarshal(raw, &s.targets); err != nil {
-			return fmt.Errorf("%s: %w", s.targetsPath, err)
+	}
+	var kept ArtifactTargets
+	if err := json.Unmarshal(raw, &kept); err != nil {
+		slog.Warn("artifact: the targets file is damaged, the daemon starts with no targets", "path", s.targetsPath, "err", err)
+		if err := os.Rename(s.targetsPath, s.targetsPath+".bad"); err != nil {
+			slog.Warn("artifact: cannot keep the damaged targets file", "err", err)
 		}
-		if s.targets.Projects == nil {
-			s.targets.Projects = map[string]string{}
-		}
+		return nil
+	}
+	if kept.Projects != nil {
+		s.targets = kept
 	}
 	return nil
 }
@@ -801,14 +809,15 @@ func (s *Service) SetTargets(t ArtifactTargets) error {
 	if t.Projects == nil {
 		t.Projects = map[string]string{}
 	}
+	// The lock stays for the write: two writes use one temporary file.
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.targets = t
-	s.mu.Unlock()
 	raw, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.targetsPath, raw, 0o600)
+	return config.WriteFile(s.targetsPath, raw, 0o600)
 }
 
 // Comments gives the comments of an artifact (an id or a unique name): of one origin version with Version 1 or

@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/oversire/cli/internal/core/config"
 )
 
 // Names are the names of one service install.
@@ -330,7 +332,7 @@ func writeFile(path, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(content), 0o644)
+	return config.WriteFile(path, []byte(content), 0o644)
 }
 
 func removeFile(path string) error {

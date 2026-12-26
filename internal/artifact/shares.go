@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +15,7 @@ import (
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/config"
 )
 
 // Share is a share link in the book of the daemon. The token stays in the book; the URL is
@@ -229,28 +229,7 @@ func (b *ShareBook) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(b.path), ".shares-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, b.path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return config.WriteFile(b.path, raw, 0o600)
 }
 
 // AllowCap checks a content link for the host: a share cap whose share is not active is
