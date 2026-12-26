@@ -266,7 +266,7 @@ func (h *hookRows) startWait(why, tool, question string, atTurnEnd bool) {
 		pl["tool"] = tool
 	}
 	if question != "" {
-		pl["question"] = ClipText(question)
+		pl["question"] = clipText(question)
 	}
 	summary := "Waits for " + why
 	if question != "" {
@@ -414,7 +414,7 @@ func (h *hookRows) permission() {
 	if h.reason == session.ReasonQuestion {
 		why = "question"
 	}
-	h.startWait(why, h.p.ToolName, ToolInputText(h.p.ToolInput), false)
+	h.startWait(why, h.p.ToolName, toolInputText(h.p.ToolInput), false)
 }
 
 func (h *hookRows) notification() {
@@ -481,7 +481,7 @@ func (h *hookRows) approvalRow() event.Draft {
 	if a.Rule != "" {
 		pl["rule"] = a.Rule
 	}
-	if in := ToolInputText(p.ToolInput); in != "" {
+	if in := toolInputText(p.ToolInput); in != "" {
 		pl["input"] = in
 	}
 	if p.AgentType != "" {

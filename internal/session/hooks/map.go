@@ -217,7 +217,7 @@ func (m eventMap) identity(ev Event, p Payload) (session.Patch, bool) {
 
 func (m eventMap) tool(out *session.Patch, p Payload) {
 	out.Tool = ptr(p.ToolName)
-	out.ToolInput = ptr(ToolInputText(p.ToolInput))
+	out.ToolInput = ptr(toolInputText(p.ToolInput))
 }
 
 // set gives the state and the reason. An empty reason clears it.
@@ -225,8 +225,8 @@ func set(out *session.Patch, state session.SessionPhase, reason session.SessionR
 	out.State, out.Reason = &state, &reason
 }
 
-// ToolInputText gives a short text of a tool input: the command or the path when there is one, else the JSON.
-func ToolInputText(raw json.RawMessage) string {
+// toolInputText gives a short text of a tool input: the command or the path when there is one, else the JSON.
+func toolInputText(raw json.RawMessage) string {
 	if len(raw) == 0 || string(raw) == "null" {
 		return ""
 	}
@@ -234,7 +234,7 @@ func ToolInputText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &fields) == nil {
 		for _, k := range []string{"command", "file_path", "path", "url", "pattern"} {
 			if s, ok := fields[k].(string); ok && s != "" {
-				return ClipText(s)
+				return clipText(s)
 			}
 		}
 	}
@@ -242,10 +242,10 @@ func ToolInputText(raw json.RawMessage) string {
 	if json.Compact(&b, raw) != nil {
 		return ""
 	}
-	return ClipText(b.String())
+	return clipText(b.String())
 }
 
-func ClipText(s string) string {
+func clipText(s string) string {
 	return app.ClipWithEllipsis(strings.TrimSpace(s), maxToolInput)
 }
 
