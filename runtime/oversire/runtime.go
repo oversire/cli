@@ -27,6 +27,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
@@ -126,12 +127,12 @@ type Runtime struct {
 	digests func(harness string) (digest.Reader, error)
 	// onEvent gets each live event of the visor.
 	onEvent atomic.Pointer[func(agentvisor.Event)]
-	usage   atomic.Pointer[UsageSink]
+	usage   atomic.Pointer[session.UsageSink]
 
 	mu       sync.Mutex
-	sessions map[string]*session // by OverSire id
-	byVisor  map[string]*session // by visor session id
-	others   map[string]bool     // visor session ids of other backends
+	sessions map[string]*visorSession // by OverSire id
+	byVisor  map[string]*visorSession // by visor session id
+	others   map[string]bool          // visor session ids of other backends
 	live     bool
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -153,8 +154,8 @@ func New(opts Options, host Host, git Runner, report Reporter) *Runtime {
 	return &Runtime{
 		opts: opts, host: host, git: git, report: report, now: time.Now, digests: digest.ForUser, log: opts.Log.With("source", "oversire"),
 		slots:    NewSlots(opts.Slots),
-		sessions: map[string]*session{},
-		byVisor:  map[string]*session{},
+		sessions: map[string]*visorSession{},
+		byVisor:  map[string]*visorSession{},
 		others:   map[string]bool{},
 	}
 }
@@ -186,7 +187,7 @@ func (rt *Runtime) Boot(ctx context.Context) error {
 	all = slices.DeleteFunc(all, func(vs agentvisor.Session) bool {
 		return vs.State == agentvisor.StateExited && vs.UpdatedAt.Before(old)
 	})
-	adopted := make([]*session, len(all))
+	adopted := make([]*visorSession, len(all))
 	rt.mu.Lock()
 	for i, vs := range all {
 		adopted[i] = rt.adoptLocked(vs)
@@ -220,7 +221,7 @@ func (rt *Runtime) Boot(ctx context.Context) error {
 // replay applies the events of one visor session up to head, with no reports. The stream has no mark at the
 // end of the log, so the usage of the session gives the seq of its last event. Session.Seq cannot: the visor
 // saves a session before it writes the event, so after a restart the value is old.
-func (rt *Runtime) replay(ctx context.Context, s *session, vid string, head uint64) error {
+func (rt *Runtime) replay(ctx context.Context, s *visorSession, vid string, head uint64) error {
 	last, err := rt.host.SessionUsage(ctx, vid)
 	if err != nil || last.Seq == 0 {
 		return err
@@ -275,7 +276,7 @@ func (rt *Runtime) follow(ctx context.Context, stream *agentvisor.EventStream) {
 
 // forVisor gives the session of a visor session id. A session that the follow sees before Start
 // returns gets its labels from the visor.
-func (rt *Runtime) forVisor(ctx context.Context, vid string) *session {
+func (rt *Runtime) forVisor(ctx context.Context, vid string) *visorSession {
 	if vid == "" {
 		return nil
 	}
@@ -300,7 +301,7 @@ func (rt *Runtime) forVisor(ctx context.Context, vid string) *session {
 
 // adoptLocked gives the session of a visor session, and makes it from the labels when it is new.
 // Call it with rt.mu held.
-func (rt *Runtime) adoptLocked(vs agentvisor.Session) *session {
+func (rt *Runtime) adoptLocked(vs agentvisor.Session) *visorSession {
 	if s := rt.byVisor[vs.ID]; s != nil {
 		return s
 	}
@@ -317,14 +318,14 @@ func (rt *Runtime) adoptLocked(vs agentvisor.Session) *session {
 }
 
 // bind links a session to its visor session.
-func (rt *Runtime) bind(s *session, vs agentvisor.Session) {
+func (rt *Runtime) bind(s *visorSession, vs agentvisor.Session) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.bindLocked(s, vs)
 }
 
 // bindLocked is bind with rt.mu held.
-func (rt *Runtime) bindLocked(s *session, vs agentvisor.Session) {
+func (rt *Runtime) bindLocked(s *visorSession, vs agentvisor.Session) {
 	rt.byVisor[vs.ID] = s
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -338,10 +339,10 @@ func (rt *Runtime) bindLocked(s *session, vs agentvisor.Session) {
 	}
 }
 
-func (rt *Runtime) all() []*session {
+func (rt *Runtime) all() []*visorSession {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	out := make([]*session, 0, len(rt.sessions))
+	out := make([]*visorSession, 0, len(rt.sessions))
 	for _, s := range rt.sessions {
 		out = append(out, s)
 	}
@@ -536,7 +537,7 @@ func (rt *Runtime) prune() {
 	}
 }
 
-func (rt *Runtime) session(ref wire.SessionRef) (*session, error) {
+func (rt *Runtime) session(ref wire.SessionRef) (*visorSession, error) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	s, ok := rt.sessions[ref.ID]
@@ -576,7 +577,7 @@ func (rt *Runtime) SessionAccount(ctx context.Context, id string) (account strin
 }
 
 // WithUsage sets the sink for the usage of each turn. Set it before Boot.
-func (rt *Runtime) WithUsage(s UsageSink) *Runtime {
+func (rt *Runtime) WithUsage(s session.UsageSink) *Runtime {
 	rt.usage.Store(&s)
 	return rt
 }

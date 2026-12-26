@@ -113,7 +113,7 @@ func handoverError(err error) error {
 }
 
 // setKind keeps the view of the visor session and reports a change. Call it with s.mu held.
-func (s *session) setKind(k agentvisor.Kind) {
+func (s *visorSession) setKind(k agentvisor.Kind) {
 	if v := viewOf(k); v != s.info.View {
 		s.info.View = v
 		s.publish()

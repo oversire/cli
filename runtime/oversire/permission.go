@@ -26,7 +26,7 @@ type openPermission struct {
 
 // ask shows a permission request. With no answer before the expiry time, the runner denies it.
 // The expiry time starts at the request, also after a restart. Call it with s.mu held.
-func (s *session) ask(p *agentwire.Permission, at time.Time) {
+func (s *visorSession) ask(p *agentwire.Permission, at time.Time) {
 	tool := p.Tool
 	if tool == "" {
 		tool = string(p.Kind)
@@ -49,7 +49,7 @@ func (s *session) ask(p *agentwire.Permission, at time.Time) {
 }
 
 // arm starts the expiry timer of p. Call it with s.mu held.
-func (s *session) arm(p *openPermission) {
+func (s *visorSession) arm(p *openPermission) {
 	if p.timer != nil {
 		return
 	}
@@ -60,7 +60,7 @@ func (s *session) arm(p *openPermission) {
 }
 
 // answer gives the decision for the open prompt id to the agent.
-func (s *session) answer(ctx context.Context, id string, allow bool, reason string) error {
+func (s *visorSession) answer(ctx context.Context, id string, allow bool, reason string) error {
 	s.mu.Lock()
 	i := slices.IndexFunc(s.permissions, func(p *openPermission) bool { return p.prompt.ID == id })
 	if i < 0 {
@@ -88,7 +88,7 @@ func (s *session) answer(ctx context.Context, id string, allow bool, reason stri
 
 // closeRequest drops a request that someone answered in another place, for example in the visor CLI.
 // Call it with s.mu held.
-func (s *session) closeRequest(id string) {
+func (s *visorSession) closeRequest(id string) {
 	if i := slices.IndexFunc(s.permissions, func(p *openPermission) bool { return p.prompt.ID == id }); i >= 0 {
 		s.removePermission(i)
 		s.log.add("= " + id + " answered")
@@ -102,7 +102,7 @@ func (s *session) closeRequest(id string) {
 }
 
 // removePermission drops the open prompt at i. Call it with s.mu held.
-func (s *session) removePermission(i int) {
+func (s *visorSession) removePermission(i int) {
 	if t := s.permissions[i].timer; t != nil {
 		t.Stop()
 	}
@@ -110,7 +110,7 @@ func (s *session) removePermission(i int) {
 }
 
 // dropRequests drops the open prompts and the open question. Call it with s.mu held.
-func (s *session) dropRequests() {
+func (s *visorSession) dropRequests() {
 	for len(s.permissions) > 0 {
 		s.removePermission(0)
 	}

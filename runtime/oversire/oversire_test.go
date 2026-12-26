@@ -779,7 +779,7 @@ func TestSessionAccountOfAToken(t *testing.T) {
 }
 
 func specOf(r wire.LaunchRequest) agentvisor.StartSpec {
-	return (&session{id: "s-1", req: r}).spec()
+	return (&visorSession{id: "s-1", req: r}).spec()
 }
 
 func TestSpecModeSkipIsAuto(t *testing.T) {
@@ -793,7 +793,7 @@ func TestSpecModeSkipIsAuto(t *testing.T) {
 		}
 	}
 	// An overseer worker stays in auto mode.
-	s := &session{id: "s-1", req: wire.LaunchRequest{Agent: "claude", Mode: "plan"}, overseer: "ov"}
+	s := &visorSession{id: "s-1", req: wire.LaunchRequest{Agent: "claude", Mode: "plan"}, overseer: "ov"}
 	if sp := s.spec(); sp.Permissions.Mode != agentwire.PermissionAuto || len(sp.ExtraArgs) != 0 {
 		t.Errorf("overseer: spec mode %q, extra %v", sp.Permissions.Mode, sp.ExtraArgs)
 	}

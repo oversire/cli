@@ -1,38 +1,23 @@
 package wire
 
 import (
-	"encoding/json"
-	"slices"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 // MaxChangedPaths caps ChangedPaths.Paths.
-const MaxChangedPaths = 500
+const MaxChangedPaths = session.MaxChangedPaths
 
 type SubjectRef = event.SubjectRef
 
-func ItemSubject(r ItemRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "item", Ref: b}
-}
+type ChangedPaths = session.ChangedPaths
 
-// ChangedPaths is the paths that the running work of one subject changed. Only paths, never file text.
-type ChangedPaths struct {
-	ID      string     `json:"id"`
-	Subject SubjectRef `json:"subject"`
-	Paths   []string   `json:"paths"`
-	At      time.Time  `json:"at"`
-}
+func ItemSubject(r ItemRef) SubjectRef { return session.ItemSubject(r) }
 
-// NewItemPaths sorts the paths, drops repeats and keeps at most MaxChangedPaths.
 func NewItemPaths(item ItemRef, paths []string, at time.Time) ChangedPaths {
-	p := slices.Compact(slices.Sorted(slices.Values(paths)))
-	if p == nil {
-		p = []string{}
-	}
-	return ChangedPaths{ID: item.ItemAreasID(), Subject: ItemSubject(item), Paths: p[:min(len(p), MaxChangedPaths)], At: at.UTC()}
+	return session.NewItemPaths(item, paths, at)
 }
 
 // Paths is the changed paths of the worktree of one sessionStart order.

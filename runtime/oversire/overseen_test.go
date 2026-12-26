@@ -12,6 +12,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
@@ -44,18 +45,18 @@ const metered = `while read -r line; do
   esac
 done`
 
-type turnSink chan VisorTurn
+type turnSink chan session.VisorTurn
 
-func (c turnSink) VisorUsage(t VisorTurn) { c <- t }
+func (c turnSink) VisorUsage(t session.VisorTurn) { c <- t }
 
-func (c turnSink) next(t *testing.T) VisorTurn {
+func (c turnSink) next(t *testing.T) session.VisorTurn {
 	t.Helper()
 	select {
 	case v := <-c:
 		return v
 	case <-time.After(10 * time.Second):
 		t.Fatal("no usage turn")
-		return VisorTurn{}
+		return session.VisorTurn{}
 	}
 }
 

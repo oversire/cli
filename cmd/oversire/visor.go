@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/runtime/oversire"
@@ -180,7 +181,7 @@ func (l *localSessions) OnVisorEvent(fn func(agentvisor.Event)) { l.rt.OnEvent(f
 func (l *localSessions) SessionAccounts() agentaccount.VisorSessions { return l.rt }
 
 // OnUsage sets the sink for the usage of each finished turn. Set it before Boot.
-func (l *localSessions) OnUsage(s oversire.UsageSink) { l.rt.WithUsage(s) }
+func (l *localSessions) OnUsage(s session.UsageSink) { l.rt.WithUsage(s) }
 
 // SessionUsage gives the token totals of an oversire session.
 func (l *localSessions) SessionUsage() usage.VisorUsageReader { return l.rt }

@@ -17,9 +17,9 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/spankind"
-	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -125,7 +125,7 @@ type Capture struct {
 	// vmu serializes the visor flushes. qmu guards visorQ.
 	vmu       sync.Mutex
 	qmu       sync.Mutex
-	visorQ    []oversire.VisorTurn
+	visorQ    []session.VisorTurn
 	visorWake chan struct{}
 	// spanQ holds the spans of AddSpans until flushSpans (guarded by qmu).
 	spanQ    []wire.AgentSpan

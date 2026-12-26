@@ -80,7 +80,7 @@ func parseAsk(p *agentwire.Permission, round int, at time.Time) (*openQuestion, 
 
 // askQuestion shows an AskUserQuestion request as the question of the session. It gives false when the
 // input does not parse; the caller then shows it as a permission. Call it with s.mu held.
-func (s *session) askQuestion(p *agentwire.Permission, at time.Time) bool {
+func (s *visorSession) askQuestion(p *agentwire.Permission, at time.Time) bool {
 	s.rounds++
 	oq, err := parseAsk(p, s.rounds, at.UTC())
 	if err != nil {
@@ -98,7 +98,7 @@ func (s *session) askQuestion(p *agentwire.Permission, at time.Time) bool {
 }
 
 // answerQuestion gives the answers to the agent as the updated input of AskUserQuestion.
-func (s *session) answerQuestion(ctx context.Context, a wire.QuestionAnswer) error {
+func (s *visorSession) answerQuestion(ctx context.Context, a wire.QuestionAnswer) error {
 	s.mu.Lock()
 	oq := s.question
 	if oq == nil || oq.question.ID != a.ID {
@@ -144,7 +144,7 @@ func (s *session) answerQuestion(ctx context.Context, a wire.QuestionAnswer) err
 
 // answerEscalation gives the answer of the user to the worker as a user message. Call it with s.mu held:
 // it unlocks s.mu, as say needs the lock.
-func (s *session) answerEscalation(ctx context.Context, a wire.QuestionAnswer) error {
+func (s *visorSession) answerEscalation(ctx context.Context, a wire.QuestionAnswer) error {
 	var parts []string
 	if len(a.Items) > 0 {
 		parts = append(parts, strings.TrimSpace(a.Items[0].Other))
@@ -166,7 +166,7 @@ func (s *session) answerEscalation(ctx context.Context, a wire.QuestionAnswer) e
 }
 
 // clearQuestion drops the open question and goes on working. An escalation stays. Call it with s.mu held.
-func (s *session) clearQuestion() {
+func (s *visorSession) clearQuestion() {
 	if s.question == nil || strings.HasPrefix(s.question.question.ID, escPrefix) {
 		return
 	}

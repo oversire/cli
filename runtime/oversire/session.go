@@ -19,12 +19,13 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
 // session is the OverSire side of one visor session: the order, the item, the transcript,
 // the open requests with their expiry, and the state of the reports.
-type session struct {
+type visorSession struct {
 	id  string
 	rt  *Runtime
 	dir string
@@ -79,15 +80,15 @@ type session struct {
 	lastPaths []string
 }
 
-func newSession(rt *Runtime, info wire.RunnerSession, dir string) *session {
-	return &session{
+func newSession(rt *Runtime, info wire.RunnerSession, dir string) *visorSession {
+	return &visorSession{
 		id: info.ID, rt: rt, dir: dir, info: info, cancel: func() {}, ended: make(chan struct{}),
 		log: &transcript{}, turns: newTurnLog(),
 	}
 }
 
 // sessionOf makes a session from the labels of a visor session that this daemon did not start.
-func sessionOf(rt *Runtime, vs agentvisor.Session) *session {
+func sessionOf(rt *Runtime, vs agentvisor.Session) *visorSession {
 	l := vs.Labels
 	repo := l[labelRepo]
 	var item *wire.ItemRef
@@ -114,7 +115,7 @@ func sessionRef(repo, key, id string) wire.SessionRef {
 }
 
 // run waits for a slot and starts the session in the visor. A session with no slot at expires fails.
-func (s *session) run(ctx context.Context, expires time.Time) {
+func (s *visorSession) run(ctx context.Context, expires time.Time) {
 	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.mu.Lock()
@@ -156,7 +157,7 @@ func (s *session) run(ctx context.Context, expires time.Time) {
 	}
 }
 
-func (s *session) spec() agentvisor.StartSpec {
+func (s *visorSession) spec() agentvisor.StartSpec {
 	labels := map[string]string{
 		LabelRuntime: ID, LabelSession: s.id, labelOrder: s.info.Order, labelRepo: s.info.Repo, labelBranch: s.info.Branch,
 		labelKey: s.key(), labelRunner: s.info.Runner,
@@ -190,7 +191,7 @@ func (s *session) spec() agentvisor.StartSpec {
 
 // permission maps LaunchRequest.Mode. agent-wire has no plan mode, so plan keeps the mode of the harness and adds the flag.
 // An unknown mode is ask.
-func (s *session) permission() (agentwire.PermissionMode, []string) {
+func (s *visorSession) permission() (agentwire.PermissionMode, []string) {
 	switch wire.AgentMode(s.req.Mode) {
 	case wire.ModeSkip:
 		return agentwire.PermissionAuto, nil
@@ -205,7 +206,7 @@ func (s *session) permission() (agentwire.PermissionMode, []string) {
 
 // env is the env of the launch, then OVERSIRE_SESSION. The hook command drops the calls of a session with it,
 // so the book has no copy of it.
-func (s *session) env() map[string]string {
+func (s *visorSession) env() map[string]string {
 	env := maps.Clone(s.req.Env)
 	if env == nil {
 		env = map[string]string{}
@@ -215,12 +216,12 @@ func (s *session) env() map[string]string {
 }
 
 // key is the workspace key: the part of the workspace id after the repo name.
-func (s *session) key() string {
+func (s *visorSession) key() string {
 	_, key, _ := strings.Cut(s.info.Session.Workspace.ID, "/")
 	return key
 }
 
-func (s *session) instructions() string {
+func (s *visorSession) instructions() string {
 	text := fmt.Sprintf("You work in the git worktree %s on the branch %s. Commit your changes to this branch.", s.dir, s.info.Branch)
 	if s.req.InPlace {
 		text = fmt.Sprintf("You work in the folder %s.", s.dir)
@@ -232,7 +233,7 @@ func (s *session) instructions() string {
 }
 
 // apply changes the session for one visor event.
-func (s *session) apply(e agentvisor.Event) {
+func (s *visorSession) apply(e agentvisor.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e.VendorID != "" {
@@ -269,7 +270,7 @@ func (s *session) apply(e agentvisor.Event) {
 }
 
 // onState follows a new visor state. Call it with s.mu held.
-func (s *session) onState() {
+func (s *visorSession) onState() {
 	switch s.vstate {
 	case agentvisor.StateExited:
 		s.finish(cmp.Or(s.failure, s.exitErr))
@@ -288,14 +289,14 @@ func (s *session) onState() {
 }
 
 // lose fails a session that the visor lost and cannot resume. Call it with s.mu held.
-func (s *session) lose() {
+func (s *visorSession) lose() {
 	vid := s.vid
 	s.finish("The agent process stopped before it gave a session id, so the session cannot resume.")
 	go func() { _ = s.rt.host.Stop(context.Background(), vid) }()
 }
 
 // handle changes the session for one agent event. Call it with s.mu held.
-func (s *session) handle(ev agentwire.Event, at time.Time) {
+func (s *visorSession) handle(ev agentwire.Event, at time.Time) {
 	if ev.Type == agentwire.EventAssistant && ev.Delta {
 		s.partial += ev.Text
 		return
@@ -346,7 +347,7 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 				s.info.Error = ev.Result.Text
 			}
 			if sink := s.rt.usage.Load(); sink != nil {
-				(*sink).VisorUsage(VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
+				(*sink).VisorUsage(session.VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
 					Seq: s.seq, At: at.UTC(), Usage: u, Models: ev.Result.Models, Messages: slices.Clone(s.msgs)})
 			}
 		}
@@ -370,7 +371,7 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 }
 
 // keepMessage keeps the newest count of a model call. Call it with s.mu held.
-func (s *session) keepMessage(u agentwire.Usage) {
+func (s *visorSession) keepMessage(u agentwire.Usage) {
 	if i, ok := s.msgIdx[u.MessageID]; ok {
 		s.msgs[i] = u
 		return
@@ -383,7 +384,7 @@ func (s *session) keepMessage(u agentwire.Usage) {
 }
 
 // wake ends the replay of the session: it arms the expiry timers and reports the session.
-func (s *session) wake() {
+func (s *visorSession) wake() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live = true
@@ -410,7 +411,7 @@ func (s *session) wake() {
 
 // show sets the state from the visor state and the open requests, and reports a change.
 // Call it with s.mu held.
-func (s *session) show() {
+func (s *visorSession) show() {
 	if s.info.State.Ended() || s.vid == "" && s.vstate == "" {
 		return
 	}
@@ -437,7 +438,7 @@ func (s *session) show() {
 }
 
 // addText keeps one assistant text block. Call it with s.mu held.
-func (s *session) addText(text string, at time.Time) {
+func (s *visorSession) addText(text string, at time.Time) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
@@ -447,7 +448,7 @@ func (s *session) addText(text string, at time.Time) {
 }
 
 // addTurn adds a turn to the chat view. Call it with s.mu held.
-func (s *session) addTurn(role wire.TurnRole, text string, at time.Time, origin wire.TurnOrigin) {
+func (s *visorSession) addTurn(role wire.TurnRole, text string, at time.Time, origin wire.TurnOrigin) {
 	s.turns.add(wire.SessionTurn{Role: role, At: at.UTC(), Text: text, Origin: origin})
 }
 
@@ -472,7 +473,7 @@ func flushes(t agentwire.EventType) bool {
 	return false
 }
 
-func (s *session) flushPartial() {
+func (s *visorSession) flushPartial() {
 	if s.partial != "" {
 		s.addText(s.partial, s.rt.now())
 		s.partial = ""
@@ -480,7 +481,7 @@ func (s *session) flushPartial() {
 }
 
 // started gives the visor session id, or an error when the session ended or has no visor session yet.
-func (s *session) started() (string, error) {
+func (s *visorSession) started() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.info.State.Ended() {
@@ -494,7 +495,7 @@ func (s *session) started() (string, error) {
 
 // say sends a user message. A message during a turn joins the turn or waits for its end.
 // The visor resumes a suspended session first. An empty origin means user.
-func (s *session) say(ctx context.Context, text string, origin wire.TurnOrigin) error {
+func (s *visorSession) say(ctx context.Context, text string, origin wire.TurnOrigin) error {
 	vid, err := s.started()
 	if err != nil {
 		return err
@@ -513,7 +514,7 @@ func (s *session) say(ctx context.Context, text string, origin wire.TurnOrigin) 
 	return err
 }
 
-func (s *session) interrupt(ctx context.Context) error {
+func (s *visorSession) interrupt(ctx context.Context) error {
 	vid, err := s.started()
 	if err != nil {
 		return err
@@ -521,7 +522,7 @@ func (s *session) interrupt(ctx context.Context) error {
 	return s.rt.host.Interrupt(ctx, vid)
 }
 
-func (s *session) stop(ctx context.Context) error {
+func (s *visorSession) stop(ctx context.Context) error {
 	s.mu.Lock()
 	if s.info.State.Ended() {
 		s.mu.Unlock()
@@ -545,7 +546,7 @@ func (s *session) stop(ctx context.Context) error {
 }
 
 // dropQueued fails a session that waits for a slot, because the daemon stops.
-func (s *session) dropQueued() {
+func (s *visorSession) dropQueued() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.vid == "" && !s.info.State.Ended() {
@@ -554,14 +555,14 @@ func (s *session) dropQueued() {
 }
 
 // end makes the session done, or failed with reason. Only the first call has an effect.
-func (s *session) end(reason string) {
+func (s *visorSession) end(reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finish(reason)
 }
 
 // finish is end with s.mu held. A stopped session is done.
-func (s *session) finish(reason string) {
+func (s *visorSession) finish(reason string) {
 	if s.info.State.Ended() {
 		return
 	}
@@ -591,14 +592,14 @@ func (s *session) finish(reason string) {
 }
 
 // scanPaths reports the changed paths in the background. Call it with s.mu held.
-func (s *session) scanPaths() {
+func (s *visorSession) scanPaths() {
 	if s.live {
 		go s.reportPaths()
 	}
 }
 
 // reportPaths sends the changed paths of an item session, only when the set changed since the last report.
-func (s *session) reportPaths() {
+func (s *visorSession) reportPaths() {
 	pr, ok := s.rt.report.(PathsReporter)
 	s.mu.Lock()
 	item, repo, order := s.info.Item, s.info.Repo, s.info.Order
@@ -623,13 +624,13 @@ func (s *session) reportPaths() {
 }
 
 // change sets the state and reports it. Call it with s.mu held.
-func (s *session) change(state wire.RunnerSessionState) {
+func (s *visorSession) change(state wire.RunnerSessionState) {
 	s.info.State = state
 	s.publish()
 }
 
 // publish reports the session. Call it with s.mu held, so that the reports keep their order.
-func (s *session) publish() {
+func (s *visorSession) publish() {
 	if !s.live {
 		return
 	}
