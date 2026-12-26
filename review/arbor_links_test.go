@@ -1,4 +1,4 @@
-package arbor
+package review
 
 import (
 	"encoding/json"
@@ -31,16 +31,16 @@ func TestLinksCases(t *testing.T) {
 				Side    string             `json:"side"`
 				Part    string             `json:"part"`
 				Want    struct {
-					Changes []Link   `json:"changes"`
-					File    *string  `json:"file"`
-					Landed  []string `json:"landed"`
+					Changes []ArborLink `json:"changes"`
+					File    *string     `json:"file"`
+					Landed  []string    `json:"landed"`
 				} `json:"want"`
 			}
 			if err := json.Unmarshal(data, &c); err != nil {
 				t.Fatal(err)
 			}
 			if c.Want.Changes != nil {
-				got := Changes(c.Base, c.Summary, c.Part)
+				got := arborChanges(c.Base, c.Summary, c.Part)
 				if len(got) != len(c.Want.Changes) {
 					t.Fatalf("changes = %+v, want %+v", got, c.Want.Changes)
 				}
@@ -54,9 +54,9 @@ func TestLinksCases(t *testing.T) {
 				if c.File == nil {
 					t.Fatal("want.file has no file case")
 				}
-				got, ok := File(c.Base, c.Summary, *c.File, c.Line, c.Side == "old")
+				got, ok := arborFile(c.Base, c.Summary, *c.File, c.Line, c.Side == "old")
 				if !ok {
-					t.Fatalf("File = no link, want %s", *c.Want.File)
+					t.Fatalf("arborFile = no link, want %s", *c.Want.File)
 				}
 				if got != *c.Want.File {
 					t.Errorf("file = %s, want %s", got, *c.Want.File)
@@ -67,7 +67,7 @@ func TestLinksCases(t *testing.T) {
 					t.Fatalf("want.landed has %d entries, summary.landed has %d", len(c.Want.Landed), len(c.Summary.Landed))
 				}
 				for i, l := range c.Summary.Landed {
-					got, ok := Landed(c.Base, l)
+					got, ok := arborLanded(c.Base, l)
 					if c.Want.Landed[i] == "" {
 						if ok {
 							t.Errorf("landed[%d] = %s, want none", i, got)
