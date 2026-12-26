@@ -11,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -134,7 +134,7 @@ func (c *cli) worktreeListAll(ctx context.Context, asJSON bool) error {
 func (c *cli) worktreeBindings(ctx context.Context, key, dir string, asJSON bool) error {
 	q := url.Values{}
 	if key != "" {
-		k, err := ticket.NormalKey(key)
+		k, err := session.NormalKey(key)
 		if err != nil {
 			return &exitError{2, err}
 		}
@@ -194,7 +194,7 @@ func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return f.usage(worktreeUsage, nil)
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := session.NormalKey(pos[0])
 	if err != nil {
 		return f.usage(worktreeUsage, err)
 	}

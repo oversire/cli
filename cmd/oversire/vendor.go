@@ -8,7 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -147,7 +147,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 	}
 	call := map[string]any{"args": rest}
 	if *f.project != "" {
-		p, err := ticket.NormalProject(*f.project)
+		p, err := groom.NormalProject(*f.project)
 		if err != nil {
 			return f.usage(vendorUsage, err)
 		}

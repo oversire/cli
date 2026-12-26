@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/flow/pace"
-	"github.com/oversire/cli/ticket"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -91,7 +91,7 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 	s := c.agentSession()
 	req := wire.PaceGateRequest{Harness: s.harness, Session: s.id, OversireSession: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"),
 		Cwd: wd, Account: *account}
-	if _, name, ok := ticket.GroupOf(wd); ok {
+	if _, name, ok := sessionbook.GroupOf(wd); ok {
 		req.Key = name
 	}
 	d, err := c.agentClient()
@@ -100,7 +100,7 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 	}
 	var a wire.PaceGateAnswer
 	if err := d.call(ctx, http.MethodPost, "/v1/pace/gate", req, &a); err != nil {
-		if de, ok := errors.AsType[*daemonError](err); !errors.Is(err, ticket.ErrNoDaemon) && !(ok && de.Status == http.StatusNotFound && de.Plain) {
+		if de, ok := errors.AsType[*daemonError](err); !errors.Is(err, sessionbook.ErrNoDaemon) && !(ok && de.Status == http.StatusNotFound && de.Plain) {
 			return err
 		}
 		if *asJSON {
@@ -449,7 +449,7 @@ func (c *cli) paceChange(ctx context.Context, apply func(*wire.PaceSettings)) (w
 
 // paceErr gives exit 3 when no daemon answers, and a clear text for a daemon that has no pacing.
 func paceErr(err error) error {
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, sessionbook.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {

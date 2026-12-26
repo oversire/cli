@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -80,7 +80,7 @@ func (c *cli) daemonCall(ctx context.Context, method, path string, body, out any
 		return err
 	}
 	err = d.call(ctx, method, path, body, out)
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	return err

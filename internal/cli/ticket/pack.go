@@ -60,8 +60,23 @@ func (p Packer) PackFrom(r io.Reader, dir, name string) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	tmps, err := p.writeParts(r, dir, name)
+	var out []string
+	if err == nil {
+		out, err = renameParts(tmps, dir, name)
+	}
+	if err != nil {
+		for _, t := range tmps {
+			os.Remove(t)
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+// writeParts writes the lines of r to temporary gzip files in dir. It gives each file that it made, also on an error.
+func (p Packer) writeParts(r io.Reader, dir, name string) (tmps []string, err error) {
 	limit := max(p.Max-margin, p.Max/2)
-	var tmps []string
 	open := func() (*part, error) {
 		f, err := os.CreateTemp(dir, name+".*.tmp")
 		if err != nil {
@@ -71,15 +86,9 @@ func (p Packer) PackFrom(r io.Reader, dir, name string) ([]string, error) {
 		c := &counter{w: f}
 		return &part{f: f, c: c, z: gzip.NewWriter(c)}, nil
 	}
-	fail := func(err error) ([]string, error) {
-		for _, t := range tmps {
-			os.Remove(t)
-		}
-		return nil, err
-	}
 	cur, err := open()
 	if err != nil {
-		return fail(err)
+		return tmps, err
 	}
 	br := bufio.NewReaderSize(r, 1<<20)
 	for {
@@ -87,14 +96,14 @@ func (p Packer) PackFrom(r io.Reader, dir, name string) ([]string, error) {
 		if len(line) > 0 {
 			if cur.any && cur.c.n >= limit {
 				if err := cur.close(); err != nil {
-					return fail(err)
+					return tmps, err
 				}
 				if cur, err = open(); err != nil {
-					return fail(err)
+					return tmps, err
 				}
 			}
 			if _, err := cur.z.Write(line); err != nil {
-				return fail(err)
+				return tmps, err
 			}
 			cur.any = true
 		}
@@ -102,12 +111,14 @@ func (p Packer) PackFrom(r io.Reader, dir, name string) ([]string, error) {
 			break
 		}
 		if rerr != nil {
-			return fail(rerr)
+			return tmps, rerr
 		}
 	}
-	if err := cur.close(); err != nil {
-		return fail(err)
-	}
+	return tmps, cur.close()
+}
+
+// renameParts gives the temporary files their final names.
+func renameParts(tmps []string, dir, name string) ([]string, error) {
 	out := make([]string, len(tmps))
 	for i, t := range tmps {
 		out[i] = filepath.Join(dir, name+".jsonl.gz")
@@ -115,7 +126,7 @@ func (p Packer) PackFrom(r io.Reader, dir, name string) ([]string, error) {
 			out[i] = filepath.Join(dir, fmt.Sprintf("%s.part%d.jsonl.gz", name, i+1))
 		}
 		if err := os.Rename(t, out[i]); err != nil {
-			return fail(err)
+			return nil, err
 		}
 	}
 	return out, nil

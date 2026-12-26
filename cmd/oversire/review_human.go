@@ -12,8 +12,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -62,7 +62,7 @@ func reviewKeyArgs(fs *flag.FlagSet, args []string, extra int) (string, []string
 	if len(pos) != 1+extra {
 		return fail(errors.New("usage:\n" + reviewHumanUsage))
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := sessionbook.NormalKey(pos[0])
 	if err != nil {
 		return fail(err)
 	}

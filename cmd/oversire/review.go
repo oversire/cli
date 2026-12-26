@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -97,7 +97,7 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	root, name, inGroup := ticket.GroupOf(wd)
+	root, name, inGroup := sessionbook.GroupOf(wd)
 	if *key == "" && inGroup {
 		*key = name
 	}
@@ -236,7 +236,7 @@ func (c *cli) reviewReply(ctx context.Context, args []string) error {
 	}
 	if *key == "" {
 		if wd, err := c.workdir(); err == nil {
-			if _, name, ok := ticket.GroupOf(wd); ok {
+			if _, name, ok := sessionbook.GroupOf(wd); ok {
 				*key = name
 			} else if b, ok := c.boundKey(ctx, wd); ok {
 				*key = b.Key
@@ -409,7 +409,7 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	if err := fs.Parse(interleave(args)); err != nil || fs.NArg() != 1 || *timeout <= 0 {
 		return &exitError{2, errors.New(reviewUsage)}
 	}
-	key, err := ticket.NormalKey(fs.Arg(0))
+	key, err := sessionbook.NormalKey(fs.Arg(0))
 	if err != nil {
 		return &exitError{2, err}
 	}

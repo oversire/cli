@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks/verify"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -208,7 +208,7 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.stderr(), "Verify: the daemon did not answer in %s; the command runs directly. %s\n", verifySubmitWait, verifyAsk)
 		return c.verifyDirect(ctx, argv)
 	}
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		fmt.Fprintln(c.stderr(), "Verify: no daemon; the command runs directly. "+verifyAsk)
 		return c.verifyDirect(ctx, argv)
 	}
