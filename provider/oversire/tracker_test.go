@@ -216,6 +216,10 @@ func TestHomeTakesTickets(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
+	if records, offline, err := to.TakeHome(t.Context(), srv.URL, ""); err != nil || offline || records != 0 {
+		t.Fatalf("a home with no tickets: %d %v %v", records, offline, err)
+	}
+	from.Release()
 	sha, _, err := old.PutBytes(t.Context(), strings.NewReader("a screenshot"))
 	must(t, err)
 	projects, err := old.Apply(t.Context(), tracker.Batch{Ops: []tracker.Op{

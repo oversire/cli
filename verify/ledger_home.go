@@ -317,10 +317,10 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := client.Do(req)
 		if err != nil {
-			if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
 				return records, false, ctx.Err()
 			}
-			return records, true, nil
+			return records, true, nil // also at the time limit of a recovery
 		}
 		var page wire.VerifyRunsPage
 		err = json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 32<<20)).Decode(&page)
