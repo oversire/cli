@@ -4,7 +4,6 @@ import "github.com/oversire/cli/internal/flow/conduct"
 
 // The types of a conductor run are in internal/flow/conduct.
 type (
-	ConductScopeKind   = conduct.ConductScopeKind
 	ConductScope       = conduct.ConductScope
 	ConductWorkerKind  = conduct.ConductWorkerKind
 	ConductMergeGate   = conduct.ConductMergeGate
@@ -27,7 +26,6 @@ type (
 	ConductNextRequest = conduct.ConductNextRequest
 	ConductStartItem   = conduct.ConductStartItem
 	ConductHeld        = conduct.ConductHeld
-	ConductForecast    = conduct.ConductForecast
 	ConductPreview     = conduct.ConductPreview
 	ConductLaunched    = conduct.ConductLaunched
 	ConductNext        = conduct.ConductNext
@@ -58,5 +56,4 @@ const (
 	WorkerBlocked    = conduct.WorkerBlocked
 	WorkerMerged     = conduct.WorkerMerged
 	WorkerSkipped    = conduct.WorkerSkipped
-	MaxConductLog    = conduct.MaxConductLog
 )
