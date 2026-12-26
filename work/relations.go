@@ -146,7 +146,7 @@ func (r *Relations) list(ctx context.Context, p source.ProjectSnapshot) bool {
 		for _, i := range p.Items {
 			r.failed[strings.ToUpper(i.Key)] = failedRead{now, err}
 		}
-		r.b.o.Log.Debug("work: relations", "project", p.Summary.Identifier, "err", err)
+		r.b.o.Log.Debug("work: relations", "project", p.Summary.Identifier, "err", err) //nolint:sloglint // the line stays as it was
 		return true
 	}
 	// An item that is gone takes its record with it.
@@ -181,44 +181,8 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 	if err != nil {
 		return err
 	}
-	listed := map[string]bool{} // by store key
-	list := func(p source.ProjectSnapshot) {
-		if place := p.Summary.Ref.StoreKey(); !listed[place] {
-			listed[place] = r.list(vendors.WithUser(ctx), p)
-		}
-	}
-	for _, k := range keys {
-		if i, known := items[strings.ToUpper(k)]; known {
-			list(i.Project)
-		}
-	}
-	// A linked item also shows the relations that built-in items have with it.
-	for _, i := range items {
-		if builtin(i.Project.Summary.Ref.Account) {
-			list(i.Project)
-		}
-	}
-	now := r.b.o.Now()
-	var first, later []string
-	r.mu.Lock()
-	seen := map[string]bool{}
-	for _, k := range keys {
-		k = strings.ToUpper(k)
-		i, known := items[k]
-		if !known || seen[k] || listed[i.Project.Summary.Ref.StoreKey()] {
-			continue
-		}
-		seen[k] = true
-		rec, ok := r.records[k]
-		switch {
-		case !ok && len(first) < relationsFirst:
-			first = append(first, k)
-		case !ok || rec.stale(i.Item, now):
-			later = append(later, k)
-		}
-	}
-	r.queue = append(later, slices.DeleteFunc(r.queue, func(k string) bool { return slices.Contains(later, k) })...)
-	r.mu.Unlock()
+	listed := r.listProjects(ctx, keys, items)
+	first := r.pick(keys, items, listed)
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -237,6 +201,55 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 		return ctx.Err()
 	}
 	return nil
+}
+
+// listProjects lists the relations of the projects of the keys, and of the built-in projects. It gives by store key
+// the projects that need no read of each item.
+func (r *Relations) listProjects(ctx context.Context, keys []string, items map[string]Item) map[string]bool {
+	listed := map[string]bool{}
+	list := func(p source.ProjectSnapshot) {
+		if place := p.Summary.Ref.StoreKey(); !listed[place] {
+			listed[place] = r.list(vendors.WithUser(ctx), p)
+		}
+	}
+	for _, k := range keys {
+		if i, known := items[strings.ToUpper(k)]; known {
+			list(i.Project)
+		}
+	}
+	// A linked item also shows the relations that built-in items have with it.
+	for _, i := range items {
+		if builtin(i.Project.Summary.Ref.Account) {
+			list(i.Project)
+		}
+	}
+	return listed
+}
+
+// pick gives the keys that Load reads now, and puts the other keys that need a read in front of the queue.
+func (r *Relations) pick(keys []string, items map[string]Item, listed map[string]bool) []string {
+	now := r.b.o.Now()
+	var first, later []string
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen := map[string]bool{}
+	for _, k := range keys {
+		k = strings.ToUpper(k)
+		i, known := items[k]
+		if !known || seen[k] || listed[i.Project.Summary.Ref.StoreKey()] {
+			continue
+		}
+		seen[k] = true
+		rec, ok := r.records[k]
+		switch {
+		case !ok && len(first) < relationsFirst:
+			first = append(first, k)
+		case !ok || rec.stale(i.Item, now):
+			later = append(later, k)
+		}
+	}
+	r.queue = append(later, slices.DeleteFunc(r.queue, func(k string) bool { return slices.Contains(later, k) })...)
+	return first
 }
 
 // Progress counts the keys with a record, and those with no record whose last read failed.
@@ -313,7 +326,7 @@ func (r *Relations) scan(ctx context.Context) {
 	}
 	projects, err := r.b.Projects()
 	if err != nil {
-		r.b.o.Log.Warn("work: relations", "err", err)
+		r.b.o.Log.Warn("work: relations", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	projects = slices.DeleteFunc(projects, func(s Snap) bool { return r.list(ctx, s.ProjectSnapshot) })
@@ -360,7 +373,7 @@ func (r *Relations) read(ctx context.Context, key string) {
 	delete(r.reading, key)
 	if err != nil {
 		r.failed[key] = failedRead{r.b.o.Now(), err}
-		r.b.o.Log.Debug("work: relations", "key", key, "err", err)
+		r.b.o.Log.Debug("work: relations", "key", key, "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	delete(r.failed, key)
