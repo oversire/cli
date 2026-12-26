@@ -14,7 +14,8 @@ import (
 
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/link"
+	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
@@ -29,7 +30,7 @@ func (oneGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"
 
 type noEvents struct{}
 
-func (noEvents) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noEvents) Add(context.Context, event.Draft) {}
 
 // linkDaemon runs a daemon with the link routes. The shim of mbp is on loopback, and it tells that it opens links
 // when links is true. It gives the openRoute frames that the shim gets.
@@ -53,7 +54,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
 	srv := server.NewServer(cfg, info, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp.tail8ed2.ts.net:7690" }
-	o := link.NewOpener(srv, oneGroup{}, noEvents{}, time.Now)
+	o := webserver.NewOpener(srv, oneGroup{}, noEvents{}, time.Now)
 	o.Log = c.log
 	srv.Handle(o.Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())

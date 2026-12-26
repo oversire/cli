@@ -1,7 +1,6 @@
-// Package websession keeps the paired browsers of the home daemon: pairing codes, session tokens and their
-// access (OVERSIRE-1193). The roster of the group holds the browsers. This package holds what the roster must
-// not: the hash of each token and its access.
-package websession
+// The paired browsers of the home daemon: pairing codes, session tokens and their access.
+
+package server
 
 import (
 	"cmp"
@@ -14,7 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -22,8 +23,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const (
@@ -40,47 +41,62 @@ var (
 	errAccess   = errors.New(`websession: access is "answer" or "full"`)
 )
 
-// Roster is the group as this package uses it: group.Store, group.Joins and group.Syncer together.
-type Roster interface {
+// WebRoster is the group as the sessions of the browsers use it: fleet.Roster, fleet.Joins and fleet.Syncer together.
+type WebRoster interface {
 	Info() (id, home string)
-	Self() wire.GroupMember
-	Snapshot() (wire.Group, bool)
-	Device(id string) (wire.GroupDevice, bool)
+	Self() fleet.GroupMember
+	Snapshot() (fleet.Group, bool)
+	Device(id string) (fleet.GroupDevice, bool)
 	MemberEndpoint(machine string) (base, token string, ok bool)
-	AddBrowser(ctx context.Context, name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error)
-	LeaveDevice(ctx context.Context, id string, who server.Who) error
-	AccessChanged(ctx context.Context, d wire.GroupDevice, a wire.WebAccess, who server.Who)
+	AddBrowser(ctx context.Context, name string, a fleet.WebAccess, who event.Actor) (fleet.GroupDevice, error)
+	LeaveDevice(ctx context.Context, id string, who event.Actor) error
+	AccessChanged(ctx context.Context, d fleet.GroupDevice, a fleet.WebAccess, who event.Actor)
 	Allow(addr string) bool
 }
 
-type session struct {
-	Device string         `json:"device"`
-	Hash   string         `json:"sha256"`
-	Access wire.WebAccess `json:"access"`
+type webToken struct {
+	Device string          `json:"device"`
+	Hash   string          `json:"sha256"`
+	Access fleet.WebAccess `json:"access"`
 }
 
-type file struct {
-	Sessions []session `json:"sessions"`
+// webFile is the content of web-sessions.json.
+type webFile struct {
+	Sessions []webToken `json:"sessions"`
 }
 
-// Sessions is the pairing code and the sessions of the paired browsers. It is a server.Browsers.
-type Sessions struct {
+// WebListener is the side of the listener of the daemon for browsers (Server).
+type WebListener interface {
+	SessionToken(r *http.Request) string
+	SetWebCookie(w http.ResponseWriter, r *http.Request, token string)
+	ClearWebCookie(w http.ResponseWriter, r *http.Request)
+	PageURL() string
+	Drop(deviceID string)
+	DropBrowsers()
+}
+
+// WebSessions is the pairing code and the sessions of the paired browsers of the home (OVERSIRE-1193). The roster of
+// the group holds the browsers. WebSessions holds what the roster must not: the hash of each token and its access.
+// It is the Browsers of the Server.
+type WebSessions struct {
 	path   string
-	roster Roster
-	srv    *server.Server // holds the sockets of the browsers
+	roster WebRoster
+	srv    WebListener // holds the sockets of the browsers
+	stream *Stream     // nil: the daemon has no page stream
+	log    *slog.Logger
 	now    func() time.Time
 
 	mu      sync.Mutex
-	list    []session
+	list    []webToken
 	code    string
 	expires time.Time
 	wrong   int
 }
 
-// New reads the sessions of the file path. A file that cannot be read gives no session.
-func New(path string, roster Roster, srv *server.Server, now func() time.Time) *Sessions {
-	s := &Sessions{path: path, roster: roster, srv: srv, now: now}
-	var f file
+// NewWebSessions reads the sessions of the file path. A file that cannot be read gives no session.
+func NewWebSessions(path string, roster WebRoster, srv WebListener, stream *Stream, log *slog.Logger, now func() time.Time) *WebSessions {
+	s := &WebSessions{path: path, roster: roster, srv: srv, stream: stream, log: log, now: now}
+	var f webFile
 	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &f) == nil {
 		s.list = f.Sessions
 	}
@@ -88,14 +104,14 @@ func New(path string, roster Roster, srv *server.Server, now func() time.Time) *
 }
 
 // home tells if this machine is the home. Sessions work only there.
-func (s *Sessions) home() bool {
+func (s *WebSessions) home() bool {
 	_, home := s.roster.Info()
 	return home != "" && home == s.roster.Self().Machine
 }
 
 // GroupChanged closes the sockets of each browser when this machine is not the home. The store calls it while
 // it holds its lock, so the question to the store runs later.
-func (s *Sessions) GroupChanged() {
+func (s *WebSessions) GroupChanged() {
 	go func() {
 		if !s.home() {
 			s.srv.DropBrowsers()
@@ -105,29 +121,29 @@ func (s *Sessions) GroupChanged() {
 
 // Verify gives the browser of a session token. It works only on the home, while the roster has the browser
 // and the last use is less than idleLimit ago.
-func (s *Sessions) Verify(token string) (server.Caller, bool) {
+func (s *WebSessions) Verify(token string) (Caller, bool) {
 	if !strings.HasPrefix(token, tokenPrefix) || !s.home() {
-		return server.Caller{}, false
+		return Caller{}, false
 	}
 	want := hash(token)
 	s.mu.Lock()
-	i := slices.IndexFunc(s.list, func(x session) bool { return subtle.ConstantTimeCompare([]byte(x.Hash), []byte(want)) == 1 })
-	var found session
+	i := slices.IndexFunc(s.list, func(x webToken) bool { return subtle.ConstantTimeCompare([]byte(x.Hash), []byte(want)) == 1 })
+	var found webToken
 	if i >= 0 {
 		found = s.list[i]
 	}
 	s.mu.Unlock()
 	if i < 0 {
-		return server.Caller{}, false
+		return Caller{}, false
 	}
 	d, ok := s.roster.Device(found.Device)
-	if !ok || d.Kind != wire.DeviceWeb || s.idle(d) {
-		return server.Caller{}, false
+	if !ok || d.Kind != fleet.DeviceWeb || s.idle(d) {
+		return Caller{}, false
 	}
-	return server.Caller{DeviceID: d.DeviceID, Name: d.Name, Kind: string(d.Kind), Machine: d.Machine, Access: found.Access}, true
+	return Caller{DeviceID: d.DeviceID, Name: d.Name, Kind: string(d.Kind), Machine: d.Machine, Access: found.Access}, true
 }
 
-func (s *Sessions) idle(d wire.GroupDevice) bool {
+func (s *WebSessions) idle(d fleet.GroupDevice) bool {
 	last := d.IssuedAt
 	if d.LastSeen != nil && d.LastSeen.After(last) {
 		last = *d.LastSeen
@@ -136,22 +152,22 @@ func (s *Sessions) idle(d wire.GroupDevice) bool {
 }
 
 // Code opens a new pairing code. It replaces the open one.
-func (s *Sessions) Code() (wire.WebCode, error) {
+func (s *WebSessions) Code() (fleet.WebCode, error) {
 	if !s.home() {
-		return wire.WebCode{}, errNotHome
+		return fleet.WebCode{}, errNotHome
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
-		return wire.WebCode{}, err
+		return fleet.WebCode{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.code, s.expires, s.wrong = fmt.Sprintf("%06d", n), s.now().Add(codeLife).UTC(), 0
-	return wire.WebCode{Code: s.code, ExpiresAt: s.expires}, nil
+	return fleet.WebCode{Code: s.code, ExpiresAt: s.expires}, nil
 }
 
 // take uses the open code. A right code works one time. maxWrong wrong codes end it.
-func (s *Sessions) take(code string) bool {
+func (s *WebSessions) take(code string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.code == "" || !s.now().Before(s.expires) {
@@ -168,43 +184,43 @@ func (s *Sessions) take(code string) bool {
 }
 
 // Pair uses the code, adds the browser to the roster and makes its session.
-func (s *Sessions) Pair(ctx context.Context, code string, a wire.WebAccess, userAgent string) (string, wire.WebDevice, error) {
-	if a != wire.WebAnswer && a != wire.WebFull {
-		return "", wire.WebDevice{}, errAccess
+func (s *WebSessions) Pair(ctx context.Context, code string, a fleet.WebAccess, userAgent string) (string, fleet.WebDevice, error) {
+	if a != fleet.WebAnswer && a != fleet.WebFull {
+		return "", fleet.WebDevice{}, errAccess
 	}
 	if !s.home() {
-		return "", wire.WebDevice{}, errNotHome
+		return "", fleet.WebDevice{}, errNotHome
 	}
 	if !s.take(code) {
-		return "", wire.WebDevice{}, errBadCode
+		return "", fleet.WebDevice{}, errBadCode
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", wire.WebDevice{}, err
+		return "", fleet.WebDevice{}, err
 	}
 	token := tokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
 	name := deviceName(userAgent)
-	who := server.Who{Type: wire.ActorHuman, Via: "web@" + name}
+	who := event.Actor{Type: event.ActorHuman, Via: "web@" + name}
 	d, err := s.roster.AddBrowser(ctx, name, a, who)
 	if err != nil {
-		return "", wire.WebDevice{}, err
+		return "", fleet.WebDevice{}, err
 	}
 	s.mu.Lock()
-	err = s.saveLocked(append(s.list, session{Device: d.DeviceID, Hash: hash(token), Access: a}))
+	err = s.saveLocked(append(s.list, webToken{Device: d.DeviceID, Hash: hash(token), Access: a}))
 	s.mu.Unlock()
 	if err != nil {
-		return "", wire.WebDevice{}, errors.Join(err, s.roster.LeaveDevice(ctx, d.DeviceID, who))
+		return "", fleet.WebDevice{}, errors.Join(err, s.roster.LeaveDevice(ctx, d.DeviceID, who))
 	}
-	return token, wire.WebDevice{DeviceID: d.DeviceID, Name: d.Name, Access: a, PairedAt: d.IssuedAt, Active: true}, nil
+	return token, fleet.WebDevice{DeviceID: d.DeviceID, Name: d.Name, Access: a, PairedAt: d.IssuedAt, Active: true}, nil
 }
 
 // saveLocked writes list without the sessions of removed browsers, then keeps it.
-func (s *Sessions) saveLocked(list []session) error {
-	list = slices.DeleteFunc(slices.Clone(list), func(x session) bool {
+func (s *WebSessions) saveLocked(list []webToken) error {
+	list = slices.DeleteFunc(slices.Clone(list), func(x webToken) bool {
 		_, ok := s.roster.Device(x.Device)
 		return !ok
 	})
-	if err := config.WriteJSON(s.path, file{list}); err != nil {
+	if err := config.WriteJSON(s.path, webFile{list}); err != nil {
 		return err
 	}
 	s.list = list
@@ -212,19 +228,19 @@ func (s *Sessions) saveLocked(list []session) error {
 }
 
 // SetAccess changes the access of a browser and closes its sockets.
-func (s *Sessions) SetAccess(ctx context.Context, id string, a wire.WebAccess, who server.Who) error {
-	if a != wire.WebAnswer && a != wire.WebFull {
+func (s *WebSessions) SetAccess(ctx context.Context, id string, a fleet.WebAccess, who event.Actor) error {
+	if a != fleet.WebAnswer && a != fleet.WebFull {
 		return errAccess
 	}
 	if !s.home() {
 		return errNotHome
 	}
 	d, ok := s.roster.Device(id)
-	if !ok || d.Kind != wire.DeviceWeb {
+	if !ok || d.Kind != fleet.DeviceWeb {
 		return errNotFound
 	}
 	s.mu.Lock()
-	i := slices.IndexFunc(s.list, func(x session) bool { return x.Device == id })
+	i := slices.IndexFunc(s.list, func(x webToken) bool { return x.Device == id })
 	if i < 0 {
 		s.mu.Unlock()
 		return errNotFound
@@ -246,25 +262,25 @@ func (s *Sessions) SetAccess(ctx context.Context, id string, a wire.WebAccess, w
 }
 
 // Devices gives each paired browser of the roster, the newest first.
-func (s *Sessions) Devices() []wire.WebDevice {
+func (s *WebSessions) Devices() []fleet.WebDevice {
 	g, _ := s.roster.Snapshot()
 	home := s.home()
 	s.mu.Lock()
-	access := map[string]wire.WebAccess{}
+	access := map[string]fleet.WebAccess{}
 	for _, x := range s.list {
 		access[x.Device] = x.Access
 	}
 	s.mu.Unlock()
-	out := []wire.WebDevice{}
+	out := []fleet.WebDevice{}
 	for _, d := range g.Devices {
-		if d.Kind != wire.DeviceWeb {
+		if d.Kind != fleet.DeviceWeb {
 			continue
 		}
 		a, here := access[d.DeviceID]
-		out = append(out, wire.WebDevice{DeviceID: d.DeviceID, Name: d.Name, Access: a, PairedAt: d.IssuedAt, LastSeen: d.LastSeen,
+		out = append(out, fleet.WebDevice{DeviceID: d.DeviceID, Name: d.Name, Access: a, PairedAt: d.IssuedAt, LastSeen: d.LastSeen,
 			Active: home && here && !s.idle(d)})
 	}
-	slices.SortFunc(out, func(a, b wire.WebDevice) int {
+	slices.SortFunc(out, func(a, b fleet.WebDevice) int {
 		return cmp.Or(b.PairedAt.Compare(a.PairedAt), cmp.Compare(a.DeviceID, b.DeviceID))
 	})
 	return out

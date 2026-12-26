@@ -1,4 +1,4 @@
-package link
+package server
 
 import (
 	"cmp"
@@ -18,44 +18,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
-// Sockets are the WebSocket clients of the daemon (server.Server).
+// Sockets are the WebSocket clients of the daemon (Server).
 type Sockets interface {
-	Screens() []server.Screen
+	Screens() []Screen
 	SendScreen(id uint64, msg any) bool
-	HasCaller(match func(server.Caller) bool) bool
+	HasCaller(match func(Caller) bool) bool
 	IsOwnAddr(a netip.Addr) bool
 }
 
-// Group gives the roster of this machine (group.Store).
-type Group interface {
-	Snapshot() (wire.Group, bool)
-	Self() wire.GroupMember
-}
-
-// Events writes the rows of the daemon (capture.Writer).
-type Events interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
-}
-
 var (
-	ErrNoApp          = errors.New("No OverSire shim or page is open.")
-	ErrUnknownMachine = errors.New("No machine of the group has this name.")
+	errNoApp          = errors.New("No OverSire shim or page is open.")      //nolint:staticcheck // a person reads the text
+	errUnknownMachine = errors.New("No machine of the group has this name.") //nolint:staticcheck // a person reads the text
 )
 
-// NotRunningError is a Mac of the group whose app is not connected.
-type NotRunningError struct{ Machine string }
+// notRunningError is a Mac of the group whose app is not connected.
+type notRunningError struct{ Machine string }
 
-func (e *NotRunningError) Error() string { return "OverSire on " + e.Machine + " is not running." }
+func (e *notRunningError) Error() string { return "OverSire on " + e.Machine + " is not running." }
 
-// NeedsUpdateError is an app that is connected but does not tell that it opens links: it is too old.
-type NeedsUpdateError struct{ Machine string }
+// needsUpdateError is an app that is connected but does not tell that it opens links: it is too old.
+type needsUpdateError struct{ Machine string }
 
-func (e *NeedsUpdateError) Error() string { return "Update OverSire on " + e.Machine + "." }
+func (e *needsUpdateError) Error() string { return "Update OverSire on " + e.Machine + "." }
 
 // The most rows of /go/ links in a minute: the route needs no credential.
 const goRows = 30
@@ -67,15 +55,15 @@ type Opener struct {
 	Home func() (base string, self bool)
 
 	sockets Sockets
-	group   Group
-	events  Events
+	group   HomeGroup
+	events  fleet.Rows
 	now     func() time.Time
 
 	mu   sync.Mutex
 	rows []time.Time // the /go/ rows of the last minute
 }
 
-func NewOpener(s Sockets, g Group, ev Events, now func() time.Time) *Opener {
+func NewOpener(s Sockets, g HomeGroup, ev fleet.Rows, now func() time.Time) *Opener {
 	return &Opener{Log: slog.Default(), sockets: s, group: g, events: ev, now: now}
 }
 
@@ -108,38 +96,38 @@ func (o *Opener) receivers(self string) (out []receiver) {
 }
 
 // Open sends the route to a client: one of the machine on, else the best one.
-func (o *Opener) Open(ctx context.Context, p fleet.LinkPath, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
+func (o *Opener) Open(ctx context.Context, p fleet.LinkPath, on string, src fleet.OpenSource, agent string) (fleet.OpenResult, error) {
 	g, _ := o.group.Snapshot()
 	self := o.group.Self().Machine
 	if on != "" && !knows(g, self, on) {
-		return wire.OpenResult{}, ErrUnknownMachine
+		return fleet.OpenResult{}, errUnknownMachine
 	}
 	id := newID()
-	frame := wire.OpenRouteFrame{Type: wire.FrameOpenRoute,
-		Open: wire.OpenRoute{ID: id, Path: p.Route, Focus: p.Focus, Source: src, Daemon: self, Agent: agent}}
-	how := wire.OpenByInput
+	frame := fleet.OpenRouteFrame{Type: fleet.FrameOpenRoute,
+		Open: fleet.OpenRoute{ID: id, Path: p.Route, Focus: p.Focus, Source: src, Daemon: self, Agent: agent}}
+	how := fleet.OpenByInput
 	if on != "" {
-		how = wire.OpenOn
+		how = fleet.OpenOn
 	}
 	for _, r := range o.receivers(self) {
 		if on != "" && !strings.EqualFold(r.machine, on) || !r.send(frame) {
 			continue
 		}
 		idle := max(0, int(o.now().Sub(r.inputAt).Seconds()))
-		o.Log.Info("link open", "id", id, "route", p.Route, "machine", r.machine, "how", how, "source", src)
+		o.Log.InfoContext(ctx, "link open", "id", id, "route", p.Route, "machine", r.machine, "how", how, "source", src)
 		o.write(ctx, id, p, r.machine, how, src, agent)
-		return wire.OpenResult{ID: id, Machine: r.machine, How: how, Idle: &idle, Group: g.Name}, nil
+		return fleet.OpenResult{ID: id, Machine: r.machine, How: how, Idle: &idle, Group: g.Name}, nil
 	}
 	switch {
 	case on == "":
-		return wire.OpenResult{}, ErrNoApp
-	case o.sockets.HasCaller(func(c server.Caller) bool { return !c.IsDaemon() && !c.IsWeb() && strings.EqualFold(c.Machine, on) }):
-		return wire.OpenResult{}, &NeedsUpdateError{on}
+		return fleet.OpenResult{}, errNoApp
+	case o.sockets.HasCaller(func(c Caller) bool { return !c.IsDaemon() && !c.IsWeb() && strings.EqualFold(c.Machine, on) }):
+		return fleet.OpenResult{}, &needsUpdateError{on}
 	}
-	return wire.OpenResult{}, &NotRunningError{on}
+	return fleet.OpenResult{}, &notRunningError{on}
 }
 
-func (o *Opener) write(ctx context.Context, id string, p fleet.LinkPath, machine string, how wire.OpenHow, src wire.OpenSource, agent string) {
+func (o *Opener) write(ctx context.Context, id string, p fleet.LinkPath, machine string, how fleet.OpenHow, src fleet.OpenSource, agent string) {
 	if o.events == nil {
 		return
 	}
@@ -149,20 +137,20 @@ func (o *Opener) write(ctx context.Context, id string, p fleet.LinkPath, machine
 		fields["opened"], where = machine, "on "+machine
 	}
 	payload, _ := json.Marshal(fields)
-	d := wire.EventDraft{ID: "link:" + id, At: o.now(), Kind: wire.KindLinkOpened, Item: p.Item(), ActorType: wire.ActorHuman,
+	d := event.Draft{ID: "link:" + id, At: o.now(), Kind: fleet.KindLinkOpened, Item: p.Item(), ActorType: event.ActorHuman,
 		Via: string(src), Summary: fmt.Sprintf("Opened %s %s", p.Route, where), Payload: payload}
 	if agent != "" {
-		d.ActorType, d.Actor = wire.ActorAgent, agent
+		d.ActorType, d.Actor = event.ActorAgent, agent
 	}
-	o.events.AddFor(ctx, wire.DaemonSession{}, d)
+	o.events.Add(ctx, d)
 }
 
-func knows(g wire.Group, self, machine string) bool {
+func knows(g fleet.Group, self, machine string) bool {
 	if strings.EqualFold(self, machine) {
 		return true
 	}
-	return slices.ContainsFunc(g.Members, func(m wire.GroupMember) bool { return strings.EqualFold(m.Machine, machine) }) ||
-		slices.ContainsFunc(g.Devices, func(d wire.GroupDevice) bool { return strings.EqualFold(d.Machine, machine) })
+	return slices.ContainsFunc(g.Members, func(m fleet.GroupMember) bool { return strings.EqualFold(m.Machine, machine) }) ||
+		slices.ContainsFunc(g.Devices, func(d fleet.GroupDevice) bool { return strings.EqualFold(d.Machine, machine) })
 }
 
 func newID() string {
@@ -200,7 +188,7 @@ func (o *Opener) serveGo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method != http.MethodHead && r.Header.Get("Sec-Purpose") != "prefetch" && o.allowRow() {
-		o.write(r.Context(), newID(), p, "", wire.OpenByClick, wire.OpenWeb, "")
+		o.write(r.Context(), newID(), p, "", fleet.OpenByClick, fleet.OpenWeb, "")
 	}
 	http.Redirect(w, r, to, http.StatusFound)
 }
@@ -217,36 +205,36 @@ func (o *Opener) allowRow() bool {
 }
 
 // Routes gives /go/ (Public) and POST /v1/open (loopback).
-func (o *Opener) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "GET /go/{path...}", Access: server.Public, Handle: o.serveGo},
-		{Pattern: "POST /v1/open", Access: server.LoopbackOnly, Handle: o.serveOpen},
+func (o *Opener) Routes() []Route {
+	return []Route{
+		{Pattern: "GET /go/{path...}", Access: Public, Handle: o.serveGo},
+		{Pattern: "POST /v1/open", Access: LoopbackOnly, Handle: o.serveOpen},
 	}
 }
 
 func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {
-	var req wire.OpenRequest
-	if !server.Decode(w, r, 4<<10, "open: ", &req) {
+	var req fleet.OpenRequest
+	if !Decode(w, r, 4<<10, "open: ", &req) {
 		return
 	}
 	p, err := fleet.ParseLinkPath(req.Path, req.Focus)
 	if err != nil {
-		server.WriteError(w, http.StatusBadRequest, err.Error())
+		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := o.Open(r.Context(), p, req.On, wire.OpenCLI, req.Agent)
+	res, err := o.Open(r.Context(), p, req.On, fleet.OpenCLI, req.Agent)
 	if err != nil {
-		server.WriteError(w, openStatus(err), err.Error())
+		WriteError(w, openStatus(err), err.Error())
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, res)
+	WriteJSON(w, http.StatusOK, res)
 }
 
 func openStatus(err error) int {
 	switch {
-	case errors.Is(err, ErrUnknownMachine):
+	case errors.Is(err, errUnknownMachine):
 		return http.StatusNotFound
-	case errors.As(err, new(*NeedsUpdateError)):
+	case errors.As(err, new(*needsUpdateError)):
 		return http.StatusConflict
 	}
 	return http.StatusServiceUnavailable

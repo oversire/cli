@@ -66,7 +66,6 @@ import (
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
-	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -208,8 +207,8 @@ type parts struct {
 	// buildServer
 	srv        *server.Server
 	eventSpool *events.Spool
-	browsers   *websession.Sessions
-	https      *websession.HTTPS
+	browsers   *webserver.WebSessions
+	https      *webserver.HTTPS
 
 	// buildRoutes
 	importRoutes *accountimport.Routes

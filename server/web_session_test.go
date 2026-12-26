@@ -28,7 +28,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 )
 
@@ -69,7 +68,7 @@ type home struct {
 	loopback, tailnet http.Handler
 	tailscale         *fakeTailscale
 	paths             config.Paths
-	https             *websession.HTTPS
+	https             *webserver.HTTPS
 	proxyPort         int // the port of HTTPS for `tailscale serve`
 	rows              rows
 	logs              bytes.Buffer
@@ -81,7 +80,7 @@ func newHome(t *testing.T) *home {
 	h := &home{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), dir: t.TempDir()}
 	clock := func() time.Time { return h.now }
 	// The store calls back while it holds its lock, as in the daemon.
-	var sessions *websession.Sessions
+	var sessions *webserver.WebSessions
 	h.store = fleet.NewRoster(filepath.Join(h.dir, "group.json"), memSecrets{}, peertest.Remote{}, clock)
 	h.store.OnChange(func() {
 		if sessions != nil {
@@ -98,13 +97,13 @@ func newHome(t *testing.T) *home {
 	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, webserver.Devices{DeviceRoster: h.store}, nil, nil, nil)
 	srv.Log = slog.New(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	srv.Names = func() []string { return []string{"mbp.tail1.ts.net", "mbp"} }
-	sessions = websession.New(filepath.Join(h.dir, "web-sessions.json"), struct {
+	srv.Stream = server.NewTestStream(t)
+	sessions = webserver.NewWebSessions(filepath.Join(h.dir, "web-sessions.json"), struct {
 		*fleet.Roster
 		*fleet.Joins
 		*fleet.Syncer
-	}{h.store, joins, syncer}, srv, clock)
+	}{h.store, joins, syncer}, srv, srv.Stream, srv.Log, clock)
 	srv.Browsers = sessions
-	srv.Stream = server.NewTestStream(t)
 	h.srv = srv
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -123,7 +122,7 @@ func newHome(t *testing.T) *home {
 	h.tailscale, h.paths = &fakeTailscale{status: "{}"}, config.Paths{Dir: h.dir}
 	h.https = h.newHTTPS()
 	t.Cleanup(func() { _ = h.https.Set(context.Background(), false) })
-	srv.Handle(sessions.Routes(srv, h.https)...)
+	srv.Handle(sessions.Routes(h.https)...)
 	srv.HandleWeb([]string{"/ui/"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, srv.PageOrigin(r))
 	}))
@@ -857,8 +856,8 @@ func servedBy(target string) string {
 	return `{"TCP":{"443":{"HTTPS":true},"7443":{"HTTPS":true}},"Web":{"mbp.tail1.ts.net:7443":{"Handlers":{"/":{"Proxy":"` + target + `"}}}}}`
 }
 
-func (h *home) newHTTPS() *websession.HTTPS {
-	return websession.NewHTTPS(h.paths, server.FakeTailnet(h.tailscale), h.srv, h.proxyPort-2, slog.New(slog.DiscardHandler))
+func (h *home) newHTTPS() *webserver.HTTPS {
+	return webserver.NewHTTPS(h.paths, server.FakeTailnet(h.tailscale), h.srv, h.proxyPort-2, slog.New(slog.DiscardHandler))
 }
 
 func (h *home) target() string { return fmt.Sprintf("http://127.0.0.1:%d", h.proxyPort) }
@@ -1012,7 +1011,7 @@ func TestHTTPSSet(t *testing.T) {
 			if err := h.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{HTTPS: true}}); err != nil {
 				h.t.Fatal(err)
 			}
-			run := func() (*websession.HTTPS, func()) {
+			run := func() (*webserver.HTTPS, func()) {
 				s := h.newHTTPS()
 				ctx, cancel := context.WithCancel(context.Background())
 				done := make(chan error)

@@ -1,4 +1,4 @@
-package link
+package server
 
 import (
 	"context"
@@ -14,39 +14,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type fakeSockets struct {
 	mu      sync.Mutex
-	callers []server.Caller
-	screens []server.Screen
+	callers []Caller
+	screens []Screen
 	own     []netip.Addr
 	sent    []sentFrame
 }
 
 type sentFrame struct {
-	to    server.Caller
-	frame wire.OpenRouteFrame
+	to    Caller
+	frame fleet.OpenRouteFrame
 }
 
-func (f *fakeSockets) Screens() []server.Screen { return f.screens }
+func (f *fakeSockets) Screens() []Screen { return f.screens }
 
 func (f *fakeSockets) SendScreen(id uint64, msg any) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range f.screens {
 		if s.ID == id {
-			f.sent = append(f.sent, sentFrame{s.Caller, msg.(wire.OpenRouteFrame)})
+			f.sent = append(f.sent, sentFrame{s.Caller, msg.(fleet.OpenRouteFrame)})
 			return true
 		}
 	}
 	return false
 }
 
-func (f *fakeSockets) HasCaller(match func(server.Caller) bool) bool {
+func (f *fakeSockets) HasCaller(match func(Caller) bool) bool {
 	for _, c := range f.callers {
 		if match(c) {
 			return true
@@ -59,22 +58,22 @@ func (f *fakeSockets) IsOwnAddr(a netip.Addr) bool {
 	return a.IsLoopback() || len(f.own) > 0 && f.own[0] == a
 }
 
-type fakeGroup struct{ g wire.Group }
+type fakeGroup struct{ g fleet.Group }
 
-func (f fakeGroup) Snapshot() (wire.Group, bool) { return f.g, true }
-func (f fakeGroup) Self() wire.GroupMember       { return wire.GroupMember{Machine: "mbp"} }
+func (f fakeGroup) Snapshot() (fleet.Group, bool) { return f.g, true }
+func (f fakeGroup) Self() fleet.GroupMember       { return fleet.GroupMember{Machine: "mbp"} }
 
-type fakeEvents struct{ rows []wire.EventDraft }
+type fakeEvents struct{ rows []event.Draft }
 
-func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) Add(_ context.Context, d event.Draft) {
 	f.rows = append(f.rows, d)
 }
 
 var (
 	mbaV4  = netip.MustParseAddr("100.70.1.2")
 	ownV4  = netip.MustParseAddr("100.97.81.23")
-	mbaApp = server.Caller{DeviceID: "D-mba", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba", Addr: mbaV4}
-	mbpApp = server.Caller{Loopback: true}
+	mbaApp = Caller{DeviceID: "D-mba", Name: "OverSire on mba", Kind: string(fleet.DeviceApp), Machine: "mba", Addr: mbaV4}
+	mbpApp = Caller{Loopback: true}
 )
 
 type rig struct {
@@ -85,59 +84,59 @@ type rig struct {
 }
 
 // newRig has the daemon mbp with these connected clients. mini is a Mac with no client that opens links.
-func newRig(callers ...server.Caller) *rig {
+func newRig(callers ...Caller) *rig {
 	r := &rig{now: time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)}
 	clock := func() time.Time { return r.now }
 	r.s = &fakeSockets{callers: callers, own: []netip.Addr{ownV4}}
 	r.events = &fakeEvents{}
-	g := wire.Group{Name: "My machines", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mini"}},
-		Devices: []wire.GroupDevice{
-			{DeviceID: "D-mba", Kind: wire.DeviceApp, Machine: "mba"},
-			{DeviceID: "D-mini", Kind: wire.DeviceApp, Machine: "mini"},
+	g := fleet.Group{Name: "My machines", Members: []fleet.GroupMember{{Machine: "mbp"}, {Machine: "mini"}},
+		Devices: []fleet.GroupDevice{
+			{DeviceID: "D-mba", Kind: fleet.DeviceApp, Machine: "mba"},
+			{DeviceID: "D-mini", Kind: fleet.DeviceApp, Machine: "mini"},
 		}}
 	r.o = NewOpener(r.s, fakeGroup{g}, r.events, clock)
-	r.o.Log = discard
+	r.o.Log = slog.New(slog.DiscardHandler)
 	return r
 }
 
 // both gives the shim of mbp (idle 5 s) and of mba (idle 300 s): mbp has the latest input.
-func (r *rig) both() []server.Screen {
-	return []server.Screen{r.screen(1, mbpApp, 5), r.screen(2, mbaApp, 300)}
+func (r *rig) both() []Screen {
+	return []Screen{r.screen(1, mbpApp, 5), r.screen(2, mbaApp, 300)}
 }
 
 // screen is a client that told that it opens links, idle seconds after its last input.
-func (r *rig) screen(id uint64, c server.Caller, idle time.Duration) server.Screen {
-	return server.Screen{ID: id, Caller: c, Links: true, InputAt: r.now.Add(-idle * time.Second)}
+func (r *rig) screen(id uint64, c Caller, idle time.Duration) Screen {
+	return Screen{ID: id, Caller: c, Links: true, InputAt: r.now.Add(-idle * time.Second)}
 }
 
 func TestOpen(t *testing.T) {
-	phone := server.Caller{DeviceID: "D-phone", Name: "Phone", Kind: string(wire.DeviceWeb)}
-	shim := server.Caller{Loopback: true, Machine: ""}
-	old := server.Caller{DeviceID: "D-mini", Kind: string(wire.DeviceApp), Machine: "mini"}
+	phone := Caller{DeviceID: "D-phone", Name: "Phone", Kind: string(fleet.DeviceWeb)}
+	shim := Caller{Loopback: true, Machine: ""}
+	old := Caller{DeviceID: "D-mini", Kind: string(fleet.DeviceApp), Machine: "mini"}
 	for _, tc := range []struct {
 		name    string
-		screens func(r *rig) []server.Screen
+		screens func(r *rig) []Screen
 		old     bool // an app of mini is connected and does not tell that it opens links
 		on      string
 		machine string
-		how     wire.OpenHow
+		how     fleet.OpenHow
 		idle    int
 		err     error
 	}{
-		{name: "latest input", screens: (*rig).both, machine: "mbp", how: wire.OpenByInput, idle: 5},
-		{name: "on", screens: (*rig).both, on: "MBA", machine: "mba", how: wire.OpenOn, idle: 300},
-		{name: "a shim before a page", screens: func(r *rig) []server.Screen {
-			return []server.Screen{r.screen(1, phone, 1), r.screen(2, shim, 90)}
-		}, machine: "mbp", how: wire.OpenByInput, idle: 90},
-		{name: "a page", screens: func(r *rig) []server.Screen { return []server.Screen{r.screen(1, phone, 1)} },
-			machine: "Phone", how: wire.OpenByInput, idle: 1},
-		{name: "a page that does not open links", screens: func(*rig) []server.Screen {
-			return []server.Screen{{ID: 1, Caller: phone}}
-		}, err: ErrNoApp},
-		{name: "no receiver", err: ErrNoApp},
-		{name: "on a Mac with no app", screens: (*rig).both, on: "mini", err: &NotRunningError{"mini"}},
-		{name: "on an unknown machine", screens: (*rig).both, on: "nowhere", err: ErrUnknownMachine},
-		{name: "on an old app", screens: (*rig).both, old: true, on: "mini", err: &NeedsUpdateError{"mini"}},
+		{name: "latest input", screens: (*rig).both, machine: "mbp", how: fleet.OpenByInput, idle: 5},
+		{name: "on", screens: (*rig).both, on: "MBA", machine: "mba", how: fleet.OpenOn, idle: 300},
+		{name: "a shim before a page", screens: func(r *rig) []Screen {
+			return []Screen{r.screen(1, phone, 1), r.screen(2, shim, 90)}
+		}, machine: "mbp", how: fleet.OpenByInput, idle: 90},
+		{name: "a page", screens: func(r *rig) []Screen { return []Screen{r.screen(1, phone, 1)} },
+			machine: "Phone", how: fleet.OpenByInput, idle: 1},
+		{name: "a page that does not open links", screens: func(*rig) []Screen {
+			return []Screen{{ID: 1, Caller: phone}}
+		}, err: errNoApp},
+		{name: "no receiver", err: errNoApp},
+		{name: "on a Mac with no app", screens: (*rig).both, on: "mini", err: &notRunningError{"mini"}},
+		{name: "on an unknown machine", screens: (*rig).both, on: "nowhere", err: errUnknownMachine},
+		{name: "on an old app", screens: (*rig).both, old: true, on: "mini", err: &needsUpdateError{"mini"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig()
@@ -148,7 +147,7 @@ func TestOpen(t *testing.T) {
 				r.s.screens = tc.screens(r)
 			}
 			p, _ := fleet.ParseLinkPath("item/OVERSIRE-400", "")
-			res, err := r.o.Open(context.Background(), p, tc.on, wire.OpenCLI, "")
+			res, err := r.o.Open(context.Background(), p, tc.on, fleet.OpenCLI, "")
 			if tc.err != nil {
 				if err == nil || err.Error() != tc.err.Error() || len(r.s.sent) != 0 || len(r.events.rows) != 0 {
 					t.Fatalf("got %+v, %v", res, err)
@@ -164,7 +163,7 @@ func TestOpen(t *testing.T) {
 			row := r.events.rows[0]
 			var pl map[string]string
 			_ = json.Unmarshal(row.Payload, &pl)
-			if row.ID != "link:"+res.ID || row.Kind != wire.KindLinkOpened || row.Item != "OVERSIRE-400" || row.ActorType != wire.ActorHuman ||
+			if row.ID != "link:"+res.ID || row.Kind != fleet.KindLinkOpened || row.Item != "OVERSIRE-400" || row.ActorType != event.ActorHuman ||
 				row.Summary != "Opened item/OVERSIRE-400 on "+tc.machine || pl["opened"] != tc.machine || pl["how"] != string(tc.how) {
 				t.Fatalf("row %+v %s", row, row.Payload)
 			}
@@ -176,14 +175,14 @@ func TestOpenWithAnAgentWritesAnAgentRow(t *testing.T) {
 	r := newRig()
 	r.s.screens = r.both()
 	p, _ := fleet.ParseLinkPath("item/OVERSIRE-400/changes", "OVERSIRE-402")
-	if _, err := r.o.Open(context.Background(), p, "", wire.OpenCLI, "claude s-1"); err != nil {
+	if _, err := r.o.Open(context.Background(), p, "", fleet.OpenCLI, "claude s-1"); err != nil {
 		t.Fatal(err)
 	}
 	row := r.events.rows[0]
-	if row.ActorType != wire.ActorAgent || row.Actor != "claude s-1" || row.Via != "cli" {
+	if row.ActorType != event.ActorAgent || row.Actor != "claude s-1" || row.Via != "cli" {
 		t.Fatalf("row %+v", row)
 	}
-	if f := r.s.sent[0].frame.Open; f.Focus != "OVERSIRE-402" || f.Agent != "claude s-1" || f.Source != wire.OpenCLI {
+	if f := r.s.sent[0].frame.Open; f.Focus != "OVERSIRE-402" || f.Agent != "claude s-1" || f.Source != fleet.OpenCLI {
 		t.Fatalf("frame %+v", f)
 	}
 }
@@ -193,23 +192,23 @@ func TestOpenWithAnAgentWritesAnAgentRow(t *testing.T) {
 func serve(t *testing.T, o *Opener, remote netip.Addr) (loop, tailnet string) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
-	callers := map[string]server.Caller{"Bearer good": mbaApp}
+	callers := map[string]Caller{"Bearer good": mbaApp}
 	for _, r := range o.Routes() {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			r.Handle(w, req.WithContext(WithCaller(req.Context(), Caller{Loopback: true})))
 		})
-		if r.Access == server.LoopbackOnly {
+		if r.Access == LoopbackOnly {
 			continue
 		}
 		netMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			req.RemoteAddr = netip.AddrPortFrom(remote, 50000).String()
 			c, ok := callers[req.Header.Get("Authorization")]
-			if !ok && r.Access != server.Public {
+			if !ok && r.Access != Public {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
 			if ok {
-				req = req.WithContext(server.WithCaller(req.Context(), c))
+				req = req.WithContext(WithCaller(req.Context(), c))
 			}
 			r.Handle(w, req)
 		})
@@ -310,9 +309,9 @@ func TestOpenRouteIsLoopbackOnly(t *testing.T) {
 		t.Fatalf("tailnet: %d", code)
 	}
 	code, _, body := send(t, "POST", loop+"/v1/open", `{"path":"item/A-1","on":"mba","agent":"claude s-1"}`)
-	var res wire.OpenResult
+	var res fleet.OpenResult
 	_ = json.Unmarshal([]byte(body), &res)
-	if code != 200 || res.Machine != "mba" || res.How != wire.OpenOn {
+	if code != 200 || res.Machine != "mba" || res.How != fleet.OpenOn {
 		t.Fatalf("%d %s", code, body)
 	}
 	for body, want := range map[string]int{
@@ -325,5 +324,3 @@ func TestOpenRouteIsLoopbackOnly(t *testing.T) {
 		}
 	}
 }
-
-var discard = slog.New(slog.NewTextHandler(io.Discard, nil))

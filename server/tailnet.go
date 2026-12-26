@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // Runner runs a child process (proc.Local).
@@ -181,7 +182,7 @@ func (t *Tailnet) Served(ctx context.Context) (string, error) {
 	if err := t.read(ctx, &st, "serve", "status"); err != nil {
 		return "", err
 	}
-	port := strconv.Itoa(HTTPSPort)
+	port := strconv.Itoa(webserver.HTTPSPort)
 	for _, f := range st.Foreground {
 		if _, used := f.on(port); used {
 			return "other", nil
@@ -204,12 +205,12 @@ const serveLimit = 30 * time.Second
 
 // Serve makes `tailscale serve` send HTTPSPort to target, an address of this machine.
 func (t *Tailnet) Serve(ctx context.Context, target string) error {
-	return t.change(ctx, "serve", "--bg", "--https="+strconv.Itoa(HTTPSPort), target)
+	return t.change(ctx, "serve", "--bg", "--https="+strconv.Itoa(webserver.HTTPSPort), target)
 }
 
 // Unserve removes the serve entry of HTTPSPort.
 func (t *Tailnet) Unserve(ctx context.Context) error {
-	return t.change(ctx, "serve", "--https="+strconv.Itoa(HTTPSPort), "off")
+	return t.change(ctx, "serve", "--https="+strconv.Itoa(webserver.HTTPSPort), "off")
 }
 
 // change runs a `tailscale` command that changes a setting. Its error has the text of Tailscale.

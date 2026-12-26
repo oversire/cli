@@ -1,4 +1,4 @@
-package websession
+package server
 
 import (
 	"context"
@@ -11,19 +11,25 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // retryEvery is the wait before the next try to open HTTPS, for example while Tailscale starts.
 const retryEvery = 30 * time.Second
 
 var (
-	errPortUsed = errors.New("Port " + strconv.Itoa(server.HTTPSPort) + " of `tailscale serve` has a different target. OverSire changed nothing.")
-	errNoName   = errors.New("Tailscale gives no MagicDNS name for this machine.")
+	errPortUsed = errors.New("Port " + strconv.Itoa(HTTPSPort) + " of `tailscale serve` has a different target. OverSire changed nothing.")
+	errNoName   = errors.New("Tailscale gives no MagicDNS name for this machine.") //nolint:staticcheck // a person reads the text
 )
 
-// ServeProxy is `tailscale serve` on this machine (server.Tailnet).
+// HTTPSListener is the side of the listener of the daemon that is behind `tailscale serve` (Server).
+type HTTPSListener interface {
+	HTTPSHost() string
+	Proxied() http.Handler
+	DropBrowsers()
+}
+
+// ServeProxy is `tailscale serve` on this machine (Tailnet).
 type ServeProxy interface {
 	Served(ctx context.Context) (string, error)
 	Serve(ctx context.Context, target string) error
@@ -35,7 +41,7 @@ type ServeProxy interface {
 type HTTPS struct {
 	paths     config.Paths
 	tailscale ServeProxy
-	srv       *server.Server
+	srv       HTTPSListener
 	addr      string // the port for `tailscale serve`
 	log       *slog.Logger
 
@@ -48,7 +54,7 @@ type HTTPS struct {
 }
 
 // NewHTTPS gives the HTTPS address of the daemon on port. Its own port is port+2.
-func NewHTTPS(paths config.Paths, tailscale ServeProxy, srv *server.Server, port int, log *slog.Logger) *HTTPS {
+func NewHTTPS(paths config.Paths, tailscale ServeProxy, srv HTTPSListener, port int, log *slog.Logger) *HTTPS {
 	cfg, _, err := paths.LoadConfig()
 	return &HTTPS{paths: paths, tailscale: tailscale, srv: srv, addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port+2)),
 		log: log, on: err == nil && cfg.ServeOrDefault().HTTPS}
@@ -80,7 +86,7 @@ func (h *HTTPS) start(ctx context.Context) bool {
 	}
 	err := h.open(ctx)
 	if err != nil {
-		h.log.Warn("web https", "err", err)
+		h.log.WarnContext(ctx, "web https", "err", err)
 	}
 	h.set(true, err)
 	return err == nil
@@ -143,7 +149,7 @@ func (h *HTTPS) open(ctx context.Context) error {
 		h.mu.Lock()
 		h.listener = srv
 		h.mu.Unlock()
-		go srv.Serve(ln)
+		go func() { _ = srv.Serve(ln) }() // close ends it
 	}
 	if served == "" {
 		if err := h.tailscale.Serve(ctx, h.target()); err != nil {
@@ -181,11 +187,11 @@ func (h *HTTPS) save(on bool) error {
 }
 
 // State says if HTTPS is on, and the address of the web app when the port is open.
-func (h *HTTPS) State() wire.WebHTTPS {
+func (h *HTTPS) State() fleet.WebHTTPS {
 	host := h.srv.HTTPSHost()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := wire.WebHTTPS{On: h.on}
+	out := fleet.WebHTTPS{On: h.on}
 	if h.listener != nil && host != "" {
 		out.URL = "https://" + host + "/ui/"
 	}

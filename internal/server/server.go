@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/oversire/cli/internal/fleet"
 )
@@ -35,6 +36,18 @@ type DeviceRoster interface {
 	Verify(token string) (fleet.GroupDevice, bool)
 	Revoked() <-chan string
 	DeviceSeen(deviceID string)
+}
+
+// HTTPSPort is the port of `tailscale serve` for the web app.
+const HTTPSPort = 7443
+
+// Screen is a client of /v1/connect or /v1/stream that told what it can show (notice.json ClientState).
+type Screen struct {
+	ID             uint64
+	Caller         Caller
+	Notices, Links bool
+	InputAt        time.Time // the last input of the user
+	Stream         bool      // a page on /v1/stream: it takes no status light
 }
 
 // Devices checks the group credentials. It is the verifier of the server.

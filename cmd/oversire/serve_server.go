@@ -23,7 +23,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 )
 
@@ -74,14 +73,14 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []server.Peer) any {
 		return fleet.Discover(ctx, syncer, peers, func(i wire.DaemonInfo) string { return i.Machine })
 	})...)
-	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+	browsers := webserver.NewWebSessions(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
 		*fleet.Roster
 		*fleet.Joins
 		*fleet.Syncer
-	}{store, joins, syncer}, srv, time.Now)
+	}{store, joins, syncer}, srv, srv.Stream, c.log, time.Now)
 	srv.Browsers = browsers
-	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
-	srv.Handle(browsers.Routes(srv, https)...)
+	https := webserver.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
+	srv.Handle(browsers.Routes(https)...)
 	p.srv, p.eventSpool, p.browsers, p.https = srv, eventSpool, browsers, https
 	return nil
 }

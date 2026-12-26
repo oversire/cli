@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/link"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -42,7 +42,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: new(bool)}, func() wire.DaemonInfo { return wire.DaemonInfo{} }, nil,
 		eventlog.New(1), e.book, nil)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, e.svc.Web())
-	srv.Handle(link.NewOpener(srv, nil, nil, time.Now).Routes()...)
+	srv.Handle(webserver.NewOpener(srv, nil, nil, time.Now).Routes()...)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()

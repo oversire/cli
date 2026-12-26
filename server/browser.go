@@ -10,11 +10,9 @@ import (
 	"strconv"
 	"strings"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
-
-// HTTPSPort is the port of `tailscale serve` for the web app.
-const HTTPSPort = 7443
 
 // httpsKey marks a request of the Proxied handler.
 type httpsKey struct{}
@@ -125,7 +123,7 @@ func (s *Server) HTTPSHost() string {
 	if len(names) == 0 {
 		return ""
 	}
-	return strings.ToLower(names[0]) + ":" + strconv.Itoa(HTTPSPort)
+	return strings.ToLower(names[0]) + ":" + strconv.Itoa(webserver.HTTPSPort)
 }
 
 // remote gives the scheme and the Host list of the listener of r, for a request that is not on loopback.
