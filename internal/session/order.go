@@ -112,6 +112,37 @@ type LaunchRequest struct {
 	RuntimeAgent string `json:"runtimeAgent,omitempty"`
 }
 
+// AgentLaunch is one agent, resolved by the app at the start. The fields go into LaunchRequest.
+type AgentLaunch struct {
+	CLI     string `json:"cli"`
+	Command string `json:"command,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Profile string `json:"profile"`
+	// DefinedAccount and Mode go into LaunchRequest as they are.
+	DefinedAccount string `json:"definedAccount,omitempty"`
+	Mode           string `json:"mode,omitempty"`
+	// Env and EnvSecrets go into LaunchRequest as they are. EnvSecrets holds refs, never values.
+	Env        map[string]string               `json:"env,omitempty"`
+	EnvSecrets map[string]agent.AgentSecretRef `json:"envSecrets,omitempty"`
+	// RuntimeAgent goes into LaunchRequest as it is: the runtime starts that agent kind itself.
+	RuntimeAgent string `json:"runtimeAgent,omitempty"`
+}
+
+// Apply copies the fields of the agent into the launch request.
+func (a AgentLaunch) Apply(r *LaunchRequest) {
+	r.Agent = a.CLI
+	r.Command = a.Command
+	r.Model = a.Model
+	r.Effort = a.Effort
+	r.Profile = a.Profile
+	r.DefinedAccount = a.DefinedAccount
+	r.Mode = a.Mode
+	r.Env = a.Env
+	r.EnvSecrets = a.EnvSecrets
+	r.RuntimeAgent = a.RuntimeAgent
+}
+
 // LaunchTab is a tab of the main workspace. Key names it. The runtime makes the tab with Title when no tab with Key is open.
 type LaunchTab struct {
 	Key   string `json:"key"`
