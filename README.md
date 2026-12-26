@@ -2132,7 +2132,7 @@ The layout:
 | `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
-| `internal/code/review` | The types of the review gate. |
+| `internal/code/review` | The review gate: its engine and types, the pull request actions and the step after the last merge. |
 | `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
 | `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
