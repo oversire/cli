@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/catalog"
+	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/poll/docs"

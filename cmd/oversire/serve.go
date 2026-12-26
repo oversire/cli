@@ -13,7 +13,6 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
@@ -31,6 +30,7 @@ import (
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/flow/aijobs"

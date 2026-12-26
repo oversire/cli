@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/catalog"
+	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
