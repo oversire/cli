@@ -130,6 +130,7 @@ func (s *Signals) Scan(ctx context.Context, project string) (int, error) {
 		return 0, app.NotAllowed("%s has no local git repository. Set the workspace root of the project.", p.Summary.Identifier)
 	}
 	s.mu.Lock()
+	// The time is set before git reads, so that a failure that stays gives one warning each day, not one each 2 minutes.
 	s.scanned[key] = s.now()
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, gitWait)
