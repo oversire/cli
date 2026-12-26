@@ -8,6 +8,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/vendors"
@@ -133,11 +134,11 @@ const (
 	KindRunbookStepEnded       = "runbook.step_ended"
 	KindRunbookChanged         = "runbook.changed"
 	KindAutomationRan          = "automation.ran"
-	KindGroomApplied           = "groom.applied"
+	KindGroomApplied           = groom.KindGroomApplied
 	KindGroomUndone            = "groom.undone"
 	KindGroupHomeChanged       = fleet.KindGroupHomeChanged
 	KindGroupHomeRecovered     = fleet.KindGroupHomeRecovered
-	KindSweepApplied           = "sweep.applied"
+	KindSweepApplied           = groom.KindSweepApplied
 	KindWorkerStarted          = "worker.started"
 	KindWorkerAnswered         = "worker.answered"
 	KindWorkerNudged           = "worker.nudged"

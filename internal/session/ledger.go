@@ -1,4 +1,4 @@
-package ticket
+package session
 
 import (
 	"cmp"
@@ -9,17 +9,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/oversire/cli/internal/session"
 )
-
-var NormalKey = session.NormalKey
-
-type SessionRecord = session.TicketSession
 
 type ledgerFile struct {
 	Key      string          `json:"key"`
-	Sessions []SessionRecord `json:"sessions"`
+	Sessions []TicketSession `json:"sessions"`
 }
 
 // Ledger keeps the sessions of each ticket on this machine, one file <KEY>.json for each ticket.
@@ -46,11 +40,19 @@ func (l *Ledger) save(f ledgerFile) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(l.path(f.Key), append(b, '\n'))
+	p := l.path(f.Key)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := p + ".oversire.tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 // Add records a session. The same session and role again only moves At.
-func (l *Ledger) Add(r SessionRecord) error {
+func (l *Ledger) Add(r TicketSession) error {
 	f, err := l.read(r.Key)
 	if err != nil {
 		return err
@@ -66,7 +68,7 @@ func (l *Ledger) Add(r SessionRecord) error {
 }
 
 // Sessions gives the sessions of a ticket, oldest first.
-func (l *Ledger) Sessions(key string) ([]SessionRecord, error) {
+func (l *Ledger) Sessions(key string) ([]TicketSession, error) {
 	f, err := l.read(key)
 	sort.SliceStable(f.Sessions, func(i, j int) bool { return f.Sessions[i].At.Before(f.Sessions[j].At) })
 	return f.Sessions, err
@@ -100,12 +102,12 @@ func (l *Ledger) Items(session string) ([]string, error) {
 
 // BySession gives the records of all tickets by harness session, oldest first, with Key set.
 // A bad file is skipped.
-func (l *Ledger) BySession() (map[string][]SessionRecord, error) {
+func (l *Ledger) BySession() (map[string][]TicketSession, error) {
 	names, err := filepath.Glob(filepath.Join(l.dir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]SessionRecord{}
+	out := map[string][]TicketSession{}
 	for _, n := range names {
 		f, err := l.read(strings.TrimSuffix(filepath.Base(n), ".json"))
 		if err != nil {
@@ -132,7 +134,7 @@ func (l *Ledger) Current(session string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var work, latest SessionRecord
+	var work, latest TicketSession
 	for _, n := range names {
 		f, err := l.read(strings.TrimSuffix(filepath.Base(n), ".json"))
 		if err != nil {
