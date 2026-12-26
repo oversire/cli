@@ -63,11 +63,17 @@ func TestConsume(t *testing.T) {
 		base := obs.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		h := &handled{flaky: 2}
 		c := event.Consumer{Name: "c", Kinds: []string{"ticket.*"}, MaxAge: time.Hour, Handle: h.handle}
+		// SQLite can sleep some microseconds for a lock. Wait takes a consumer in that sleep as idle.
+		settle := func() {
+			synctest.Wait()
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+		}
 		start := func(log *event.Log) (stop func()) {
 			ctx, cancel := context.WithCancel(base)
 			done := make(chan error)
 			go func() { done <- log.Consume(ctx, c) }()
-			synctest.Wait()
+			settle()
 			return func() {
 				cancel()
 				if err := <-done; err != nil {
@@ -79,7 +85,7 @@ func TestConsume(t *testing.T) {
 		expect := func(after time.Duration, want string) {
 			t.Helper()
 			time.Sleep(after)
-			synctest.Wait()
+			settle()
 			if got := h.take(); got != want {
 				t.Fatalf("after %s: calls %q, want %q", after, got, want)
 			}
