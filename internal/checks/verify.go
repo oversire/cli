@@ -8,6 +8,18 @@ import (
 	"time"
 )
 
+// The Verify kinds. Contract: verify-run.json.
+const (
+	KindVerifyRunEnded           = "verify.run.ended"
+	KindVerifyRunStalled         = "verify.run.stalled"
+	KindVerifyStatusPosted       = "verify.status.posted"
+	KindVerifyToolchainInstalled = "verify.toolchain.installed"
+	KindVerifyDepsInstalled      = "verify.deps.installed"
+	KindVerifyFindingOpened      = "verify.finding.opened"
+	KindVerifyFindingChanged     = "verify.finding.changed"
+	KindVerifyMapChanged         = "verify.map.changed"
+)
+
 // The Verify broker and ledger types. Contract: verify-run.json.
 
 type VerifyRunState string
