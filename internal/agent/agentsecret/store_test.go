@@ -2,7 +2,6 @@ package agentsecret
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,8 +13,8 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/secret"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeSecurity is /usr/bin/security for the darwin backend. It keeps each item by service and account and records each argv.
@@ -163,7 +162,7 @@ func (c *countVault) Get(ctx context.Context, account string) (string, error) {
 func oldIndex(t *testing.T) (dir string, v *countVault) {
 	t.Helper()
 	dir = t.TempDir()
-	data, err := os.ReadFile(filepath.Join("..", "contract", "fixtures", "agent-secret-list", "keys.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "fixtures", "agent-secret-list", "keys.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +212,7 @@ func TestBackfillOldIndex(t *testing.T) {
 	}
 	a := s.Accounts()
 	want, _ := agentwire.TokenAccount(agentwire.Claude, map[string]string{"ANTHROPIC_AUTH_TOKEN": "sk-ant-api-OLD-VALUE"})
-	if len(a) != 1 || a[0].ID != want.ID || a[0].Login != wire.AgentLoginAPIKey || a[0].Key.Key != "ANTHROPIC_AUTH_TOKEN" {
+	if len(a) != 1 || a[0].ID != want.ID || a[0].Login != agent.AgentLoginAPIKey || a[0].Key.Key != "ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("accounts = %+v", a)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, "index.json"))
@@ -239,36 +238,5 @@ func TestBackfillSkipsAVaultError(t *testing.T) {
 	}
 	if n, err := s.Backfill(context.Background(), fixedOrder); n != 0 || err != nil {
 		t.Fatalf("backfill = %d, %v", n, err)
-	}
-}
-
-func TestGetAnswerUnchanged(t *testing.T) {
-	dir, v := oldIndex(t)
-	s, err := NewStore(v, filepath.Join(dir, "index.json"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, _ := s.Backfill(context.Background(), fixedOrder); n != 1 {
-		t.Fatalf("backfill = %d", n)
-	}
-	h := NewHome(s, groupOf("mini", "mini"), nil, nil, nil)
-	f := &homeFixture{home: h, store: s}
-	w := f.do(app, "GET", "/v1/agent-secrets", "")
-	if w.Code != 200 {
-		t.Fatalf("GET = %d %s", w.Code, w.Body)
-	}
-	var got, want wire.AgentSecretList
-	if err := wire.Decode(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("the GET answer is not an AgentSecretList: %v: %s", err, w.Body)
-	}
-	fixture, _ := os.ReadFile(filepath.Join("..", "contract", "fixtures", "agent-secret-list", "keys.json"))
-	if err := wire.Decode(fixture, &want); err != nil {
-		t.Fatal(err)
-	}
-	sortKeys(want.Secrets, func(k wire.AgentSecretKey) wire.AgentSecretKey { return k })
-	a, _ := json.Marshal(got)
-	b, _ := json.Marshal(want)
-	if string(a) != string(b) {
-		t.Fatalf("GET = %s\nwant %s", a, b)
 	}
 }

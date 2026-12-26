@@ -120,13 +120,6 @@ type LaunchTab struct {
 	Title string `json:"title"`
 }
 
-// AgentSecretRef is one secret value on the home daemon. Agent "*" is the env for all agents.
-// Scope is AgentSecretShared or the device id of the app of an agent of one Mac only.
-type AgentSecretRef struct {
-	Agent string `json:"agent"`
-	Scope string `json:"scope"`
-}
-
 // WorkspaceName is the name, else the item key.
 func (r LaunchRequest) WorkspaceName() string {
 	if r.Name == "" && r.Item != nil {
