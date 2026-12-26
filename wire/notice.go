@@ -12,7 +12,6 @@ import (
 
 type (
 	NoticePress        = notices.NoticePress
-	NoticeButton       = notices.NoticeButton
 	Notice             = notices.Notice
 	NoticesPage        = notices.NoticesPage
 	NoticeFrame        = notices.NoticeFrame
@@ -52,7 +51,6 @@ type HandoffRef struct {
 
 type (
 	NoticeSettings = settings.NoticeSettings
-	ItemNotices    = settings.ItemNotices
 	QuietHours     = settings.QuietHours
 )
 

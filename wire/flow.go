@@ -7,13 +7,10 @@ import "github.com/oversire/cli/internal/flow/orders"
 type State = orders.State
 
 const (
-	StateHeld    = orders.StateHeld
-	StateQueued  = orders.StateQueued
-	StateSent    = orders.StateSent
-	StateAcked   = orders.StateAcked
-	StateDone    = orders.StateDone
-	StateFailed  = orders.StateFailed
-	StateExpired = orders.StateExpired
+	StateHeld   = orders.StateHeld
+	StateQueued = orders.StateQueued
+	StateSent   = orders.StateSent
+	StateAcked  = orders.StateAcked
 )
 
 type (

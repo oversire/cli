@@ -9,8 +9,6 @@ type (
 	TokenUsageAppend       = usage.TokenUsageAppend
 	TokenUsageAppendResult = usage.TokenUsageAppendResult
 	TokenUsageRowsPage     = usage.TokenUsageRowsPage
-	TokenUsageGroup        = usage.TokenUsageGroup
-	TokenUsageTotal        = usage.TokenUsageTotal
 	TokenUsagePage         = usage.TokenUsagePage
 
 	SpanKind              = usage.SpanKind
@@ -24,33 +22,22 @@ type (
 	AgentSpanPage         = usage.AgentSpanPage
 	AgentSpanTieRequest   = usage.AgentSpanTieRequest
 	AgentSpanTieResult    = usage.AgentSpanTieResult
-	AgentUntiedSession    = usage.AgentUntiedSession
 	AgentUntiedPage       = usage.AgentUntiedPage
-	AgentWaitStats        = usage.AgentWaitStats
-	AgentTimePhase        = usage.AgentTimePhase
-	AgentTimeItem         = usage.AgentTimeItem
-	AgentTimeAgent        = usage.AgentTimeAgent
-	AgentTimeSub          = usage.AgentTimeSub
 	AgentTimePage         = usage.AgentTimePage
 
-	PricePeriod      = usage.PricePeriod
 	RateRow          = usage.RateRow
 	RateCard         = usage.RateCard
 	AccountPricing   = usage.AccountPricing
 	UsageCost        = usage.UsageCost
 	RateCardView     = usage.RateCardView
-	AccountPeriod    = usage.AccountPeriod
-	CostExample      = usage.CostExample
 	AccountPriceView = usage.AccountPriceView
 	AgentPriceView   = usage.AgentPriceView
-	UnpricedModel    = usage.UnpricedModel
 	PricesPage       = usage.PricesPage
 )
 
 const (
 	MaxUsageAppend = usage.MaxUsageAppend
 	UsageWork      = usage.UsageWork
-	UsageOther     = usage.UsageOther
 
 	MaxSpanAppend   = usage.MaxSpanAppend
 	SpanModel       = usage.SpanModel
@@ -60,7 +47,6 @@ const (
 	SpanTool        = usage.SpanTool
 	SpanSubagent    = usage.SpanSubagent
 	SpanTranscript  = usage.SpanTranscript
-	SpanHook        = usage.SpanHook
 	TieTask         = usage.TieTask
 	TiePrompt       = usage.TiePrompt
 	TieLedger       = usage.TieLedger
@@ -75,17 +61,14 @@ const (
 	TieCarry        = usage.TieCarry
 	TieManual       = usage.TieManual
 
-	BuiltInCard         = usage.BuiltInCard
 	MaxCardRows         = usage.MaxCardRows
 	MaxFee              = usage.MaxFee
 	PricingSubscription = usage.PricingSubscription
 	PricingCard         = usage.PricingCard
 	PricingNone         = usage.PricingNone
-	PeriodMonthly       = usage.PeriodMonthly
 	PeriodYearly        = usage.PeriodYearly
 )
 
 var (
-	ValidCardID = usage.ValidCardID
 	NormalModel = usage.NormalModel
 )

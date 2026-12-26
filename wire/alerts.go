@@ -7,12 +7,10 @@ import (
 
 // The types of the cloud alerts are in internal/notify/alerts (alerts.json).
 type (
-	AlertRequest       = alerts.AlertRequest
 	WaitReport         = alerts.WaitReport
 	WaitReportAnswer   = alerts.WaitReportAnswer
 	AlertOutcome       = alerts.AlertOutcome
 	AlertsLink         = alerts.AlertsLink
-	DaemonAlerts       = alerts.DaemonAlerts
 	AlertSettings      = alerts.AlertSettings
 	AlertSettingsPatch = alerts.AlertSettingsPatch
 	AlertChannel       = alerts.AlertChannel
@@ -23,15 +21,9 @@ type (
 	AlertsState        = alerts.AlertsState
 )
 
-const AlertsReporting = alerts.AlertsReporting
-
-var AlertRequests = alerts.AlertRequests
-
 // The cloud sign-in. Contract: account.json.
 const (
-	DeviceRoleClient   = vendors.DeviceRoleClient
-	DeviceRoleRunner   = vendors.DeviceRoleRunner
-	DeviceRoleReporter = vendors.DeviceRoleReporter
+	DeviceRoleClient = vendors.DeviceRoleClient
 )
 
 type (

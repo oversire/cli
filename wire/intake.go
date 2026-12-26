@@ -7,7 +7,6 @@ import (
 
 // The intake list, which internal/tracker/work holds, and the view of an Enhance.
 type (
-	IntakeRow   = work.IntakeRow
 	IntakeList  = work.IntakeList
 	EnhanceView = enhance.View
 )

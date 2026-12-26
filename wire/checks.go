@@ -7,7 +7,6 @@ import "github.com/oversire/cli/internal/checks"
 // ci.json
 type (
 	CICheckState     = checks.CICheckState
-	CIRollupState    = checks.CIRollupState
 	CIRun            = checks.CIRun
 	CIRunsDoc        = checks.CIRunsDoc
 	CIPRsDoc         = checks.CIPRsDoc
@@ -22,7 +21,6 @@ type (
 	CIBudget         = checks.CIBudget
 	CIRepoState      = checks.CIRepoState
 	CIStateDoc       = checks.CIStateDoc
-	CIFreshness      = checks.CIFreshness
 	CIRunView        = checks.CIRunView
 	CIRollup         = checks.CIRollup
 	CIRunsPage       = checks.CIRunsPage
@@ -35,7 +33,6 @@ type (
 	CIExplainRequest = checks.CIExplainRequest
 	CIExplanation    = checks.CIExplanation
 	CIWatch          = checks.CIWatch
-	CINotifyTarget   = checks.CINotifyTarget
 	CIWaitUntil      = checks.CIWaitUntil
 	CIWatchRequest   = checks.CIWatchRequest
 	CIWatchAnswer    = checks.CIWatchAnswer
@@ -44,12 +41,10 @@ type (
 // verify-run.json
 type (
 	VerifyRunState        = checks.VerifyRunState
-	VerifyAnswer          = checks.VerifyAnswer
 	VerifyToolchain       = checks.VerifyToolchain
 	VerifyAnswers         = checks.VerifyAnswers
 	VerifyRun             = checks.VerifyRun
 	VerifyMachines        = checks.VerifyMachines
-	VerifyMachine         = checks.VerifyMachine
 	VerifyAgain           = checks.VerifyAgain
 	VerifyStall           = checks.VerifyStall
 	VerifyRequest         = checks.VerifyRequest
@@ -58,51 +53,33 @@ type (
 	VerifyLog             = checks.VerifyLog
 	VerifyLoad            = checks.VerifyLoad
 	VerifyMachineSettings = checks.VerifyMachineSettings
-	VerifyPlace           = checks.VerifyPlace
 	VerifyPlacement       = checks.VerifyPlacement
 	VerifyClaim           = checks.VerifyClaim
 	VerifyClaimAnswer     = checks.VerifyClaimAnswer
 	VerifyRemote          = checks.VerifyRemote
-	VerifyPushCheck       = checks.VerifyPushCheck
-	VerifyJobCover        = checks.VerifyJobCover
 	VerifyRepoSettings    = checks.VerifyRepoSettings
 	VerifyPushCheckAnswer = checks.VerifyPushCheckAnswer
 	VerifyStatus          = checks.VerifyStatus
 	VerifyStatusesPage    = checks.VerifyStatusesPage
 	VerifySelection       = checks.VerifySelection
-	UnitState             = checks.UnitState
 )
 
 // verify-stats.json
 type (
-	VerifyCounts       = checks.VerifyCounts
-	VerifySlots        = checks.VerifySlots
-	VerifyWaits        = checks.VerifyWaits
-	VerifyRepoStats    = checks.VerifyRepoStats
-	VerifyStats        = checks.VerifyStats
-	VerifyBypassCounts = checks.VerifyBypassCounts
-	VerifyBypassRow    = checks.VerifyBypassRow
-	VerifyBypass       = checks.VerifyBypass
+	VerifyStats = checks.VerifyStats
 )
 
 // test-map.json
 type (
 	TestMapKind     = checks.TestMapKind
-	TestMapState    = checks.TestMapState
 	TestMapTarget   = checks.TestMapTarget
 	TestMapSource   = checks.TestMapSource
 	TestMapAction   = checks.TestMapAction
-	TestMapRule     = checks.TestMapRule
 	TestMapUnit     = checks.TestMapUnit
-	TestMapSuite    = checks.TestMapSuite
-	TestMapProposal = checks.TestMapProposal
 	TestMap         = checks.TestMap
 	TestMapRevision = checks.TestMapRevision
 	TestRead        = checks.TestRead
-	TestGraphUnit   = checks.TestGraphUnit
 	TestGraph       = checks.TestGraph
-	TestDirCount    = checks.TestDirCount
-	TestUnmapped    = checks.TestUnmapped
 	TestSuspect     = checks.TestSuspect
 	TestMapView     = checks.TestMapView
 	TestMapsPage    = checks.TestMapsPage
@@ -120,10 +97,7 @@ type (
 
 // verify-finding.json
 type (
-	VerifyFindingState = checks.VerifyFindingState
 	VerifyFixShape     = checks.VerifyFixShape
-	VerifyEvidenceRun  = checks.VerifyEvidenceRun
-	VerifyEvidence     = checks.VerifyEvidence
 	VerifyFinding      = checks.VerifyFinding
 	VerifyFindingPatch = checks.VerifyFindingPatch
 	VerifyFindingsPage = checks.VerifyFindingsPage
@@ -133,20 +107,13 @@ type (
 
 // ci.json
 const (
-	CICheckRun      = checks.CICheckRun
-	CICheckPending  = checks.CICheckPending
-	CICheckRunning  = checks.CICheckRunning
-	CICheckSuccess  = checks.CICheckSuccess
-	CISourceWebhook = checks.CISourceWebhook
-	CISourcePoll    = checks.CISourcePoll
-	CIRunning       = checks.CIRunning
-	CISuccess       = checks.CISuccess
-	CIFailure       = checks.CIFailure
-	CICancelled     = checks.CICancelled
-	CINone          = checks.CINone
-	CIUntilJob      = checks.CIUntilJob
-	CIUntilRun      = checks.CIUntilRun
-	CIUntilAll      = checks.CIUntilAll
+	CICheckRun     = checks.CICheckRun
+	CICheckPending = checks.CICheckPending
+	CICheckSuccess = checks.CICheckSuccess
+	CISourcePoll   = checks.CISourcePoll
+	CIUntilJob     = checks.CIUntilJob
+	CIUntilRun     = checks.CIUntilRun
+	CIUntilAll     = checks.CIUntilAll
 )
 
 // verify-run.json
@@ -158,53 +125,24 @@ const (
 	VerifyCancelled   = checks.VerifyCancelled
 	VerifyTimedOut    = checks.VerifyTimedOut
 	VerifyError       = checks.VerifyError
-	VerifyRan         = checks.VerifyRan
-	VerifyShared      = checks.VerifyShared
-	VerifyCached      = checks.VerifyCached
 	PinSourceSettings = checks.PinSourceSettings
 	EnvFaultDeps      = checks.EnvFaultDeps
-	VerifyPlaceHeavy  = checks.VerifyPlaceHeavy
-	VerifyPlaceAll    = checks.VerifyPlaceAll
-	VerifyPlaceNone   = checks.VerifyPlaceNone
-	PushCheckWarn     = checks.PushCheckWarn
-	PushCheckBlock    = checks.PushCheckBlock
-	PushCheckOff      = checks.PushCheckOff
-	SelectSome        = checks.SelectSome
-	UnitRun           = checks.UnitRun
-	UnitCached        = checks.UnitCached
-	UnitPassed        = checks.UnitPassed
-	UnitFailed        = checks.UnitFailed
-	UnitSuspect       = checks.UnitSuspect
 )
 
 // test-map.json
 const (
-	TestMapSwiftPM = checks.TestMapSwiftPM
-	TestMapGo      = checks.TestMapGo
-	TestMapXcode   = checks.TestMapXcode
-	TestMapNode    = checks.TestMapNode
-	TestMapCargo   = checks.TestMapCargo
-	TestMapAI      = checks.TestMapAI
-	TestMapManual  = checks.TestMapManual
-	TestMapActive  = checks.TestMapActive
-	TestMapOff     = checks.TestMapOff
-	TargetNone     = checks.TargetNone
-	TargetUnits    = checks.TargetUnits
-	SourceDefault  = checks.SourceDefault
-	MapCreated     = checks.MapCreated
-	MapEdited      = checks.MapEdited
+	TestMapXcode  = checks.TestMapXcode
+	TestMapNode   = checks.TestMapNode
+	TestMapCargo  = checks.TestMapCargo
+	TestMapAI     = checks.TestMapAI
+	TestMapManual = checks.TestMapManual
 )
 
 // verify-finding.json
 const (
-	FindingNew        = checks.FindingNew
-	FindingInProgress = checks.FindingInProgress
-	FindingIgnored    = checks.FindingIgnored
-	SeverityHigh      = checks.SeverityHigh
-	FixWorkOrder      = checks.FixWorkOrder
-	FixShapeTimeout   = checks.FixShapeTimeout
-	ByHuman           = checks.ByHuman
-	ByAgent           = checks.ByAgent
+	SeverityHigh    = checks.SeverityHigh
+	FixWorkOrder    = checks.FixWorkOrder
+	FixShapeTimeout = checks.FixShapeTimeout
 )
 
 var ErrBadCIUntil = checks.ErrBadCIUntil

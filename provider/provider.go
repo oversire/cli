@@ -18,8 +18,7 @@ type (
 )
 
 var (
-	WithUser = vendors.WithUser
-	IsUser   = vendors.IsUser
+	IsUser = vendors.IsUser
 )
 
 // The seam of a code host. internal/code holds it.
@@ -31,7 +30,6 @@ type (
 	ChangeLabel        = code.ChangeLabel
 	ChangeRequest      = code.ChangeRequest
 	ChangeDraft        = code.ChangeDraft
-	CommitFileReader   = code.CommitFileReader
 	OwnerLister        = code.OwnerLister
 	BranchDeleter      = code.BranchDeleter
 	ChangeOpener       = code.ChangeOpener

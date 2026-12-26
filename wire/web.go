@@ -11,12 +11,9 @@ const (
 )
 
 type (
-	WebSession      = fleet.WebSession
-	WebPair         = fleet.WebPair
-	WebCode         = fleet.WebCode
-	WebDevice       = fleet.WebDevice
-	WebDevicesPage  = fleet.WebDevicesPage
-	WebDeviceAccess = fleet.WebDeviceAccess
-	WebHTTPSSet     = fleet.WebHTTPSSet
-	WebHTTPS        = fleet.WebHTTPS
+	WebSession     = fleet.WebSession
+	WebPair        = fleet.WebPair
+	WebCode        = fleet.WebCode
+	WebDevicesPage = fleet.WebDevicesPage
+	WebHTTPS       = fleet.WebHTTPS
 )

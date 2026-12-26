@@ -11,7 +11,5 @@ type (
 )
 
 const (
-	OpenCLI        = fleet.OpenCLI
 	FrameOpenRoute = fleet.FrameOpenRoute
-	OpenByInput    = fleet.OpenByInput
 )

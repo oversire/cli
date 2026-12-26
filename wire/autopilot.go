@@ -10,6 +10,5 @@ type (
 	AutopilotLimited  = queue.AutopilotLimited
 	AutopilotNext     = queue.AutopilotNext
 	AutopilotPreview  = queue.AutopilotPreview
-	AutopilotRunbook  = queue.AutopilotRunbook
 	AutopilotOverview = queue.AutopilotOverview
 )

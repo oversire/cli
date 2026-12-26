@@ -5,8 +5,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 )
 
-type SnapTarget = settings.SnapTarget
-
 const (
 	SnapToIntake  = settings.SnapToIntake
 	SnapToAgent   = settings.SnapToAgent

@@ -4,77 +4,53 @@ import "github.com/oversire/cli/internal/agent"
 
 // The agent types are in internal/agent.
 type (
-	AgentMode                 = agent.AgentMode
-	AgentEnvVar               = agent.AgentEnvVar
-	AgentDef                  = agent.AgentDef
-	AgentView                 = agent.AgentView
-	AgentList                 = agent.AgentList
-	AgentTestRequest          = agent.AgentTestRequest
-	AgentTestResult           = agent.AgentTestResult
-	AgentModel                = agent.AgentModel
-	AgentModels               = agent.AgentModels
-	AgentProvider             = agent.AgentProvider
-	AgentAccountLogin         = agent.AgentAccountLogin
-	AgentAccountDef           = agent.AgentAccountDef
-	AgentEnvPreview           = agent.AgentEnvPreview
-	AgentAccountView          = agent.AgentAccountView
-	AgentAccountCheckRequest  = agent.AgentAccountCheckRequest
-	AgentAccountCheck         = agent.AgentAccountCheck
-	AgentAccountImportRequest = agent.AgentAccountImportRequest
-	ImportScript              = agent.ImportScript
-	AgentAccountImportPlan    = agent.AgentAccountImportPlan
-	ImportFailure             = agent.ImportFailure
-	AgentAccountImportResult  = agent.AgentAccountImportResult
-	AgentLimitLevel           = agent.AgentLimitLevel
-	AgentAccountOrigin        = agent.AgentAccountOrigin
-	AgentLimitWindow          = agent.AgentLimitWindow
-	AgentLimits               = agent.AgentLimits
-	AgentAccountError         = agent.AgentAccountError
-	AgentAccount              = agent.AgentAccount
-	AgentAccountAck           = agent.AgentAccountAck
-	AgentAccountAckRequest    = agent.AgentAccountAckRequest
-	AgentAccountAckResult     = agent.AgentAccountAckResult
-	AgentLimitLevels          = agent.AgentLimitLevels
-	AgentAccountsPage         = agent.AgentAccountsPage
-	AgentAccountReport        = agent.AgentAccountReport
-	AgentSecretRef            = agent.AgentSecretRef
-	AgentSecretSet            = agent.AgentSecretSet
-	AgentSecretKey            = agent.AgentSecretKey
-	AgentSecretList           = agent.AgentSecretList
-	AgentSecretResolve        = agent.AgentSecretResolve
-	AgentSecretValues         = agent.AgentSecretValues
+	AgentMode                = agent.AgentMode
+	AgentEnvVar              = agent.AgentEnvVar
+	AgentDef                 = agent.AgentDef
+	AgentList                = agent.AgentList
+	AgentTestResult          = agent.AgentTestResult
+	AgentModels              = agent.AgentModels
+	AgentAccountDef          = agent.AgentAccountDef
+	AgentEnvPreview          = agent.AgentEnvPreview
+	AgentAccountView         = agent.AgentAccountView
+	AgentAccountCheck        = agent.AgentAccountCheck
+	AgentAccountImportPlan   = agent.AgentAccountImportPlan
+	AgentAccountImportResult = agent.AgentAccountImportResult
+	AgentLimitLevel          = agent.AgentLimitLevel
+	AgentLimitWindow         = agent.AgentLimitWindow
+	AgentLimits              = agent.AgentLimits
+	AgentAccount             = agent.AgentAccount
+	AgentAccountAck          = agent.AgentAccountAck
+	AgentAccountAckRequest   = agent.AgentAccountAckRequest
+	AgentAccountAckResult    = agent.AgentAccountAckResult
+	AgentLimitLevels         = agent.AgentLimitLevels
+	AgentAccountsPage        = agent.AgentAccountsPage
+	AgentAccountReport       = agent.AgentAccountReport
+	AgentSecretRef           = agent.AgentSecretRef
+	AgentSecretSet           = agent.AgentSecretSet
+	AgentSecretList          = agent.AgentSecretList
+	AgentSecretResolve       = agent.AgentSecretResolve
+	AgentSecretValues        = agent.AgentSecretValues
 )
 
 const (
-	CollectionAgents   = agent.CollectionAgents
-	AgentSecretAccount = agent.AgentSecretAccount
-	AgentSecretShared  = agent.AgentSecretShared
-	AllAgents          = agent.AllAgents
-	MaxEnvValue        = agent.MaxEnvValue
-	MaxAccountEnv      = agent.MaxAccountEnv
-	LoginAccountName   = agent.LoginAccountName
+	CollectionAgents  = agent.CollectionAgents
+	AgentSecretShared = agent.AgentSecretShared
+	AllAgents         = agent.AllAgents
+	MaxEnvValue       = agent.MaxEnvValue
+	MaxAccountEnv     = agent.MaxAccountEnv
 
-	ModeAsk         = agent.ModeAsk
-	ModePlan        = agent.ModePlan
-	ModeAcceptEdits = agent.ModeAcceptEdits
-	ModeSkip        = agent.ModeSkip
-
-	ModelSourceWire = agent.ModelSourceWire
-	ModelSourceNone = agent.ModelSourceNone
-	ModelSourceOrca = agent.ModelSourceOrca
+	ModePlan = agent.ModePlan
+	ModeSkip = agent.ModeSkip
 
 	RuntimeOrca     = agent.RuntimeOrca
 	RuntimeOversire = agent.RuntimeOversire
-	RuntimeCLI      = agent.RuntimeCLI
 
 	ProviderAnthropic = agent.ProviderAnthropic
 	ProviderBedrock   = agent.ProviderBedrock
-	ProviderZAI       = agent.ProviderZAI
-	ProviderOpenAI    = agent.ProviderOpenAI
 
 	AccountLoginSubscription = agent.AccountLoginSubscription
 	AccountLoginOAuth        = agent.AccountLoginOAuth
-	AccountLoginAPIKey       = agent.AccountLoginAPIKey
 
 	AgentLevelOK      = agent.AgentLevelOK
 	AgentLevelWarn    = agent.AgentLevelWarn
@@ -84,8 +60,6 @@ const (
 
 	AgentSourceProbe = agent.AgentSourceProbe
 
-	OriginSecret = agent.OriginSecret
-
 	KindLimitsWarned       = agent.KindLimitsWarned
 	KindLimitsReached      = agent.KindLimitsReached
 	KindLimitsReset        = agent.KindLimitsReset
@@ -93,7 +67,6 @@ const (
 )
 
 var (
-	ModelAliases            = agent.ModelAliases
 	DefaultAgentLimitLevels = agent.DefaultAgentLimitLevels
 )
 
