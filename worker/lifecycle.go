@@ -304,10 +304,7 @@ func (e *Engine) Interrupt(ctx context.Context, ref string) error {
 func (e *Engine) interrupt(ctx context.Context, ses wire.DaemonSession) error {
 	ctx, cancel := context.WithCancel(ctx) // ends the live feed of this call
 	defer cancel()
-	src, err := e.chats.Chat(ctx, ses)
-	if errors.Is(err, runtime.ErrNoView) {
-		return server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
-	}
+	src, err := openTurns(ctx, e.chats, ses)
 	if err != nil {
 		return err
 	}

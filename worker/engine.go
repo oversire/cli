@@ -198,10 +198,7 @@ func (e *Engine) Read(ctx context.Context, ref, reader string, limit int) (Read,
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	src, err := e.chats.Chat(ctx, ses)
-	if errors.Is(err, runtime.ErrNoView) {
-		return Read{}, server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
-	}
+	src, err := openTurns(ctx, e.chats, ses)
 	if err != nil {
 		return Read{}, err
 	}
@@ -216,6 +213,15 @@ func (e *Engine) Read(ctx context.Context, ref, reader string, limit int) (Read,
 		out.Turns = []wire.SessionTurn{}
 	}
 	return out, nil
+}
+
+// openTurns opens the turns of a session.
+func openTurns(ctx context.Context, chats Chats, ses wire.DaemonSession) (runtime.TurnSource, error) {
+	src, err := chats.Chat(ctx, ses)
+	if errors.Is(err, runtime.ErrNoView) {
+		return nil, server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
+	}
+	return src, err
 }
 
 // next is the cursor after the turns. It stops before the first running tool, because a tool turn
@@ -306,7 +312,7 @@ func (e *Engine) header(ctx context.Context, ses wire.DaemonSession, rec Record,
 	if root, name, ok := ticket.GroupOf(ses.Repo); ok {
 		repos, found, err := e.diff.GroupRepos(ctx, root, name)
 		if err != nil {
-			e.Log.Warn("worker group repos", "session", ses.ID, "err", err)
+			e.Log.WarnContext(ctx, "worker group repos", "session", ses.ID, "err", err)
 		}
 		if found {
 			h.Repos = repos
@@ -323,7 +329,7 @@ func (e *Engine) inspect(ctx context.Context, ses wire.DaemonSession) (runtime.I
 	insp, err := e.watch.Inspect(ctx, ses)
 	if err != nil {
 		if !errors.Is(err, runtime.ErrUnsupported) && !errors.Is(err, runtime.ErrNotFound) {
-			e.Log.Warn("worker inspect", "session", ses.ID, "err", err)
+			e.Log.WarnContext(ctx, "worker inspect", "session", ses.ID, "err", err)
 		}
 		return runtime.Inspection{}, false
 	}
@@ -403,38 +409,55 @@ func (e *Engine) Wait(ctx context.Context, ref string, max time.Duration) (Wake,
 	defer tick.Stop()
 	var tail lastTurn
 	for {
-		reason, err := e.wakeOf(ctx, ses)
+		reason, err := e.reasonNow(ctx, ses, &tail)
 		if err != nil {
 			return Wake{}, err
-		}
-		if reason == WakeNone && ses.State == wire.PhaseWorking {
-			if err := tail.update(ctx, e.chats, ses); err != nil {
-				return Wake{}, err
-			}
-			if e.stalled(ses, tail) {
-				reason = WakeStall
-			}
 		}
 		if reason != WakeNone {
 			return e.wake(ctx, ses, reason)
 		}
-	next:
-		for {
-			select {
-			case <-ctx.Done():
-				return Wake{}, ctx.Err()
-			case <-timer.C:
-				return e.wake(ctx, ses, WakeNone)
-			case <-tick.C:
-				break next
-			case id := <-changes:
-				if id == ses.ID {
-					break next
-				}
-			}
+		end, err := pause(ctx, ses.ID, changes, tick.C, timer.C)
+		if err != nil {
+			return Wake{}, err
+		}
+		if end {
+			return e.wake(ctx, ses, WakeNone)
 		}
 		if ses, err = e.session(ref); err != nil {
 			return Wake{}, err
+		}
+	}
+}
+
+// reasonNow is wakeOf, and also WakeStall for a working session with no turn for too long.
+func (e *Engine) reasonNow(ctx context.Context, ses wire.DaemonSession, tail *lastTurn) (WakeReason, error) {
+	reason, err := e.wakeOf(ctx, ses)
+	if err != nil || reason != WakeNone || ses.State != wire.PhaseWorking {
+		return reason, err
+	}
+	if err := tail.update(ctx, e.chats, ses); err != nil {
+		return WakeNone, err
+	}
+	if e.stalled(ses, *tail) {
+		return WakeStall, nil
+	}
+	return WakeNone, nil
+}
+
+// pause waits for the next check of the session id: a tick, or a change of it. It is true at the end of the wait.
+func pause(ctx context.Context, id string, changes <-chan string, tick, end <-chan time.Time) (bool, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-end:
+			return true, nil
+		case <-tick:
+			return false, nil
+		case changed := <-changes:
+			if changed == id {
+				return false, nil
+			}
 		}
 	}
 }
@@ -510,10 +533,7 @@ type lastTurn struct {
 
 func (l *lastTurn) update(ctx context.Context, chats Chats, ses wire.DaemonSession) error {
 	if l.src == nil {
-		src, err := chats.Chat(ctx, ses)
-		if errors.Is(err, runtime.ErrNoView) {
-			return server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
-		}
+		src, err := openTurns(ctx, chats, ses)
 		if err != nil {
 			return err
 		}
@@ -553,10 +573,7 @@ func (e *Engine) Brief(ctx context.Context, ref string) (Brief, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	src, err := e.chats.Chat(ctx, ses)
-	if errors.Is(err, runtime.ErrNoView) {
-		return Brief{}, server.Refuse(server.Conflict, "The session %s has no turns.", ses.ID)
-	}
+	src, err := openTurns(ctx, e.chats, ses)
 	if err != nil {
 		return Brief{}, err
 	}

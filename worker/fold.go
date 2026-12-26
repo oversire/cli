@@ -16,12 +16,6 @@ const (
 	DefaultTailLines = 8
 )
 
-// readTools are the tools that only read. A run of them in sequence becomes one line.
-var readTools = map[string]bool{"read": true, "grep": true, "glob": true, "ls": true, "list": true, "view": true, "find": true, "search": true}
-
-// readCommands are the first words of a shell command that only reads.
-var readCommands = map[string]bool{"cat": true, "ls": true, "rg": true, "grep": true, "head": true, "tail": true, "find": true, "wc": true, "nl": true}
-
 // Fold renders a Read as short text for an overseer: the header, the agent text up to MaxText,
 // one line for each tool call, and the tail of a failed tool.
 type Fold struct {
@@ -231,17 +225,21 @@ func (f Fold) tool(b *strings.Builder, t wire.SessionTurn, tail int) {
 	}
 }
 
+// isRead tells if the call of a tool only reads. A run of such calls in sequence becomes one line.
 func isRead(t wire.SessionTurn) bool {
 	if t.Tool == nil {
 		return false
 	}
-	name := strings.ToLower(t.Tool.Name)
-	if readTools[name] {
+	switch strings.ToLower(t.Tool.Name) {
+	case "read", "grep", "glob", "ls", "list", "view", "find", "search":
 		return true
-	}
-	if name == "bash" || name == "shell" || name == "exec" {
+	case "bash", "shell", "exec":
+		// The first words of a shell command that only reads.
 		first, _, _ := strings.Cut(strings.TrimSpace(t.Tool.Input), " ")
-		return readCommands[first]
+		switch first {
+		case "cat", "ls", "rg", "grep", "head", "tail", "find", "wc", "nl":
+			return true
+		}
 	}
 	return false
 }
