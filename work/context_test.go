@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -45,7 +46,7 @@ func (c jobRepos) Jobs(_ context.Context, r wire.RunRef) ([]wire.CIJob, error) {
 // facts are the injected parts of a Context, by item key.
 type contextFacts struct {
 	sessions  map[string][]work.SessionFact
-	questions map[string][]work.QuestionFact
+	questions map[string][]sessionbook.QuestionFact
 	queue     map[string]work.QueueFact
 }
 
@@ -58,7 +59,7 @@ func addContext(r *rig, in contextFacts) (jobCalls *int) {
 		Bindings:  binding.NewIndex("mbp", nil),
 		Queue:     func(key string) (work.QueueFact, bool) { q, ok := in.queue[key]; return q, ok },
 		Sessions:  func(key string) []work.SessionFact { return in.sessions[key] },
-		Questions: func(key string) []work.QuestionFact { return in.questions[key] },
+		Questions: func(key string) []sessionbook.QuestionFact { return in.questions[key] },
 		Orders:    fleet.NewCollection[wire.WorkOrder](r.store, "work-orders", device),
 	}).Actions()...)
 	return jobCalls
@@ -117,7 +118,7 @@ func TestContext(t *testing.T) {
 	}{
 		{name: "all facts", key: "fake-3", setup: everything,
 			facts: contextFacts{sessions: map[string][]work.SessionFact{"FAKE-3": {session}},
-				questions: map[string][]work.QuestionFact{"FAKE-3": {{ID: "q1", Text: "Which door?", Items: 1, Via: wire.ViaForm, AskedAt: at}}},
+				questions: map[string][]sessionbook.QuestionFact{"FAKE-3": {{ID: "q1", Text: "Which door?", Items: 1, Via: wire.ViaForm, AskedAt: at}}},
 				queue:     map[string]work.QueueFact{"FAKE-3": {Project: "FAKE", Position: 1, Length: 2, Condition: "slot"}}},
 			summary: "FAKE-3 In Progress · 1 PR · CI failed · 1 session · 1 question · queue 1 of 2 · blocked by FAKE-2",
 			want: `{"key":"FAKE-3","item":{"key":"FAKE-3","status":"In Progress","parent":"FAKE-2","body":"The door is open.\nClose it."},
@@ -215,14 +216,14 @@ func TestContextOfTheApp(t *testing.T) {
 	}
 	var app struct {
 		Sessions  []work.SessionFact
-		Questions []work.QuestionFact
+		Questions []sessionbook.QuestionFact
 	}
 	var want map[string]any
 	if err := errors.Join(json.Unmarshal(raw, &app), json.Unmarshal(raw, &want)); err != nil {
 		t.Fatal(err)
 	}
 	addContext(r, contextFacts{sessions: map[string][]work.SessionFact{"SLING-1": slices.Clone(app.Sessions)},
-		questions: map[string][]work.QuestionFact{"SLING-1": slices.Clone(app.Questions)}})
+		questions: map[string][]sessionbook.QuestionFact{"SLING-1": slices.Clone(app.Questions)}})
 	res, got := r.call("work.context", `{"key":"SLING-1"}`)
 	if res.Summary != "SLING-1 Todo · 2 PRs · CI failed · 2 sessions · 1 question" || !reflect.DeepEqual(any(want), got) {
 		text, _ := json.MarshalIndent(got, "", "  ")

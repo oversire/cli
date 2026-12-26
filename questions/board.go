@@ -15,8 +15,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // The time limits of the calls to a daemon. A form is typed page by page.
@@ -136,7 +136,7 @@ func (b *Board) list(ctx context.Context, c action.Call) (action.Answer, error) 
 }
 
 // Of gives the open questions of the item key, for work.context.
-func (b *Board) Of(ctx context.Context, key string) (out []work.QuestionFact) {
+func (b *Board) Of(ctx context.Context, key string) (out []session.QuestionFact) {
 	for _, row := range b.rows(ctx, false) {
 		if row.Key == nil || !strings.EqualFold(*row.Key, key) {
 			continue
@@ -145,7 +145,7 @@ func (b *Board) Of(ctx context.Context, key string) (out []work.QuestionFact) {
 		for n, i := range row.Items {
 			texts[n] = i.Text
 		}
-		out = append(out, work.QuestionFact{ID: row.ID, Text: strings.Join(texts, " / "), Items: len(row.Items), Via: row.Via,
+		out = append(out, session.QuestionFact{ID: row.ID, Text: strings.Join(texts, " / "), Items: len(row.Items), Via: row.Via,
 			AskedAt: row.AskedAt.Format(time.RFC3339)})
 	}
 	return out

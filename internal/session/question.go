@@ -12,6 +12,15 @@ import (
 // ItemReply is the item id of a question that asks for a text reply.
 const ItemReply = "reply"
 
+// QuestionFact is one open question of an item.
+type QuestionFact struct {
+	ID      string      `json:"id"`
+	Text    string      `json:"text"`
+	Items   int         `json:"items"`
+	Via     QuestionVia `json:"via"`
+	AskedAt string      `json:"askedAt"`
+}
+
 // QuestionKind is the kind of a RunnerQuestionItem.
 type QuestionKind string
 
