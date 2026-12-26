@@ -18,7 +18,7 @@ import (
 
 const maxPlacementBody = 16 << 10
 
-// PlacementEvents writes the event row of a change (capture.Writer).
+// PlacementEvents writes the event row of a change (session.Writer).
 type PlacementEvents interface {
 	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }

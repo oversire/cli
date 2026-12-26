@@ -32,7 +32,7 @@ type Runner interface {
 	Exec(ctx context.Context, c proc.Cmd) (proc.Exit, error)
 }
 
-// Rows writes the event rows (capture.Writer).
+// Rows writes the event rows (session.Writer).
 type Rows interface {
 	Add(ctx context.Context, d event.Draft)
 }

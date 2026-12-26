@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
@@ -86,7 +85,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	must(err)
 	defer oplog.Close()
 	table := eventstest.Open(t, time.Now)
-	writer := capture.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
+	writer := session.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 

@@ -36,7 +36,7 @@ type Docs interface {
 	Activity(prefix string, since time.Time) ([]source.ActivityEntry, error)
 }
 
-// Rows takes the event rows of the writes (capture.Writer).
+// Rows takes the event rows of the writes (session.Writer).
 type Rows interface {
 	Human() string // the name of the user
 	Add(context.Context, event.Draft)

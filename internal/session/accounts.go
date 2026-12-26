@@ -20,7 +20,7 @@ import (
 // AccountTTL is how long an explicit record of a session account stays.
 const AccountTTL = 30 * 24 * time.Hour
 
-// EventAdder takes the event rows (capture.Writer).
+// EventAdder takes the event rows (Writer).
 type EventAdder interface {
 	AddSession(ctx context.Context, id string, d event.Draft)
 }

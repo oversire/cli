@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// RowWriter queues event rows and completes each from the session of the book with that id (capture.Writer).
+// RowWriter queues event rows and completes each from the session of the book with that id (session.Writer).
 type RowWriter interface {
 	Add(ctx context.Context, d event.Draft)
 	AddSession(ctx context.Context, id string, d event.Draft)

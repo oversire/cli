@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -116,7 +116,7 @@ type pulls struct {
 	settings *settings.Book
 	host     *codeHost
 	rows     *written
-	writer   *capture.Writer
+	writer   *session.Writer
 	listed   []wire.ReviewPR
 	log      []string // the landings and the reads, in order
 }
@@ -162,7 +162,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 	must(p.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"me","owners":[]}}`)))
 	p.load()
 
-	p.writer = capture.NewWriter(p.rows, nil, nil, "mbp", "user@example.com", nil)
+	p.writer = session.NewWriter(p.rows, nil, nil, "mbp", "user@example.com", nil)
 	p.flaky, p.settings = &flakyTracker{FakeTracker: p.tracker}, set
 	board := work.NewBoard(work.Options{Docs: p.docs, Vendors: vendorSet{p.flaky, p.host}, Settings: set, Store: oplog, Rows: p.writer,
 		Machine: func() string { return "mbp" },
