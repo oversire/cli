@@ -45,6 +45,80 @@ var (
 	bareRE  = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,=-]*$`)
 )
 
+// reader collects the lines of one script.
+type reader struct {
+	harnesses         []string
+	env               []envVar
+	bad               string
+	execed, otherExec bool
+	mention, harness  string
+}
+
+func (r *reader) flag(n int, what string) {
+	if r.bad == "" {
+		r.bad = fmt.Sprintf("Line %d %s.", n, what)
+	}
+}
+
+// read takes line n, with no space around it.
+func (r *reader) read(n int, line string) {
+	if line == "" || strings.HasPrefix(line, "#") {
+		return
+	}
+	if r.mention == "" {
+		r.mention = mentionOf(line, r.harnesses)
+	}
+	switch {
+	case r.execed:
+		r.flag(n, "is after the exec line")
+	case isSet(line):
+	case strings.HasPrefix(line, "exec ") || isHarnessWord(firstWord(line), r.harnesses):
+		r.exec(n, line)
+	default:
+		k, v, why := parseAssign(line)
+		if why != "" {
+			r.flag(n, why)
+			return
+		}
+		r.env = append(r.env, envVar{k, v})
+	}
+}
+
+func (r *reader) exec(n int, line string) {
+	switch h, other := parseExec(line, r.harnesses); {
+	case h != "":
+		r.harness, r.execed = h, true
+	case other:
+		r.otherExec = true
+	default:
+		r.flag(n, "has an exec line with more than the program and its arguments")
+	}
+}
+
+func (r *reader) result() result {
+	switch {
+	case r.otherExec:
+		return result{Kind: notWrapper}
+	case r.bad != "" && r.mention == "":
+		return result{Kind: notScript}
+	case r.bad != "":
+		return result{Kind: unsupported, Reason: r.bad, Harness: r.mention}
+	case !r.execed:
+		return result{Kind: notWrapper}
+	}
+	last := map[string]int{}
+	for i, e := range r.env {
+		last[e.Key] = i
+	}
+	var out []envVar
+	for i, e := range r.env {
+		if last[e.Key] == i {
+			out = append(out, e)
+		}
+	}
+	return result{Kind: wrapper, Script: parsed{Harness: r.harness, Env: out}}
+}
+
 // parseScript reads one file. harnesses are the known harness names.
 func parseScript(data []byte, harnesses []string) result {
 	if len(data) > maxScript || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
@@ -54,76 +128,11 @@ func parseScript(data []byte, harnesses []string) result {
 	if !shebang.MatchString(strings.TrimSpace(lines[0])) {
 		return result{Kind: notScript}
 	}
-	var (
-		env       []envVar
-		bad       string
-		execed    bool
-		otherExec bool
-		mention   string
-		harness   string
-	)
-	flag := func(n int, what string) {
-		if bad == "" {
-			bad = fmt.Sprintf("Line %d %s.", n, what)
-		}
-	}
+	r := &reader{harnesses: harnesses}
 	for i, raw := range lines[1:] {
-		n, line := i+2, strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if h := mentionOf(line, harnesses); h != "" && mention == "" {
-			mention = h
-		}
-		switch {
-		case execed:
-			flag(n, "is after the exec line")
-		case isSet(line):
-		case strings.HasPrefix(line, "exec ") || isHarnessWord(firstWord(line), harnesses):
-			h, other := parseExec(line, harnesses)
-			switch {
-			case h != "":
-				harness = h
-			case other:
-				otherExec = true
-			default:
-				flag(n, "has an exec line with more than the program and its arguments")
-			}
-			if h != "" {
-				execed = true
-			}
-		default:
-			k, v, why := parseAssign(line)
-			if why != "" {
-				flag(n, why)
-				continue
-			}
-			env = append(env, envVar{k, v})
-		}
+		r.read(i+2, strings.TrimSpace(raw))
 	}
-	if otherExec {
-		return result{Kind: notWrapper}
-	}
-	if bad != "" {
-		if mention == "" {
-			return result{Kind: notScript}
-		}
-		return result{Kind: unsupported, Reason: bad, Harness: mention}
-	}
-	if !execed {
-		return result{Kind: notWrapper}
-	}
-	last := map[string]int{}
-	for i, e := range env {
-		last[e.Key] = i
-	}
-	var out []envVar
-	for i, e := range env {
-		if last[e.Key] == i {
-			out = append(out, e)
-		}
-	}
-	return result{Kind: wrapper, Script: parsed{Harness: harness, Env: out}}
+	return r.result()
 }
 
 func firstWord(line string) string {

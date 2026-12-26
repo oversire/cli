@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 const fakeToken = "fake-oauth-token-QQ7788"
@@ -50,7 +50,7 @@ func TestParseOAuthWrapper(t *testing.T) {
 		t.Fatalf("result %+v", r)
 	}
 	m := mapEnv("claude", r.Script.Env)
-	if m.login != wire.AccountLoginOAuth || m.secretKey != "CLAUDE_CODE_OAUTH_TOKEN" || m.provider != wire.ProviderAnthropic ||
+	if m.login != agent.AccountLoginOAuth || m.secretKey != "CLAUDE_CODE_OAUTH_TOKEN" || m.provider != agent.ProviderAnthropic ||
 		!slices.Equal(m.secrets, []string{"CLAUDE_CODE_OAUTH_TOKEN"}) || len(m.plain) != 0 {
 		t.Fatalf("mapped %+v", m)
 	}
@@ -58,7 +58,7 @@ func TestParseOAuthWrapper(t *testing.T) {
 
 func TestParseZaiWrapper(t *testing.T) {
 	m := mapEnv("claude", parse(t, zaiScript).Script.Env)
-	if m.provider != wire.ProviderZAI || m.login != wire.AccountLoginAPIKey || m.secretKey != "ANTHROPIC_AUTH_TOKEN" ||
+	if m.provider != agent.ProviderZAI || m.login != agent.AccountLoginAPIKey || m.secretKey != "ANTHROPIC_AUTH_TOKEN" ||
 		m.baseURL != "https://api.z.ai/api/anthropic" {
 		t.Fatalf("mapped %+v", m)
 	}

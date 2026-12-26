@@ -9,7 +9,6 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
@@ -32,6 +31,7 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
+	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/backup"
@@ -212,7 +212,7 @@ type parts struct {
 	https      *webserver.HTTPS
 
 	// buildRoutes
-	importRoutes *accountimport.Routes
+	importer     *accountimport.Importer
 	alertPairing *alerts.Pairing
 
 	// buildActions

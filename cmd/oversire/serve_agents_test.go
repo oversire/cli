@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/prices"
@@ -75,7 +77,7 @@ func agentActions(t *testing.T) *action.Book {
 	ledger.SetDefined(defs)
 	catalog := agents.NewCatalog(oplog, defs, noRows{}, self, nil).WithTests(noRuntime{}, noRuntime{}, nil, nil)
 	book := action.NewBook(action.Options{Machine: "mbp", Log: log})
-	imports := accountimport.NewRoutes(noImport{})
+	imports := accountimport.NewImporter(noImport{}, os.UserHomeDir, exec.LookPath)
 	addAgentActions(book, self, catalog, defs, agentaccount.NewDesk(nil, ledger, nil, nil, nil, nil), ledger, imports,
 		prices.NewBook(oplog, defs, catalog, rows, ledger, noRows{}, nil, nil, self), events.NewRoutes(rows, log).WithMachine("mbp", "Sam"))
 	return book

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 // bin makes a home folder with the scripts in .local/bin.
@@ -28,7 +28,7 @@ func bin(t *testing.T, scripts map[string]string) string {
 	return home
 }
 
-func scan(t *testing.T, in Input) (wire.AgentAccountImportPlan, Values) {
+func scan(t *testing.T, in Input) (agent.AgentAccountImportPlan, Values) {
 	t.Helper()
 	in.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
 	p, v, err := Scan(context.Background(), in)
@@ -38,7 +38,7 @@ func scan(t *testing.T, in Input) (wire.AgentAccountImportPlan, Values) {
 	return p, v
 }
 
-func row(t *testing.T, p wire.AgentAccountImportPlan, script string) wire.ImportScript {
+func row(t *testing.T, p agent.AgentAccountImportPlan, script string) agent.ImportScript {
 	t.Helper()
 	for _, s := range p.Scripts {
 		if s.Script == script {
@@ -46,7 +46,7 @@ func row(t *testing.T, p wire.AgentAccountImportPlan, script string) wire.Import
 		}
 	}
 	t.Fatalf("no row %s in %+v", script, p)
-	return wire.ImportScript{}
+	return agent.ImportScript{}
 }
 
 func script(token, extra string) string {
@@ -110,7 +110,7 @@ func TestNames(t *testing.T) {
 		}
 	}
 	// An account that exists with another origin keeps its name; an import of the same script updates its own account.
-	defs := []wire.AgentAccountDef{{ID: "claude:btd", Harness: "claude"}, {ID: "claude:zai", Harness: "claude", ImportedFrom: "claudez"}}
+	defs := []agent.AgentAccountDef{{ID: "claude:btd", Harness: "claude"}, {ID: "claude:zai", Harness: "claude", ImportedFrom: "claudez"}}
 	p, _ = scan(t, Input{Home: bin(t, map[string]string{"claude-btd": oauthScript, "claudez": script("fake-zai-key-ZZ12", "")}), Defs: defs})
 	if a := row(t, p, "claude-btd"); a.Account != "claude:btd-2" || a.Exists {
 		t.Errorf("%+v", a)
@@ -140,8 +140,8 @@ func TestProvider(t *testing.T) {
 		"codex-g":  "#!/bin/sh\nexport OPENAI_API_KEY=fake-g-1\nexec codex \"$@\"\n",
 	})
 	p, _ := scan(t, Input{Home: home})
-	for script, want := range map[string]wire.AgentProvider{"claude-a": wire.ProviderBedrock, "claude-b": wire.ProviderVertex, "claude-c": wire.ProviderZAI,
-		"claude-d": wire.ProviderOpenRouter, "claude-e": wire.ProviderCustom, "claude-f": wire.ProviderAnthropic, "codex-g": wire.ProviderOpenAI} {
+	for script, want := range map[string]agent.AgentProvider{"claude-a": agent.ProviderBedrock, "claude-b": agent.ProviderVertex, "claude-c": agent.ProviderZAI,
+		"claude-d": agent.ProviderOpenRouter, "claude-e": agent.ProviderCustom, "claude-f": agent.ProviderAnthropic, "codex-g": agent.ProviderOpenAI} {
 		if got := row(t, p, script).Provider; got != want {
 			t.Errorf("%s: %s, want %s", script, got, want)
 		}
@@ -149,7 +149,7 @@ func TestProvider(t *testing.T) {
 	if a := row(t, p, "claude-a"); strings.Join(a.EnvKeys, ",") != "AWS_REGION" || a.Skipped != "" {
 		t.Errorf("%+v", a)
 	}
-	if g := row(t, p, "codex-g"); g.Account != "codex:g" || g.Login != wire.AccountLoginAPIKey || g.SecretKey != "OPENAI_API_KEY" {
+	if g := row(t, p, "codex-g"); g.Account != "codex:g" || g.Login != agent.AccountLoginAPIKey || g.SecretKey != "OPENAI_API_KEY" {
 		t.Errorf("%+v", g)
 	}
 }

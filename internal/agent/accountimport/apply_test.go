@@ -3,12 +3,11 @@ package accountimport
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 type call struct {
@@ -20,7 +19,7 @@ type call struct {
 type fakeHome struct {
 	calls  []call
 	fail   map[string]string
-	agents map[string]wire.AgentDef
+	agents map[string]agent.AgentDef
 }
 
 func (f *fakeHome) Do(_ context.Context, method, path string, in, out any) error {
@@ -37,7 +36,7 @@ func (f *fakeHome) Do(_ context.Context, method, path string, in, out any) error
 	}
 	if method == http.MethodGet {
 		if a, ok := f.agents[strings.TrimPrefix(path, "/v1/agents/")]; ok && out != nil {
-			b, _ := json.Marshal(wire.AgentView{Def: a})
+			b, _ := json.Marshal(agent.AgentView{Def: a})
 			return json.Unmarshal(b, out)
 		}
 		return &Error{Status: http.StatusNotFound, Msg: "none"}
@@ -55,14 +54,14 @@ func (f *fakeHome) paths() []string {
 	return out
 }
 
-func importPlan(t *testing.T, scripts map[string]string, cmds map[string]string, agents bool) (wire.AgentAccountImportPlan, Values) {
+func importPlan(t *testing.T, scripts map[string]string, cmds map[string]string, agents bool) (agent.AgentAccountImportPlan, Values) {
 	return scan(t, Input{Home: bin(t, scripts), Commands: cmds, Agents: agents})
 }
 
 func TestApplyOrder(t *testing.T) {
 	p, v := importPlan(t, map[string]string{"claude-btd": oauthScript, "claudez": script("fake-zai-key-ZZ12", "export API_TIMEOUT_MS='3000000'\nexport EXTRA_SECRET=fake-extra-9X9X\n")},
 		map[string]string{"claude-btd": "claude-btd --dangerously-skip-permissions"}, true)
-	h := &fakeHome{agents: map[string]wire.AgentDef{"claude-btd": {Name: "claude-btd", CLI: "claude", Command: "claude-btd --dangerously-skip-permissions", Env: []wire.AgentEnvVar{}}}}
+	h := &fakeHome{agents: map[string]agent.AgentDef{"claude-btd": {Name: "claude-btd", CLI: "claude", Command: "claude-btd --dangerously-skip-permissions", Env: []agent.AgentEnvVar{}}}}
 	res, err := Apply(context.Background(), p, v, h)
 	if err != nil {
 		t.Fatal(err)
@@ -93,27 +92,27 @@ func TestApplyOrder(t *testing.T) {
 			t.Errorf("no value in %s", c.path)
 		}
 	}
-	var acc wire.AgentAccountDef
-	json.Unmarshal(h.calls[1].body, &acc)
-	if acc.ID != "claude:btd" || acc.ImportedFrom != "claude-btd" || acc.Login != wire.AccountLoginOAuth {
+	var acc agent.AgentAccountDef
+	_ = json.Unmarshal(h.calls[1].body, &acc)
+	if acc.ID != "claude:btd" || acc.ImportedFrom != "claude-btd" || acc.Login != agent.AccountLoginOAuth {
 		t.Errorf("account %+v", acc)
 	}
-	var zai wire.AgentAccountDef
+	var zai agent.AgentAccountDef
 	for _, c := range h.calls {
 		if c.method == http.MethodPut && c.path == "/v1/agent-accounts/claude:zai" {
-			json.Unmarshal(c.body, &zai)
+			_ = json.Unmarshal(c.body, &zai)
 		}
 	}
 	if zai.BaseURL != "https://api.z.ai/api/anthropic" || len(zai.Env) != 2 || zai.Env[0].Key != "API_TIMEOUT_MS" || *zai.Env[0].Value != "3000000" || !zai.Env[1].Secret || zai.Env[1].Value != nil {
 		t.Errorf("zai %+v", zai)
 	}
-	var ag wire.AgentDef
+	var ag agent.AgentDef
 	for _, c := range h.calls {
 		if c.method == http.MethodPut && c.path == "/v1/agents/claude-btd" {
-			json.Unmarshal(c.body, &ag)
+			_ = json.Unmarshal(c.body, &ag)
 		}
 	}
-	if ag.Account != "claude:btd" || ag.Command != "" || ag.Mode != wire.ModeSkip {
+	if ag.Account != "claude:btd" || ag.Command != "" || ag.Mode != agent.ModeSkip {
 		t.Errorf("agent %+v", ag)
 	}
 }
@@ -145,12 +144,12 @@ func TestApplySkipsSkipped(t *testing.T) {
 
 func TestApplyKeepsLabelAndMachines(t *testing.T) {
 	p, v := importPlan(t, map[string]string{"claude-btd": oauthScript}, nil, false)
-	h := &getHome{fakeHome: fakeHome{}, view: wire.AgentAccountView{Def: wire.AgentAccountDef{ID: "claude:btd", Label: "Mine", Machines: []string{"mbp"}}}}
+	h := &getHome{fakeHome: fakeHome{}, view: agent.AgentAccountView{Def: agent.AgentAccountDef{ID: "claude:btd", Label: "Mine", Machines: []string{"mbp"}}}}
 	if _, err := Apply(context.Background(), p, v, h); err != nil {
 		t.Fatal(err)
 	}
-	var d wire.AgentAccountDef
-	json.Unmarshal(h.calls[1].body, &d)
+	var d agent.AgentAccountDef
+	_ = json.Unmarshal(h.calls[1].body, &d)
 	if d.Label != "Mine" || len(d.Machines) != 1 {
 		t.Errorf("%+v", d)
 	}
@@ -158,7 +157,7 @@ func TestApplyKeepsLabelAndMachines(t *testing.T) {
 
 type getHome struct {
 	fakeHome
-	view wire.AgentAccountView
+	view agent.AgentAccountView
 }
 
 func (g *getHome) Do(ctx context.Context, method, path string, in, out any) error {
@@ -172,14 +171,14 @@ func (g *getHome) Do(ctx context.Context, method, path string, in, out any) erro
 
 func TestFromScript(t *testing.T) {
 	cases := map[string]struct {
-		in   wire.AgentDef
-		want wire.AgentDef
+		in   agent.AgentDef
+		want agent.AgentDef
 	}{
-		"mode":  {wire.AgentDef{Command: "claude-btd --dangerously-skip-permissions"}, wire.AgentDef{Mode: wire.ModeSkip}},
-		"plan":  {wire.AgentDef{Command: "claude-btd --permission-mode plan --dangerously-skip-permissions"}, wire.AgentDef{Mode: wire.ModePlan, Flags: []string{"--dangerously-skip-permissions"}}},
-		"model": {wire.AgentDef{Command: "claude-btd -n {name} --model sonnet --effort high"}, wire.AgentDef{Model: "sonnet", Effort: "high"}},
-		"extra": {wire.AgentDef{Command: "claude-btd --verbose"}, wire.AgentDef{Flags: []string{"--verbose"}}},
-		"shell": {wire.AgentDef{Command: "claude-btd --x ; rm"}, wire.AgentDef{Command: "claude --x ; rm"}},
+		"mode":  {agent.AgentDef{Command: "claude-btd --dangerously-skip-permissions"}, agent.AgentDef{Mode: agent.ModeSkip}},
+		"plan":  {agent.AgentDef{Command: "claude-btd --permission-mode plan --dangerously-skip-permissions"}, agent.AgentDef{Mode: agent.ModePlan, Flags: []string{"--dangerously-skip-permissions"}}},
+		"model": {agent.AgentDef{Command: "claude-btd -n {name} --model sonnet --effort high"}, agent.AgentDef{Model: "sonnet", Effort: "high"}},
+		"extra": {agent.AgentDef{Command: "claude-btd --verbose"}, agent.AgentDef{Flags: []string{"--verbose"}}},
+		"shell": {agent.AgentDef{Command: "claude-btd --x ; rm"}, agent.AgentDef{Command: "claude --x ; rm"}},
 	}
 	for name, c := range cases {
 		d := c.in
@@ -187,13 +186,5 @@ func TestFromScript(t *testing.T) {
 		if d.Command != c.want.Command || d.Mode != c.want.Mode || d.Model != c.want.Model || d.Effort != c.want.Effort || strings.Join(d.Flags, " ") != strings.Join(c.want.Flags, " ") {
 			t.Errorf("%s: %+v", name, d)
 		}
-	}
-}
-
-func TestLoopHomeError(t *testing.T) {
-	h := NewLoopHome(func() string { return "" })
-	var e *Error
-	if err := h.Do(context.Background(), "GET", "/x", nil, nil); !errors.As(err, &e) || e.Status != 503 {
-		t.Errorf("err %v", err)
 	}
 }
