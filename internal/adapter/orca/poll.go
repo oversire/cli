@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	vorca "github.com/trebi-ai/agent-visor/backend/orca"
+
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 )
@@ -40,11 +42,11 @@ type Poll struct {
 func (o *Orca) Terminal(ctx context.Context, s session.DaemonSession) (runtime.Source, error) {
 	h := s.Terminal
 	if h == "" {
-		ts, err := o.Terminals(ctx)
+		ts, err := o.terminals(ctx)
 		if err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(ts, func(t Terminal) bool { return t.PaneKey() == s.ID && !t.Orphaned })
+		i := slices.IndexFunc(ts, func(t vorca.Terminal) bool { return t.PaneKey() == s.ID && !t.Orphaned })
 		if i < 0 {
 			return nil, runtime.ErrNoView
 		}

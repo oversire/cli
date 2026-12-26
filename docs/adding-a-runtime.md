@@ -7,14 +7,14 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 ## Rules
 
 - A driver drives only the runtime on this machine. It has no remote environments and no `--environment` flag.
-- Run each child process through an injected runner, as `runtime/orca` does with its `Runner` interface. `proc.Local` is the real one. The tests give a fake.
+- Run each child process through an injected runner, as `internal/adapter/orca` does with its `Runner` interface. `proc.Local` is the real one. The tests give a fake.
 - Secrets go to a child process on stdin, never in argv.
 - Map a missing workspace or session to `runtime.ErrNotFound`. Map a call that the runtime cannot do to `runtime.ErrUnsupported`.
 - Body text is Markdown at the interface.
 
 ## 1. Make the package
 
-1. Make the folder `runtime/<name>/`, for example `runtime/conductor/`.
+1. Make the folder `internal/adapter/<name>/`, for example `internal/adapter/conductor/`.
 2. Add a `const ID = "<name>"`. The id goes into work orders, the allow list and the web UI. Do not change it after a release.
 3. Add `New(exe string, run Runner) *T` and a `FindCLI() (string, bool)` that finds the program of the runtime on this machine.
 
@@ -89,7 +89,7 @@ The daemon writes one usage row for each model message. A runtime whose harness 
 
 ## 9. Test
 
-- Record the output of the runtime CLI into `runtime/<name>/testdata/`, as `runtime/orca/testdata/` does. The tests replay it through a fake runner.
+- Record the output of the runtime CLI into `internal/adapter/<name>/testdata/`, as `internal/adapter/orca/testdata/` does. The tests replay it through a fake runner.
 - `internal/server/routes_runtimes_test.go` runs the routes against a small fake runtime. Add a case for each new part.
 - Run `go vet ./... && go test ./...`.
 - Manual check: run a second daemon with `OVERSIRE_DAEMON_HOME=<dir>` and its own `serve.port`. Do not test with the installed service.

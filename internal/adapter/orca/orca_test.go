@@ -411,7 +411,7 @@ func TestAgentCommand(t *testing.T) {
 func TestHistory(t *testing.T) {
 	o, r := setup()
 	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
-	abs, err := filepath.Abs("../../contract/fixtures/session-digest/claude/basic.jsonl")
+	abs, err := filepath.Abs("../../../contract/fixtures/session-digest/claude/basic.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestHistory(t *testing.T) {
 func TestHistoryCodex(t *testing.T) {
 	o, r := setup()
 	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
-	abs, err := filepath.Abs("../../internal/session/digest/testdata/codex/basic.jsonl")
+	abs, err := filepath.Abs("../../session/digest/testdata/codex/basic.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1003,7 +1003,7 @@ func TestStopForgetsAnEmptyTab(t *testing.T) {
 func TestHistoryInATabSearchesAgainWithoutThePath(t *testing.T) {
 	o, r := tabSetup(t)
 	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
-	abs, err := filepath.Abs("../../contract/fixtures/session-digest/claude/basic.jsonl")
+	abs, err := filepath.Abs("../../../contract/fixtures/session-digest/claude/basic.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

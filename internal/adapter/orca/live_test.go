@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/orca/orcaws"
+	"github.com/oversire/cli/internal/adapter/orca/orcaws/orcawstest"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/runtime/orca/orcaws"
-	"github.com/oversire/cli/runtime/orca/orcaws/orcawstest"
 )
 
 type memSecrets struct {

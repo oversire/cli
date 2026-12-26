@@ -218,14 +218,14 @@ func shared(t *testing.T) (*Orca, *replay, *PollGate) {
 
 func TestWorktreesFromTheSharedRead(t *testing.T) {
 	o, r, g := shared(t)
-	wts, err := o.Worktrees(context.Background())
-	terms, _ := o.Terminals(context.Background()) //nolint:errcheck // the shared read has no error
+	wts, err := o.worktreeCards(context.Background())
+	terms, _ := o.terminals(context.Background()) //nolint:errcheck // the shared read has no error
 	if err != nil || len(wts) != 1 || len(terms) != 1 || len(r.calls) != 0 {
 		t.Fatalf("shared read: %v %v %v %q", err, wts, terms, r.calls)
 	}
 	g.last.At = time.Now().Add(-time.Minute)
 	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"w2"}]}}`)
-	if wts, err := o.Worktrees(context.Background()); err != nil || wts[0].ID != "w2" {
+	if wts, err := o.worktreeCards(context.Background()); err != nil || wts[0].ID != "w2" {
 		t.Fatalf("old read: %v %v", err, wts)
 	}
 }
@@ -261,7 +261,7 @@ func TestWorkspacesReadAgainAfterAWrite(t *testing.T) {
 
 func TestRetireWorkersUsesTheSharedRead(t *testing.T) {
 	o, r, g := shared(t)
-	g.last.Terminals = []Terminal{{Handle: "c1", Title: coordinatorTitle}}
+	g.last.Terminals = []vorca.Terminal{{Handle: "c1", Title: coordinatorTitle}}
 	r.on("terminal close", `{"ok":true,"result":{}}`)
 	o.RetireWorkers(context.Background(), t.TempDir()+"/none.json", quiet)
 	if len(r.args("terminal list")) != 0 || len(r.args("terminal close")) != 1 {

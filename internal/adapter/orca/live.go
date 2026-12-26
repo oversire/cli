@@ -9,10 +9,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/oversire/cli/internal/adapter/orca/orcaws"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/runtime/orca/orcaws"
 )
 
 // Live is the live view of one Orca terminal over the paired socket: terminal.subscribe, terminal.send and terminal.resizeForClient.

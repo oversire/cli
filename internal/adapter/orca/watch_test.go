@@ -1,17 +1,21 @@
-package orcawatch
+package orca
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	vorca "github.com/trebi-ai/agent-visor/backend/orca"
+
 	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/runtime/orca"
 )
 
 type fakeClock struct {
@@ -79,10 +83,10 @@ func (c *fakeClock) settle(t *testing.T) {
 	t.Fatal("the watcher does not settle")
 }
 
-// step moves the clock in steps of one Beat, so that no step looks like a wake.
+// step moves the clock in steps of one watchBeat, so that no step looks like a wake.
 func (c *fakeClock) step(t *testing.T, d time.Duration) {
 	for d > 0 {
-		s := min(d, Beat)
+		s := min(d, watchBeat)
 		c.advance(s)
 		c.settle(t)
 		d -= s
@@ -90,33 +94,33 @@ func (c *fakeClock) step(t *testing.T, d time.Duration) {
 }
 
 type fakeLister struct {
-	mu        sync.Mutex
-	cards     []orca.WorktreeCard
-	terms     []orca.Terminal
-	reachable bool
-	err       error
-	polls     int
-	checks    int
+	mu     sync.Mutex
+	cards  []vorca.Worktree
+	terms  []vorca.Terminal
+	up     bool
+	err    error
+	polls  int
+	checks int
 }
 
-func (f *fakeLister) Worktrees(context.Context) ([]orca.WorktreeCard, error) {
+func (f *fakeLister) worktreeCards(context.Context) ([]vorca.Worktree, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.polls++
 	return f.cards, f.err
 }
 
-func (f *fakeLister) Terminals(context.Context) ([]orca.Terminal, error) {
+func (f *fakeLister) terminals(context.Context) ([]vorca.Terminal, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.terms, nil
 }
 
-func (f *fakeLister) Reachable(context.Context) bool {
+func (f *fakeLister) reachable(context.Context) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.checks++
-	return f.reachable
+	return f.up
 }
 
 func (f *fakeLister) count() (polls, checks int) {
@@ -125,25 +129,25 @@ func (f *fakeLister) count() (polls, checks int) {
 	return f.polls, f.checks
 }
 
-func (f *fakeLister) set(cards []orca.WorktreeCard) {
+func (f *fakeLister) set(cards []vorca.Worktree) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cards = cards
 }
 
-func recorded(t *testing.T) ([]orca.WorktreeCard, []orca.Terminal) {
+func recordedPoll(t *testing.T) ([]vorca.Worktree, []vorca.Terminal) {
 	t.Helper()
 	var ps struct {
 		Result struct {
-			Worktrees []orca.WorktreeCard `json:"worktrees"`
+			Worktrees []vorca.Worktree `json:"worktrees"`
 		} `json:"result"`
 	}
 	var tl struct {
 		Result struct {
-			Terminals []orca.Terminal `json:"terminals"`
+			Terminals []vorca.Terminal `json:"terminals"`
 		} `json:"result"`
 	}
-	for name, v := range map[string]any{"testdata/worktree-ps.json": &ps, "testdata/terminal-list.json": &tl} {
+	for name, v := range map[string]any{"testdata/watch/worktree-ps.json": &ps, "testdata/watch/terminal-list.json": &tl} {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -155,8 +159,8 @@ func recorded(t *testing.T) ([]orca.WorktreeCard, []orca.Terminal) {
 	return ps.Result.Worktrees, tl.Result.Terminals
 }
 
-func idle(state string) []orca.WorktreeCard {
-	return []orca.WorktreeCard{{ID: "w1", Repo: "app", Path: "/p", Agents: []orca.AgentCard{{PaneKey: "t:l", State: state, AgentType: "claude"}}}}
+func idle(state string) []vorca.Worktree {
+	return []vorca.Worktree{{ID: "w1", Repo: "app", Path: "/p", Agents: []vorca.Agent{{PaneKey: "t:l", State: state, AgentType: "claude"}}}}
 }
 
 func start(t *testing.T, l *fakeLister) (*Watcher, *fakeClock, *session.Book, func()) {
@@ -177,22 +181,22 @@ func start(t *testing.T, l *fakeLister) (*Watcher, *fakeClock, *session.Book, fu
 }
 
 func TestStartPollAndHint(t *testing.T) {
-	l := &fakeLister{reachable: true, cards: idle("done")}
+	l := &fakeLister{up: true, cards: idle("done")}
 	w, c, _, stop := start(t, l)
 	defer stop()
-	if p, _ := l.count(); p != 1 || w.Health() != HealthOK {
+	if p, _ := l.count(); p != 1 || w.Health() != healthOK {
 		t.Fatalf("start: %d polls, %s", p, w.Health())
 	}
 	w.Hint()
 	c.settle(t)
-	c.step(t, MinGap)
+	c.step(t, watchMinGap)
 	if p, _ := l.count(); p != 2 {
 		t.Fatalf("hint: %d polls", p)
 	}
 }
 
 func TestHintsCoalesce(t *testing.T) {
-	l := &fakeLister{reachable: true, cards: idle("done")}
+	l := &fakeLister{up: true, cards: idle("done")}
 	w, c, _, stop := start(t, l)
 	defer stop()
 	for range 10 {
@@ -207,30 +211,30 @@ func TestHintsCoalesce(t *testing.T) {
 }
 
 func TestBaselineFollowsStates(t *testing.T) {
-	l := &fakeLister{reachable: true, cards: idle("working")}
+	l := &fakeLister{up: true, cards: idle("working")}
 	_, c, _, stop := start(t, l)
 	defer stop()
-	c.step(t, Busy-Beat)
+	c.step(t, watchBusy-watchBeat)
 	if p, _ := l.count(); p != 1 {
 		t.Fatalf("busy, early: %d", p)
 	}
 	l.set(idle("done"))
-	c.step(t, Beat)
+	c.step(t, watchBeat)
 	if p, _ := l.count(); p != 2 {
 		t.Fatalf("busy interval: %d", p)
 	}
-	c.step(t, Busy+Beat)
+	c.step(t, watchBusy+watchBeat)
 	if p, _ := l.count(); p != 2 {
 		t.Fatalf("idle must wait longer: %d", p)
 	}
-	c.step(t, Idle-Busy-Beat)
+	c.step(t, watchIdle-watchBusy-watchBeat)
 	if p, _ := l.count(); p != 3 {
 		t.Fatalf("idle interval: %d", p)
 	}
 }
 
 func TestWakePolls(t *testing.T) {
-	l := &fakeLister{reachable: true, cards: idle("done")}
+	l := &fakeLister{up: true, cards: idle("done")}
 	_, c, _, stop := start(t, l)
 	defer stop()
 	c.advance(time.Minute)
@@ -241,24 +245,24 @@ func TestWakePolls(t *testing.T) {
 }
 
 func TestUnreachableBacksOff(t *testing.T) {
-	l := &fakeLister{reachable: false}
+	l := &fakeLister{up: false}
 	w, c, _, stop := start(t, l)
 	defer stop()
-	if p, ch := l.count(); p != 0 || ch != 1 || w.Health() != HealthUnavailable {
+	if p, ch := l.count(); p != 0 || ch != 1 || w.Health() != healthUnavailable {
 		t.Fatalf("polls %d checks %d %s", p, ch, w.Health())
 	}
-	c.step(t, Retry-Beat)
+	c.step(t, watchRetry-watchBeat)
 	if _, ch := l.count(); ch != 1 {
 		t.Fatalf("early retry: %d", ch)
 	}
-	c.step(t, Beat)
+	c.step(t, watchBeat)
 	if _, ch := l.count(); ch != 2 {
 		t.Fatalf("retry: %d", ch)
 	}
 }
 
 func TestErrorHealth(t *testing.T) {
-	l := &fakeLister{reachable: true, err: errors.New("orca worktree ps: bad")}
+	l := &fakeLister{up: true, err: errors.New("orca worktree ps: bad")}
 	w, _, _, stop := start(t, l)
 	defer stop()
 	if w.Health() != "error: orca worktree ps: bad" {
@@ -267,7 +271,7 @@ func TestErrorHealth(t *testing.T) {
 }
 
 func TestApplyRecorded(t *testing.T) {
-	cards, terms := recorded(t)
+	cards, terms := recordedPoll(t)
 	c := newClock()
 	book := session.NewBook("mbp", "", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
@@ -367,7 +371,7 @@ func TestBookPrecedence(t *testing.T) {
 
 // Orca went to monitoring 3 minutes after the turn, on the recap of Claude, with no shell (OVERSIRE-335).
 func TestStaleMonitoring(t *testing.T) {
-	var a orca.AgentCard
+	var a vorca.Agent
 	card := `{"paneKey":"t:l","state":"working","workingMode":"monitoring","agentType":"claude","toolName":"Bash",
 		"mainAgent":{"state":"done","stateStartedAt":1792925979532},"stateStartedAt":1792926167685,"updatedAt":1792926167685}`
 	if err := json.Unmarshal([]byte(card), &a); err != nil {
@@ -379,10 +383,105 @@ func TestStaleMonitoring(t *testing.T) {
 	done, end := session.PhaseDone, session.ReasonTurnEnd
 	book.Apply(session.Patch{ID: "t:l", Source: session.FromHook, At: c.Now(), State: &done, Reason: &end})
 	c.advance(session.OrcaLag + time.Second)
-	if w.apply([]orca.WorktreeCard{{ID: "w1", Repo: "app", Path: "/p", Agents: []orca.AgentCard{a}}}, nil) {
+	if w.apply([]vorca.Worktree{{ID: "w1", Repo: "app", Path: "/p", Agents: []vorca.Agent{a}}}, nil) {
 		t.Fatal("a stale monitoring card is not busy")
 	}
 	if s, _ := book.Get("t:l"); s.State != session.PhaseDone || s.Reason != session.ReasonTurnEnd {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func watchData(t *testing.T, name string) string {
+	b, err := os.ReadFile("testdata/watch/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestWorktrees(t *testing.T) {
+	o, r := setup()
+	r.on("worktree ps", watchData(t, "worktree-ps.json"))
+	cards, err := o.worktreeCards(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cards) != 7 {
+		t.Fatalf("cards: %d", len(cards))
+	}
+	c := cards[0]
+	if c.DisplayName != "OVERSIRE-234" || len(c.Agents) != 1 || c.Agents[0].WorkingMode != "monitoring" || c.Agents[0].ToolName != "Bash" || c.Agents[0].StateStartedAt == 0 {
+		t.Fatalf("%+v", c)
+	}
+	want := []string{"worktree", "ps", "--limit", "500", "--json"}
+	if got := r.args("worktree ps")[0]; !slices.Equal(got, want) {
+		t.Fatalf("args %v", got)
+	}
+}
+
+func TestTerminals(t *testing.T) {
+	o, r := setup()
+	r.on("terminal list", watchData(t, "terminal-list.json"))
+	ts, err := o.terminals(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphans := 0
+	for _, x := range ts {
+		if x.Handle == "" || x.PaneKey() == ":" {
+			t.Fatalf("%+v", x)
+		}
+		if x.Orphaned {
+			orphans++
+			if x.PaneKey() != x.RecordedPaneKey {
+				t.Fatalf("orphan pane: %+v", x)
+			}
+		}
+	}
+	if orphans == 0 {
+		t.Fatal("the data has no orphaned terminal")
+	}
+	if got := r.args("terminal list")[0]; !slices.Equal(got, []string{"terminal", "list", "--limit", "500", "--json"}) {
+		t.Fatalf("args %v", got)
+	}
+}
+
+func TestReachable(t *testing.T) {
+	o, r := setup()
+	r.on("status --json", watchData(t, "status.json"), `{"ok":true,"result":{"runtime":{"reachable":false}}}`, `{"ok":false,"error":{"code":"no_app","message":"Orca is not running"}}`)
+	if !o.reachable(context.Background()) {
+		t.Fatal("recorded status is reachable")
+	}
+	if o.reachable(context.Background()) {
+		t.Fatal("reachable false")
+	}
+	if o.reachable(context.Background()) {
+		t.Fatal("error answer")
+	}
+	if o.reachable(context.Background()) {
+		t.Fatal("no CLI answer")
+	}
+}
+
+// TestLive polls the Orca of this machine once. It runs only with OVERSIRE_LIVE=1. The calls only read.
+func TestLive(t *testing.T) {
+	if os.Getenv("OVERSIRE_LIVE") != "1" {
+		t.Skip("OVERSIRE_LIVE is not 1")
+	}
+	exe, ok := FindCLI(exec.LookPath)
+	if !ok {
+		t.Skip("no Orca CLI")
+	}
+	book := session.NewBook("live", "", nil, nil)
+	w := NewWatcher(New(exe, proc.Local{}), book, nil)
+	w.poll(context.Background())
+	if w.Health() != healthOK {
+		t.Fatalf("health: %s", w.Health())
+	}
+	for _, s := range book.All() {
+		t.Logf("%s %s %s %s %s", s.ID, s.State, s.Reason, s.Terminal, s.Repo)
+	}
+	if len(book.All()) == 0 {
+		t.Fatal("no sessions")
 	}
 }

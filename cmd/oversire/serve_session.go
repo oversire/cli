@@ -14,14 +14,13 @@ import (
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/keepgoing"
-	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/wire"
 )
 
@@ -72,7 +71,7 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 	if o, ok := rt.(*orca.Orca); ok {
 		orcaCLI = o
 	}
-	watcher := orcawatch.NewWatcher(orcaCLI, book, nil)
+	watcher := orca.NewWatcher(orcaCLI, book, nil)
 	// The watcher reads the last poll of the visor backend, so each poll gives a hint.
 	local.OnOrcaPoll(watcher.Hint)
 	screen := orca.NewScreen(orcaCLI)

@@ -1,5 +1,5 @@
 // Package orca drives the Orca of this machine through the Orca CLI. Each call has an argument array and --json.
-// The daemon talks only to its own Orca: no call has --environment.
+// The daemon talks only to its own Orca: no call has --environment. Watcher keeps the session book in line with it.
 package orca
 
 import (

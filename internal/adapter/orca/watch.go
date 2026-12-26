@@ -1,48 +1,46 @@
-// Package orcawatch keeps the session book in line with the local Orca. It polls `orca worktree ps` and
-// `orca terminal list`, on a hint from a hook, on a baseline interval and after the Mac wakes.
-// It runs no terminal read and no terminal wait: each wait holds one of the long-poll slots of Orca.
-package orcawatch
+package orca
 
 import (
 	"context"
 	"sync"
 	"time"
 
+	vorca "github.com/trebi-ai/agent-visor/backend/orca"
+
 	agentdef "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/runtime/orca"
 )
 
 const (
-	// MinGap is the shortest time between two polls.
-	MinGap = time.Second
-	// Busy is the baseline interval while an Orca session works or waits. Idle is the interval else.
-	Busy = 20 * time.Second
-	Idle = 120 * time.Second
-	// Retry is the wait when Orca is not reachable.
-	Retry = 60 * time.Second
-	// Beat is the interval of the wake check. A wall clock jump of more than WakeJump over Beat is a wake.
-	Beat     = 5 * time.Second
-	WakeJump = 30 * time.Second
-	// PollTimeout limits each poll.
-	PollTimeout = 15 * time.Second
+	// watchMinGap is the shortest time between two polls.
+	watchMinGap = time.Second
+	// watchBusy is the baseline interval while an Orca session works or waits. watchIdle is the interval else.
+	watchBusy = 20 * time.Second
+	watchIdle = 120 * time.Second
+	// watchRetry is the wait when Orca is not reachable.
+	watchRetry = 60 * time.Second
+	// watchBeat is the interval of the wake check. A wall clock jump of more than wakeJump over watchBeat is a wake.
+	watchBeat = 5 * time.Second
+	wakeJump  = 30 * time.Second
+	// watchTimeout limits each poll.
+	watchTimeout = 15 * time.Second
 )
 
 // Health values.
 const (
-	HealthOK          = "ok"
-	HealthUnavailable = "unavailable"
+	healthOK          = "ok"
+	healthUnavailable = "unavailable"
 )
 
-// Lister reads the local Orca (orca.Orca).
-type Lister interface {
-	Worktrees(ctx context.Context) ([]orca.WorktreeCard, error) // worktree ps
-	Terminals(ctx context.Context) ([]orca.Terminal, error)     // terminal list
-	Reachable(ctx context.Context) bool                         // status
+// lister reads the local Orca (Orca).
+type lister interface {
+	worktreeCards(ctx context.Context) ([]vorca.Worktree, error) // worktree ps
+	terminals(ctx context.Context) ([]vorca.Terminal, error)     // terminal list
+	reachable(ctx context.Context) bool                          // status
 }
 
-// Clock gives the time and the timers. Now must give the wall clock, so that a sleep of the Mac shows as a jump.
-type Clock interface {
+// watchClock gives the time and the timers. Now must give the wall clock, so that a sleep of the Mac shows as a jump.
+type watchClock interface {
 	Now() time.Time
 	After(d time.Duration) <-chan time.Time
 }
@@ -52,10 +50,13 @@ type realClock struct{}
 func (realClock) Now() time.Time                         { return time.Now().Round(0) }
 func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
+// Watcher keeps the session book in line with the local Orca. It polls `orca worktree ps` and
+// `orca terminal list`, on a hint from a hook, on a baseline interval and after the Mac wakes.
+// It runs no terminal read and no terminal wait: each wait holds one of the long-poll slots of Orca.
 type Watcher struct {
-	list  Lister
+	list  lister
 	book  *session.Book
-	clock Clock
+	clock watchClock
 	hint  chan struct{}
 	known map[string]bool // panes that Orca gave, to end them when they go
 
@@ -65,11 +66,11 @@ type Watcher struct {
 }
 
 // NewWatcher uses the real clock when clock is nil.
-func NewWatcher(list Lister, book *session.Book, clock Clock) *Watcher {
+func NewWatcher(list lister, book *session.Book, clock watchClock) *Watcher {
 	if clock == nil {
 		clock = realClock{}
 	}
-	return &Watcher{list: list, book: book, clock: clock, hint: make(chan struct{}, 1), known: map[string]bool{}, health: HealthUnavailable}
+	return &Watcher{list: list, book: book, clock: clock, hint: make(chan struct{}, 1), known: map[string]bool{}, health: healthUnavailable}
 }
 
 // Hint asks for a poll. It does not block. Hints in a row give one queued poll.
@@ -100,7 +101,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 	for {
 		if due {
 			if !last.IsZero() {
-				if gap := MinGap - w.clock.Now().Sub(last); gap > 0 {
+				if gap := watchMinGap - w.clock.Now().Sub(last); gap > 0 {
 					select {
 					case <-ctx.Done():
 						return nil
@@ -127,9 +128,9 @@ func (w *Watcher) Run(ctx context.Context) error {
 			due = true
 		case <-w.clock.After(wait):
 			due = true
-		case <-w.clock.After(Beat):
+		case <-w.clock.After(watchBeat):
 			now := w.clock.Now()
-			if now.Sub(beat) > Beat+WakeJump {
+			if now.Sub(beat) > watchBeat+wakeJump {
 				due = true
 			}
 			beat = now
@@ -141,12 +142,12 @@ func (w *Watcher) interval() time.Duration {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch {
-	case w.health == HealthUnavailable:
-		return Retry
+	case w.health == healthUnavailable:
+		return watchRetry
 	case w.busy:
-		return Busy
+		return watchBusy
 	}
-	return Idle
+	return watchIdle
 }
 
 func (w *Watcher) setHealth(h string, busy bool) {
@@ -157,31 +158,31 @@ func (w *Watcher) setHealth(h string, busy bool) {
 
 // poll reads Orca once and applies a patch for each agent. After a failure it checks whether Orca runs at all.
 func (w *Watcher) poll(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, PollTimeout)
+	ctx, cancel := context.WithTimeout(ctx, watchTimeout)
 	defer cancel()
-	if w.Health() == HealthUnavailable && !w.list.Reachable(ctx) {
+	if w.Health() == healthUnavailable && !w.list.reachable(ctx) {
 		return
 	}
-	cards, err := w.list.Worktrees(ctx)
-	var terms []orca.Terminal
+	cards, err := w.list.worktreeCards(ctx)
+	var terms []vorca.Terminal
 	if err == nil {
-		terms, err = w.list.Terminals(ctx)
+		terms, err = w.list.terminals(ctx)
 	}
 	if err != nil {
-		if ctx.Err() == nil && !w.list.Reachable(ctx) {
-			w.setHealth(HealthUnavailable, false)
+		if ctx.Err() == nil && !w.list.reachable(ctx) {
+			w.setHealth(healthUnavailable, false)
 		} else {
 			w.setHealth("error: "+err.Error(), false)
 		}
 		return
 	}
-	w.setHealth(HealthOK, w.apply(cards, terms))
+	w.setHealth(healthOK, w.apply(cards, terms))
 }
 
 // apply gives one patch for each agent, and End for each pane that is gone. It tells whether an agent works or waits.
-func (w *Watcher) apply(cards []orca.WorktreeCard, terms []orca.Terminal) (busy bool) {
+func (w *Watcher) apply(cards []vorca.Worktree, terms []vorca.Terminal) (busy bool) {
 	at := w.clock.Now()
-	handles := map[string]orca.Terminal{}
+	handles := map[string]vorca.Terminal{}
 	for _, t := range terms {
 		if old, ok := handles[t.PaneKey()]; !ok || old.Orphaned && !t.Orphaned {
 			handles[t.PaneKey()] = t
@@ -213,7 +214,7 @@ func (w *Watcher) apply(cards []orca.WorktreeCard, terms []orca.Terminal) (busy 
 	return busy
 }
 
-func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, at time.Time) (session.Patch, bool) {
+func (w *Watcher) patch(c vorca.Worktree, a vorca.Agent, terminal string, at time.Time) (session.Patch, bool) {
 	if a.PaneKey == "" {
 		return session.Patch{}, false
 	}
@@ -270,3 +271,27 @@ func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, 
 	p.State, p.Reason = &state, reason
 	return p, true
 }
+
+// The Orca state types come from the orca backend of agent-visor. The app parses the same JSON in
+// OrcaRuntime.cards(from:).
+
+// worktreeCards gives the workspaces of the local Orca: the shared read of the visor backend, else
+// `orca worktree ps`.
+func (o *Orca) worktreeCards(ctx context.Context) ([]vorca.Worktree, error) {
+	if s, ok := o.gate.Last(); ok {
+		return s.Worktrees, nil
+	}
+	return o.cli.Worktrees(ctx)
+}
+
+// terminals gives the terminals of the local Orca: the shared read of the visor backend, else
+// `orca terminal list`.
+func (o *Orca) terminals(ctx context.Context) ([]vorca.Terminal, error) {
+	if s, ok := o.gate.Last(); ok {
+		return s.Terminals, nil
+	}
+	return o.cli.Terminals(ctx)
+}
+
+// reachable tells whether `orca status` reaches the local Orca runtime.
+func (o *Orca) reachable(ctx context.Context) bool { return o.cli.Reachable(ctx) }

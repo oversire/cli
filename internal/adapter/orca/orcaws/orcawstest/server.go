@@ -14,7 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/nacl/box"
 
-	"github.com/oversire/cli/runtime/orca/orcaws"
+	"github.com/oversire/cli/internal/adapter/orca/orcaws"
 )
 
 // Request is one request of a client.

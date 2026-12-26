@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/runtime/orca/orcaws"
-	"github.com/oversire/cli/runtime/orca/orcaws/orcawstest"
+	"github.com/oversire/cli/internal/adapter/orca/orcaws"
+	"github.com/oversire/cli/internal/adapter/orca/orcaws/orcawstest"
 )
 
 func TestParseLink(t *testing.T) {

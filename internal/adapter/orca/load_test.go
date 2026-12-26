@@ -1,4 +1,4 @@
-package orca
+package orca_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -54,8 +55,8 @@ func (s *sleepyOrca) Run(ctx context.Context, _ string, args []string, _ []byte)
 
 // The load of OVERSIRE-425: many parallel workspace reads made many slow Orca processes, and cheap calls waited.
 func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
-	orca := &sleepyOrca{delay: 300 * time.Millisecond}
-	reg := runtime.NewRegistry(New("/bin/orca", orca))
+	slow := &sleepyOrca{delay: 300 * time.Millisecond}
+	reg := runtime.NewRegistry(orca.New("/bin/orca", slow))
 	mux := http.NewServeMux()
 	for _, r := range server.NewRuntimes(reg, t.TempDir(), slog.New(slog.DiscardHandler), time.Now).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
@@ -83,12 +84,12 @@ func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	// A session read while the workspace fetch runs gets a free slot at once.
 	start := time.Now()
-	res, err := reg.Do(context.Background(), ID, runtime.Order{}, session.ReadPayload{Session: session.SessionRef{ID: "h1"}, Lines: 5})
+	res, err := reg.Do(context.Background(), orca.ID, runtime.Order{}, session.ReadPayload{Session: session.SessionRef{ID: "h1"}, Lines: 5})
 	if took := time.Since(start); err != nil || len(res.Lines) != 1 || took > 50*time.Millisecond {
 		t.Fatalf("read took %v: %+v %v", took, res, err)
 	}
 	wg.Wait()
-	if good.Load() != 16 || orca.count("worktree ps") != 1 || orca.count("terminal list") != 1 {
-		t.Fatalf("%d good, worktree ps %d, terminal list %d", good.Load(), orca.count("worktree ps"), orca.count("terminal list"))
+	if good.Load() != 16 || slow.count("worktree ps") != 1 || slow.count("terminal list") != 1 {
+		t.Fatalf("%d good, worktree ps %d, terminal list %d", good.Load(), slow.count("worktree ps"), slow.count("terminal list"))
 	}
 }

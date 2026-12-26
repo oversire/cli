@@ -5,8 +5,8 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/oversire/cli/internal/adapter/orca/orcaws"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/runtime/orca/orcaws"
 )
 
 // pairAccount is the keychain account of the Orca pairing.

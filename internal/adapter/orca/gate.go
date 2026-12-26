@@ -27,8 +27,8 @@ var ErrNotDue = errors.New("orca: the poll is not due")
 
 // State is one read of Orca: `worktree ps` and `terminal list`.
 type State struct {
-	Worktrees []WorktreeCard
-	Terminals []Terminal
+	Worktrees []vorca.Worktree
+	Terminals []vorca.Terminal
 	At        time.Time
 	Busy      bool // an agent works
 	Dirty     bool // a command changed Orca after this read
@@ -154,13 +154,13 @@ func (g *PollGate) failLocked() {
 
 func (g *PollGate) publishLocked(wtsOut, termsOut []byte) error {
 	var ps struct {
-		Worktrees []WorktreeCard `json:"worktrees"`
+		Worktrees []vorca.Worktree `json:"worktrees"`
 	}
 	var rows struct {
 		Worktrees []worktree `json:"worktrees"`
 	}
 	var list struct {
-		Terminals []Terminal `json:"terminals"`
+		Terminals []vorca.Terminal `json:"terminals"`
 	}
 	if err := result(wtsOut, &ps); err != nil {
 		return err

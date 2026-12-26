@@ -7,11 +7,11 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/usage"
 )
 
