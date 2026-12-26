@@ -2122,6 +2122,7 @@ The layout:
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
+| `internal/usage/insights` | The counts of Home and Insights: CI runs, pull requests, the items of the user, the merges and the session hours. |
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |

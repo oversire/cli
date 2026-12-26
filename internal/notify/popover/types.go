@@ -1,4 +1,3 @@
-// Package popover holds the types of the menu bar popover (contract/schema/popover.json).
 package popover
 
 import (

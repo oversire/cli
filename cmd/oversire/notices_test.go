@@ -13,9 +13,9 @@ import (
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/notify/light"
 	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/notify/popover"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/popover"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -60,14 +60,14 @@ func TestNoticeCommands(t *testing.T) {
 		Limits:  func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} },
 		Problem: func() int { return 0 }, Unread: func() int { return 0 },
 		Shots: func() int { return 0 }}, webserver.NewNotifyClients(srv), now)
-	pop := popover.New(popover.Sources{Needs: needs, Runs: empty, Sessions: func(context.Context) []wire.DaemonSession { return nil },
+	pop := popover.NewBuilder(popover.Sources{Needs: needs, Runs: empty, Sessions: func(context.Context) []wire.DaemonSession { return nil },
 		Projects: func() []work.Snap { return nil }, Lanes: func() []wire.QueueLane { return nil }, Plans: func() int { return 0 },
 		Accounts: func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} }, Pace: func() wire.PacePage { return wire.PacePage{} },
 		Keep: desk.Keep}, now)
 	same := func(h http.HandlerFunc) http.HandlerFunc { return h }
 	mux := http.NewServeMux()
 	for _, routes := range [][]server.Route{webserver.NoticeRoutes(desk, srv.Do, same), webserver.StatusLightRoutes(statusLight, same),
-		pop.Routes(same), webserver.NewHandoffs(now).Routes(),
+		webserver.PopoverRoutes(pop, same), webserver.NewHandoffs(now).Routes(),
 		webserver.NewOpenRoutes(openin.Folders{Machine: "mbp", GOOS: "plan9", Logs: t.TempDir()}).Routes()} {
 		for _, r := range routes {
 			mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
