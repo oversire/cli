@@ -42,7 +42,7 @@ func TestEnsureInstallsWhenFree(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("%v %v", fi, err)
 	}
-	if b, _ := os.ReadFile(hookFile(gitdir)); !strings.Contains(string(b), PrePushMarker) {
+	if b, _ := os.ReadFile(hookFile(gitdir)); !strings.Contains(string(b), "\n# oversire verify push-check v1\n") { // old hooks on disk have this line
 		t.Fatalf("%s", b)
 	}
 	if state, _ := h.Ensure(context.Background(), gitdir, checks.PushCheckBlock); state != HookInstalled {
