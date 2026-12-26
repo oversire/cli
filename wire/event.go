@@ -37,7 +37,7 @@ const (
 )
 
 const (
-	MaxEventSummary = 200
+	MaxEventSummary = event.MaxSummary
 	MaxEventPayload = 4096
 )
 

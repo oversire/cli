@@ -2,9 +2,12 @@
 package vendors
 
 import (
+	"encoding/json"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 )
 
@@ -43,6 +46,34 @@ type EventSummary struct {
 	Status     string `json:"status,omitempty"`
 	Conclusion string `json:"conclusion,omitempty"`
 	Actor      string `json:"actor,omitempty"`
+}
+
+// VendorMark names the actor of a change that the app or an agent made (vendor-data.json VendorMark).
+// Kind is item, epic or run.
+type VendorMark struct {
+	Kind      string          `json:"kind"`
+	ID        string          `json:"id"`
+	Attempt   int             `json:"attempt,omitempty"`
+	Status    string          `json:"status,omitempty"`
+	ActorType event.ActorType `json:"actorType"`
+	Actor     string          `json:"actor,omitempty"`
+	Via       string          `json:"via,omitempty"`
+}
+
+// RowContext is the machine that reads and the time of the read.
+type RowContext struct {
+	Machine string
+	Now     time.Time
+}
+
+// Draft makes one row of a poll. A zero at is the time of the read.
+func (c RowContext) Draft(id string, at time.Time, kind string, actorType event.ActorType, actor, summary string, p map[string]any) event.Draft {
+	if at.IsZero() {
+		at = c.Now
+	}
+	body, _ := json.Marshal(p) // strings, numbers and lists of them always marshal
+	return event.Draft{ID: id, At: at, Kind: kind, Machine: c.Machine, ActorType: actorType, Actor: actor, Via: "poll",
+		Summary: app.ClipWithEllipsis(strings.Join(strings.Fields(summary), " "), event.MaxSummary), Payload: body}
 }
 
 // Budget is the quota of a login at a vendor (ci.json CIBudget).

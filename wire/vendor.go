@@ -19,6 +19,7 @@ type (
 	VendorAccountState   = vendors.VendorAccountState
 	VendorFailure        = vendors.VendorFailure
 	VendorProjectLink    = vendors.VendorProjectLink
+	VendorMark           = vendors.VendorMark
 )
 
 // VendorDataState tells who reads the vendor data (vendor-data.json VendorDataState).
@@ -29,18 +30,6 @@ type VendorDataState struct {
 	Reader   string               `json:"reader"`
 	Missing  []string             `json:"missing"`
 	Accounts []VendorAccountState `json:"accounts"`
-}
-
-// VendorMark names the actor of a change that the app or an agent made (vendor-data.json VendorMark).
-// Kind is item, epic or run.
-type VendorMark struct {
-	Kind      string    `json:"kind"`
-	ID        string    `json:"id"`
-	Attempt   int       `json:"attempt,omitempty"`
-	Status    string    `json:"status,omitempty"`
-	ActorType ActorType `json:"actorType"`
-	Actor     string    `json:"actor,omitempty"`
-	Via       string    `json:"via,omitempty"`
 }
 
 // VendorRefresh asks for a read now (vendor-data.json VendorRefresh). Wait is in seconds.
