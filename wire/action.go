@@ -5,29 +5,29 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 type (
-	ActionKind    = server.ActionKind
-	ActionArgType = server.ActionArgType
-	ActionArg     = server.ActionArg
+	ActionKind    = app.ActionKind
+	ActionArgType = app.ActionArgType
+	ActionArg     = app.ActionArg
 )
 
 const (
-	ActionRead     = server.ActionRead
-	ActionChange   = server.ActionChange
-	ActionOutward  = server.ActionOutward
-	ActionSettings = server.ActionSettings
+	ActionRead     = app.ActionRead
+	ActionChange   = app.ActionChange
+	ActionOutward  = app.ActionOutward
+	ActionSettings = app.ActionSettings
 )
 
 const (
-	ArgString  = server.ArgString
-	ArgInt     = server.ArgInt
-	ArgBool    = server.ArgBool
-	ArgStrings = server.ArgStrings
-	ArgObject  = server.ArgObject
-	ArgObjects = server.ArgObjects
+	ArgString  = app.ArgString
+	ArgInt     = app.ArgInt
+	ArgBool    = app.ArgBool
+	ArgStrings = app.ArgStrings
+	ArgObject  = app.ArgObject
+	ArgObjects = app.ArgObjects
 )
 
 // ActionInfo is one entry of GET /v1/actions.
