@@ -257,12 +257,11 @@ func (t *termView) next() <-chan runtime.Chunk {
 func (t *termView) reattach(ctx context.Context) error {
 	t.stop()
 	snap, chunks, stop, err := t.attach(ctx)
-	t.chunks, t.stop = chunks, stop
 	if err != nil {
 		t.fail(ctx, "sourceFailed", err.Error())
 		return err
 	}
-	t.stale = false
+	t.chunks, t.stop, t.stale = chunks, stop, false
 	return t.sendBinary(ctx, session.OpSnapshot, snap.Data)
 }
 
