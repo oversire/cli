@@ -157,7 +157,7 @@ func (a *autopilotCall) checkFlags() error {
 		"": "project all", "on": "project slots epic keys plans dry-run", "off": "project", "pause": "project all",
 		"resume": "project all", "answer": "project", "agents": "project", "log": "project since",
 	}[a.sub]
-	for fl := range a.given {
+	for _, fl := range slices.Sorted(maps.Keys(a.given)) {
 		if !strings.Contains(" harness session json "+uses+" ", " "+fl+" ") {
 			return fmt.Errorf("--%s does not go with %s", fl, a.name)
 		}

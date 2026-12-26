@@ -148,15 +148,15 @@ func (c *cli) pairSave(ctx context.Context, old config.Config, a *pairCall, res 
 	}
 	cfg := old
 	cfg.Hub, cfg.Device = a.hubURL, res.DeviceID
-	// Name is the machine name of the daemon. A reporter code keeps it.
-	if !reporter || cfg.Name == "" {
-		cfg.Name = a.name
-	}
-	if !cfg.Has(config.RoleServe) && len(cfg.Roles) == 0 {
+	if len(cfg.Roles) == 0 {
 		cfg.Roles = []string{config.RoleServe}
 	}
-	if !reporter && !cfg.Has(config.RoleRunner) {
-		cfg.Roles = append(cfg.Roles, config.RoleRunner)
+	// Name is the machine name of the daemon. A reporter code keeps it.
+	if !reporter {
+		cfg.Name = a.name
+		if !cfg.Has(config.RoleRunner) {
+			cfg.Roles = append(cfg.Roles, config.RoleRunner)
+		}
 	}
 	return cfg, c.paths.SaveConfig(cfg)
 }

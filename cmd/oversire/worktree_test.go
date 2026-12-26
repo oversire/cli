@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -104,6 +105,16 @@ func TestWorktreeRm(t *testing.T) {
 	for _, want := range []string{"2 cleanup lines of OVERSIRE-1.", "card|c   yes", "pr|a/b#3  stays"} {
 		if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), strings.Join(strings.Fields(want), " ")) {
 			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	answerWith(app, coreapp.AppCallOK, "", `{"items":{"A-5":[{"id":"e"}],"A-3":[{"id":"c"}],"A-1":[{"id":"a"}],"A-4":[{"id":"d"}],"A-2":[{"id":"b"}]}}`)
+	for range 20 { // a random order can be right by chance
+		out.Reset()
+		if err := c.worktree(context.Background(), []string{"rm", "A-1", "--dry-run"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(regexp.MustCompile(`(?m)^[a-e]\b`).FindAllString(out.String(), -1), ""); got != "abcde" {
+			t.Fatalf("the order of the items is %q in:\n%s", got, out)
 		}
 	}
 	n := app.count()

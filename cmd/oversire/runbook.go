@@ -166,9 +166,6 @@ func (q *runbookCall) update(a map[string]any) error {
 		return q.f.usage(runbookUsage, errors.New("give --file or --patch-file"))
 	}
 	a["id"] = q.pos[0]
-	if q.file == "-" && q.patchFile == "-" {
-		return q.f.usage(runbookUsage, errors.New("only one file can read stdin"))
-	}
 	return nil
 }
 
