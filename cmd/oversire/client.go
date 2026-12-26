@@ -232,22 +232,13 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New("usage: oversire client pair <host> [-] [--name M] [--port N]")}
 	}
 	host, withCode := pos[0], len(pos) == 2
-	if c.localDaemonAnswers(ctx) {
-		return fmt.Errorf("This machine runs a daemon. Add it to the group: oversire group ask %s", host)
-	}
-	if l, ok, err := c.loadClientLink(); err != nil {
+	if err := c.mayPair(ctx, host); err != nil {
 		return err
-	} else if ok {
-		return fmt.Errorf("This CLI is paired with %s. Unpair first: oversire client unpair", l.Target)
 	}
 	code := ""
 	if withCode {
-		line, err := bufio.NewReader(c.in).ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		if code, err = c.inviteCode(); err != nil {
 			return err
-		}
-		if code = strings.TrimSpace(line); code == "" {
-			return &exitError{2, errors.New("The code is empty.")}
 		}
 	}
 	base := fleet.Endpoint(host, *port)
@@ -260,20 +251,66 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 	req := fleet.JoinRequest{Code: code, Machine: machine, Host: config.ShortHost(), Kind: fleet.DeviceCLI, Nonce: app.RandomHex(8)}
 	var res fleet.JoinResult
 	if withCode {
-		if res, err = fleet.JoinWithCode(ctx, peer.New(hc), base, req); err != nil {
-			if re, ok := errors.AsType[*fleet.RemoteError](err); ok && re.Code == http.StatusForbidden {
-				return errors.New("The invite code is not valid or was used.")
-			}
-			return fmt.Errorf("%s did not take this CLI: %w", info.Machine, err)
-		}
-	} else if res, err = c.pairByRequest(ctx, hc, host, base, info.Machine, req); err != nil {
+		res, err = joinByCode(ctx, hc, base, info.Machine, req)
+	} else {
+		res, err = c.pairByRequest(ctx, hc, host, base, info.Machine, req)
+	}
+	if err != nil {
 		return err
 	}
-	l := clientLink{Target: info.Machine, Group: res.Group.ID, Device: res.Credential.DeviceID, Machine: machine,
-		Host: host, Port: *port, Bases: []string{base}, PairedAt: c.usageNow().UTC()}
-	l.RenewedAt = l.PairedAt
+	l := clientLink{Target: info.Machine, Machine: machine, Host: host, Port: *port, Bases: []string{base}, PairedAt: c.usageNow().UTC()}
+	l.join(res)
+	if err := c.keepPair(ctx, l, res.Credential.Token); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Paired with %s as %s (device %s).\nThe commands of this CLI now go to %s. Check the link: oversire client status\n",
+		l.Target, cmp.Or(l.Name, machine), l.Device, l.Target)
+	return nil
+}
+
+// mayPair refuses a pair on a machine with a daemon, or with a pair.
+func (c *cli) mayPair(ctx context.Context, host string) error {
+	if c.localDaemonAnswers(ctx) {
+		return fmt.Errorf("This machine runs a daemon. Add it to the group: oversire group ask %s", host)
+	}
+	if l, ok, err := c.loadClientLink(); err != nil {
+		return err
+	} else if ok {
+		return fmt.Errorf("This CLI is paired with %s. Unpair first: oversire client unpair", l.Target)
+	}
+	return nil
+}
+
+// inviteCode reads the invite code from stdin.
+func (c *cli) inviteCode() (string, error) {
+	line, err := bufio.NewReader(c.in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	code := strings.TrimSpace(line)
+	if code == "" {
+		return "", &exitError{2, errors.New("The code is empty.")}
+	}
+	return code, nil
+}
+
+// joinByCode joins the group of the daemon at base with an invite code.
+func joinByCode(ctx context.Context, hc *http.Client, base, target string, req fleet.JoinRequest) (fleet.JoinResult, error) {
+	res, err := fleet.JoinWithCode(ctx, peer.New(hc), base, req)
+	if err != nil {
+		if re, ok := errors.AsType[*fleet.RemoteError](err); ok && re.Code == http.StatusForbidden {
+			return res, errors.New("The invite code is not valid or was used.")
+		}
+		return res, fmt.Errorf("%s did not take this CLI: %w", target, err)
+	}
+	return res, nil
+}
+
+// join takes the group, the device and the addresses of the answer of a join.
+func (l *clientLink) join(res fleet.JoinResult) {
+	l.Group, l.Device, l.RenewedAt = res.Group.ID, res.Credential.DeviceID, l.PairedAt
 	for _, m := range res.Group.Members {
-		if m.Machine == info.Machine {
+		if m.Machine == l.Target {
 			l.Bases = clientBases(append(l.Bases, fleet.MemberBases(m)...))
 		}
 	}
@@ -282,18 +319,17 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 			l.Name = d.Name
 		}
 	}
+}
+
+// keepPair stores the token and the link.
+func (c *cli) keepPair(ctx context.Context, l clientLink, token string) error {
 	if err := os.MkdirAll(c.paths.Dir, 0o700); err != nil {
 		return err
 	}
-	if err := c.clientSecrets().Set(ctx, l.Device, res.Credential.Token); err != nil {
+	if err := c.clientSecrets().Set(ctx, l.Device, token); err != nil {
 		return err
 	}
-	if err := c.saveClientLink(l); err != nil {
-		return err
-	}
-	fmt.Fprintf(c.out, "Paired with %s as %s (device %s).\nThe commands of this CLI now go to %s. Check the link: oversire client status\n",
-		l.Target, cmp.Or(l.Name, machine), l.Device, l.Target)
-	return nil
+	return c.saveClientLink(l)
 }
 
 // localDaemonAnswers is true when a daemon answers on the loopback port of this machine.
@@ -317,7 +353,7 @@ func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string
 	if err != nil {
 		return info, fmt.Errorf("No daemon answers at %s. Make sure that Tailscale is on and the daemon runs on %s.", strings.TrimPrefix(base, "http://"), host)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info) != nil || info.Machine == "" {
 		return info, fmt.Errorf("The answer at %s is not of an oversire daemon.", strings.TrimPrefix(base, "http://"))
 	}
