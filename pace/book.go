@@ -245,58 +245,75 @@ func (b *Book) evaluate() wire.PacePage {
 	}
 	accounts := b.accounts.Page().Accounts
 	b.mu.Lock()
-	last := maps.Clone(b.last)
+	e := evaluation{now: now, last: maps.Clone(b.last), states: map[string]wire.PaceState{}}
 	b.mu.Unlock()
-	live, rows, states := map[string]bool{}, []wire.EventDraft{}, map[string]wire.PaceState{}
-	dirty, moved := false, false
 	for _, a := range accounts {
-		live[a.ID] = true
-		prev, had := last[a.ID]
-		st := Account(a, page.Settings, prev.State, b.accounts.ReachAt, now)
-		since := now
-		if had && prev.State == st.State {
-			since = prev.Since
-		}
-		if cur := (lastState{State: st.State, Window: st.Worst, Since: since}); !had || cur != prev {
-			last[a.ID], dirty = cur, true
-			if had && prev.State != st.State {
-				moved = true
-				if paced(prev.State) && paced(st.State) {
-					rows = append(rows, changedRow(st, prev.State, now))
-				}
-			}
-		}
-		since = last[a.ID].Since
-		st.Since = &since
-		states[a.ID] = st
-		page.Accounts = append(page.Accounts, st)
+		st := Account(a, page.Settings, e.last[a.ID].State, b.accounts.ReachAt, now)
+		page.Accounts = append(page.Accounts, e.keep(st))
 	}
-	for id := range last {
-		if !live[id] {
-			delete(last, id)
-			dirty = true
-		}
-	}
-	if dirty {
-		if err := b.save(last); err != nil {
+	e.forget()
+	if e.dirty {
+		if err := b.save(e.last); err != nil {
 			b.log.Warn("pace: cannot save the state", "err", err)
 		}
 	}
 	b.mu.Lock()
-	b.last, b.states = last, states
+	b.last, b.states = e.last, e.states
 	b.mu.Unlock()
-	if moved {
+	if e.moved {
 		b.signal()
 	}
 	slices.SortFunc(page.Accounts, func(x, y wire.PaceState) int {
 		return cmp.Or(cmp.Compare(y.State.Rank(), x.State.Rank()), cmp.Compare(x.Harness, y.Harness), cmp.Compare(x.Account, y.Account))
 	})
 	if b.events != nil {
-		for _, d := range rows {
+		for _, d := range e.rows {
 			b.events.AddFor(context.Background(), wire.DaemonSession{}, d)
 		}
 	}
 	return page
+}
+
+// evaluation is one pass of the book over the accounts.
+type evaluation struct {
+	now    time.Time
+	last   map[string]lastState      // the last states, which the pass changes
+	states map[string]wire.PaceState // the accounts of the pass
+	rows   []wire.EventDraft
+	dirty  bool // last is not as in the state file
+	moved  bool // a state changed
+}
+
+// keep takes the new state of an account, and gives it with the time when that state began.
+func (e *evaluation) keep(st wire.PaceState) wire.PaceState {
+	prev, had := e.last[st.Account]
+	since := e.now
+	if had && prev.State == st.State {
+		since = prev.Since
+	}
+	if cur := (lastState{State: st.State, Window: st.Worst, Since: since}); !had || cur != prev {
+		e.last[st.Account], e.dirty = cur, true
+		if had && prev.State != st.State {
+			e.moved = true
+			if paced(prev.State) && paced(st.State) {
+				e.rows = append(e.rows, changedRow(st, prev.State, e.now))
+			}
+		}
+	}
+	since = e.last[st.Account].Since
+	st.Since = &since
+	e.states[st.Account] = st
+	return st
+}
+
+// forget drops the last state of each account that the pass did not see.
+func (e *evaluation) forget() {
+	for id := range e.last {
+		if _, ok := e.states[id]; !ok {
+			delete(e.last, id)
+			e.dirty = true
+		}
+	}
 }
 
 // paced is true for the states between which home writes pace.changed.

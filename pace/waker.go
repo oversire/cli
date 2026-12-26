@@ -354,34 +354,43 @@ func (w *Waker) OnHook(ev sessionhooks.Event) {
 	_ = json.Unmarshal(ev.Payload, &p)
 	switch ev.Name {
 	case "Stop":
-		if a, _, ok := w.reg.Lookup(sessionhooks.PaceCall{Harness: ev.Harness, Session: p.SessionID, Book: ev.Session}); !ok || a.Kind != KindSession || a.Stage != StagePark {
-			return
-		}
-		// Entries knows the worker record and the park answer of the gate.
-		now := w.clock().UTC()
-		for _, a := range w.reg.Entries(now) {
-			if s, _ := w.book.Get(ev.Session); a.ID == ev.Session && mayPark(a, s) {
-				_ = w.park(ctx, a, s, now, false)
-			}
-		}
+		w.parkAtStop(ctx, ev, p.SessionID)
 	case "LimitResumed":
 		now := w.clock().UTC()
-		if !p.OK {
-			return
+		if p.OK {
+			w.resumed(ev.Session, now)
 		}
-		for _, a := range w.reg.Entries(now) {
-			if a.ID != ev.Session || a.Kind != KindSession || a.Parked == nil {
-				continue
-			}
-			continues := a.Continues
-			if a.Woke != nil {
-				now = *a.Woke // the pass woke it: this row is its wake
-			} else {
-				w.woke(a, now)
-				continues++
-			}
-			w.wokeRow(context.Background(), a, "plugin", now, continues)
+	}
+}
+
+// parkAtStop parks a session at once at the end of its turn, when the stage of its account is park.
+func (w *Waker) parkAtStop(ctx context.Context, ev sessionhooks.Event, harnessSession string) {
+	if a, _, ok := w.reg.Lookup(sessionhooks.PaceCall{Harness: ev.Harness, Session: harnessSession, Book: ev.Session}); !ok || a.Kind != KindSession || a.Stage != StagePark {
+		return
+	}
+	// Entries knows the worker record and the park answer of the gate.
+	now := w.clock().UTC()
+	for _, a := range w.reg.Entries(now) {
+		if s, _ := w.book.Get(ev.Session); a.ID == ev.Session && mayPark(a, s) {
+			_ = w.park(ctx, a, s, now, false)
 		}
+	}
+}
+
+// resumed counts the wake of a parked session that the plugin resumed, and writes pace.woke.
+func (w *Waker) resumed(id string, now time.Time) {
+	for _, a := range w.reg.Entries(now) {
+		if a.ID != id || a.Kind != KindSession || a.Parked == nil {
+			continue
+		}
+		continues := a.Continues
+		if a.Woke != nil {
+			now = *a.Woke // the pass woke it: this row is its wake
+		} else {
+			w.woke(a, now)
+			continues++
+		}
+		w.wokeRow(context.Background(), a, "plugin", now, continues)
 	}
 }
 
@@ -421,64 +430,84 @@ func (w *Waker) Wait(ctx context.Context, session string, max time.Duration) (wi
 
 // answer gives the answer of Wait now.
 func (w *Waker) answer(session string, now time.Time) wire.PaceWakeAnswer {
-	out := wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{}, Continue: []wire.PaceContinue{}}
-	accounts, parked := map[string]wire.PaceState{}, false
+	l := waitList{out: wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{}, Continue: []wire.PaceContinue{}},
+		accounts: map[string]wire.PaceState{}}
 	for _, a := range w.reg.Entries(now) {
 		if a.Kind != KindSubagent || a.Parked == nil || session != "" && a.Parent != session && "cli:"+a.Parent != session {
 			continue
 		}
 		if st, ok := w.model.State(a.Account); ok {
-			accounts[a.Account] = st
+			l.accounts[a.Account] = st
 		}
 		if a.Woke != nil && !a.NeedsYou && a.Seen.After(*a.Woke) {
 			continue // the conductor continued it: it left the list
 		}
-		c := wire.PaceContinue{Key: a.Key, Harness: a.Harness, Session: a.Session, Parent: a.Parent, Account: a.Account, Commit: commitText(a.Heads),
-			Refused: a.LastRefused.Call(), Prompt: w.prompt(a), ParkedAt: *a.Parked, Continues: a.Continues}
-		switch {
-		case a.NeedsYou:
-			out.NeedsYou = append(out.NeedsYou, c)
-		case a.Woke == nil:
-			parked = true
-			if a.Until != nil && (out.Until == nil || a.Until.Before(*out.Until)) {
-				out.Until = a.Until
-			}
-		default:
-			out.Continue = append(out.Continue, c)
-		}
+		l.add(a, w.prompt(a))
 	}
-	if out.Until == nil {
-		for _, st := range accounts {
-			if st.WakeAt != nil && (out.Until == nil || st.WakeAt.Before(*out.Until)) {
-				out.Until = st.WakeAt
-			}
-		}
+	if l.out.Until == nil {
+		l.untilFirstWake()
 	}
+	l.out.Verdict = w.verdict(l, session)
+	l.untilFirstWake()
+	for _, account := range slices.Sorted(maps.Keys(l.accounts)) {
+		l.out.Accounts = append(l.out.Accounts, l.accounts[account])
+	}
+	return l.out
+}
+
+// verdict is go when a subagent waits for its continue, or when nothing is parked and no account holds. In the second
+// case it adds the account of the conductor session to the list.
+func (w *Waker) verdict(l waitList, session string) string {
 	switch {
-	case len(out.Continue) > 0:
-		out.Verdict = wire.PaceGo
-	case !parked:
-		if s, ok := w.book.ByHarness(session); ok && s.Account != "" {
-			if st, ok := w.model.State(s.Account); ok {
-				accounts[s.Account] = st
-			}
-		}
-		out.Verdict = wire.PaceGo
-		for _, st := range accounts {
-			if st.State != wire.PaceOnPace && st.State != wire.PaceOff && st.State != wire.PaceUnread && st.State != wire.PaceFailed {
-				out.Verdict = wire.PaceWait
-			}
+	case len(l.out.Continue) > 0:
+		return wire.PaceGo
+	case l.parked:
+		return wire.PaceWait
+	}
+	if s, ok := w.book.ByHarness(session); ok && s.Account != "" {
+		if st, ok := w.model.State(s.Account); ok {
+			l.accounts[s.Account] = st
 		}
 	}
-	for _, st := range accounts {
-		if st.WakeAt != nil && (out.Until == nil || st.WakeAt.Before(*out.Until)) {
-			out.Until = st.WakeAt
+	for _, st := range l.accounts {
+		if st.State != wire.PaceOnPace && st.State != wire.PaceOff && st.State != wire.PaceUnread && st.State != wire.PaceFailed {
+			return wire.PaceWait
 		}
 	}
-	for _, account := range slices.Sorted(maps.Keys(accounts)) {
-		out.Accounts = append(out.Accounts, accounts[account])
+	return wire.PaceGo
+}
+
+// waitList is the answer of Wait as answer makes it.
+type waitList struct {
+	out      wire.PaceWakeAnswer
+	accounts map[string]wire.PaceState // by account id
+	parked   bool                      // a subagent waits for its wake
+}
+
+// add puts a parked subagent in the list of its state.
+func (l *waitList) add(a Assessed, prompt string) {
+	c := wire.PaceContinue{Key: a.Key, Harness: a.Harness, Session: a.Session, Parent: a.Parent, Account: a.Account, Commit: commitText(a.Heads),
+		Refused: a.LastRefused.Call(), Prompt: prompt, ParkedAt: *a.Parked, Continues: a.Continues}
+	switch {
+	case a.NeedsYou:
+		l.out.NeedsYou = append(l.out.NeedsYou, c)
+	case a.Woke == nil:
+		l.parked = true
+		if a.Until != nil && (l.out.Until == nil || a.Until.Before(*l.out.Until)) {
+			l.out.Until = a.Until
+		}
+	default:
+		l.out.Continue = append(l.out.Continue, c)
 	}
-	return out
+}
+
+// untilFirstWake moves Until to the first wake time of the accounts.
+func (l *waitList) untilFirstWake() {
+	for _, st := range l.accounts {
+		if st.WakeAt != nil && (l.out.Until == nil || st.WakeAt.Before(*l.out.Until)) {
+			l.out.Until = st.WakeAt
+		}
+	}
 }
 
 // Routes are the pace wait route. The CLI on this machine calls it.

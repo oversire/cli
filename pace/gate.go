@@ -57,11 +57,9 @@ func (g *Gate) RefuseCall(c sessionhooks.GateCall) (string, bool) {
 	return "", false
 }
 
-var shellTools = []string{"Bash", "bash", "shell", "command"}
-
 // command gives the shell line of a tool input. ok is false for a tool that is not a shell tool.
 func command(tool string, input json.RawMessage) (string, bool) {
-	if !slices.Contains(shellTools, tool) {
+	if !slices.Contains([]string{"Bash", "bash", "shell", "command"}, tool) {
 		return "", false
 	}
 	var in struct {

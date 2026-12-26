@@ -260,17 +260,8 @@ func (r *Registry) preTool(c hooks.PaceCall) (e Entry, bound bool) {
 	}
 	cur := r.findLocked(c.Harness, c.Session, c.Agent, c.Book)
 	if c.Redirect == "" && c.Agent != "" && isGateCall(c.Tool, c.Input) {
-		// The Register of this call follows.
-		r.pending[c.Session] = pendingBind{c.Agent, c.At}
-		// Register came first when the session has an entry that no call touched since. That entry is the one of
-		// the subagent that ran the command, not the one of its conductor: it goes, and the subagent gets its own.
-		if ses := r.byID["cli:"+c.Session]; ses != nil && ses.Kind == KindSession && ses.Seen.Equal(ses.Registered) && c.At.Sub(ses.Registered) <= bindWithin {
-			delete(r.byID, ses.ID)
-			if r.byID[c.Agent] == nil {
-				sub := &Entry{ID: c.Agent, Kind: KindSubagent, Harness: c.Harness, Session: c.Session, Parent: c.Session, Agent: c.Agent,
-					Book: ses.Book, Key: ses.Key, Group: ses.Group, Account: ses.Account, Registered: ses.Registered}
-				r.byID[sub.ID], cur, bound = sub, sub, true
-			}
+		if sub := r.bindAgentLocked(c); sub != nil {
+			cur, bound = sub, true
 		}
 	}
 	if cur == nil {
@@ -288,6 +279,25 @@ func (r *Registry) preTool(c hooks.PaceCall) (e Entry, bound bool) {
 	}
 	r.saveLocked()
 	return *cur, bound
+}
+
+// bindAgentLocked keeps the agent id of a call of `oversire pace gate` for the Register that follows. When Register
+// came first, the session has an entry that no call touched since. That entry is the one of the subagent that ran the
+// command, not the one of its conductor: it goes, and the subagent gets its own. It gives that new entry, else nil.
+func (r *Registry) bindAgentLocked(c hooks.PaceCall) *Entry {
+	r.pending[c.Session] = pendingBind{c.Agent, c.At}
+	ses := r.byID["cli:"+c.Session]
+	if ses == nil || ses.Kind != KindSession || !ses.Seen.Equal(ses.Registered) || c.At.Sub(ses.Registered) > bindWithin {
+		return nil
+	}
+	delete(r.byID, ses.ID)
+	if r.byID[c.Agent] != nil {
+		return nil
+	}
+	sub := &Entry{ID: c.Agent, Kind: KindSubagent, Harness: c.Harness, Session: c.Session, Parent: c.Session, Agent: c.Agent,
+		Book: ses.Book, Key: ses.Key, Group: ses.Group, Account: ses.Account, Registered: ses.Registered}
+	r.byID[sub.ID] = sub
+	return sub
 }
 
 // Lookup gives the entry of a call with the pace of its account, and its book session. ok is false when no entry

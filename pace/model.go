@@ -17,14 +17,26 @@ import (
 // StaleAfter is the age of the last read after which an account is failed: 3 × agentaccount.PollEvery.
 const StaleAfter = 30 * time.Minute
 
-// keyMinutes are the lengths of the window keys (agent-wire WindowKey), for a window that gives no minutes.
-var keyMinutes = map[string]int{"five_hour": 300, "daily": 1440, "weekly": 10080, "monthly": 43200}
+// keyMinutes gives the length of a window key (agent-wire WindowKey), for a window that gives no minutes.
+func keyMinutes(key string) int {
+	switch key {
+	case "five_hour":
+		return 300
+	case "daily":
+		return 1440
+	case "weekly":
+		return 10080
+	case "monthly":
+		return 43200
+	}
+	return 0
+}
 
 // Length gives the window length: the minutes of the window, else the length of its key, else 0.
 func Length(w wire.AgentLimitWindow) time.Duration {
 	minutes := w.Minutes
 	if minutes <= 0 {
-		minutes = keyMinutes[w.Key]
+		minutes = keyMinutes(w.Key)
 	}
 	return time.Duration(minutes) * time.Minute
 }
@@ -91,34 +103,11 @@ func Account(a wire.AgentAccount, s wire.PaceSettings, prev wire.PaceLevel, reac
 	on, reserve, override := s.For(a.ID)
 	st := wire.PaceState{Account: a.ID, Harness: a.Harness, Plan: a.Plan, Defined: a.Defined, Machines: append([]string{}, a.Machines...),
 		Reserve: reserve, Override: override, Windows: []wire.PaceWindow{}}
-	switch {
-	case !s.On || !on:
-		st.State = wire.PaceOff
-		return st
-	case a.Limits == nil, a.Error != nil && a.Error.Code != wire.AccountErrFailed:
-		st.State = wire.PaceUnread
-		return st
-	case a.Error != nil, now.Sub(a.ReadAt) > StaleAfter:
-		st.State = wire.PaceFailed
-		return st
-	case a.Limits.Rejected && len(a.Limits.Windows) == 0:
-		// With no window, the whole account is at reserve.
-		st.State = wire.PaceAtReserve
+	if level, ok := noWindows(a, s.On && on, now); ok {
+		st.State = level
 		return st
 	}
-	// A refused call with no window at 100%: the window with the most use counts as 100%.
-	most := -1
-	if a.Limits.Rejected {
-		for i, w := range a.Limits.Windows {
-			if w.UsedPercent >= 100 {
-				most = -1
-				break
-			}
-			if most < 0 || w.UsedPercent > a.Limits.Windows[most].UsedPercent {
-				most = i
-			}
-		}
-	}
+	most := mostUsed(*a.Limits)
 	for i, w := range a.Limits.Windows {
 		r := ReserveOf(w, reserve)
 		if i == most {
@@ -137,6 +126,41 @@ func Account(a wire.AgentAccount, s wire.PaceSettings, prev wire.PaceLevel, reac
 		st.State = wire.PaceUnread
 	}
 	return st
+}
+
+// noWindows gives the state of an account whose windows do not count: off, unread, failed, or at reserve with no
+// window.
+func noWindows(a wire.AgentAccount, on bool, now time.Time) (wire.PaceLevel, bool) {
+	switch {
+	case !on:
+		return wire.PaceOff, true
+	case a.Limits == nil, a.Error != nil && a.Error.Code != wire.AccountErrFailed:
+		return wire.PaceUnread, true
+	case a.Error != nil, now.Sub(a.ReadAt) > StaleAfter:
+		return wire.PaceFailed, true
+	case a.Limits.Rejected && len(a.Limits.Windows) == 0:
+		// With no window, the whole account is at reserve.
+		return wire.PaceAtReserve, true
+	}
+	return "", false
+}
+
+// mostUsed gives the window that counts as 100% after a refused call with no window at 100%: the one with the most
+// use. Else -1.
+func mostUsed(l wire.AgentLimits) int {
+	most := -1
+	if !l.Rejected {
+		return most
+	}
+	for i, w := range l.Windows {
+		if w.UsedPercent >= 100 {
+			return -1
+		}
+		if most < 0 || w.UsedPercent > l.Windows[most].UsedPercent {
+			most = i
+		}
+	}
+	return most
 }
 
 // worstOf gives the window with the highest state; on the same state, the one with the least headroom.
