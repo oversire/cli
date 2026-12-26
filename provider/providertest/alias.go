@@ -1,5 +1,5 @@
-// Package providertest has the fakes and the tracker suites of the old tree. internal/adapter/adaptertest has the
-// replay, the answers and the suites of a code host and a CI. Only test files import it.
+// Package providertest gives the names of internal/adapter/adaptertest to the tests of the old tree. Only test files
+// import it.
 package providertest
 
 import "github.com/oversire/cli/internal/adapter/adaptertest"
@@ -12,6 +12,8 @@ type (
 	Scenario        = adaptertest.Scenario
 	CodeHostOptions = adaptertest.CodeHostOptions
 	CIOptions       = adaptertest.CIOptions
+	FakeTracker     = adaptertest.FakeTracker
+	FakeCodeHost    = adaptertest.FakeCodeHost
 )
 
 const (
@@ -27,4 +29,9 @@ var (
 	EventRows  = adaptertest.EventRows
 	CodeHost   = adaptertest.CodeHost
 	CI         = adaptertest.CI
+
+	NewFakeTracker  = adaptertest.NewFakeTracker
+	NewFakeCodeHost = adaptertest.NewFakeCodeHost
+	Tracker         = adaptertest.Tracker
+	TrackerReads    = adaptertest.TrackerReads
 )
