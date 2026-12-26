@@ -134,12 +134,12 @@ func (s *Signals) Scan(ctx context.Context, project string) (int, error) {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, gitWait)
 	defer cancel()
-	list, err := s.o.Git.Run(ctx, dir, "ls-files")
+	list, err := s.o.Git.Run(ctx, dir, "ls-files", "-z")
 	if err != nil {
 		return 0, err
 	}
 	files := map[string][]byte{}
-	for _, name := range sources(strings.Split(list, "\n")) {
+	for _, name := range sources(strings.Split(list, "\x00")) {
 		if b, err := head(filepath.Join(dir, filepath.FromSlash(name))); err == nil {
 			files[name] = b
 		}
