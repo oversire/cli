@@ -21,6 +21,8 @@ const (
 	// checksPkg holds the seam of a CI, codePkg that of a code host.
 	checksPkg = module + "internal/checks"
 	codePkg   = module + "internal/code"
+	// sourcePkg holds the seam of a tracker.
+	sourcePkg = module + "internal/tracker/source"
 )
 
 type goImport struct {
@@ -41,9 +43,9 @@ func adapterOf(dir string) string {
 
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
-		"provider imports only the standard library, wire, internal/vendors, internal/code and internal/checks": func(i goImport) bool {
+		"provider imports only the standard library, wire, internal/vendors, internal/code, internal/checks and internal/tracker/source": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != codePkg && i.path != checksPkg
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != codePkg && i.path != checksPkg && i.path != sourcePkg
 		},
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)

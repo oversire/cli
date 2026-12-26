@@ -2,115 +2,84 @@ package provider
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
 )
 
 // Capability is an optional part of a provider.
 type Capability = vendors.Capability
 
-// The flags: they have no interface.
+// The capabilities of a tracker. internal/tracker/source holds them.
 const (
-	CapPriority      Capability = "priority"
-	CapSubItems      Capability = "subItems"
-	CapDates         Capability = "dates"
-	CapEstimate      Capability = "estimate"
-	CapChangeActions            = code.CapChangeActions
-	CapRerun                    = checks.CapRerun
-	CapCancel                   = checks.CapCancel
+	CapPriority            = source.CapPriority
+	CapSubItems            = source.CapSubItems
+	CapDates               = source.CapDates
+	CapEstimate            = source.CapEstimate
+	CapIntake              = source.CapIntake
+	CapLabels              = source.CapLabels
+	CapRelations           = source.CapRelations
+	CapProjectSettingsEdit = source.CapProjectSettingsEdit
+	CapEpics               = source.CapEpics
+	CapEpicHealth          = source.CapEpicHealth
+	CapAttachmentRemove    = source.CapAttachmentRemove
+	CapCommentEdit         = source.CapCommentEdit
+	CapLinkRemove          = source.CapLinkRemove
+	CapItemRemove          = source.CapItemRemove
+)
+
+// The flags of a code host and a CI: they have no interface.
+const (
+	CapChangeActions = code.CapChangeActions
+	CapRerun         = checks.CapRerun
+	CapCancel        = checks.CapCancel
 )
 
 // Each of these has one interface.
 const (
-	CapIntake              Capability = "intake"
-	CapIntakeCreate        Capability = "intakeCreate"
-	CapAttachments         Capability = "attachments"
-	CapAttachmentsRead     Capability = "attachmentsRead"
-	CapTimeline            Capability = "timeline"
-	CapLabels              Capability = "labels"
-	CapLinks               Capability = "links"
-	CapRelations           Capability = "relations"
-	CapBlock               Capability = "block"
-	CapAssets              Capability = "assets"
-	CapWebhooks            Capability = "webhooks"
-	CapLiveFeed            Capability = "liveFeed"
-	CapProjectSettings     Capability = "projectSettings"
-	CapProjectSettingsEdit Capability = "projectSettingsEdit"
-	CapItemSearch          Capability = "itemSearch"
-	CapItemKeys            Capability = "itemKeys"
-	CapEpics               Capability = "epics"
-	CapEpicHealth          Capability = "epicHealth"
-	CapDeleteBranch        Capability = "deleteBranch"
-	CapOpenChange          Capability = "openChange"
-	CapChangeSearch        Capability = "changeSearch"
-	CapCollaborators       Capability = "collaborators"
-	CapCommitChecks        Capability = "commitChecks"
-	CapChangeFiles         Capability = "changeFiles"
-	CapRerunJob                       = checks.CapRerunJob
-	CapDispatch                       = checks.CapDispatch
-	CapGates                          = checks.CapGates
-	CapCommitPolling       Capability = "commitPolling"
-	CapLogs                Capability = "logs"
-	CapOwners              Capability = "owners"
-	CapRepoWebhooks        Capability = "repoWebhooks"
-	CapAttachmentRemove    Capability = "attachmentRemove"
-	CapFileOpen            Capability = "fileOpen"
-	CapCommentEdit         Capability = "commentEdit"
-	CapLinkRemove          Capability = "linkRemove"
-	CapItemRemove          Capability = "itemRemove"
-	CapRelationList        Capability = "relationList"
-	CapProjectCreate       Capability = "projectCreate"
-	CapBatch               Capability = "batch"
-	CapDetails             Capability = "details"
-	CapBytes               Capability = "bytes"
+	CapWebhooks      Capability = "webhooks"
+	CapLiveFeed      Capability = "liveFeed"
+	CapDeleteBranch  Capability = "deleteBranch"
+	CapOpenChange    Capability = "openChange"
+	CapChangeSearch  Capability = "changeSearch"
+	CapCollaborators Capability = "collaborators"
+	CapCommitChecks  Capability = "commitChecks"
+	CapChangeFiles   Capability = "changeFiles"
+	CapRerunJob                 = checks.CapRerunJob
+	CapDispatch                 = checks.CapDispatch
+	CapGates                    = checks.CapGates
+	CapCommitPolling Capability = "commitPolling"
+	CapLogs          Capability = "logs"
+	CapOwners        Capability = "owners"
+	CapRepoWebhooks  Capability = "repoWebhooks"
 )
 
-var interfaces = map[Capability]func(Provider) bool{
-	CapIntake:              is[IntakeTriager],
-	CapIntakeCreate:        is[IntakeCreator],
-	CapAttachments:         is[AttachmentUploader],
-	CapAttachmentsRead:     is[AttachmentReader],
-	CapTimeline:            is[TimelineReader],
-	CapLabels:              is[LabelManager],
-	CapLinks:               is[LinkManager],
-	CapRelations:           is[RelationManager],
-	CapBlock:               is[BlockWriter],
-	CapAssets:              is[AssetResolver],
-	CapWebhooks:            is[WebhookManager],
-	CapLiveFeed:            is[LiveFeeder],
-	CapProjectSettings:     is[SettingsReader],
-	CapProjectSettingsEdit: is[SettingsEditor],
-	CapItemSearch:          is[ItemSearcher],
-	CapItemKeys:            is[ItemKeyResolver],
-	CapEpics:               is[EpicTracker],
-	CapEpicHealth:          is[EpicUpdater],
-	CapDeleteBranch:        is[BranchDeleter],
-	CapOpenChange:          is[ChangeOpener],
-	CapChangeSearch:        is[ChangeSearcher],
-	CapCollaborators:       is[CollaboratorLister],
-	CapCommitChecks:        is[CommitChecker],
-	CapChangeFiles:         is[ChangeFilesReader],
-	CapRerunJob:            is[JobRerunner],
-	CapDispatch:            is[Dispatcher],
-	CapGates:               is[GateApprover],
-	CapCommitPolling:       is[CommitPoller],
-	CapLogs:                is[LogReader],
-	CapOwners:              is[OwnerLister],
-	CapRepoWebhooks:        is[RepoWebhookManager],
-	CapAttachmentRemove:    is[AttachmentRemover],
-	CapFileOpen:            is[FileOpener],
-	CapCommentEdit:         is[CommentEditor],
-	CapLinkRemove:          is[LinkRemover],
-	CapItemRemove:          is[ItemRemover],
-	CapRelationList:        is[RelationLister],
-	CapProjectCreate:       is[ProjectMaker],
-	CapBatch:               is[BatchWriter],
-	CapDetails:             is[DetailLister],
-	CapBytes:               is[BytesKeeper],
-}
+// interfaces gives for each capability with an interface the test of that interface.
+var interfaces = func() map[Capability]func(Provider) bool {
+	m := source.Interfaces()
+	maps.Copy(m, map[Capability]func(Provider) bool{
+		CapWebhooks:      is[WebhookManager],
+		CapLiveFeed:      is[LiveFeeder],
+		CapDeleteBranch:  is[BranchDeleter],
+		CapOpenChange:    is[ChangeOpener],
+		CapChangeSearch:  is[ChangeSearcher],
+		CapCollaborators: is[CollaboratorLister],
+		CapCommitChecks:  is[CommitChecker],
+		CapChangeFiles:   is[ChangeFilesReader],
+		CapRerunJob:      is[JobRerunner],
+		CapDispatch:      is[Dispatcher],
+		CapGates:         is[GateApprover],
+		CapCommitPolling: is[CommitPoller],
+		CapLogs:          is[LogReader],
+		CapOwners:        is[OwnerLister],
+		CapRepoWebhooks:  is[RepoWebhookManager],
+	})
+	return m
+}()
 
 func is[T any](p Provider) bool {
 	_, ok := p.(T)
