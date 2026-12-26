@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
@@ -20,8 +21,8 @@ func NormalizeUsage(r wire.TokenUsage) (wire.TokenUsage, error) {
 	if err := checkUsage(r); err != nil {
 		return r, err
 	}
-	r.Item = upperKey(r.Item)
-	r.ParentItem = upperKey(r.ParentItem)
+	r.Item = event.UpperKey(r.Item)
+	r.ParentItem = event.UpperKey(r.ParentItem)
 	if r.Item == r.ParentItem {
 		r.ParentItem = ""
 	}

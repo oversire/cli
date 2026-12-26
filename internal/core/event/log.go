@@ -216,7 +216,7 @@ func scan(rows *sql.Rows) (Row, error) {
 func (q Query) filter() (filter, error) {
 	var f filter
 	if q.Item != "" {
-		key := upperKey(q.Item)
+		key := UpperKey(q.Item)
 		if key == "" {
 			return f, fmt.Errorf("event: item %q is not a key", q.Item)
 		}
@@ -401,7 +401,7 @@ func (l *Log) SetLinks(ctx context.Context, links []Link) (rows int, moved bool,
 func byItem(links []Link) (items []string, parents map[string]string) {
 	parents = map[string]string{}
 	for _, link := range links {
-		item, parent := upperKey(link.Item), upperKey(link.Parent)
+		item, parent := UpperKey(link.Item), UpperKey(link.Parent)
 		if item == "" || item == parent {
 			continue
 		}
@@ -470,7 +470,7 @@ func (l *Log) Children(ctx context.Context, items []string) ([]string, error) {
 func (l *Log) links(ctx context.Context, q string, items []string, each func(item, parent string)) error {
 	keys := make([]string, 0, len(items))
 	for _, item := range items {
-		if k := upperKey(item); k != "" {
+		if k := UpperKey(item); k != "" {
 			keys = append(keys, k)
 		}
 	}

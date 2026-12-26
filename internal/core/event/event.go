@@ -188,7 +188,7 @@ func EmitNew(tx *store.Tx, k Kind, s Subject) (seq int64, err error) {
 // newRow checks the subject and the context, and fits them to the limits.
 func newRow(ctx context.Context, k Kind, s Subject) (Row, error) {
 	now := time.Now()
-	r := Row{ID: s.ID, At: s.At, SeenAt: now, Kind: k.Kind(), Item: upperKey(s.Item), Parent: upperKey(s.Parent),
+	r := Row{ID: s.ID, At: s.At, SeenAt: now, Kind: k.Kind(), Item: UpperKey(s.Item), Parent: UpperKey(s.Parent),
 		Project: s.Project, Repo: s.Repo, Machine: s.Machine, Provider: s.Provider, Session: s.Session, Corr: s.Corr,
 		Summary: clip(s.Summary), Private: s.Private, Trace: obs.Trace(ctx)}
 	if r.ID == "" {
@@ -274,8 +274,8 @@ func clip(s string) string {
 	return s
 }
 
-// upperKey gives the item key in upper case, or "" when k is not a key.
-func upperKey(k string) string {
+// UpperKey gives the item key in upper case, or "" when k is not a key.
+func UpperKey(k string) string {
 	k = strings.ToUpper(strings.TrimSpace(k))
 	if !keyPattern.MatchString(k) {
 		return ""

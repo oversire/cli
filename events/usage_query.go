@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
@@ -38,7 +39,7 @@ func badUsage(format string, a ...any) error {
 // ParseUsageQuery reads the parameters of GET /v1/usage (see parseUsageSpan for the default span).
 func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (wire.UsageQuery, error) {
 	q := wire.UsageQuery{
-		Agent: v.Get("agent"), Account: v.Get("account"), Item: upperKey(v.Get("item")), Epic: upperKey(v.Get("epic")),
+		Agent: v.Get("agent"), Account: v.Get("account"), Item: event.UpperKey(v.Get("item")), Epic: event.UpperKey(v.Get("epic")),
 		Project: v.Get("project"), Model: v.Get("model"), Phase: v.Get("phase"), Harness: v.Get("harness"),
 		Machine: v.Get("machine"), Session: v.Get("session"), Scope: v.Get("scope"), Day: v.Get("day"),
 	}

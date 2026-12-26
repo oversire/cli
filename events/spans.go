@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
@@ -26,8 +27,8 @@ func NormalizeSpan(r wire.AgentSpan) (wire.AgentSpan, error) {
 	if err := checkSpan(r); err != nil {
 		return r, err
 	}
-	r.Item = upperKey(r.Item)
-	r.ParentItem = upperKey(r.ParentItem)
+	r.Item = event.UpperKey(r.Item)
+	r.ParentItem = event.UpperKey(r.ParentItem)
 	if r.Item == r.ParentItem {
 		r.ParentItem = ""
 	}
@@ -209,7 +210,7 @@ func (f SpanFilter) where(children []string) (string, []any, error) {
 	}
 	var keys []string
 	for _, k := range f.Items {
-		if k = upperKey(k); k != "" && !slices.Contains(keys, k) {
+		if k = event.UpperKey(k); k != "" && !slices.Contains(keys, k) {
 			keys = append(keys, k)
 		}
 	}

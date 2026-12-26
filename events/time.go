@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
@@ -40,7 +41,7 @@ func badTime(format string, a ...any) error {
 
 // ParseTimeQuery reads the key and the parameters tree, wall, agent, since and until (RFC 3339).
 func ParseTimeQuery(key string, v url.Values) (TimeQuery, error) {
-	q := TimeQuery{Item: upperKey(key), Agent: strings.TrimSpace(v.Get("agent"))}
+	q := TimeQuery{Item: event.UpperKey(key), Agent: strings.TrimSpace(v.Get("agent"))}
 	if q.Item == "" {
 		return q, badTime("%q is not an item key", key)
 	}
@@ -92,7 +93,7 @@ func (s *Store) itemKeys(ctx context.Context, key string, tree bool) ([]string, 
 // Time gives the agent time of an item: the split, the phases, the lanes, the items, the commands, the waits on you
 // and the longest spans. With q.Wall it adds the wall time.
 func (s *Store) Time(ctx context.Context, q TimeQuery) (wire.AgentTimePage, error) {
-	key := upperKey(q.Item)
+	key := event.UpperKey(q.Item)
 	if key == "" {
 		return wire.AgentTimePage{}, badTime("%q is not an item key", q.Item)
 	}
@@ -203,7 +204,7 @@ func (s *Store) widenByActions(ctx context.Context, windows map[string][2]time.T
 // ItemSpans gives one page of the spans of the item in start order, with next and more. The default limit is 500.
 // f.Tree adds the sub-items and the items of an epic. A page holds the rows after the seq f.After, so two pages are not one start order.
 func (s *Store) ItemSpans(ctx context.Context, key string, f SpanFilter) (wire.AgentSpanPage, error) {
-	k := upperKey(key)
+	k := event.UpperKey(key)
 	if k == "" {
 		return wire.AgentSpanPage{}, badTime("%q is not an item key", key)
 	}

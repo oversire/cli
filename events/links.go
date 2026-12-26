@@ -16,7 +16,7 @@ func (s *Store) SetLinks(ctx context.Context, links []wire.ItemLink) (int, error
 	var items []string
 	for i, l := range links {
 		list[i] = event.Link{Item: l.Item, Parent: l.Parent}
-		if item := upperKey(l.Item); item != "" && item != upperKey(l.Parent) {
+		if item := event.UpperKey(l.Item); item != "" && item != event.UpperKey(l.Parent) {
 			items = append(items, item)
 		}
 	}
@@ -68,5 +68,5 @@ func (s *Store) Parent(ctx context.Context, item string) string {
 	if err != nil {
 		return ""
 	}
-	return parents[upperKey(item)]
+	return parents[event.UpperKey(item)]
 }

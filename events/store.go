@@ -59,7 +59,6 @@ const (
 var (
 	idPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]*:.+$`)
 	kindPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
-	keyPattern  = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]*$`)
 )
 
 // Store reads and writes the events, the usage rows and the spans.
@@ -125,8 +124,8 @@ func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
 	case d.Actor == "" || d.Via == "":
 		return d, fmt.Errorf("%s: no actor or via", d.ID)
 	}
-	d.Item = upperKey(d.Item)
-	d.ParentItem = upperKey(d.ParentItem)
+	d.Item = event.UpperKey(d.Item)
+	d.ParentItem = event.UpperKey(d.ParentItem)
 	if d.Item == d.ParentItem {
 		d.ParentItem = ""
 	}
@@ -143,14 +142,6 @@ func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
 	}
 	d.At = d.At.UTC().Truncate(time.Millisecond)
 	return d, nil
-}
-
-func upperKey(k string) string {
-	k = strings.ToUpper(strings.TrimSpace(k))
-	if !keyPattern.MatchString(k) {
-		return ""
-	}
-	return k
 }
 
 // Clip gives s on one line, with at most MaxEventSummary code points.
@@ -269,7 +260,7 @@ func (s *Store) Head(ctx context.Context) (int64, error) { return s.log.Head(ctx
 // Query gives the rows of an item after q.After, in seq order. Tree adds the rows of its sub-items:
 // parent_item is the item, or item_links names the item as the parent.
 func (s *Store) Query(ctx context.Context, q wire.EventQuery) (wire.EventPage, error) {
-	if upperKey(q.Item) == "" {
+	if event.UpperKey(q.Item) == "" {
 		return wire.EventPage{}, fmt.Errorf("item %q is not a key", q.Item)
 	}
 	return s.page(ctx, event.Query{Item: q.Item, Tree: q.Tree, Kinds: q.Kinds, After: q.After, Limit: q.Limit})

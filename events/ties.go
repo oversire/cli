@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -45,7 +46,7 @@ func shortSession(id string) string { return id[:min(len(id), minSessionPrefix)]
 // spans and the usage rows that changed and are now manual (for an untie: that were manual).
 func (s *Store) TieManual(ctx context.Context, req wire.AgentSpanTieRequest, by server.Who) (wire.AgentSpanTieResult, error) {
 	var res wire.AgentSpanTieResult
-	item, agent := upperKey(req.Item), strings.TrimSpace(req.Agent)
+	item, agent := event.UpperKey(req.Item), strings.TrimSpace(req.Agent)
 	if err := checkTie(req, item); err != nil {
 		return res, err
 	}
