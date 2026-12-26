@@ -79,6 +79,12 @@ type Draft struct {
 	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
 }
 
+// SubjectRef names any thing on the wire. Ref stays raw, because the runner only makes item subjects.
+type SubjectRef struct {
+	Kind string          `json:"kind"`
+	Ref  json.RawMessage `json:"ref"`
+}
+
 // Subject says what a row is about. An empty ID gets a new one.
 type Subject struct {
 	ID, Item, Parent, Project, Repo, Session, Summary string

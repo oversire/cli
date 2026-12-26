@@ -3,6 +3,8 @@ package wire
 import (
 	"log/slog"
 	"time"
+
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // AlertRequest is the kind of request that a wait shows (alerts.json). Open set.
@@ -137,55 +139,20 @@ type DaemonAlerts struct {
 	Error        string     `json:"error,omitempty"`
 }
 
-// Values of PairResult.Role.
+// The cloud sign-in. Contract: account.json.
 const (
-	DeviceRoleClient   = "client"
-	DeviceRoleRunner   = "runner"
-	DeviceRoleReporter = "reporter"
+	DeviceRoleClient   = vendors.DeviceRoleClient
+	DeviceRoleRunner   = vendors.DeviceRoleRunner
+	DeviceRoleReporter = vendors.DeviceRoleReporter
 )
 
-// CloudLoginResult is the data of the action cloud.login (account.json). It holds no token. Role is empty for an old relay.
-type CloudLoginResult struct {
-	URL    string `json:"url"`
-	Device string `json:"device"`
-	Role   string `json:"role,omitempty"`
-}
-
-// PairResult is the answer of POST /pair on the hub (account.json). The token shows only once.
-type PairResult struct {
-	Token     string `json:"token"`
-	DeviceID  string `json:"deviceId"`
-	Role      string `json:"role"`
-	Account   string `json:"account"`
-	HookRoute string `json:"hookRoute"`
-}
-
-// WhoAmI is the answer of GET /v1/whoami on the hub (account.json). An old relay sends only deviceId.
-type WhoAmI struct {
-	DeviceID  string `json:"deviceId"`
-	Role      string `json:"role,omitempty"`
-	Account   string `json:"account,omitempty"`
-	HookRoute string `json:"hookRoute,omitempty"`
-}
-
-// CloudHandover is the sign-in that the app gives to the home daemon, PUT /v1/cloud/account (account.json).
-type CloudHandover struct {
-	Hub    string `json:"hub"`
-	Device string `json:"device"`
-	Token  string `json:"token"`
-	On     bool   `json:"on"`
-}
-
-// LogValue leaves the token out.
-func (h CloudHandover) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("hub", h.Hub), slog.String("device", h.Device), slog.Bool("on", h.On))
-}
-
-// CloudHandoverAnswer tells what the daemon did with the sign-in of the app.
-type CloudHandoverAnswer struct {
-	Taken     bool `json:"taken"`
-	SignedOut bool `json:"signedOut"` // a person signed this device out on the daemon
-}
+type (
+	CloudLoginResult    = vendors.CloudLoginResult
+	PairResult          = vendors.PairResult
+	WhoAmI              = vendors.WhoAmI
+	CloudHandover       = vendors.CloudHandover
+	CloudHandoverAnswer = vendors.CloudHandoverAnswer
+)
 
 // AlertSettings are the alert settings of the account (alerts.json).
 type AlertSettings struct {

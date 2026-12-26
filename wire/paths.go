@@ -5,17 +5,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
 )
 
 // MaxChangedPaths caps ChangedPaths.Paths.
 const MaxChangedPaths = 500
 
-// SubjectRef names any thing. Ref stays raw, because the runner only makes item subjects.
-type SubjectRef struct {
-	Kind string          `json:"kind"`
-	Ref  json.RawMessage `json:"ref"`
-}
+type SubjectRef = event.SubjectRef
 
 func ItemSubject(r ItemRef) SubjectRef {
 	b, _ := json.Marshal(r)

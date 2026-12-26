@@ -1,12 +1,16 @@
 // Package wire holds the Go types of the OverSire wire contract (contract/schema).
 package wire
 
-import "encoding/json"
+import (
+	"encoding/json"
 
-type AccountID struct {
-	Provider string `json:"provider"`
-	ID       string `json:"id"`
-}
+	"github.com/oversire/cli/internal/vendors"
+)
+
+type (
+	AccountID = vendors.AccountID
+	PersonRef = vendors.PersonRef
+)
 
 type ProjectRef struct {
 	Account AccountID `json:"account"`
@@ -29,12 +33,6 @@ type WorkspaceRef struct {
 type SessionRef struct {
 	Workspace WorkspaceRef `json:"workspace"`
 	ID        string       `json:"id"`
-}
-
-type PersonRef struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Login string `json:"login,omitempty"`
 }
 
 // PersonDetail is one person, joined from trackers, code hosts and machines.

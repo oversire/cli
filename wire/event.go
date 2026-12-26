@@ -7,27 +7,14 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // ProviderEvent is a hint that a subject changed (provider-event.json).
-type ProviderEvent struct {
-	ID       string        `json:"id"`
-	Schema   int           `json:"schema"`
-	Provider string        `json:"provider"`
-	Account  AccountID     `json:"account"`
-	Kind     string        `json:"kind"`
-	Action   string        `json:"action"`
-	Subject  SubjectRef    `json:"subject"`
-	At       time.Time     `json:"at"`
-	Summary  *EventSummary `json:"summary,omitempty"`
-}
-
-type EventSummary struct {
-	Title      string `json:"title,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Conclusion string `json:"conclusion,omitempty"`
-	Actor      string `json:"actor,omitempty"`
-}
+type (
+	ProviderEvent = vendors.ProviderEvent
+	EventSummary  = vendors.EventSummary
+)
 
 // EventsPage is the answer of GET /v1/events?after=<seq>.
 type EventsPage struct {
@@ -203,9 +190,9 @@ const (
 	KindSessionResumed            = "session.resumed"
 	KindSessionResumePlanned      = "session.resume_planned"
 	KindSessionResumeCanceled     = "session.resume_canceled"
-	KindVendorCall                = "vendor.call"
-	KindVendorInstalled           = "vendor.installed"
-	KindVendorRemoved             = "vendor.removed"
+	KindVendorCall                = vendors.KindVendorCall
+	KindVendorInstalled           = vendors.KindVendorInstalled
+	KindVendorRemoved             = vendors.KindVendorRemoved
 	KindSnapAdded                 = "snap.added"
 	KindSnapSent                  = "snap.sent"
 )
@@ -214,8 +201,8 @@ const (
 const (
 	KindAgentChanged     = "agent.changed"
 	KindAgentRemoved     = "agent.removed"
-	KindAccountChanged   = "account.changed"
-	KindAccountRemoved   = "account.removed"
+	KindAccountChanged   = vendors.KindAccountChanged
+	KindAccountRemoved   = vendors.KindAccountRemoved
 	KindAccountSecretSet = "account.secret_set"
 	KindPriceChanged     = "price.changed"
 )
