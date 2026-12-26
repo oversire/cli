@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/gitremote"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Checkouts finds the checkout of a repo on this machine.
@@ -14,12 +14,12 @@ type Checkouts interface {
 }
 
 type registryCheckouts struct {
-	repos func(ctx context.Context) wire.DaemonReposPage
+	repos func(ctx context.Context) session.DaemonReposPage
 	git   Git
 }
 
 // NewCheckouts finds a checkout among the repos of the runtimes (runtime.Registry.Repos) by its origin.
-func NewCheckouts(repos func(ctx context.Context) wire.DaemonReposPage, git Git) Checkouts {
+func NewCheckouts(repos func(ctx context.Context) session.DaemonReposPage, git Git) Checkouts {
 	return registryCheckouts{repos: repos, git: git}
 }
 

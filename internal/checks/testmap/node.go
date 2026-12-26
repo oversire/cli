@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // node reads the packages of an npm, pnpm, yarn or Turborepo workspace. Build runs no process.
@@ -23,12 +23,13 @@ type node struct{}
 
 func newNode() node { return node{} }
 
+//nolint:gochecknoglobals // lists that no one writes
 var (
 	nodeLocks = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"}
 	nodeFiles = append([]string{"package.json", "pnpm-workspace.yaml", "turbo.json", ".npmrc"}, nodeLocks...)
 )
 
-func (node) Kind() wire.TestMapKind { return wire.TestMapNode }
+func (node) Kind() checks.TestMapKind { return checks.TestMapNode }
 
 // Detect gives the folders with a lock file, pnpm-workspace.yaml or turbo.json. A package without them is part of a workspace.
 func (node) Detect(files []string) []string {
@@ -103,29 +104,49 @@ func pnpmPackages(data []byte) []string {
 	return out
 }
 
-func (node) Build(_ context.Context, dir string) (wire.TestGraph, error) {
-	g := wire.TestGraph{Kind: wire.TestMapNode}
+func (node) Build(_ context.Context, dir string) (checks.TestGraph, error) {
+	g := checks.TestGraph{Kind: checks.TestMapNode}
 	root, err := readNodePackage(filepath.Join(dir, "package.json"))
 	if err != nil {
 		return g, err
 	}
-	var shared []wire.TestRead
+	var shared []checks.TestRead
 	for _, f := range nodeFiles {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
-			shared = append(shared, wire.TestRead{Path: f})
+			shared = append(shared, checks.TestRead{Path: f})
 		}
 	}
 	globs := root.workspaces(dir)
 	if len(globs) == 0 {
 		if _, ok := root.Scripts["test"]; ok {
 			name := cmpOr(root.Name, ".")
-			g.Units = []wire.TestGraphUnit{{Name: name, Label: ".", Reads: append([]wire.TestRead{{Path: ".", Deep: true}}, shared...)}}
+			g.Units = []checks.TestGraphUnit{{Name: name, Label: ".", Reads: append([]checks.TestRead{{Path: ".", Deep: true}}, shared...)}}
 		}
 		return g, nil
 	}
-	folders := map[string]string{} // package name -> folder
-	pkgs := map[string]nodePackage{}
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	ws, err := readNodeWorkspace(dir, globs)
+	if err != nil {
+		return g, err
+	}
+	for name, pk := range ws.pkgs {
+		if _, ok := pk.Scripts["test"]; ok {
+			g.Units = append(g.Units, ws.unit(name, shared))
+		}
+	}
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	return g, nil
+}
+
+// nodeWorkspace is the packages of a workspace, by package name.
+type nodeWorkspace struct {
+	folders map[string]string
+	pkgs    map[string]nodePackage
+}
+
+// readNodeWorkspace reads the packages below dir that a workspace glob names.
+func readNodeWorkspace(dir string, globs []string) (nodeWorkspace, error) {
+	ws := nodeWorkspace{folders: map[string]string{}, pkgs: map[string]nodePackage{}}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -145,36 +166,31 @@ func (node) Build(_ context.Context, dir string) (wire.TestGraph, error) {
 		if err != nil || pk.Name == "" {
 			return nil
 		}
-		folders[pk.Name], pkgs[pk.Name] = f, pk
+		ws.folders[pk.Name], ws.pkgs[pk.Name] = f, pk
 		return nil
 	})
-	if err != nil {
-		return g, err
-	}
-	for name, pk := range pkgs {
-		if _, ok := pk.Scripts["test"]; !ok {
+	return ws, err
+}
+
+// unit gives the test unit of the package name. shared is the reads of the workspace files.
+func (ws nodeWorkspace) unit(name string, shared []checks.TestRead) checks.TestGraphUnit {
+	seen := map[string]bool{name: true}
+	queue := ws.pkgs[name].siblings(ws.pkgs)
+	var deps []string
+	reads := []checks.TestRead{{Path: ws.folders[name], Deep: true}}
+	for len(queue) > 0 {
+		d := queue[0]
+		queue = queue[1:]
+		if seen[d] {
 			continue
 		}
-		seen := map[string]bool{name: true}
-		queue := pk.siblings(pkgs)
-		var deps []string
-		reads := []wire.TestRead{{Path: folders[name], Deep: true}}
-		for len(queue) > 0 {
-			d := queue[0]
-			queue = queue[1:]
-			if seen[d] {
-				continue
-			}
-			seen[d] = true
-			deps = append(deps, d)
-			reads = append(reads, wire.TestRead{Path: folders[d], Deep: true})
-			queue = append(queue, pkgs[d].siblings(pkgs)...)
-		}
-		slices.Sort(deps)
-		g.Units = append(g.Units, wire.TestGraphUnit{Name: name, Label: folders[name], Deps: deps, Reads: compactReads(append(reads, shared...))})
+		seen[d] = true
+		deps = append(deps, d)
+		reads = append(reads, checks.TestRead{Path: ws.folders[d], Deep: true})
+		queue = append(queue, ws.pkgs[d].siblings(ws.pkgs)...)
 	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
-	return g, nil
+	slices.Sort(deps)
+	return checks.TestGraphUnit{Name: name, Label: ws.folders[name], Deps: deps, Reads: compactReads(append(reads, shared...))}
 }
 
 // siblings gives the workspace packages that p depends on, with any version form (workspace:*, a range, a path).
@@ -215,7 +231,7 @@ func cmpOr(a, b string) string {
 }
 
 // Stale is false: a new package or a new dependency changes a package.json, and that is a manifest.
-func (node) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
+func (node) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
@@ -329,12 +345,10 @@ func parseNpm(argv []string) (nodeCmd, bool) {
 			c.units, i = append(c.units, v), next
 			continue
 		}
-		switch {
-		case !test && (w == "test" || w == "t" || w == "tst"):
+		switch n := npmTest(rest[i:]); {
+		case !test && n > 0:
 			test = true
-		case !test && (w == "run" || w == "run-script") && i+1 < len(rest) && rest[i+1] == "test":
-			test = true
-			i++
+			i += n - 1
 		case w == "-ws" || w == "--workspaces":
 		case strings.HasPrefix(w, "-"):
 			c.flags = append(c.flags, w)
@@ -346,6 +360,19 @@ func parseNpm(argv []string) (nodeCmd, bool) {
 		return nodeCmd{}, false
 	}
 	return c.named()
+}
+
+// npmTest gives the number of words at the start of rest that run the test script.
+func npmTest(rest []string) int {
+	switch rest[0] {
+	case "test", "t", "tst":
+		return 1
+	case "run", "run-script":
+		if len(rest) > 1 && rest[1] == "test" {
+			return 2
+		}
+	}
+	return 0
 }
 
 func parseYarn(argv []string) (nodeCmd, bool) {
@@ -390,7 +417,7 @@ func (node) Match(argv []string) (Match, bool) {
 }
 
 // Rewrite names each unit with the filter of the tool. yarn runs one workspace only, so more units keep argv.
-func (node) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (node) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	c, ok := parseNodeTest(argv)
 	if !ok || len(units) == 0 {
 		return argv
@@ -440,48 +467,60 @@ var (
 // Results reads the task lines of turbo, the Done and Failed lines of pnpm, and the script headers of npm.
 // pnpm gives folders, the other tools give package names. A failed run that names no package gives no pass.
 func (node) Results(output []byte) (passed, failed []string) {
-	seen, ok, bad := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	turbo, summary, npmErr := false, false, false
+	run := nodeRun{seen: map[string]bool{}, ok: map[string]bool{}, bad: map[string]bool{}}
 	sc := bufio.NewScanner(bytes.NewReader(output))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		line := sc.Text()
-		switch {
-		case turboFailed.MatchString(line):
-			bad[turboFailed.FindStringSubmatch(line)[1]] = true
-		case turboTasks.MatchString(line):
-			summary = true
-		case pnpmDone.MatchString(line):
-			m := pnpmDone.FindStringSubmatch(line)
-			if m[2] == "Done" {
-				ok[m[1]] = true
-			} else {
-				bad[m[1]] = true
-			}
-		case pnpmFirst.MatchString(line):
-			bad[pnpmFirst.FindStringSubmatch(line)[1]] = true
-		case npmHeader.MatchString(line):
-			seen[npmHeader.FindStringSubmatch(line)[1]] = true
-		case npmFailed.MatchString(line):
-			bad[npmFailed.FindStringSubmatch(line)[1]] = true
-			npmErr = true
-		case npmError.MatchString(line):
-			npmErr = true
-		case turboLine.MatchString(line):
-			turbo = true
-			seen[turboLine.FindStringSubmatch(line)[1]] = true
+		run.read(sc.Text())
+	}
+	return run.results()
+}
+
+// nodeRun is what the lines of a test run tell, by package.
+type nodeRun struct {
+	seen, ok, bad          map[string]bool // seen: the package ran, with no result line
+	turbo, summary, npmErr bool
+}
+
+func (r *nodeRun) read(line string) {
+	switch {
+	case turboFailed.MatchString(line):
+		r.bad[turboFailed.FindStringSubmatch(line)[1]] = true
+	case turboTasks.MatchString(line):
+		r.summary = true
+	case pnpmDone.MatchString(line):
+		m := pnpmDone.FindStringSubmatch(line)
+		if m[2] == "Done" {
+			r.ok[m[1]] = true
+		} else {
+			r.bad[m[1]] = true
+		}
+	case pnpmFirst.MatchString(line):
+		r.bad[pnpmFirst.FindStringSubmatch(line)[1]] = true
+	case npmHeader.MatchString(line):
+		r.seen[npmHeader.FindStringSubmatch(line)[1]] = true
+	case npmFailed.MatchString(line):
+		r.bad[npmFailed.FindStringSubmatch(line)[1]] = true
+		r.npmErr = true
+	case npmError.MatchString(line):
+		r.npmErr = true
+	case turboLine.MatchString(line):
+		r.turbo = true
+		r.seen[turboLine.FindStringSubmatch(line)[1]] = true
+	}
+}
+
+func (r *nodeRun) results() (passed, failed []string) {
+	if r.turbo && r.summary || !r.turbo && (!r.npmErr || len(r.bad) > 0) {
+		for n := range r.seen {
+			r.ok[n] = true
 		}
 	}
-	if turbo && summary || !turbo && (!npmErr || len(bad) > 0) {
-		for n := range seen {
-			ok[n] = true
-		}
-	}
-	for n := range bad {
+	for n := range r.bad {
 		failed = append(failed, n)
 	}
-	for n := range ok {
-		if !bad[n] {
+	for n := range r.ok {
+		if !r.bad[n] {
 			passed = append(passed, n)
 		}
 	}

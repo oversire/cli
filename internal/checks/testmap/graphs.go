@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // GraphCache keeps the built graphs of this machine, newest first, in one JSON file for each suite.
@@ -32,8 +32,8 @@ func (c *GraphCache) file(repo, suite string) string {
 	return filepath.Join(c.dir, hex.EncodeToString(sum[:8])+".json")
 }
 
-func (c *GraphCache) read(repo, suite string) []wire.TestGraph {
-	var gs []wire.TestGraph
+func (c *GraphCache) read(repo, suite string) []checks.TestGraph {
+	var gs []checks.TestGraph
 	if data, err := os.ReadFile(c.file(repo, suite)); err == nil {
 		_ = json.Unmarshal(data, &gs)
 	}
@@ -41,7 +41,7 @@ func (c *GraphCache) read(repo, suite string) []wire.TestGraph {
 }
 
 // Get gives the newest graph of the suite that was built from the same manifest hash.
-func (c *GraphCache) Get(repo, suite, manifest string) (wire.TestGraph, bool) {
+func (c *GraphCache) Get(repo, suite, manifest string) (checks.TestGraph, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, g := range c.read(repo, suite) {
@@ -49,11 +49,11 @@ func (c *GraphCache) Get(repo, suite, manifest string) (wire.TestGraph, bool) {
 			return g, true
 		}
 	}
-	return wire.TestGraph{}, false
+	return checks.TestGraph{}, false
 }
 
 // Newest gives the newest graph of the suite.
-func (c *GraphCache) Newest(repo, suite string) (wire.TestGraph, bool) {
+func (c *GraphCache) Newest(repo, suite string) (checks.TestGraph, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, g := range c.read(repo, suite) {
@@ -61,15 +61,15 @@ func (c *GraphCache) Newest(repo, suite string) (wire.TestGraph, bool) {
 			return g, true
 		}
 	}
-	return wire.TestGraph{}, false
+	return checks.TestGraph{}, false
 }
 
 // Put adds g as the newest graph of its suite. A graph with the same manifest goes away.
-func (c *GraphCache) Put(g wire.TestGraph) error {
+func (c *GraphCache) Put(g checks.TestGraph) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	gs := slices.DeleteFunc(c.read(g.Repo, g.Suite), func(o wire.TestGraph) bool { return o.Manifest == g.Manifest })
-	gs = append([]wire.TestGraph{g}, gs...)
+	gs := slices.DeleteFunc(c.read(g.Repo, g.Suite), func(o checks.TestGraph) bool { return o.Manifest == g.Manifest })
+	gs = append([]checks.TestGraph{g}, gs...)
 	if len(gs) > c.keep {
 		gs = gs[:c.keep]
 	}

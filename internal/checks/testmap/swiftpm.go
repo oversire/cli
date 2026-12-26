@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // swiftPM reads the test targets of a Swift package with swift package describe.
@@ -20,7 +20,7 @@ type swiftPM struct{ run Runner }
 
 func newSwiftPM(run Runner) swiftPM { return swiftPM{run: run} }
 
-func (swiftPM) Kind() wire.TestMapKind { return wire.TestMapSwiftPM }
+func (swiftPM) Kind() checks.TestMapKind { return checks.TestMapSwiftPM }
 
 func (swiftPM) Detect(files []string) []string {
 	var out []string
@@ -45,29 +45,29 @@ type swiftDescribe struct {
 	} `json:"targets"`
 }
 
-func (a swiftPM) Build(ctx context.Context, dir string) (wire.TestGraph, error) {
+func (a swiftPM) Build(ctx context.Context, dir string) (checks.TestGraph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	// describe only reads the manifest: --ignore-lock keeps it from waiting for a build in the same folder.
 	out, errOut, err := a.run.Run(ctx, "swift", []string{"package", "--ignore-lock", "--package-path", dir, "describe", "--type", "json"}, nil)
 	if err != nil {
-		return wire.TestGraph{}, fmt.Errorf("swift package describe: %s", firstLine(errOut, err))
+		return checks.TestGraph{}, fmt.Errorf("swift package describe: %s", firstLine(errOut, err))
 	}
 	return swiftGraph(out)
 }
 
 // swiftGraph makes the graph from the describe JSON. Each test target reads its folder, the folders of its target deps
 // (transitive), Package.swift and Package.resolved.
-func swiftGraph(data []byte) (wire.TestGraph, error) {
+func swiftGraph(data []byte) (checks.TestGraph, error) {
 	var d swiftDescribe
 	if err := json.Unmarshal(data, &d); err != nil {
-		return wire.TestGraph{}, fmt.Errorf("swift package describe: %w", err)
+		return checks.TestGraph{}, fmt.Errorf("swift package describe: %w", err)
 	}
 	paths, deps := map[string]string{}, map[string][]string{}
 	for _, t := range d.Targets {
 		paths[t.Name], deps[t.Name] = t.Path, t.Deps
 	}
-	g := wire.TestGraph{Kind: wire.TestMapSwiftPM}
+	g := checks.TestGraph{Kind: checks.TestMapSwiftPM}
 	for _, t := range d.Targets {
 		if t.Type != "test" {
 			continue
@@ -86,21 +86,21 @@ func swiftGraph(data []byte) (wire.TestGraph, error) {
 			queue = append(queue, deps[n]...)
 		}
 		slices.Sort(all)
-		u := wire.TestGraphUnit{Name: t.Name, Deps: all, Reads: []wire.TestRead{{Path: path.Clean(t.Path), Deep: true}}}
+		u := checks.TestGraphUnit{Name: t.Name, Deps: all, Reads: []checks.TestRead{{Path: path.Clean(t.Path), Deep: true}}}
 		for _, n := range all {
 			if p := paths[n]; p != "" {
-				u.Reads = append(u.Reads, wire.TestRead{Path: path.Clean(p), Deep: true})
+				u.Reads = append(u.Reads, checks.TestRead{Path: path.Clean(p), Deep: true})
 			}
 		}
-		u.Reads = append(u.Reads, wire.TestRead{Path: "Package.swift"}, wire.TestRead{Path: "Package.resolved"})
+		u.Reads = append(u.Reads, checks.TestRead{Path: "Package.swift"}, checks.TestRead{Path: "Package.resolved"})
 		g.Units = append(g.Units, u)
 	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
 	return g, nil
 }
 
 // Stale is false: a new target or folder changes Package.swift, and that changes the manifest hash.
-func (swiftPM) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
+func (swiftPM) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
@@ -120,7 +120,7 @@ func (swiftPM) Match(argv []string) (Match, bool) {
 	return m, true
 }
 
-func (swiftPM) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (swiftPM) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	names := make([]string, len(units))
 	for i, u := range units {
 		names[i] = regexp.QuoteMeta(u.Name)

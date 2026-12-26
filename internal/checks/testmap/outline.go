@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const (
@@ -19,21 +19,23 @@ const (
 )
 
 // manifestNames are the build files that the outline always lists.
+//
+//nolint:gochecknoglobals // a list that no one writes
 var manifestNames = []string{"Package.swift", "go.mod", "go.work", "package.json", "pnpm-workspace.yaml", "turbo.json", "Cargo.toml",
 	"project.pbxproj", "Makefile", "justfile", "Taskfile.yml", "pyproject.toml", "setup.py", "tox.ini", "build.gradle", "pom.xml",
 	"CMakeLists.txt", "Gemfile", "mix.exs", "deno.json"}
 
 // Outline gives the path list of the checkout in dir, for an AI draft: tracked paths (at most limit), folder counts,
 // the manifests, and the run lines of the CI workflows that hold "test". It gives no other file text.
-func Outline(ctx context.Context, git Git, dir string, limit int) (wire.TestMapOutline, error) {
+func Outline(ctx context.Context, git Git, dir string, limit int) (checks.TestMapOutline, error) {
 	if limit <= 0 || limit > outlineLimit {
 		limit = outlineLimit
 	}
 	out, err := git.Run(ctx, dir, "ls-files", "-z")
 	if err != nil {
-		return wire.TestMapOutline{}, err
+		return checks.TestMapOutline{}, err
 	}
-	o := wire.TestMapOutline{Paths: []string{}, Dirs: []wire.TestDirCount{}, Manifests: []string{}}
+	o := checks.TestMapOutline{Paths: []string{}, Dirs: []checks.TestDirCount{}, Manifests: []string{}}
 	if h, err := git.Run(ctx, dir, "rev-parse", "HEAD"); err == nil {
 		o.Head = h
 	}
@@ -52,34 +54,54 @@ func Outline(ctx context.Context, git Git, dir string, limit int) (wire.TestMapO
 			o.Manifests = append(o.Manifests, f)
 		}
 	}
-	depth := func(p string) int { return strings.Count(p, "/") }
-	picked := slices.Clone(files)
-	if len(picked) > limit {
-		slices.SortStableFunc(picked, func(a, b string) int { return depth(a) - depth(b) })
-		picked, o.Truncated = picked[:limit], true
-		slices.Sort(picked)
-	}
-	o.Paths = picked
+	o.Paths, o.Truncated = shallowest(files, limit)
 	for d, n := range counts {
-		o.Dirs = append(o.Dirs, wire.TestDirCount{Dir: d, Files: n})
+		o.Dirs = append(o.Dirs, checks.TestDirCount{Dir: d, Files: n})
 	}
-	slices.SortFunc(o.Dirs, func(a, b wire.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) })
-	if len(o.Dirs) > outlineDirs {
-		slices.SortStableFunc(o.Dirs, func(a, b wire.TestDirCount) int { return b.Files - a.Files })
-		o.Dirs = o.Dirs[:outlineDirs]
-		slices.SortFunc(o.Dirs, func(a, b wire.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) })
+	o.Dirs = largestDirs(o.Dirs)
+	o.CICommands = ciCommands(dir, files)
+	return o, nil
+}
+
+// shallowest gives at most limit paths, those nearest to the root first. It tells if it dropped a path.
+func shallowest(files []string, limit int) ([]string, bool) {
+	picked := slices.Clone(files)
+	if len(picked) <= limit {
+		return picked, false
 	}
+	depth := func(p string) int { return strings.Count(p, "/") }
+	slices.SortStableFunc(picked, func(a, b string) int { return depth(a) - depth(b) })
+	picked = picked[:limit]
+	slices.Sort(picked)
+	return picked, true
+}
+
+// largestDirs sorts the counts by folder and keeps the folders with the most files.
+func largestDirs(dirs []checks.TestDirCount) []checks.TestDirCount {
+	byName := func(a, b checks.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) }
+	slices.SortFunc(dirs, byName)
+	if len(dirs) > outlineDirs {
+		slices.SortStableFunc(dirs, func(a, b checks.TestDirCount) int { return b.Files - a.Files })
+		dirs = dirs[:outlineDirs]
+		slices.SortFunc(dirs, byName)
+	}
+	return dirs
+}
+
+// ciCommands gives the test commands of the CI workflows in files, at most maxCILines.
+func ciCommands(dir string, files []string) []string {
+	var out []string
 	for _, f := range files {
 		if strings.HasPrefix(f, ".github/workflows/") && (strings.HasSuffix(f, ".yml") || strings.HasSuffix(f, ".yaml")) {
-			o.CICommands = append(o.CICommands, ciTestLines(filepath.Join(dir, filepath.FromSlash(f)))...)
+			out = append(out, ciTestLines(filepath.Join(dir, filepath.FromSlash(f)))...)
 		}
 	}
-	slices.Sort(o.CICommands)
-	o.CICommands = slices.Compact(o.CICommands)
-	if len(o.CICommands) > maxCILines {
-		o.CICommands = o.CICommands[:maxCILines]
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) > maxCILines {
+		out = out[:maxCILines]
 	}
-	return o, nil
+	return out
 }
 
 // ciTestLines gives the commands of the run steps of a workflow that hold "test". A block (run: |) gives each of its lines.

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // cargo reads the members of a Cargo workspace with cargo metadata.
@@ -22,9 +22,10 @@ type cargo struct{ run Runner }
 
 func newCargo(run Runner) cargo { return cargo{run: run} }
 
+//nolint:gochecknoglobals // a list that no one writes
 var cargoShared = []string{"Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml", "rust-toolchain"}
 
-func (cargo) Kind() wire.TestMapKind { return wire.TestMapCargo }
+func (cargo) Kind() checks.TestMapKind { return checks.TestMapCargo }
 
 // Detect gives the top Cargo.toml folders. A Cargo.toml under another one is a member of its workspace.
 func (cargo) Detect(files []string) []string {
@@ -65,34 +66,67 @@ type cargoMetadata struct {
 	Members []string `json:"workspace_members"`
 }
 
-func (a cargo) Build(ctx context.Context, dir string) (wire.TestGraph, error) {
+func (a cargo) Build(ctx context.Context, dir string) (checks.TestGraph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out, errOut, err := a.run.Run(ctx, "cargo", []string{"metadata", "--format-version", "1", "--no-deps", "--offline", "--manifest-path", filepath.Join(dir, "Cargo.toml")}, nil)
 	if err != nil {
-		return wire.TestGraph{}, fmt.Errorf("cargo metadata: %s", firstLine(errOut, err))
+		return checks.TestGraph{}, fmt.Errorf("cargo metadata: %s", firstLine(errOut, err))
 	}
 	return cargoGraph(out, dir)
 }
 
 // cargoGraph makes the graph from the metadata JSON. dir is the suite root. Each member reads its folder,
 // the folders of its path deps (transitive) and the shared Cargo files.
-func cargoGraph(data []byte, dir string) (wire.TestGraph, error) {
+func cargoGraph(data []byte, dir string) (checks.TestGraph, error) {
 	var md cargoMetadata
 	if err := json.Unmarshal(data, &md); err != nil {
-		return wire.TestGraph{}, fmt.Errorf("cargo metadata: %w", err)
+		return checks.TestGraph{}, fmt.Errorf("cargo metadata: %w", err)
 	}
+	members, byDir := cargoMembers(md, dir)
+	g := checks.TestGraph{Kind: checks.TestMapCargo}
+	for name, m := range members {
+		seen := map[string]bool{m.dir: true}
+		queue := slices.Clone(m.deps)
+		reads := []checks.TestRead{{Path: m.dir, Deep: true}}
+		var deps []string
+		for len(queue) > 0 {
+			d := queue[0]
+			queue = queue[1:]
+			if seen[d] {
+				continue
+			}
+			seen[d] = true
+			reads = append(reads, checks.TestRead{Path: d, Deep: true})
+			if n, ok := byDir[d]; ok {
+				deps = append(deps, n)
+				queue = append(queue, members[n].deps...)
+			}
+		}
+		for _, f := range cargoShared {
+			reads = append(reads, checks.TestRead{Path: f})
+		}
+		slices.Sort(deps)
+		g.Units = append(g.Units, checks.TestGraphUnit{Name: name, Label: m.crate, Deps: deps, Reads: compactReads(reads)})
+	}
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	return g, nil
+}
+
+type cargoMember struct {
+	dir, crate string
+	deps       []string // folders of the path deps
+}
+
+// cargoMembers gives the workspace members in the suite root, by package name, and the package name of each folder.
+func cargoMembers(md cargoMetadata, dir string) (members map[string]cargoMember, byDir map[string]string) {
 	rel := func(abs string) (string, bool) {
 		r, err := filepath.Rel(dir, abs)
 		r = filepath.ToSlash(r)
 		return r, err == nil && r != ".." && !strings.HasPrefix(r, "../")
 	}
-	type member struct {
-		dir, crate string
-		deps       []string // folders of the path deps
-	}
-	byDir := map[string]string{} // folder -> package name
-	members := map[string]member{}
+	members, byDir = map[string]cargoMember{}, map[string]string{}
+	libs := []string{"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
 	for _, p := range md.Packages {
 		if !slices.Contains(md.Members, p.ID) {
 			continue
@@ -101,8 +135,7 @@ func cargoGraph(data []byte, dir string) (wire.TestGraph, error) {
 		if !ok {
 			continue
 		}
-		m := member{dir: d}
-		libs := []string{"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+		m := cargoMember{dir: d}
 		for _, kinds := range [][]string{libs, {"bin"}} {
 			for _, t := range p.Targets {
 				if m.crate == "" && slices.ContainsFunc(t.Kind, func(k string) bool { return slices.Contains(kinds, k) }) {
@@ -117,41 +150,17 @@ func cargoGraph(data []byte, dir string) (wire.TestGraph, error) {
 		}
 		members[p.Name], byDir[d] = m, p.Name
 	}
-	g := wire.TestGraph{Kind: wire.TestMapCargo}
-	for name, m := range members {
-		seen := map[string]bool{m.dir: true}
-		queue := slices.Clone(m.deps)
-		reads := []wire.TestRead{{Path: m.dir, Deep: true}}
-		var deps []string
-		for len(queue) > 0 {
-			d := queue[0]
-			queue = queue[1:]
-			if seen[d] {
-				continue
-			}
-			seen[d] = true
-			reads = append(reads, wire.TestRead{Path: d, Deep: true})
-			if n, ok := byDir[d]; ok {
-				deps = append(deps, n)
-				queue = append(queue, members[n].deps...)
-			}
-		}
-		for _, f := range cargoShared {
-			reads = append(reads, wire.TestRead{Path: f})
-		}
-		slices.Sort(deps)
-		g.Units = append(g.Units, wire.TestGraphUnit{Name: name, Label: m.crate, Deps: deps, Reads: compactReads(reads)})
-	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
-	return g, nil
+	return members, byDir
 }
 
 // Stale is false: a new member or path dep changes a Cargo.toml, and that is a manifest.
-func (cargo) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
+func (cargo) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
 // cargoValueFlags take a value in the next word.
+//
+//nolint:gochecknoglobals // a set that no one writes
 var cargoValueFlags = map[string]bool{
 	"-F": true, "--features": true, "--target": true, "--profile": true, "-j": true, "--jobs": true, "--test": true,
 	"--bench": true, "--bin": true, "--example": true, "--target-dir": true, "--message-format": true, "--color": true,
@@ -175,7 +184,22 @@ func parseCargoTest(argv []string) (cargoArgs, bool) {
 		return cargoArgs{}, false
 	}
 	c := cargoArgs{lead: argv[:i+1]}
-	rest := argv[i+1:]
+	if !c.read(argv[i+1:]) {
+		return cargoArgs{}, false
+	}
+	for _, u := range c.units {
+		if strings.ContainsAny(u, "*?[@:") {
+			return cargoArgs{}, false // a pattern or a package spec with a version
+		}
+	}
+	if len(c.units) == 0 {
+		c.whole = true
+	}
+	return c, true
+}
+
+// read takes the words after "test". It gives false for a word that stops a selection.
+func (c *cargoArgs) read(rest []string) bool {
 	for j := 0; j < len(rest); j++ {
 		w := rest[j]
 		if w == "--" {
@@ -195,7 +219,7 @@ func parseCargoTest(argv []string) (cargoArgs, bool) {
 		case w == "--workspace" || w == "--all":
 			c.whole = true
 		case name == "--exclude" || name == "--manifest-path":
-			return cargoArgs{}, false
+			return false
 		case cargoValueFlags[w] && j+1 < len(rest):
 			c.flags = append(c.flags, w, rest[j+1])
 			j++
@@ -203,15 +227,7 @@ func parseCargoTest(argv []string) (cargoArgs, bool) {
 			c.flags = append(c.flags, w) // a flag or a test name filter
 		}
 	}
-	for _, u := range c.units {
-		if strings.ContainsAny(u, "*?[@:") {
-			return cargoArgs{}, false // a pattern or a package spec with a version
-		}
-	}
-	if len(c.units) == 0 {
-		c.whole = true
-	}
-	return c, true
+	return true
 }
 
 // Match takes cargo test. --workspace, or no -p, is Whole. A test name filter goes into Flags.
@@ -227,7 +243,7 @@ func (cargo) Match(argv []string) (Match, bool) {
 	return Match{Whole: c.whole, Units: c.units, Flags: c.flags}, true
 }
 
-func (cargo) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (cargo) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	c, ok := parseCargoTest(argv)
 	if !ok || len(units) == 0 {
 		return argv

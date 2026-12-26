@@ -1,12 +1,12 @@
 package testmap
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,15 +15,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	_ "modernc.org/sqlite"
 )
 
 var (
-	ErrStale      = errors.New("The test map changed. Reload it.")
-	ErrNoProposal = errors.New("The test map has no proposal.")
-	ErrInvalid    = errors.New("The test map is not valid.")
-	ErrNoMap      = errors.New("The repo has no test map.")
+	ErrStale      = errors.New("The test map changed. Reload it.") //nolint:staticcheck // a person reads the text
+	ErrNoProposal = errors.New("The test map has no proposal.")    //nolint:staticcheck // a person reads the text
+	ErrInvalid    = errors.New("The test map is not valid.")       //nolint:staticcheck // a person reads the text
+	ErrNoMap      = errors.New("The repo has no test map.")        //nolint:staticcheck // a person reads the text
 )
 
 const (
@@ -36,7 +38,7 @@ const (
 
 // Actor is who changes a map. Via is "app@<machine>" for the app.
 type Actor struct {
-	Type    wire.ActorType
+	Type    event.ActorType
 	Name    string
 	Via     string
 	Project string
@@ -45,13 +47,13 @@ type Actor struct {
 // Book keeps the test maps of the group on home (<data>/testmaps.db): the maps, the last 100 revisions of each map,
 // the newest graph of each suite, the suspects and the Verify settings of each repo.
 //
-// The Verify settings (wire.VerifyRepoSettings) live here because they belong to a repo, like its map.
+// The Verify settings (checks.VerifyRepoSettings) live here because they belong to a repo, like its map.
 // GET and PUT /v1/verify/settings?repo= read and write them. A repo with no record gives the defaults of DefaultSettings.
 type Book struct {
 	db  *sql.DB
 	now func() time.Time
-	// Client reads the old home in TakeHome. nil is a client with a time limit.
-	Client *http.Client
+	// Peers reads the old home. TakeHome needs it, and gives it no time limit of its own.
+	Peers Peers
 	// CachePath is the map cache of the Client of this daemon. TakeHome seeds from it when the old home is offline.
 	CachePath string
 }
@@ -92,38 +94,38 @@ type querier interface {
 	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
 }
 
-func getMap(ctx context.Context, q querier, repo string) (wire.TestMap, bool, error) {
+func getMap(ctx context.Context, q querier, repo string) (checks.TestMap, bool, error) {
 	var body string
 	err := q.QueryRowContext(ctx, `SELECT body FROM maps WHERE repo = ?`, repo).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return wire.TestMap{}, false, nil
+		return checks.TestMap{}, false, nil
 	}
 	if err != nil {
-		return wire.TestMap{}, false, err
+		return checks.TestMap{}, false, err
 	}
-	var m wire.TestMap
+	var m checks.TestMap
 	return m, true, json.Unmarshal([]byte(body), &m)
 }
 
 // Map gives the map of repo.
-func (b *Book) Map(repo string) (wire.TestMap, bool, error) {
+func (b *Book) Map(repo string) (checks.TestMap, bool, error) {
 	return getMap(context.Background(), b.db, repo)
 }
 
 // Maps gives the maps of the repos that start with prefix ("owner/" for an org), sorted by repo.
-func (b *Book) Maps(prefix string) ([]wire.TestMap, error) {
+func (b *Book) Maps(prefix string) ([]checks.TestMap, error) {
 	rows, err := b.db.Query(`SELECT body FROM maps WHERE substr(repo, 1, length(?)) = ? ORDER BY repo`, prefix, prefix)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wire.TestMap
+	var out []checks.TestMap
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var m wire.TestMap
+		var m checks.TestMap
 		if err := json.Unmarshal([]byte(body), &m); err != nil {
 			return nil, err
 		}
@@ -133,13 +135,13 @@ func (b *Book) Maps(prefix string) ([]wire.TestMap, error) {
 }
 
 // write runs fn in one transaction with the current map of repo.
-func (b *Book) write(repo string, fn func(tx *sql.Tx, cur wire.TestMap, found bool) error) error {
+func (b *Book) write(repo string, fn func(tx *sql.Tx, cur checks.TestMap, found bool) error) error {
 	ctx := context.Background()
 	tx, err := b.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
 	cur, found, err := getMap(ctx, tx, repo)
 	if err != nil {
 		return err
@@ -150,7 +152,7 @@ func (b *Book) write(repo string, fn func(tx *sql.Tx, cur wire.TestMap, found bo
 	return tx.Commit()
 }
 
-func saveMap(tx *sql.Tx, m wire.TestMap) error {
+func saveMap(tx *sql.Tx, m checks.TestMap) error {
 	body, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -160,39 +162,39 @@ func saveMap(tx *sql.Tx, m wire.TestMap) error {
 }
 
 // revise writes next as a new revision of the map, and drops the revisions past the last 100.
-func (b *Book) revise(tx *sql.Tx, cur, next wire.TestMap, by Actor, action wire.TestMapAction) (wire.TestMap, error) {
+func (b *Book) revise(tx *sql.Tx, cur, next checks.TestMap, by Actor, action checks.TestMapAction) (checks.TestMap, error) {
 	graphs, err := b.graphs(tx, next.Repo)
 	if err != nil {
-		return wire.TestMap{}, err
+		return checks.TestMap{}, err
 	}
 	if err := Check(next, graphs...); err != nil {
-		return wire.TestMap{}, fmt.Errorf("%w %v", ErrInvalid, err)
+		return checks.TestMap{}, fmt.Errorf("%w %v", ErrInvalid, err)
 	}
 	now := b.now().UTC()
 	next.Revision, next.UpdatedAt, next.UpdatedBy = cur.Revision+1, now, by.Name
 	summary := fmt.Sprintf("Test map of %s: %s (rev %d)", next.Repo, Diff(cur, next).Summary(), next.Revision)
-	if action == wire.MapCreated {
+	if action == checks.MapCreated {
 		summary = fmt.Sprintf("Test map of %s made (rev %d)", next.Repo, next.Revision)
 	}
-	rev := wire.TestMapRevision{Repo: next.Repo, Revision: next.Revision, At: now, ActorType: by.Type, Actor: by.Name, Via: by.Via,
+	rev := checks.TestMapRevision{Repo: next.Repo, Revision: next.Revision, At: now, ActorType: by.Type, Actor: by.Name, Via: by.Via,
 		Action: action, Summary: summary, Map: next}
 	body, err := json.Marshal(rev)
 	if err != nil {
-		return wire.TestMap{}, err
+		return checks.TestMap{}, err
 	}
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO revisions (repo, rev, body) VALUES (?, ?, ?)`, next.Repo, next.Revision, string(body)); err != nil {
-		return wire.TestMap{}, err
+		return checks.TestMap{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM revisions WHERE repo = ? AND rev <= ?`, next.Repo, next.Revision-keepRevisions); err != nil {
-		return wire.TestMap{}, err
+		return checks.TestMap{}, err
 	}
 	return next, saveMap(tx, next)
 }
 
 // Put writes next as revision base+1. A new map has base 0.
-func (b *Book) Put(repo string, base int, next wire.TestMap, by Actor, action wire.TestMapAction) (wire.TestMap, error) {
-	var out wire.TestMap
-	err := b.write(repo, func(tx *sql.Tx, cur wire.TestMap, found bool) error {
+func (b *Book) Put(repo string, base int, next checks.TestMap, by Actor, action checks.TestMapAction) (checks.TestMap, error) {
+	var out checks.TestMap
+	err := b.write(repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
 		if base != cur.Revision {
 			return ErrStale
 		}
@@ -208,7 +210,7 @@ func (b *Book) Put(repo string, base int, next wire.TestMap, by Actor, action wi
 }
 
 // History gives the revisions of repo, newest first. limit 0 is all.
-func (b *Book) History(repo string, limit int) ([]wire.TestMapRevision, error) {
+func (b *Book) History(repo string, limit int) ([]checks.TestMapRevision, error) {
 	if limit <= 0 || limit > keepRevisions {
 		limit = keepRevisions
 	}
@@ -217,13 +219,13 @@ func (b *Book) History(repo string, limit int) ([]wire.TestMapRevision, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []wire.TestMapRevision{}
+	out := []checks.TestMapRevision{}
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var r wire.TestMapRevision
+		var r checks.TestMapRevision
 		if err := json.Unmarshal([]byte(body), &r); err != nil {
 			return nil, err
 		}
@@ -233,54 +235,54 @@ func (b *Book) History(repo string, limit int) ([]wire.TestMapRevision, error) {
 }
 
 // Revision gives one revision of repo.
-func (b *Book) Revision(repo string, rev int) (wire.TestMapRevision, bool, error) {
+func (b *Book) Revision(repo string, rev int) (checks.TestMapRevision, bool, error) {
 	var body string
 	err := b.db.QueryRow(`SELECT body FROM revisions WHERE repo = ? AND rev = ?`, repo, rev).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return wire.TestMapRevision{}, false, nil
+		return checks.TestMapRevision{}, false, nil
 	}
 	if err != nil {
-		return wire.TestMapRevision{}, false, err
+		return checks.TestMapRevision{}, false, err
 	}
-	var r wire.TestMapRevision
+	var r checks.TestMapRevision
 	return r, true, json.Unmarshal([]byte(body), &r)
 }
 
 // Restore writes the map of revision rev as a new revision with the action restored. This is undo.
-func (b *Book) Restore(repo string, rev, base int, by Actor) (wire.TestMap, error) {
+func (b *Book) Restore(repo string, rev, base int, by Actor) (checks.TestMap, error) {
 	old, ok, err := b.Revision(repo, rev)
 	if err != nil {
-		return wire.TestMap{}, err
+		return checks.TestMap{}, err
 	}
 	if !ok {
-		return wire.TestMap{}, fmt.Errorf("%w The revision %d of %s is not kept.", ErrInvalid, rev, repo)
+		return checks.TestMap{}, fmt.Errorf("%w The revision %d of %s is not kept.", ErrInvalid, rev, repo) //nolint:staticcheck // a person reads the text
 	}
-	var out wire.TestMap
-	err = b.write(repo, func(tx *sql.Tx, cur wire.TestMap, _ bool) error {
+	var out checks.TestMap
+	err = b.write(repo, func(tx *sql.Tx, cur checks.TestMap, _ bool) error {
 		if base != cur.Revision {
 			return ErrStale
 		}
 		next := old.Map
 		next.Pending = cur.Pending
-		out, err = b.revise(tx, cur, next, by, wire.MapRestored)
+		out, err = b.revise(tx, cur, next, by, checks.MapRestored)
 		return err
 	})
 	return out, err
 }
 
 // Propose sets the pending proposal with no new revision. With no map, it makes revision 1 in the state off.
-func (b *Book) Propose(repo string, p wire.TestMapProposal, by Actor) (wire.TestMap, error) {
+func (b *Book) Propose(repo string, p checks.TestMapProposal, by Actor) (checks.TestMap, error) {
 	if p.At.IsZero() {
 		p.At = b.now().UTC()
 	}
-	if err := Check(wire.TestMap{Repo: repo, State: wire.TestMapActive, Suites: p.Suites}); err != nil {
-		return wire.TestMap{}, fmt.Errorf("%w %v", ErrInvalid, err)
+	if err := Check(checks.TestMap{Repo: repo, State: checks.TestMapActive, Suites: p.Suites}); err != nil {
+		return checks.TestMap{}, fmt.Errorf("%w %v", ErrInvalid, err)
 	}
-	var out wire.TestMap
-	err := b.write(repo, func(tx *sql.Tx, cur wire.TestMap, found bool) error {
+	var out checks.TestMap
+	err := b.write(repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
 		if !found {
 			var err error
-			cur, err = b.revise(tx, wire.TestMap{Repo: repo}, wire.TestMap{Repo: repo, State: wire.TestMapOff, Suites: []wire.TestMapSuite{}}, by, wire.MapCreated)
+			cur, err = b.revise(tx, checks.TestMap{Repo: repo}, checks.TestMap{Repo: repo, State: checks.TestMapOff, Suites: []checks.TestMapSuite{}}, by, checks.MapCreated)
 			if err != nil {
 				return err
 			}
@@ -294,9 +296,9 @@ func (b *Book) Propose(repo string, p wire.TestMapProposal, by Actor) (wire.Test
 
 // Decide approves or rejects the proposal. Approve: the suites (edited, else the proposal) become the map and the map is active.
 // Reject: the proposal goes away with no new revision.
-func (b *Book) Decide(repo string, base int, approve bool, edited []wire.TestMapSuite, by Actor) (wire.TestMap, error) {
-	var out wire.TestMap
-	err := b.write(repo, func(tx *sql.Tx, cur wire.TestMap, found bool) error {
+func (b *Book) Decide(repo string, base int, approve bool, edited []checks.TestMapSuite, by Actor) (checks.TestMap, error) {
+	var out checks.TestMap
+	err := b.write(repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
 		if !found || cur.Pending == nil {
 			return ErrNoProposal
 		}
@@ -313,25 +315,25 @@ func (b *Book) Decide(repo string, base int, approve bool, edited []wire.TestMap
 			suites = cur.Pending.Suites
 		}
 		var err error
-		out, err = b.revise(tx, cur, wire.TestMap{Repo: repo, State: wire.TestMapActive, Suites: suites}, by, wire.MapApproved)
+		out, err = b.revise(tx, cur, checks.TestMap{Repo: repo, State: checks.TestMapActive, Suites: suites}, by, checks.MapApproved)
 		return err
 	})
 	return out, err
 }
 
-func (b *Book) graphs(q querier, repo string) ([]wire.TestGraph, error) {
+func (b *Book) graphs(q querier, repo string) ([]checks.TestGraph, error) {
 	rows, err := q.QueryContext(context.Background(), `SELECT body FROM graphs WHERE repo = ? ORDER BY suite`, repo)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wire.TestGraph
+	var out []checks.TestGraph
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var g wire.TestGraph
+		var g checks.TestGraph
 		if err := json.Unmarshal([]byte(body), &g); err != nil {
 			return nil, err
 		}
@@ -341,17 +343,17 @@ func (b *Book) graphs(q querier, repo string) ([]wire.TestGraph, error) {
 }
 
 // Graphs gives the newest graph of each suite of repo.
-func (b *Book) Graphs(repo string) ([]wire.TestGraph, error) { return b.graphs(b.db, repo) }
+func (b *Book) Graphs(repo string) ([]checks.TestGraph, error) { return b.graphs(b.db, repo) }
 
 // PutGraph keeps g when it is newer than the graph of its suite, and gives the unit change.
-func (b *Book) PutGraph(g wire.TestGraph) (Change, error) {
+func (b *Book) PutGraph(g checks.TestGraph) (Change, error) {
 	if g.Repo == "" || g.Suite == "" {
-		return Change{}, fmt.Errorf("%w The graph needs a repo and a suite.", ErrInvalid)
+		return Change{}, fmt.Errorf("%w The graph needs a repo and a suite.", ErrInvalid) //nolint:staticcheck // a person reads the text
 	}
 	var ch Change
-	err := b.write(g.Repo, func(tx *sql.Tx, _ wire.TestMap, _ bool) error {
+	err := b.write(g.Repo, func(tx *sql.Tx, _ checks.TestMap, _ bool) error {
 		var body string
-		var old wire.TestGraph
+		var old checks.TestGraph
 		err := tx.QueryRow(`SELECT body FROM graphs WHERE repo = ? AND suite = ?`, g.Repo, g.Suite).Scan(&body)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -377,7 +379,7 @@ func (b *Book) PutGraph(g wire.TestGraph) (Change, error) {
 }
 
 // PutUnmapped keeps the newest unmapped count of repo. A refresh on a checkout sends it.
-func (b *Book) PutUnmapped(repo string, u wire.TestUnmapped) error {
+func (b *Book) PutUnmapped(repo string, u checks.TestUnmapped) error {
 	body, err := json.Marshal(u)
 	if err != nil {
 		return err
@@ -387,7 +389,7 @@ func (b *Book) PutUnmapped(repo string, u wire.TestUnmapped) error {
 }
 
 // Unmapped gives the newest unmapped count of repo, or nil.
-func (b *Book) Unmapped(repo string) (*wire.TestUnmapped, error) {
+func (b *Book) Unmapped(repo string) (*checks.TestUnmapped, error) {
 	var body string
 	err := b.db.QueryRow(`SELECT body FROM unmapped WHERE repo = ?`, repo).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -396,13 +398,13 @@ func (b *Book) Unmapped(repo string) (*wire.TestUnmapped, error) {
 	if err != nil {
 		return nil, err
 	}
-	var u wire.TestUnmapped
+	var u checks.TestUnmapped
 	return &u, json.Unmarshal([]byte(body), &u)
 }
 
 // View gives the map of repo with its graphs, its unmapped count and its suspects.
-func (b *Book) View(m wire.TestMap) (wire.TestMapView, error) {
-	v := wire.TestMapView{TestMap: m}
+func (b *Book) View(m checks.TestMap) (checks.TestMapView, error) {
+	v := checks.TestMapView{TestMap: m}
 	var err error
 	if v.Graphs, err = b.Graphs(m.Repo); err != nil {
 		return v, err
@@ -415,7 +417,7 @@ func (b *Book) View(m wire.TestMap) (wire.TestMapView, error) {
 }
 
 // AddSuspect keeps a suspect for 35 days.
-func (b *Book) AddSuspect(s wire.TestSuspect, repo string) error {
+func (b *Book) AddSuspect(s checks.TestSuspect, repo string) error {
 	if s.At.IsZero() {
 		s.At = b.now()
 	}
@@ -428,16 +430,16 @@ func (b *Book) AddSuspect(s wire.TestSuspect, repo string) error {
 }
 
 // Suspects gives the suspects of the last 35 days of repo, newest first.
-func (b *Book) Suspects(repo string) ([]wire.TestSuspect, error) {
+func (b *Book) Suspects(repo string) ([]checks.TestSuspect, error) {
 	rows, err := b.db.Query(`SELECT suite, unit, run, at FROM suspects WHERE repo = ? AND at >= ? ORDER BY at DESC`,
 		repo, b.now().Add(-keepSuspects).UnixMilli())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wire.TestSuspect
+	var out []checks.TestSuspect
 	for rows.Next() {
-		var s wire.TestSuspect
+		var s checks.TestSuspect
 		var at int64
 		if err := rows.Scan(&s.Suite, &s.Unit, &s.Run, &at); err != nil {
 			return nil, err
@@ -449,57 +451,47 @@ func (b *Book) Suspects(repo string) ([]wire.TestSuspect, error) {
 }
 
 // DefaultSettings are the Verify settings of a repo with no record: warn before a push, no CI jobs.
-func DefaultSettings(repo string) wire.VerifyRepoSettings {
-	return wire.VerifyRepoSettings{Repo: repo, PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+func DefaultSettings(repo string) checks.VerifyRepoSettings {
+	return checks.VerifyRepoSettings{Repo: repo, PushCheck: checks.PushCheckWarn, Jobs: []checks.VerifyJobCover{}}
 }
 
 // Settings gives the Verify settings of repo.
-func (b *Book) Settings(repo string) (wire.VerifyRepoSettings, error) {
+func (b *Book) Settings(repo string) (checks.VerifyRepoSettings, error) {
 	var body string
 	err := b.db.QueryRow(`SELECT body FROM settings WHERE repo = ?`, repo).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultSettings(repo), nil
 	}
 	if err != nil {
-		return wire.VerifyRepoSettings{}, err
+		return checks.VerifyRepoSettings{}, err
 	}
-	var s wire.VerifyRepoSettings
+	var s checks.VerifyRepoSettings
 	return s, json.Unmarshal([]byte(body), &s)
 }
 
 // PutSettings writes the Verify settings of s.Repo.
-func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoSettings, error) {
+func (b *Book) PutSettings(s checks.VerifyRepoSettings, _ Actor) (checks.VerifyRepoSettings, error) {
 	if !strings.Contains(s.Repo, "/") {
-		return s, fmt.Errorf("%w Give the repo as owner/name.", ErrInvalid)
+		return s, fmt.Errorf("%w Give the repo as owner/name.", ErrInvalid) //nolint:staticcheck // a person reads the text
 	}
 	switch s.PushCheck {
-	case wire.PushCheckWarn, wire.PushCheckBlock, wire.PushCheckOff:
+	case checks.PushCheckWarn, checks.PushCheckBlock, checks.PushCheckOff:
 	case "":
-		s.PushCheck = wire.PushCheckWarn
+		s.PushCheck = checks.PushCheckWarn
 	default:
-		return s, fmt.Errorf("%w The push check %q is not known.", ErrInvalid, s.PushCheck)
+		return s, fmt.Errorf("%w The push check %q is not known.", ErrInvalid, s.PushCheck) //nolint:staticcheck // a person reads the text
 	}
-	if len(s.Jobs) > maxJobs {
-		return s, fmt.Errorf("%w Give at most %d CI jobs.", ErrInvalid, maxJobs)
+	if err := checkJobs(s.Jobs); err != nil {
+		return s, err
 	}
-	for _, j := range s.Jobs {
-		if j.Job == "" || j.Job == "*" && j.Workflow == "" {
-			return s, fmt.Errorf("%w Each CI job needs a name. The job * needs a workflow.", ErrInvalid)
-		}
-		for _, c := range j.Commands {
-			if strings.TrimSpace(c) == "" {
-				return s, fmt.Errorf("%w The CI job %s has an empty command.", ErrInvalid, j.Name())
-			}
-		}
-	}
-	oses, err := wire.ParseVerifyOS(s.OS)
+	oses, err := checks.ParseVerifyOS(s.OS)
 	if err != nil {
 		return s, fmt.Errorf("%w %s", ErrInvalid, err)
 	}
 	s.OS = oses
 	for _, l := range s.Links {
 		if !validLink(l) {
-			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l)
+			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if s.Pins, err = normalizePins(s.Pins); err != nil {
@@ -509,26 +501,44 @@ func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoS
 		return s, fmt.Errorf("%w %s", ErrInvalid, err)
 	}
 	if s.Jobs == nil {
-		s.Jobs = []wire.VerifyJobCover{}
+		s.Jobs = []checks.VerifyJobCover{}
 	}
 	now := b.now().UTC()
 	s.UpdatedAt = &now
 	return s, b.saveSettings(s)
 }
 
+// checkJobs refuses CI jobs that the settings cannot hold.
+func checkJobs(jobs []checks.VerifyJobCover) error {
+	if len(jobs) > maxJobs {
+		return fmt.Errorf("%w Give at most %d CI jobs.", ErrInvalid, maxJobs) //nolint:staticcheck // a person reads the text
+	}
+	for _, j := range jobs {
+		if j.Job == "" || j.Job == "*" && j.Workflow == "" {
+			return fmt.Errorf("%w Each CI job needs a name. The job * needs a workflow.", ErrInvalid) //nolint:staticcheck // a person reads the text
+		}
+		for _, c := range j.Commands {
+			if strings.TrimSpace(c) == "" {
+				return fmt.Errorf("%w The CI job %s has an empty command.", ErrInvalid, j.Name()) //nolint:staticcheck // a person reads the text
+			}
+		}
+	}
+	return nil
+}
+
 // normalizeWrappers cleans each path and gives the list sorted with no duplicates. An empty list is nil.
 func normalizeWrappers(paths []string) ([]string, error) {
 	if len(paths) > maxWrappers {
-		return nil, fmt.Errorf("Give at most %d test scripts.", maxWrappers)
+		return nil, fmt.Errorf("Give at most %d test scripts.", maxWrappers) //nolint:staticcheck // a person reads the text
 	}
 	var out []string
 	for _, p := range paths {
 		c := path.Clean(strings.TrimSpace(p))
 		switch {
 		case strings.TrimSpace(p) == "":
-			return nil, errors.New("A test script has an empty path.")
+			return nil, errors.New("A test script has an empty path.") //nolint:staticcheck // a person reads the text
 		case path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../"):
-			return nil, fmt.Errorf("The test script %q must be a path from the repo root.", p)
+			return nil, fmt.Errorf("The test script %q must be a path from the repo root.", p) //nolint:staticcheck // a person reads the text
 		}
 		out = append(out, c)
 	}
@@ -539,20 +549,20 @@ func normalizeWrappers(paths []string) ([]string, error) {
 // normalizePins checks each pin and gives the list as name@version, sorted by tool. An empty list is nil.
 func normalizePins(pins []string) ([]string, error) {
 	if len(pins) > maxPins {
-		return nil, fmt.Errorf("Give at most %d pins.", maxPins)
+		return nil, fmt.Errorf("Give at most %d pins.", maxPins) //nolint:staticcheck // a person reads the text
 	}
-	var parsed []wire.VerifyToolchain
+	var parsed []checks.VerifyToolchain
 	for _, p := range pins {
-		t, err := wire.ParseVerifyPin(p)
+		t, err := checks.ParseVerifyPin(p)
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(parsed, func(x wire.VerifyToolchain) bool { return x.Name == t.Name }) {
-			return nil, fmt.Errorf("The tool %s has two pins.", t.Name)
+		if slices.ContainsFunc(parsed, func(x checks.VerifyToolchain) bool { return x.Name == t.Name }) {
+			return nil, fmt.Errorf("The tool %s has two pins.", t.Name) //nolint:staticcheck // a person reads the text
 		}
 		parsed = append(parsed, t)
 	}
-	slices.SortFunc(parsed, func(a, b wire.VerifyToolchain) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(parsed, func(a, b checks.VerifyToolchain) int { return strings.Compare(a.Name, b.Name) })
 	var out []string
 	for _, t := range parsed {
 		out = append(out, t.Name+"@"+t.Version)
@@ -575,7 +585,7 @@ func validLink(l string) bool {
 	return ok && linkSegment.MatchString(owner) && linkSegment.MatchString(name)
 }
 
-func (b *Book) saveSettings(s wire.VerifyRepoSettings) error {
+func (b *Book) saveSettings(s checks.VerifyRepoSettings) error {
 	body, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -585,14 +595,14 @@ func (b *Book) saveSettings(s wire.VerifyRepoSettings) error {
 }
 
 // Export gives all maps, revisions and settings, for a new home.
-func (b *Book) Export() (wire.TestMapExport, error) {
-	out := wire.TestMapExport{Maps: []wire.TestMap{}, Revisions: []wire.TestMapRevision{}, Settings: []wire.VerifyRepoSettings{}}
+func (b *Book) Export() (checks.TestMapExport, error) {
+	out := checks.TestMapExport{Maps: []checks.TestMap{}, Revisions: []checks.TestMapRevision{}, Settings: []checks.VerifyRepoSettings{}}
 	var err error
 	if out.Maps, err = b.Maps(""); err != nil {
 		return out, err
 	}
 	if out.Maps == nil {
-		out.Maps = []wire.TestMap{}
+		out.Maps = []checks.TestMap{}
 	}
 	for _, m := range out.Maps {
 		revs, err := b.History(m.Repo, 0)
@@ -608,7 +618,7 @@ func (b *Book) Export() (wire.TestMapExport, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var body string
-		var s wire.VerifyRepoSettings
+		var s checks.VerifyRepoSettings
 		if err := rows.Scan(&body); err != nil {
 			return out, err
 		}
@@ -621,10 +631,10 @@ func (b *Book) Export() (wire.TestMapExport, error) {
 }
 
 // Import adds the maps, revisions and settings of an export. A map with a lower revision than the one here stays out.
-func (b *Book) Import(e wire.TestMapExport) (int, error) {
+func (b *Book) Import(e checks.TestMapExport) (int, error) {
 	n := 0
 	for _, m := range e.Maps {
-		err := b.write(m.Repo, func(tx *sql.Tx, cur wire.TestMap, found bool) error {
+		err := b.write(m.Repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
 			if found && cur.Revision > m.Revision {
 				return nil
 			}
@@ -654,33 +664,25 @@ func (b *Book) Import(e wire.TestMapExport) (int, error) {
 	return n, nil
 }
 
-// TakeHome implements group.HomeTaker. It copies GET /v1/test-maps/export of the old home.
+// TakeHome implements fleet.HomeTaker. It copies GET /v1/test-maps/export of the old home.
 // When the old home is offline, it seeds the maps from the map cache of this daemon.
 func (b *Book) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
-	client := b.Client
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
 	seed := func() (int, bool, error) {
 		c := readCache(b.CachePath)
-		n, err := b.Import(wire.TestMapExport{Maps: c.maps()})
+		n, err := b.Import(checks.TestMapExport{Maps: c.maps()})
 		return n, true, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/test-maps/export", nil)
-	if err != nil {
-		return seed()
+	var data []byte
+	err = b.Peers.Do(ctx, "GET", base+"/v1/test-maps/export", token, nil, &data)
+	switch {
+	case errors.Is(err, app.ErrDown) && errors.Is(ctx.Err(), context.Canceled):
+		return 0, false, ctx.Err()
+	case err != nil && !errors.Is(err, app.ErrBadAnswer):
+		return seed() // also at the time limit of a recovery, and for an answer that is not 2xx
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return 0, false, ctx.Err()
-		}
-		return seed() // also at the time limit of a recovery
-	}
-	defer resp.Body.Close()
-	var e wire.TestMapExport
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 64<<20)).Decode(&e) != nil {
+	// The decoder reads the first value, so a cut answer that holds all of it is good.
+	var e checks.TestMapExport
+	if json.NewDecoder(bytes.NewReader(data)).Decode(&e) != nil {
 		return seed()
 	}
 	n, err := b.Import(e)

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // Runner runs a child process. proc.Local is the real one.
@@ -25,19 +25,19 @@ type Match struct {
 // Adapter reads the test units of one build system.
 // Paths in a graph and in the argument changed are from the suite root. The selector adds the root.
 type Adapter interface {
-	Kind() wire.TestMapKind
+	Kind() checks.TestMapKind
 	// Detect gives the suite roots from the file list of the repo.
 	Detect(files []string) []string
 	// Manifests gives the globs, from the repo root, whose change makes the graph of the suite at root stale.
 	Manifests(root string) []string
 	// Build reads the graph of the suite in dir. It sets Units, Imports and Kind; the selector sets the rest.
-	Build(ctx context.Context, dir string) (wire.TestGraph, error)
+	Build(ctx context.Context, dir string) (checks.TestGraph, error)
 	// Stale tells if a change in the files changed (from the suite root) needs a new graph, when the manifests are the same.
-	Stale(ctx context.Context, dir string, g wire.TestGraph, changed []string) (bool, error)
+	Stale(ctx context.Context, dir string, g checks.TestGraph, changed []string) (bool, error)
 	// Match reads the test command. ok is false for a command that the adapter cannot select tests for.
 	Match(argv []string) (Match, bool)
 	// Rewrite gives the command that runs only units.
-	Rewrite(argv []string, m Match, units []wire.TestGraphUnit) []string
+	Rewrite(argv []string, m Match, units []checks.TestGraphUnit) []string
 	// Results reads the output of a run and gives the units that passed and failed.
 	Results(output []byte) (passed, failed []string)
 }

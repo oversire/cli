@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // cannedRunner gives a recorded output for each program and keeps the calls.
@@ -45,7 +45,7 @@ func TestXcodeBuild(t *testing.T) {
 	if !reflect.DeepEqual(app.Deps, []string{"App", "Core"}) {
 		t.Fatalf("deps = %v", app.Deps)
 	}
-	want := []wire.TestRead{
+	want := []checks.TestRead{
 		{Path: "App"},
 		{Path: "App.xcodeproj/project.pbxproj"},
 		{Path: "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"},
@@ -87,7 +87,7 @@ func TestXcodeMatch(t *testing.T) {
 }
 
 func TestXcodeRewrite(t *testing.T) {
-	units := []wire.TestGraphUnit{{Name: "UITests", Label: "App"}, {Name: "AppTests", Label: "App,Fast"}}
+	units := []checks.TestGraphUnit{{Name: "UITests", Label: "App"}, {Name: "AppTests", Label: "App,Fast"}}
 	argv := []string{"xcodebuild", "-scheme", "App", "test"}
 	got := newXcode(nil).Rewrite(argv, Match{Whole: true}, units)
 	want := []string{"xcodebuild", "-scheme", "App", "test", "-only-testing:AppTests", "-only-testing:UITests"}

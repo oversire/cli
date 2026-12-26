@@ -34,6 +34,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
 	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
@@ -63,7 +64,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/verify"
@@ -341,7 +341,7 @@ type parts struct {
 	verifyOutbox *verify.Outbox
 	broker       *verify.Broker
 	testMaps     *testmap.Book
-	mapRoutes    *testmap.Routes
+	mapRoutes    *webserver.TestMapRoutes
 
 	// buildReviewRoutes
 	arborKeeper *arbor.Keeper

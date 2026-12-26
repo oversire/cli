@@ -5,71 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/oversire/cli/internal/ai"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // promptBudget is the most outline characters that go into one prompt.
 const promptBudget = 12_000
-
-// ask makes an AI draft, or a check, of the map of a repo and keeps it as the proposal. It ports TestMapPrompts of
-// the app.
-func (rt *Routes) ask(w http.ResponseWriter, r *http.Request) {
-	if rt.AI == nil {
-		server.WriteError(w, http.StatusNotImplemented, "This daemon has no AI engine.")
-		return
-	}
-	mode := r.URL.Query().Get("mode")
-	if mode == "" {
-		mode = "draft"
-	}
-	if mode != "draft" && mode != "check" {
-		server.WriteError(w, http.StatusBadRequest, `The mode is "draft" or "check".`)
-		return
-	}
-	repo, dir, ok := rt.checkout(w, r)
-	if !ok {
-		return
-	}
-	outline, err := Outline(r.Context(), rt.git, dir, outlineLimit)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	current, _, err := rt.book.Map(repo)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	graphs, err := rt.book.Graphs(repo)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	suspects, err := rt.book.Suspects(repo)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	res, err := rt.AI(r.Context(), wire.AITask{Schema: 1, ID: "testMap:" + repo, Kind: "testMap",
-		Input: askInput(outline, current.Suites, graphs, suspects, mode)})
-	if err != nil {
-		server.WriteError(w, http.StatusConflict, err.Error())
-		return
-	}
-	suites, notes, err := parseSuites(res.Text, graphs)
-	if err != nil {
-		server.WriteError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	rt.keep(w, r, repo, wire.TestMapProposal{Mode: mode, Base: current.Revision, Suites: suites, Notes: notes, Engine: res.Engine})
-}
 
 // reply is the shape of the answer of the prompt testMap. The current map goes into the prompt in the same shape,
 // with its keys in order.
@@ -99,7 +44,8 @@ type replyUnit struct {
 	Name  string   `json:"name"`
 }
 
-func askInput(o wire.TestMapOutline, current []wire.TestMapSuite, graphs []wire.TestGraph, suspects []wire.TestSuspect, mode string) wire.AIInput {
+// AskInput gives the input of the AI task testMap. mode is "draft" or "check".
+func AskInput(o checks.TestMapOutline, current []checks.TestMapSuite, graphs []checks.TestGraph, suspects []checks.TestSuspect, mode string) ai.AIInput {
 	ctx := map[string]string{"mode": mode, "ciCommands": strings.Join(o.CICommands, "\n")}
 	if len(current) > 0 {
 		suites := make([]replySuite, len(current))
@@ -138,11 +84,11 @@ func askInput(o wire.TestMapOutline, current []wire.TestMapSuite, graphs []wire.
 		lines = append(lines, fmt.Sprintf("- %s %s failed in run %s on %s", s.Suite, s.Unit, s.Run, s.At.UTC().Format("2006-01-02")))
 	}
 	ctx["suspects"] = strings.Join(lines, "\n")
-	return wire.AIInput{Text: outlineText(o, promptBudget), Context: ctx}
+	return ai.AIInput{Text: outlineText(o, promptBudget), Context: ctx}
 }
 
 // outlineText gives the paths that fit the budget. A cut outline ends with the file count of each folder.
-func outlineText(o wire.TestMapOutline, budget int) string {
+func outlineText(o checks.TestMapOutline, budget int) string {
 	size := utf8.RuneCountInString
 	all := strings.Join(o.Paths, "\n")
 	if size(all) <= budget && !o.Truncated {
@@ -171,48 +117,49 @@ func outlineText(o wire.TestMapOutline, budget int) string {
 	return out + "\n(The list of paths is cut.)" + tail
 }
 
-var suiteKinds = []wire.TestMapKind{wire.TestMapSwiftPM, wire.TestMapGo, wire.TestMapXcode, wire.TestMapNode,
-	wire.TestMapCargo, wire.TestMapAI, wire.TestMapManual}
+//nolint:gochecknoglobals // a list that no one writes
+var suiteKinds = []checks.TestMapKind{checks.TestMapSwiftPM, checks.TestMapGo, checks.TestMapXcode, checks.TestMapNode,
+	checks.TestMapCargo, checks.TestMapAI, checks.TestMapManual}
 
-// parseSuites reads the suites of an AI reply. It refuses suites that a map cannot hold.
-func parseSuites(text string, graphs []wire.TestGraph) ([]wire.TestMapSuite, []string, error) {
+// ParseSuites reads the suites of an AI reply. It refuses suites that a map cannot hold.
+func ParseSuites(text string, graphs []checks.TestGraph) ([]checks.TestMapSuite, []string, error) {
 	raw, ok := ai.Object(text)
 	if !ok {
-		return nil, nil, errors.New("The reply is not a JSON object.")
+		return nil, nil, errors.New("The reply is not a JSON object.") //nolint:staticcheck // a person reads the text
 	}
 	var in reply
 	if json.Unmarshal(raw, &in) != nil {
-		return nil, nil, errors.New("The reply does not have the shape of a test map.")
+		return nil, nil, errors.New("The reply does not have the shape of a test map.") //nolint:staticcheck // a person reads the text
 	}
 	if len(in.Suites) == 0 {
-		return nil, nil, errors.New("The reply has no suites.")
+		return nil, nil, errors.New("The reply has no suites.") //nolint:staticcheck // a person reads the text
 	}
-	var suites []wire.TestMapSuite
+	var suites []checks.TestMapSuite
 	for _, s := range in.Suites {
-		kind, root := wire.TestMapKind(s.Kind), s.Root
+		kind, root := checks.TestMapKind(s.Kind), s.Root
 		if kind == "" {
-			kind = wire.TestMapAI
+			kind = checks.TestMapAI
 		}
 		if !slices.Contains(suiteKinds, kind) {
-			return nil, nil, fmt.Errorf("Unknown suite kind %s.", kind)
+			return nil, nil, fmt.Errorf("Unknown suite kind %s.", kind) //nolint:staticcheck // a person reads the text
 		}
 		if root == "" {
 			root = "."
 		}
-		suite := wire.TestMapSuite{ID: string(kind) + ":" + root, Kind: kind, Root: root, Command: s.Command}
+		suite := checks.TestMapSuite{ID: string(kind) + ":" + root, Kind: kind, Root: root, Command: s.Command}
 		for _, u := range s.Units {
-			suite.Units = append(suite.Units, wire.TestMapUnit{Name: u.Name, Globs: u.Globs, Args: u.Args})
+			suite.Units = append(suite.Units, checks.TestMapUnit{Name: u.Name, Globs: u.Globs, Args: u.Args})
 		}
 		for _, r := range s.Rules {
-			rule := wire.TestMapRule{Glob: r.Glob, Target: wire.TestMapTarget(r.Target), Source: wire.SourceAI, Note: r.Note}
-			if rule.Target == wire.TargetUnits {
+			rule := checks.TestMapRule{Glob: r.Glob, Target: checks.TestMapTarget(r.Target), Source: checks.SourceAI, Note: r.Note}
+			if rule.Target == checks.TargetUnits {
 				rule.Units = r.Units
 			}
 			suite.Rules = append(suite.Rules, rule)
 		}
 		suites = append(suites, suite)
 	}
-	if err := Check(wire.TestMap{State: wire.TestMapActive, Suites: suites}, graphs...); err != nil {
+	if err := Check(checks.TestMap{State: checks.TestMapActive, Suites: suites}, graphs...); err != nil {
 		return nil, nil, err
 	}
 	return suites, slices.DeleteFunc(in.Notes, func(n string) bool { return n == "" }), nil

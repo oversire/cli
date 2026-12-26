@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 func TestMatchGlob(t *testing.T) {
@@ -42,28 +42,28 @@ func TestMatchGlob(t *testing.T) {
 }
 
 func TestCheckMap(t *testing.T) {
-	ok := wire.TestMap{Repo: "o/r", State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: ".", Rules: DefaultRules()}}}
+	ok := checks.TestMap{Repo: "o/r", State: checks.TestMapActive, Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: ".", Rules: DefaultRules()}}}
 	if err := Check(ok); err != nil {
 		t.Fatal(err)
 	}
 	bad := ok
-	bad.Suites = []wire.TestMapSuite{{ID: "ai:.", Kind: wire.TestMapAI, Root: ".", Command: []string{"make", "test"},
-		Units: []wire.TestMapUnit{{Name: "a", Globs: []string{"a/**"}}, {Name: "a", Globs: []string{"b/**"}}}}}
+	bad.Suites = []checks.TestMapSuite{{ID: "ai:.", Kind: checks.TestMapAI, Root: ".", Command: []string{"make", "test"},
+		Units: []checks.TestMapUnit{{Name: "a", Globs: []string{"a/**"}}, {Name: "a", Globs: []string{"b/**"}}}}}
 	if Check(bad) == nil {
 		t.Error("two units with one name")
 	}
 	bad.Suites[0].Units = bad.Suites[0].Units[:1]
-	bad.Suites[0].Rules = []wire.TestMapRule{{Glob: "x/**", Target: wire.TargetUnits, Units: []string{"nope"}}}
+	bad.Suites[0].Rules = []checks.TestMapRule{{Glob: "x/**", Target: checks.TargetUnits, Units: []string{"nope"}}}
 	if Check(bad) == nil {
 		t.Error("a rule names an unknown unit")
 	}
 }
 
 func TestDiffSummary(t *testing.T) {
-	a := wire.TestMap{Suites: []wire.TestMapSuite{{ID: "go:.", Rules: DefaultRules()}}}
+	a := checks.TestMap{Suites: []checks.TestMapSuite{{ID: "go:.", Rules: DefaultRules()}}}
 	b := a
-	b.Suites = []wire.TestMapSuite{{ID: "go:.", Rules: append(DefaultRules(), wire.TestMapRule{Glob: "scripts/**", Target: wire.TargetNone},
-		wire.TestMapRule{Glob: "wire/**", Target: wire.TargetUnits, Units: []string{"wire"}})}}
+	b.Suites = []checks.TestMapSuite{{ID: "go:.", Rules: append(DefaultRules(), checks.TestMapRule{Glob: "scripts/**", Target: checks.TargetNone},
+		checks.TestMapRule{Glob: "wire/**", Target: checks.TargetUnits, Units: []string{"wire"}})}}
 	ch := Diff(a, b)
 	if ch.Summary() != "2 rules added" || len(ch.Added()) != 2 || ch.Added()[1] != "go:. wire/** -> wire" {
 		t.Fatalf("change %+v %q", ch, ch.Summary())
@@ -93,12 +93,12 @@ func TestDetect(t *testing.T) {
 }
 
 func TestAISuiteRewrite(t *testing.T) {
-	units := []wire.TestGraphUnit{{Name: "api", Args: []string{"TEST=api"}}, {Name: "web", Args: []string{"TEST=web"}}}
+	units := []checks.TestGraphUnit{{Name: "api", Args: []string{"TEST=api"}}, {Name: "web", Args: []string{"TEST=web"}}}
 	got := aiSuite{}.Rewrite([]string{"make", "test"}, Match{Whole: true}, units)
 	if strings.Join(got, " ") != "make test TEST=api TEST=web" {
 		t.Fatalf("argv %v", got)
 	}
-	got = aiSuite{}.Rewrite([]string{"make", "test"}, Match{Whole: true}, []wire.TestGraphUnit{{Name: "all"}})
+	got = aiSuite{}.Rewrite([]string{"make", "test"}, Match{Whole: true}, []checks.TestGraphUnit{{Name: "all"}})
 	if strings.Join(got, " ") != "make test" {
 		t.Fatalf("argv %v", got)
 	}
@@ -121,7 +121,7 @@ func TestSwiftPMBuild(t *testing.T) {
 	if i := slices.Index(run.calls[0], "--ignore-lock"); i < 0 || i > slices.Index(run.calls[0], "describe") {
 		t.Fatalf("describe waits for the build lock: %v", run.calls[0])
 	}
-	var contract *wire.TestGraphUnit
+	var contract *checks.TestGraphUnit
 	for i := range g.Units {
 		if g.Units[i].Name == "ContractTests" {
 			contract = &g.Units[i]
@@ -130,9 +130,9 @@ func TestSwiftPMBuild(t *testing.T) {
 	if contract == nil {
 		t.Fatalf("no ContractTests in %d units", len(g.Units))
 	}
-	if !slices.Contains(contract.Reads, wire.TestRead{Path: "Tests/ContractTests", Deep: true}) ||
-		!slices.Contains(contract.Reads, wire.TestRead{Path: "Sources/OverSireCore", Deep: true}) ||
-		!slices.Contains(contract.Reads, wire.TestRead{Path: "Package.swift"}) {
+	if !slices.Contains(contract.Reads, checks.TestRead{Path: "Tests/ContractTests", Deep: true}) ||
+		!slices.Contains(contract.Reads, checks.TestRead{Path: "Sources/OverSireCore", Deep: true}) ||
+		!slices.Contains(contract.Reads, checks.TestRead{Path: "Package.swift"}) {
 		t.Fatalf("reads %+v", contract.Reads)
 	}
 	for _, u := range g.Units {
@@ -151,7 +151,7 @@ func TestSwiftPMMatchRewrite(t *testing.T) {
 	if _, ok := a.Match([]string{"swift", "test", "--filter", "X"}); ok {
 		t.Error("swift test --filter X matched")
 	}
-	got := a.Rewrite([]string{"swift", "test"}, m, []wire.TestGraphUnit{{Name: "B"}, {Name: "A"}})
+	got := a.Rewrite([]string{"swift", "test"}, m, []checks.TestGraphUnit{{Name: "B"}, {Name: "A"}})
 	if strings.Join(got, " ") != `swift test --filter ^(A|B)\.` {
 		t.Fatalf("argv %v", got)
 	}
@@ -189,7 +189,7 @@ func TestGoBuild(t *testing.T) {
 	if b.Label != "example.com/m/b" || !slices.Equal(b.Args, []string{"./b"}) {
 		t.Fatalf("b %+v", b)
 	}
-	for _, r := range []wire.TestRead{{Path: "b"}, {Path: "b/testdata", Deep: true}, {Path: "a"}, {Path: "c"}, {Path: "go.mod"}} {
+	for _, r := range []checks.TestRead{{Path: "b"}, {Path: "b/testdata", Deep: true}, {Path: "a"}, {Path: "c"}, {Path: "go.mod"}} {
 		if !slices.Contains(b.Reads, r) {
 			t.Errorf("b reads %+v, not %+v", b.Reads, r)
 		}
@@ -211,7 +211,7 @@ func TestGoStale(t *testing.T) {
 	}
 	write("go.mod", "module example.com/m\n")
 	write("b/b.go", "package b\nimport \"example.com/m/a\"\nvar X = a.Y + 1\n")
-	g := wire.TestGraph{Imports: map[string][]string{"a": nil, "b": {"a"}, "c": nil}}
+	g := checks.TestGraph{Imports: map[string][]string{"a": nil, "b": {"a"}, "c": nil}}
 	a := newGoList(nil)
 	if stale, err := a.Stale(context.Background(), dir, g, []string{"b/b.go"}); err != nil || stale {
 		t.Fatalf("a body edit: %v %v", stale, err)
@@ -238,7 +238,7 @@ func TestGoMatch(t *testing.T) {
 	if _, ok := a.Match([]string{"go", "test", "example.com/m/a"}); ok {
 		t.Error("an import path matched")
 	}
-	got := a.Rewrite([]string{"go", "test", "-race", "./...", "-args", "-v"}, m, []wire.TestGraphUnit{{Name: "b"}, {Name: "."}})
+	got := a.Rewrite([]string{"go", "test", "-race", "./...", "-args", "-v"}, m, []checks.TestGraphUnit{{Name: "b"}, {Name: "."}})
 	if strings.Join(got, " ") != "go test -race . ./b -args -v" {
 		t.Fatalf("argv %v", got)
 	}

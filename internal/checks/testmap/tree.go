@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // Git runs git in a folder. proc.Git is the real one. The output has no last line end.
@@ -39,6 +39,24 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 	if err != nil && !strings.Contains(err.Error(), "Not a valid object name") {
 		return nil, err
 	}
+	t.addHead(out)
+	st, err := git.Run(ctx, root, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames")
+	if err != nil {
+		return nil, err
+	}
+	present, err := t.addLinks(statusPaths(st))
+	if err != nil {
+		return nil, err
+	}
+	if err := t.hashFiles(ctx, present); err != nil {
+		return nil, err
+	}
+	t.index()
+	return t, nil
+}
+
+// addHead takes the blobs of the ls-tree output.
+func (t *Tree) addHead(out string) {
 	for _, e := range strings.Split(out, "\x00") {
 		meta, p, ok := strings.Cut(e, "\t")
 		if !ok {
@@ -48,10 +66,10 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 			t.blobs[p] = f[2]
 		}
 	}
-	st, err := git.Run(ctx, root, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames")
-	if err != nil {
-		return nil, err
-	}
+}
+
+// statusPaths gives the paths of the porcelain v2 output.
+func statusPaths(st string) []string {
 	var changed []string
 	for _, e := range strings.Split(st, "\x00") {
 		if len(e) < 2 {
@@ -70,16 +88,20 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 			changed = append(changed, e[2:])
 		}
 	}
-	var present []string
+	return changed
+}
+
+// addLinks drops the changed paths that are gone and sets the blobs of the links. It gives the other files.
+func (t *Tree) addLinks(changed []string) (present []string, err error) {
 	for _, p := range changed {
-		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
+		info, err := os.Lstat(filepath.Join(t.root, filepath.FromSlash(p)))
 		if err != nil || info.IsDir() {
 			delete(t.blobs, p)
 			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			// git hash-object follows the link. The blob of a link is its target text, with "/" on Windows too.
-			target, err := os.Readlink(filepath.Join(root, filepath.FromSlash(p)))
+			target, err := os.Readlink(filepath.Join(t.root, filepath.FromSlash(p)))
 			if err != nil {
 				return nil, err
 			}
@@ -89,29 +111,26 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 		}
 		present = append(present, p)
 	}
+	return present, nil
+}
+
+// hashFiles sets the blobs of the files in the work tree.
+func (t *Tree) hashFiles(ctx context.Context, present []string) error {
 	for i := 0; i < len(present); i += hashBatch {
 		part := present[i:min(i+hashBatch, len(present))]
-		out, err := git.Run(ctx, root, append([]string{"hash-object", "--"}, part...)...)
+		out, err := t.git.Run(ctx, t.root, append([]string{"hash-object", "--"}, part...)...)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		sums := strings.Split(out, "\n")
 		if len(sums) != len(part) {
-			return nil, fmt.Errorf("git hash-object gave %d hashes for %d files", len(sums), len(part))
+			return fmt.Errorf("git hash-object gave %d hashes for %d files", len(sums), len(part))
 		}
 		for j, p := range part {
 			t.blobs[p] = sums[j]
 		}
 	}
-	t.index()
-	return t, nil
-}
-
-// NewTree makes a tree from known blob hashes. For tests.
-func NewTree(blobs map[string]string) *Tree {
-	t := &Tree{blobs: blobs}
-	t.index()
-	return t
+	return nil
 }
 
 func (t *Tree) index() {
@@ -134,7 +153,7 @@ func (t *Tree) Files() []string { return t.files }
 func (t *Tree) Has(p string) bool { _, ok := t.blobs[p]; return ok }
 
 // Expand gives the files that the reads name. A read is a file, a folder (its files), or a deep folder (all files below it).
-func (t *Tree) Expand(reads []wire.TestRead) []string {
+func (t *Tree) Expand(reads []checks.TestRead) []string {
 	var out []string
 	for _, r := range reads {
 		p := strings.TrimSuffix(r.Path, "/")
@@ -165,7 +184,7 @@ func (t *Tree) Expand(reads []wire.TestRead) []string {
 }
 
 // Hash is the sha256 over the sorted (path, blob hash) pairs of the reads and the files. A missing file counts with no hash.
-func (t *Tree) Hash(reads []wire.TestRead, files []string) string {
+func (t *Tree) Hash(reads []checks.TestRead, files []string) string {
 	all := append(t.Expand(reads), files...)
 	slices.Sort(all)
 	h := sha256.New()
