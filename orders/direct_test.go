@@ -209,19 +209,19 @@ func (emptyAllow) Check(o wire.WorkOrder) error {
 }
 
 func TestRunnerAllowList(t *testing.T) {
-	daemon := server.WithCaller(context.Background(), server.Caller{DeviceID: "d-2", Kind: string(wire.DeviceDaemon)})
+	daemon, trusted := Caller{Daemon: true}, Caller{Trusted: true}
 	cases := []struct {
-		name string
-		ctx  context.Context
-		read bool // the order reads a session
-		pass bool
+		name   string
+		caller Caller
+		read   bool // the order reads a session
+		pass   bool
 	}{
-		{"hub order", context.Background(), false, false},
-		{"hub read", context.Background(), true, false},
+		{"hub order", Caller{}, false, false},
+		{"hub read", Caller{}, true, false},
 		{"daemon", daemon, false, false},
 		{"daemon read", daemon, true, true},
-		{"loopback", server.WithCaller(context.Background(), server.Caller{Loopback: true}), false, true},
-		{"group app", server.WithCaller(context.Background(), server.Caller{DeviceID: "a-1", Kind: string(wire.DeviceApp)}), false, true},
+		{"loopback or group app", trusted, false, true},
+		{"loopback or group app read", trusted, true, true},
 	}
 	for _, c := range cases {
 		rts := &fakeRuntimes{}
@@ -230,7 +230,7 @@ func TestRunnerAllowList(t *testing.T) {
 		if c.read {
 			o.Payload = wire.ReadPayload{Session: ref, Lines: 10}
 		}
-		res, _ := r.Run(c.ctx, o, Hooks{})
+		res, _ := r.Run(context.Background(), o, Hooks{Caller: c.caller})
 		if c.pass {
 			if res.State != wire.ResultDone || rts.count() != 1 {
 				t.Errorf("%s: %+v", c.name, res)

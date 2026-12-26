@@ -218,7 +218,7 @@ func (d *Direct) fromHome(c server.Caller) bool { return c.IsDaemon() && c.Machi
 // start runs o in the background unless it runs already. The order outlives the request r and keeps its trace.
 // The caller goes with the order: an order from loopback, from an app of the group or from home skips the allow list.
 func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
-	c, ok := server.CallerFrom(r.Context())
+	c, _ := server.CallerFrom(r.Context())
 	caller := c.Name
 	if c.Loopback {
 		caller = "loopback"
@@ -236,12 +236,11 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 	if l, ok := o.Payload.(wire.LaunchRequest); ok && l.Key != "" {
 		line.Add(slog.String("key", l.Key))
 	}
-	switch {
-	case d.fromHome(c):
+	// No caller gives the zero Caller, which is not trusted.
+	facts := Caller{Trusted: c.Trusted(), Daemon: c.IsDaemon()}
+	if d.fromHome(c) {
 		// The order of home is an order that the daemon gives itself.
-		ctx = server.WithCaller(ctx, self)
-	case ok:
-		ctx = server.WithCaller(ctx, c)
+		facts = Caller{Trusted: true}
 	}
 	d.wg.Go(func() {
 		defer func() {
@@ -250,7 +249,7 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 			d.mu.Unlock()
 		}()
 		accepted := false
-		res, out := d.runner.Run(ctx, o, Hooks{Accepted: func() {
+		res, out := d.runner.Run(ctx, o, Hooks{Caller: facts, Accepted: func() {
 			accepted = true
 			d.mu.Lock()
 			d.states[o.ID] = wire.StateAcked

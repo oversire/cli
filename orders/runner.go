@@ -62,15 +62,21 @@ const (
 	Busy                  // the order runs already, there is no result yet
 )
 
-// Hooks hear the steps of one run. Each field can be nil.
+// Caller holds what the check of the allow list reads of the one who gives an order.
+// The zero value is the hub or an unknown caller: the order must pass the allow list.
+type Caller struct {
+	Trusted bool // loopback, or an app, a CLI or a browser of the group: the order skips the allow list
+	Daemon  bool // a daemon of the group: an order that only reads skips the allow list
+}
+
+// Hooks tell one run who gives the order, and hear its steps. Each func can be nil.
 type Hooks struct {
+	Caller   Caller
 	Claimed  func() // the order is new and runs now
 	Accepted func() // the order passed the expiry, runtime and allow list checks, the runtime starts next
 }
 
 // Runner is the one path for each order: journal, running set, expiry, runtime, allow list, runtime call.
-// An order with a trusted caller in its context (loopback or an app of the group) skips the allow list.
-// A hub order has no caller, so it must pass the allow list.
 type Runner struct {
 	runtimes Runtimes
 	allow    Allow
@@ -151,7 +157,7 @@ func (r *Runner) do(ctx context.Context, o wire.WorkOrder, h Hooks) wire.Result 
 	reason := ""
 	if !r.runtimes.Has(o.Runtime) {
 		reason = fmt.Sprintf("This runner has no runtime %s.", o.Runtime)
-	} else if c, _ := server.CallerFrom(ctx); !c.Trusted() && !(c.IsDaemon() && readOnly(o.Payload)) {
+	} else if !h.Caller.Trusted && !(h.Caller.Daemon && readOnly(o.Payload)) {
 		if err := r.allow.Check(o); err != nil {
 			reason = err.Error()
 		}
@@ -317,9 +323,6 @@ func (r *Runner) lockKey(key string) func() {
 	return l.Unlock
 }
 
-// self is the caller of an order that the daemon gives itself, for example a runbook step. It skips the allow list.
-var self = server.Caller{Loopback: true, Name: "daemon"}
-
 // Launch runs a sessionStart order of the daemon itself on the runtime rt. The hub never gets its result.
 func (r *Runner) Launch(ctx context.Context, rt string, o runtime.Order, req wire.LaunchRequest) (runtime.Started, error) {
 	res, err := r.own(ctx, wire.WorkOrder{ID: o.ID, Runtime: rt, Payload: req, ExpiresAt: o.ExpiresAt, CreatedAt: r.now()})
@@ -345,7 +348,8 @@ func (r *Runner) Stop(ctx context.Context, rt string, o runtime.Order, s wire.Se
 }
 
 func (r *Runner) own(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
-	res, out := r.Run(server.WithCaller(ctx, self), o, Hooks{})
+	// An order that the daemon gives itself, for example a runbook step, skips the allow list.
+	res, out := r.Run(ctx, o, Hooks{Caller: Caller{Trusted: true}})
 	if out == Busy {
 		return nil, fmt.Errorf("The order %s runs already.", o.ID)
 	}

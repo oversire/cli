@@ -103,7 +103,7 @@ func envRig(env Env) (*Runner, *paneRuntimes, *session.Book) {
 
 func TestLaunchResolvesTheSecretsFirst(t *testing.T) {
 	r, rts, book := envRig(fillWith(fakeHome{answer: wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_AUTH_TOKEN": secretValue}}}))
-	res, _ := r.Run(trusted(), secretOrder("wo-1"), Hooks{})
+	res, _ := r.Run(context.Background(), secretOrder("wo-1"), trusted())
 	if res.State != wire.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
 	}
@@ -142,7 +142,7 @@ func TestLaunchSecretErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		r, rts, _ := envRig(c.env)
-		res, _ := r.Run(trusted(), secretOrder("wo-"+c.name), Hooks{})
+		res, _ := r.Run(context.Background(), secretOrder("wo-"+c.name), trusted())
 		if res.State != wire.ResultFailed || res.Result.Error != c.want {
 			t.Errorf("%s: result = %+v", c.name, res.Result)
 		}
@@ -204,7 +204,7 @@ func TestStartWithAccountFillsEnv(t *testing.T) {
 	var got wire.AgentSecretResolve
 	home := fakeHome{got: &got, answer: wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic", "ANTHROPIC_AUTH_TOKEN": secretValue}}}
 	r, rts, book := envRig(fillWith(home))
-	res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{})
+	res, _ := r.Run(context.Background(), accountOrder("wo-1"), trusted())
 	if res.State != wire.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
 	}
@@ -225,7 +225,7 @@ func TestStartWithAccountFillsEnv(t *testing.T) {
 
 func TestStartKeepsDefinedAccount(t *testing.T) {
 	r, _, book := envRig(echoEnv{})
-	if res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{}); res.State != wire.ResultDone {
+	if res, _ := r.Run(context.Background(), accountOrder("wo-1"), trusted()); res.State != wire.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
 	}
 	if s, ok := book.Get("s-1"); !ok || s.DefinedAccount != "claude:zai" || s.Key != "" {
@@ -236,7 +236,7 @@ func TestStartKeepsDefinedAccount(t *testing.T) {
 	p := o.Payload.(wire.LaunchRequest)
 	p.Mode = "plan"
 	o.Payload = p
-	if res, _ := r.Run(trusted(), o, Hooks{}); res.State != wire.ResultDone {
+	if res, _ := r.Run(context.Background(), o, trusted()); res.State != wire.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
 	}
 	if _, ok := book.Get("s-1"); !ok {
@@ -246,7 +246,7 @@ func TestStartKeepsDefinedAccount(t *testing.T) {
 
 func TestStartAccountWithoutEnvRoute(t *testing.T) {
 	r, rts, _ := envRig(nil)
-	res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{})
+	res, _ := r.Run(context.Background(), accountOrder("wo-1"), trusted())
 	if res.State != wire.ResultFailed || res.Result.Error != "This daemon has no route to the account claude:zai." || rts.count() != 0 {
 		t.Fatalf("result = %+v", res.Result)
 	}
