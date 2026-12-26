@@ -292,9 +292,6 @@ func (w *Watcher) patch(c vorca.Worktree, a vorca.Agent, terminal string, at tim
 	return p, true
 }
 
-// The Orca state types come from the orca backend of agent-visor. The app parses the same JSON in
-// OrcaRuntime.cards(from:).
-
 // worktreeCards gives the workspaces of the local Orca: the shared read of the visor backend, else
 // `orca worktree ps`.
 func (o *Orca) worktreeCards(ctx context.Context) ([]vorca.Worktree, error) {
