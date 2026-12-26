@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/wire"
 )
 
@@ -49,11 +50,12 @@ var (
 	mdOnlyRE     = regexp.MustCompile("!\\[\\]\\([^)\\s]*\\)|(?m:^[\\s>]*(?:[0-9]+\\.|-)\\s+(?:\\[[ xX]\\])?)")
 	mdTargetRE   = regexp.MustCompile(`\]\([^)]*\)`)
 	// Marks of Markdown that a text of Plane can also have as plain words: a code fence and the number of a list.
-	// The first form is the start of an inline code that holds a fence: the word after the fence stays.
-	mdMarkRE  = regexp.MustCompile("`{4,} +`*|```[\\w+#-]*|\\b[0-9]+\\.(?:[^\\p{L}\\p{N}]|$)")
-	urlRE     = regexp.MustCompile("https?://[^\\s)\\]<>\"'`]+")
-	wordRE    = regexp.MustCompile(`[\p{L}\p{N}]+`)
-	itemKeyRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
+	mdMarkRE = regexp.MustCompile("```[\\w+#-]*|\\b[0-9]+\\.(?:[^\\p{L}\\p{N}]|$)")
+	// A code block of HTML, or an inline code.
+	htmlCodeRE = regexp.MustCompile(`(?s)<pre\b.*?</pre>|<code\b[^>]*>.*?</code>`)
+	urlRE      = regexp.MustCompile("https?://[^\\s)\\]<>\"'`]+")
+	wordRE     = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	itemKeyRE  = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
 
 	tokenRE      = regexp.MustCompile(`<(/?)([a-z][a-z0-9-]*)[^>]*>|[^<]+`)
 	blockNameRE  = regexp.MustCompile(`^(?:p|div|li|ul|ol|blockquote|h[1-6]|br)$`)
@@ -816,11 +818,27 @@ func (p *planePull) plain(source string) string {
 	source = blockRE.ReplaceAllString(source, "")
 	source = strings.ReplaceAll(source, "<code></code>", "``") // the editor of Plane splits a fence so
 	source = mentionRE.ReplaceAllStringFunc(source, p.mention)
+	// A backtick of an inline code is text, so the word after three of them is no language of a fence.
+	source = htmlCodeRE.ReplaceAllStringFunc(source, func(code string) string {
+		if strings.HasPrefix(code, "<pre") {
+			return code
+		}
+		return strings.ReplaceAll(code, "`", " ")
+	})
 	return html.UnescapeString(tagRE.ReplaceAllString(source, " "))
 }
 
 func plainMarkdown(source string) string {
-	return html.UnescapeString(mdOnlyRE.ReplaceAllString(source, " "))
+	lines := strings.Split(source, "\n")
+	for i, line := range lines {
+		lines[i] = plane.ReplaceCode(line, func(span, code string) string {
+			if !strings.Contains(code, "`") {
+				return span
+			}
+			return " " + strings.ReplaceAll(code, "`", " ") + " "
+		})
+	}
+	return html.UnescapeString(mdOnlyRE.ReplaceAllString(strings.Join(lines, "\n"), " "))
 }
 
 // fingerprint tells the words of a text. Addresses and item keys do not count: load writes them in a new form. Link

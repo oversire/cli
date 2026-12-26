@@ -43,8 +43,8 @@ var (
 	// Plane names the language on <code>, and Markdown reads it from <pre>.
 	codeLanguageRE    = regexp.MustCompile(`<pre(?:\s[^>]*)?><code class="(language-[A-Za-z0-9_+#-]+)"[^>]*>`)
 	markdownPictureRE = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)\)`)
-	// A code block or inline code of Markdown. Its text stays as it is.
-	codeRE = regexp.MustCompile("(?ms)^[> \t]*```.*?(?:^[> \t]*```[ \t]*$|\\z)|`[^`\\n]+`")
+	// A code block of Markdown. With a backtick after its first run, a line is inline code.
+	codeRE = regexp.MustCompile("(?ms)^[> \t]*```+[^`\n]*$.*?(?:^[> \t]*```[ \t]*$|\\z)")
 	// The marker lines of the block that OverSire writes into a description.
 	blockMarkers = [][2]string{
 		{"OverSire block ▾", "OverSire block ▴"},
@@ -99,10 +99,15 @@ func (m movedItems) links(text string) string {
 		return text
 	}
 	var code []string
-	text = codeRE.ReplaceAllStringFunc(text, func(found string) string {
+	hide := func(found string) string { // the text of code stays as it is
 		code = append(code, "\x00"+strconv.Itoa(len(code))+"\x00", found)
 		return code[len(code)-2]
-	})
+	}
+	lines := strings.Split(codeRE.ReplaceAllStringFunc(text, hide), "\n")
+	for i, line := range lines {
+		lines[i] = plane.ReplaceCode(line, func(span, _ string) string { return hide(span) })
+	}
+	text = strings.Join(lines, "\n")
 	named := regexp.MustCompile(`\[([^\]]*)\]\(` + m.planeURL() + `\)`)
 	text = named.ReplaceAllStringFunc(text, func(found string) string {
 		part := named.FindStringSubmatch(found)

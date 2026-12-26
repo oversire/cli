@@ -555,6 +555,9 @@ func TestHTML(t *testing.T) {
 		{"![a](" + asset + ")", `<p><image-component src="` + asset + `"></image-component></p>`},
 		{"![x](https://e.com/a.png) [y](https://e.com)", `<p><img src="https://e.com/a.png" alt="x"> <a href="https://e.com">y</a></p>`},
 		{"`*a*` and `x", "<p><code>*a*</code> and `x</p>"},
+		{"```` ```a ```` ``b`c`` ```d` e``", "<p><code>```a</code> <code>b`c</code> ```d` e``</p>"}, // a run closes its own length
+		{"- ``` `` ```\n  ``` e`` ```\n\n``` f`` ```", "<ul><li><p><code>``</code><br><code>e``</code></p></li></ul><p><code>f``</code></p>"},
+		{"` a ` `` b `` ` `` ` ``", "<p><code> a </code> <code>b</code> <code>``</code> ``</p>"},
 		{"**a**b", "<p><strong>a</strong>b</p>"},
 		{"__a__", "<p><strong>a</strong></p>"},
 		{"a_b_c", "<p>a_b_c</p>"},
@@ -576,7 +579,7 @@ func TestHTML(t *testing.T) {
 
 // An item body with an OverSire block goes to HTML and back with no change (OVERSIRE-612).
 func TestBlockRoundTrip(t *testing.T) {
-	body := "Text before.\n\nOverSire block ▾ (OverSire updates this part)\n\n- Status: working\n- PR: #12\n\nOverSire block ▴"
+	body := "Text before.\n\n```` ```a ```` ``b`c`` ` d `\n\n- ``` `` ``` e\n\nOverSire block ▾ (OverSire updates this part)\n\n- Status: working\n- PR: #12\n\nOverSire block ▴"
 	s, _, p := start(t)
 	s.set(p1+"issues/", item("i1", 1, "s1", 1, "description_html", sent(t, body)))
 	got, err := p.Item(ctx, ref("i1"))
