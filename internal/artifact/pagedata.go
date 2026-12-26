@@ -21,7 +21,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 )
 
 // The limits of the page data of an artifact.
@@ -223,78 +223,85 @@ func (d *PageData) get(ctx context.Context, p artifacts.Page, req artifacts.Requ
 // (0: the document must not exist), else conflict. The artifact holds at most MaxDocs
 // documents and MaxPageDataBytes, else too_large.
 func (d *PageData) put(ctx context.Context, p artifacts.Page, req artifacts.Request) (any, error) {
-	args, err := artifacts.DecodeArgs[artifacts.DBPutArgs](req)
+	args, viewer, err := putArgs(p, req)
 	if err != nil {
 		return nil, err
+	}
+	rec, err := d.save(ctx, artifactOf(p.Version.ArtifactID), viewer, args)
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// putArgs gives the args of db.put and the viewer of the document, when the reader can write it.
+func putArgs(p artifacts.Page, req artifacts.Request) (args artifacts.DBPutArgs, viewer string, err error) {
+	if args, err = artifacts.DecodeArgs[artifacts.DBPutArgs](req); err != nil {
+		return args, "", err
 	}
 	scope, err := scopeOf(p, args.Collection)
 	if err != nil {
-		return nil, err
+		return args, "", err
 	}
 	if err := checkWrite(p, scope); err != nil {
-		return nil, err
+		return args, "", err
 	}
 	if args.Key == "" {
-		return nil, artifacts.Invalid("key", "is required")
+		return args, "", artifacts.Invalid("key", "is required")
 	}
 	if len(args.Doc) > MaxDocBytes {
-		return nil, tooLarge("A document is at most %d KiB.", MaxDocBytes>>10)
+		return args, "", tooLarge("A document is at most %d KiB.", MaxDocBytes>>10)
 	}
-	viewer, err := viewerKey(p, scope)
-	if err != nil {
-		return nil, err
-	}
-	artifact := artifactOf(p.Version.ArtifactID)
+	viewer, err = viewerKey(p, scope)
+	return args, viewer, err
+}
+
+// save writes one document and the usage of its artifact in one transaction.
+func (d *PageData) save(ctx context.Context, artifact, viewer string, args artifacts.DBPutArgs) (artifacts.DBRecord, error) {
 	rec := artifacts.DBRecord{Collection: args.Collection, Key: args.Key, Doc: args.Doc, UpdatedAt: d.now().UTC()}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return rec, err
 	}
 	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
+	// A document that does not exist has no bytes and the revision 0.
 	var oldBytes, oldRevision int64
 	err = tx.QueryRowContext(ctx, `SELECT length(doc), revision FROM docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
 		artifact, args.Collection, viewer, args.Key).Scan(&oldBytes, &oldRevision)
 	exists := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return rec, err
 	}
-	if args.IfRevision != nil && ((exists && *args.IfRevision != oldRevision) || (!exists && *args.IfRevision != 0)) {
-		stored := int64(0)
-		if exists {
-			stored = oldRevision
-		}
-		return nil, &artifacts.BridgeError{Code: artifacts.CodeConflict, Message: fmt.Sprintf("The stored revision is %d.", stored),
-			Details: map[string]any{"revision": stored}}
+	if args.IfRevision != nil && *args.IfRevision != oldRevision {
+		return rec, &artifacts.BridgeError{Code: artifacts.CodeConflict, Message: fmt.Sprintf("The stored revision is %d.", oldRevision),
+			Details: map[string]any{"revision": oldRevision}}
 	}
 	var docs int
 	var bytes int64
 	err = tx.QueryRowContext(ctx, `SELECT docs, bytes FROM usage WHERE artifact = ?`, artifact).Scan(&docs, &bytes)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return rec, err
 	}
 	if !exists {
 		docs++
 	}
 	bytes += int64(len(args.Doc)) - oldBytes
 	if docs > MaxDocs || bytes > MaxPageDataBytes {
-		return nil, tooLarge("An artifact holds at most %d documents and %d MiB of documents.", MaxDocs, MaxPageDataBytes>>20)
+		return rec, tooLarge("An artifact holds at most %d documents and %d MiB of documents.", MaxDocs, MaxPageDataBytes>>20)
 	}
 	rec.Revision = oldRevision + 1
 	_, err = tx.ExecContext(ctx, `INSERT INTO docs (artifact, collection, viewer, key, doc, revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (artifact, collection, viewer, key) DO UPDATE SET doc = excluded.doc, revision = excluded.revision, updated_at = excluded.updated_at`,
 		artifact, args.Collection, viewer, args.Key, []byte(args.Doc), rec.Revision, rec.UpdatedAt.UnixMilli())
 	if err != nil {
-		return nil, err
+		return rec, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO usage (artifact, docs, bytes) VALUES (?, ?, ?)
 		ON CONFLICT (artifact) DO UPDATE SET docs = excluded.docs, bytes = excluded.bytes`, artifact, docs, bytes)
 	if err != nil {
-		return nil, err
+		return rec, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return rec, nil
+	return rec, tx.Commit()
 }
 
 // list answers db.list: at most limit items after the key after, in key order, and the key of

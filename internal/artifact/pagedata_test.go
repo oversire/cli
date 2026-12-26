@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 )
 
 // pngBytes is the head of a PNG file.
@@ -96,22 +96,22 @@ func refuse(t *testing.T, h artifacts.Handler, p artifacts.Page, r artifacts.Req
 
 // wantCode checks the code of the error of a call: the code of a BridgeError, or "invalid" for
 // an InvalidError (the error envelope of the host gives both the code invalid). It gives the
-// BridgeError, or nil.
-func wantCode(t *testing.T, err error, code string) *artifacts.BridgeError {
+// BridgeError, or the zero value. It is no pointer, so a caller can drop it.
+func wantCode(t *testing.T, err error, code string) artifacts.BridgeError {
 	t.Helper()
 	var bridge *artifacts.BridgeError
 	if errors.As(err, &bridge) {
 		if bridge.Code != code {
 			t.Fatalf("want a bridge error %s, got %v", code, err)
 		}
-		return bridge
+		return *bridge
 	}
 	var inv *artifacts.InvalidError
 	if code == "invalid" && errors.As(err, &inv) {
-		return nil
+		return artifacts.BridgeError{}
 	}
 	t.Fatalf("want a %s error, got %v", code, err)
-	return nil
+	return artifacts.BridgeError{}
 }
 
 // detailInt gives a number of the details of a bridge error: an int64 in a test of the handler,

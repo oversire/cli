@@ -1,5 +1,7 @@
 package session
 
+import "slices"
+
 // MergeCaller names the session of a merge by its env. The merge check skips this session only.
 // A pane key with no matching session is a human merge. An artifact link uses the same caller.
 type MergeCaller struct {
@@ -21,31 +23,26 @@ func (c MergeCaller) Empty() bool {
 // A session with another harness session id is not the caller.
 func (c MergeCaller) Find(all []DaemonSession) (DaemonSession, bool) {
 	if c.HarnessSession != "" {
-		for _, id := range []string{c.PaneKey, c.Session} {
-			if id == "" {
-				continue
-			}
-			for _, s := range all {
-				if s.ID == id && s.HarnessSession == c.HarnessSession {
-					return s, true
-				}
-			}
+		if s, ok := c.byID(all, c.Owns); ok {
+			return s, true
 		}
-		for _, s := range all {
-			if s.HarnessSession == c.HarnessSession {
-				return s, true
-			}
+		if i := slices.IndexFunc(all, c.Owns); i >= 0 {
+			return all[i], true
 		}
 	}
-	same := func(s DaemonSession) bool {
+	return c.byID(all, func(s DaemonSession) bool {
 		return c.HarnessSession == "" || s.HarnessSession == "" || s.HarnessSession == c.HarnessSession
-	}
+	})
+}
+
+// byID gives the first session that match accepts with the pane key of the caller, else with its OVERSIRE_SESSION.
+func (c MergeCaller) byID(all []DaemonSession, match func(DaemonSession) bool) (DaemonSession, bool) {
 	for _, id := range []string{c.PaneKey, c.Session} {
 		if id == "" {
 			continue
 		}
 		for _, s := range all {
-			if s.ID == id && same(s) {
+			if s.ID == id && match(s) {
 				return s, true
 			}
 		}

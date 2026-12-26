@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
@@ -171,27 +171,7 @@ func (c *CommentStore) ListIn(ctx context.Context, id string, n int, args artifa
 		return list, err
 	}
 	if args.AllVersions {
-		// The newest thread comes first. Each reply stays under its root, in the order of the ids.
-		created := map[string]time.Time{}
-		for _, com := range list {
-			if com.ParentID == "" {
-				created[com.ID] = com.CreatedAt
-			}
-		}
-		thread := func(com artifacts.Comment) (time.Time, string) {
-			if com.ParentID != "" {
-				com.ID = com.ParentID
-			}
-			return created[com.ID], com.ID
-		}
-		slices.SortStableFunc(list, func(a, b artifacts.Comment) int {
-			x, xi := thread(a)
-			y, yi := thread(b)
-			if !x.Equal(y) {
-				return y.Compare(x)
-			}
-			return cmp.Compare(xi, yi)
-		})
+		newestFirst(list)
 	}
 	if in == 0 {
 		return list, nil
@@ -206,6 +186,31 @@ func (c *CommentStore) ListIn(ctx context.Context, id string, n int, args artifa
 		}
 	}
 	return list, nil
+}
+
+// newestFirst orders the comments by their threads: the newest thread comes first. Each reply stays under its root,
+// in the order of the ids.
+func newestFirst(list []artifacts.Comment) {
+	created := map[string]time.Time{}
+	for _, com := range list {
+		if com.ParentID == "" {
+			created[com.ID] = com.CreatedAt
+		}
+	}
+	thread := func(com artifacts.Comment) (time.Time, string) {
+		if com.ParentID != "" {
+			com.ID = com.ParentID
+		}
+		return created[com.ID], com.ID
+	}
+	slices.SortStableFunc(list, func(a, b artifacts.Comment) int {
+		x, xi := thread(a)
+		y, yi := thread(b)
+		if !x.Equal(y) {
+			return y.Compare(x)
+		}
+		return cmp.Compare(xi, yi)
+	})
 }
 
 // Matches gives each stored match of the comments of the artifact id: by comment id, then by version. n 0 gives each
@@ -835,6 +840,21 @@ func (c *CommentStore) ImportJSON(path string) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
+	count, err := insertThreads(tx, threads)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('imported', '1')`); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return count, os.Rename(path, path+".imported")
+}
+
+// insertThreads writes the comments of the old store in tx, and gives their number. A parent id maps to the new id.
+func insertThreads(tx *sql.Tx, threads map[string][]artifacts.Comment) (int, error) {
 	ids, count := map[string]string{}, 0
 	for _, artifact := range slices.Sorted(maps.Keys(threads)) {
 		for _, com := range threads[artifact] {
@@ -859,13 +879,7 @@ func (c *CommentStore) ImportJSON(path string) (int, error) {
 			ids[com.ID], count = newID, count+1
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('imported', '1')`); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return count, os.Rename(path, path+".imported")
+	return count, nil
 }
 
 // thread gives the comment id and the root of its thread. Errors: NotFound for an unknown id.
