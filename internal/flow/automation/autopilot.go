@@ -53,7 +53,7 @@ const (
 	statusUnavailable = 503
 )
 
-var autopilotActor = event.Actor{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"}
+var autopilotActor = event.Actor{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"} //nolint:gochecknoglobals // a fixed actor
 
 // PilotDeps are the parts that the engine reads and calls.
 type PilotDeps struct {
@@ -148,10 +148,32 @@ func (p *Pilot) Look(ctx context.Context) error {
 		p.pauseRows(ctx, records, global, m.LastLook, now)
 		m.LastLook = now
 	}
+	l := p.read(ctx, now, global, m.Back)
+	snaps, err := p.d.projects()
+	if err != nil {
+		return err
+	}
+	errs = append(errs, p.all(ctx, l, snaps, records, items)...)
+	for _, merge := range l.merges {
+		errs = append(errs, merge())
+	}
+	if !p.d.Owns() {
+		return errors.Join(errs...)
+	}
+	for _, i := range items {
+		if (i.State == itemMerged || i.State == itemSkipped) && now.Sub(i.UpdatedAt) > keepItems {
+			errs = append(errs, p.d.Switch.DeleteItem(i.Key))
+		}
+	}
+	return errors.Join(append(errs, p.d.Memory.Save("pilot", m))...)
+}
+
+// read reads what the projects of one look share. It reads the limits again when a hold ended.
+func (p *Pilot) read(ctx context.Context, now time.Time, global queue.QueueAutopilotGlobal, back map[string]bool) *look {
 	if !p.nextEnd.IsZero() && !now.Before(p.nextEnd) {
 		p.d.Refresh(ctx)
 	}
-	l := &look{now: now, global: global, limits: p.d.Limits(), runs: p.d.Runs.All(ctx), sessions: p.d.Sessions(ctx), back: m.Back,
+	l := &look{now: now, global: global, limits: p.d.Limits(), runs: p.d.Runs.All(ctx), sessions: p.d.Sessions(ctx), back: back,
 		wait: map[string]bool{}}
 	p.nextEnd = time.Time{}
 	for _, lim := range l.limits {
@@ -159,10 +181,11 @@ func (p *Pilot) Look(ctx context.Context) error {
 			p.nextEnd = *lim.Until
 		}
 	}
-	snaps, err := p.d.projects()
-	if err != nil {
-		return err
-	}
+	return l
+}
+
+// all acts for each project that is on or has work, and keeps the holds.
+func (p *Pilot) all(ctx context.Context, l *look, snaps []work.Snap, records map[string]queue.QueueAutopilot, items []queue.QueueAutopilotItem) (errs []error) {
 	holds := map[string][]queue.AutopilotHold{}
 	for _, pk := range slices.Sorted(maps.Keys(records)) {
 		rec := records[pk]
@@ -186,18 +209,7 @@ func (p *Pilot) Look(ctx context.Context) error {
 	p.mu.Lock()
 	p.holds = holds
 	p.mu.Unlock()
-	for _, merge := range l.merges {
-		errs = append(errs, merge())
-	}
-	if !p.d.Owns() {
-		return errors.Join(errs...)
-	}
-	for _, i := range items {
-		if (i.State == itemMerged || i.State == itemSkipped) && now.Sub(i.UpdatedAt) > keepItems {
-			errs = append(errs, p.d.Switch.DeleteItem(i.Key))
-		}
-	}
-	return errors.Join(append(errs, p.d.Memory.Save("pilot", m))...)
+	return errs
 }
 
 // scopeKnown is false while the epic of the scope is not loaded.
@@ -209,35 +221,63 @@ func scopeKnown(s work.Snap, scope *queue.AutopilotScope) bool {
 
 // project decides for one project and applies the actions. It gives the holds.
 func (p *Pilot) project(ctx context.Context, l *look, pr *project, snap work.Snap, rec queue.QueueAutopilot) ([]queue.AutopilotHold, error) {
-	settings := p.d.Settings.Now()
+	in, err := p.input(ctx, l, pr, snap, rec)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.track(ctx, l, pr, &in); err != nil {
+		return nil, err
+	}
+	actions := Decide(in)
+	var held []queue.AutopilotHold
+	for _, a := range actions {
+		if a.Kind == ActHolds {
+			held = append(held, queue.AutopilotHold{Step: string(a.Step), Agents: a.Agents, Until: a.Until})
+		}
+	}
+	if !p.d.Owns() {
+		return held, nil
+	}
+	return p.apply(ctx, l, pr, actions, held)
+}
+
+// input gives what Decide reads of the project, without the tracked items.
+func (p *Pilot) input(ctx context.Context, l *look, pr *project, snap work.Snap, rec queue.QueueAutopilot) (Input, error) {
+	set := p.d.Settings.Now()
 	rec.Plans = p.d.Switch.Plans(rec)
 	in := Input{Setting: &rec, Global: &l.global, Now: l.now, Slots: p.d.Queue.Slots(pr.pk), Limited: l.limits,
-		HoldNoSpec: settings.Project(pr.id).NoSpec == "hold", Signals: map[string]Signal{}, Agents: p.agents(pr.id)}
+		HoldNoSpec: set.Project(pr.id).NoSpec == "hold", Signals: map[string]Signal{}, Agents: p.agents(pr.id)}
 	// With no order, the relations or the sessions are not read: no start in this look.
 	order, err := p.d.Queue.Order(ctx, pr.pk)
 	if err != nil {
-		p.d.Log.Debug("automations: autopilot: no order", "project", pr.id, "err", err)
-	} else {
-		pick, err := p.d.Queue.Next(ctx, pr.pk)
-		if err != nil {
-			return nil, err
-		}
-		in.Order, in.MayStart, pr.order = order, pick.MayStart, order
-		if rec.Scope != nil {
-			in.Scope = queue.ScopeKeys(snap, *rec.Scope)
-		}
+		p.d.Log.Debug("automations: autopilot: no order", "project", pr.id, "err", err) //nolint:sloglint // the line stays as it was
+		return in, nil
 	}
+	pick, err := p.d.Queue.Next(ctx, pr.pk)
+	if err != nil {
+		return in, err
+	}
+	in.Order, in.MayStart, pr.order = order, pick.MayStart, order
+	if rec.Scope != nil {
+		in.Scope = queue.ScopeKeys(snap, *rec.Scope)
+	}
+	return in, nil
+}
+
+// track adds the tracked items of the project and the signals to in. A start that was lost comes first.
+func (p *Pilot) track(ctx context.Context, l *look, pr *project, in *Input) error {
 	for _, key := range slices.SortedFunc(maps.Keys(pr.items), work.KeyOrder) {
 		item := pr.items[key]
 		if item.State == itemRunning && item.Run == "" && item.Step != string(queue.StepMerge) {
-			var keep bool
-			if item, keep, err = p.lostStart(ctx, l, pr, item); err != nil {
-				return nil, err
-			} else if !keep {
+			next, keep, err := p.lostStart(ctx, l, pr, item)
+			if err != nil {
+				return err
+			}
+			if !keep {
 				delete(pr.items, key)
 				continue
 			}
-			pr.items[key] = item
+			item, pr.items[key] = next, next
 		}
 		if item.Run != "" {
 			delete(l.back, key) // the start of the run worked
@@ -252,16 +292,12 @@ func (p *Pilot) project(ctx context.Context, l *look, pr *project, snap work.Sna
 			in.Signals[strings.ToUpper(row.Key)] = Signal{Kind: SignalUnknown}
 		}
 	}
-	actions := Decide(in)
-	var held []queue.AutopilotHold
-	for _, a := range actions {
-		if a.Kind == ActHolds {
-			held = append(held, queue.AutopilotHold{Step: string(a.Step), Agents: a.Agents, Until: a.Until})
-		}
-	}
-	if !p.d.Owns() {
-		return held, nil
-	}
+	return nil
+}
+
+// apply does the actions in their order. The merges run after the starts of all projects. It gives the holds: none when
+// autopilot turned off.
+func (p *Pilot) apply(ctx context.Context, l *look, pr *project, actions []Action, held []queue.AutopilotHold) ([]queue.AutopilotHold, error) {
 	var errs []error
 	for _, a := range actions {
 		key := strings.ToUpper(a.Key)
@@ -369,7 +405,15 @@ func (p *Pilot) signal(ctx context.Context, l *look, pr *project, item queue.Que
 		}
 	}
 	pr.seen[key] = s
-	limited := slices.ContainsFunc(l.sessions, func(ses session.DaemonSession) bool {
+	limited := l.limited(key, open)
+	it, err := p.d.Board.Item(key)
+	done := err == nil && p.d.Board.Finished(it)
+	return SignalOf(open, s.plan, s.code, limited, done, s.known)
+}
+
+// limited tells if a session of the item, or of the current step of its open run, is at a usage limit.
+func (l *look) limited(key string, open *runbook.RunbookRun) bool {
+	return slices.ContainsFunc(l.sessions, func(ses session.DaemonSession) bool {
 		if ses.State != session.PhaseLimited {
 			return false
 		}
@@ -378,9 +422,6 @@ func (p *Pilot) signal(ctx context.Context, l *look, pr *project, item queue.Que
 		}
 		return open != nil && slices.ContainsFunc(open.Steps, func(r runbook.StepRun) bool { return r.Step == open.Current && r.DaemonSession == ses.ID })
 	})
-	it, err := p.d.Board.Item(key)
-	done := err == nil && p.d.Board.Finished(it)
-	return SignalOf(open, s.plan, s.code, limited, done, s.known)
 }
 
 // review reads one review on its machine. ok is false when the machine does not answer. Only a 404 is "no review".
@@ -396,7 +437,7 @@ func (p *Pilot) review(ctx context.Context, machine, key string, kind review.Rev
 	case errors.As(err, &remote) && remote.Code == statusNotFound:
 		return nil, true
 	}
-	p.d.Log.Debug("automations: autopilot: no review", "item", key, "machine", machine, "err", err)
+	p.d.Log.Debug("automations: autopilot: no review", "item", key, "machine", machine, "err", err) //nolint:sloglint // the line stays as it was
 	return nil, false
 }
 
@@ -471,17 +512,8 @@ func (p *Pilot) approve(ctx context.Context, pr *project, key string) error {
 func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) error {
 	s := pr.seen[key]
 	item := pr.items[key]
-	if !p.d.Owns() || s.code == nil {
+	if !p.d.Owns() || s.code == nil || !p.mayMerge(l.now, key, item) {
 		return nil
-	}
-	// A record at the merge step had a call. It goes one more time when the review is still ready after the limit.
-	if item.Step == string(queue.StepMerge) && item.State == itemRunning {
-		if l.now.Sub(item.UpdatedAt) < mergeLimit || p.resent[key] {
-			return nil
-		}
-		p.resent[key] = true
-	} else {
-		delete(p.resent, key)
 	}
 	if err := p.edit(key, func(r *queue.QueueAutopilotItem) {
 		r.Step, r.State, r.Stop, r.Note = string(queue.StepMerge), itemRunning, "", ""
@@ -492,29 +524,58 @@ func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) err
 	if err != nil {
 		return err
 	}
+	req := p.mergeRequest(it, s.code)
+	return p.mergeResult(ctx, pr, key, s.machine, p.callMerge(ctx, s.machine, key, req))
+}
+
+// mayMerge tells if a merge call goes out. A record at the merge step had a call. It goes one more time when the review
+// is still ready after the limit.
+func (p *Pilot) mayMerge(now time.Time, key string, item queue.QueueAutopilotItem) bool {
+	if item.Step != string(queue.StepMerge) || item.State != itemRunning {
+		delete(p.resent, key)
+		return true
+	}
+	if now.Sub(item.UpdatedAt) < mergeLimit || p.resent[key] {
+		return false
+	}
+	p.resent[key] = true
+	return true
+}
+
+// mergeRequest asks for a merge of the parts that are not merged.
+func (p *Pilot) mergeRequest(it work.Item, code *review.ReviewSummary) review.MergeRequest {
 	cleanup := p.d.Settings.Now().Project(it.Project.Summary.Identifier).Review.Cleanup
 	req := review.MergeRequest{RemoveGroup: cleanup == nil || *cleanup}
-	for _, part := range s.code.Parts {
+	for _, part := range code.Parts {
 		if part.State != review.ReviewMerged {
 			req.Items = append(req.Items, part.Key)
 		}
 	}
+	return req
+}
+
+// callMerge gives a conflict error for an answer that tells that the merge did not apply.
+func (p *Pilot) callMerge(ctx context.Context, machine, key string, req review.MergeRequest) error {
 	call, cancel := context.WithTimeout(ctx, mergeLimit)
 	defer cancel()
 	var res review.MergeResult
-	err = p.d.Group.Call(call, s.machine, methodPost, "/v1/reviews/"+url.PathEscape(key)+"/merge", req, &res)
-	if err == nil && !res.Merged {
-		var files []string
-		for _, r := range res.Repos {
-			if r.Result == review.MergeStopped {
-				files = append(files, r.ConflictFiles...)
-			}
-		}
-		err = &fleet.RemoteError{Code: statusConflict,
-			Text: cmp.Or(strings.Join(files, ", "), res.Error, "The merge did not apply.")}
+	err := p.d.Group.Call(call, machine, methodPost, "/v1/reviews/"+url.PathEscape(key)+"/merge", req, &res)
+	if err != nil || res.Merged {
+		return err
 	}
-	// The review tells what the call did.
-	now, known := p.review(ctx, s.machine, key, review.ReviewCode)
+	var files []string
+	for _, r := range res.Repos {
+		if r.Result == review.MergeStopped {
+			files = append(files, r.ConflictFiles...)
+		}
+	}
+	return &fleet.RemoteError{Code: statusConflict,
+		Text: cmp.Or(strings.Join(files, ", "), res.Error, "The merge did not apply.")}
+}
+
+// mergeResult reads the review: it tells what the merge call did. err is the error of the call.
+func (p *Pilot) mergeResult(ctx context.Context, pr *project, key, machine string, err error) error {
+	now, known := p.review(ctx, machine, key, review.ReviewCode)
 	switch {
 	case !known || now == nil:
 		return nil
@@ -549,7 +610,7 @@ func (p *Pilot) finish(ctx context.Context, l *look, pr *project, key string) er
 // merged sets the item Done, writes the row of the merge and then the record. Each part can run again.
 func (p *Pilot) merged(ctx context.Context, pr *project, key string, review *review.ReviewSummary) error {
 	if err := p.done(ctx, key); err != nil {
-		return fmt.Errorf("Autopilot: could not set %s to Done: %w", key, err)
+		return fmt.Errorf("Autopilot: could not set %s to Done: %w", key, err) //nolint:staticcheck // a person reads the text
 	}
 	// The row has the time of the merge, so a second write is the same row.
 	at := pr.items[key].UpdatedAt
@@ -604,11 +665,11 @@ func (p *Pilot) done(ctx context.Context, key string) error {
 	return p.d.Board.SetStatus(ctx, autopilotActor, it, to, true)
 }
 
-var stopLabels = map[string]string{stopDecision: "a decision", stopBlocked: "a failed test", stopReviewGaps: "review gaps",
+var stopLabels = map[string]string{stopDecision: "a decision", //nolint:gochecknoglobals // a fixed table stopBlocked: "a failed test", stopReviewGaps: "review gaps",
 	stopStepEnded: "a step with no verdict", stopMergeConflict: "a merge conflict", stopAccountLimit: "an account limit",
 	stopStartFailed: "a failed start", stopPlanReview: "a plan review"}
 
-var stepNames = map[queue.Step]string{queue.StepPlan: "Plan", queue.StepShip: "Ship", queue.StepMerge: "Merge"}
+var stepNames = map[queue.Step]string{queue.StepPlan: "Plan", queue.StepShip: "Ship", queue.StepMerge: "Merge"} //nolint:gochecknoglobals // a fixed table
 
 // stop stops the item for you. Its slot goes on. One row for each id.
 func (p *Pilot) stop(ctx context.Context, pr *project, key string, step queue.Step, reason, note string) error {
