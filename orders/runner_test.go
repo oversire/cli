@@ -67,7 +67,9 @@ func TestKeyedOrdersStartOneSession(t *testing.T) {
 	var wg sync.WaitGroup
 	res := make([]wire.Result, 2)
 	for i := range res {
-		wg.Go(func() { res[i], _ = r.Run(context.Background(), keyed(fmt.Sprintf("wo-%d", i), "enhance:OVERSIRE-317"), trusted()) })
+		wg.Go(func() {
+			res[i], _ = r.Run(context.Background(), keyed(fmt.Sprintf("wo-%d", i), "enhance:OVERSIRE-317"), trusted())
+		})
 	}
 	wg.Wait()
 	if rts.count() != 1 {

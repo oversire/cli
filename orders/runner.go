@@ -182,39 +182,33 @@ func readOnly(p wire.Payload) bool {
 	return false
 }
 
-// start runs o. A sessionStart with a key gives the live session of the key on its runtime, else it launches and keeps the key.
-// A sessionStop frees the key at once, so that a start after it launches again.
-// The lock of the key holds two orders with one key apart.
+// start runs o. A sessionStop frees the key at once, so that a start after it launches again.
 func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
-	if stop, ok := o.Payload.(wire.StopPayload); ok && r.keys != nil {
+	switch p := o.Payload.(type) {
+	case wire.LaunchRequest:
+		return r.launch(ctx, o, p)
+	case wire.StopPayload:
 		out, err := r.runtimes.Do(ctx, o)
-		if err == nil {
-			r.keys.Unkey(stop.Session.ID)
+		if err == nil && r.keys != nil {
+			r.keys.Unkey(p.Session.ID)
 		}
 		return out, err
 	}
-	p, ok := o.Payload.(wire.LaunchRequest)
-	if !ok {
-		return r.runtimes.Do(ctx, o)
-	}
-	tagged := p.Model != "" || p.Effort != "" || p.Profile != "" || len(p.Env) > 0 || len(p.EnvSecrets) > 0 || p.Overseer != "" ||
-		p.DefinedAccount != "" || p.Mode != ""
-	keyed := r.keys != nil && (p.Key != "" || tagged)
+	return r.runtimes.Do(ctx, o)
+}
+
+// launch runs a sessionStart. With a key, it gives the live session of the key on its runtime, else it launches and
+// keeps the key. The lock of the key holds two orders with one key apart.
+func (r *Runner) launch(ctx context.Context, o wire.WorkOrder, p wire.LaunchRequest) (*wire.WorkOrderResult, error) {
+	keyed := r.keys != nil && (p.Key != "" || tagged(p))
 	if keyed && p.Key != "" {
 		if !startKey.MatchString(p.Key) || len(p.Key) > 200 {
 			return nil, fmt.Errorf("The start key %q is not valid.", p.Key)
 		}
 		unlock := r.lockKey(p.Key)
 		defer unlock()
-		if s, ok := r.keys.ByKey(o.Runtime, p.Key); ok {
-			ref := s.Ref()
-			if s.Terminal != "" {
-				ref.ID = s.Terminal
-			}
-			if p.Overseer != "" {
-				r.keys.Apply(session.Patch{ID: s.ID, Overseer: &p.Overseer})
-			}
-			return &wire.WorkOrderResult{Session: &ref, PaneKey: s.ID, Reused: true}, nil
+		if out, ok := r.reuse(o.Runtime, p); ok {
+			return out, nil
 		}
 	}
 	filled, err := r.fill(ctx, cmp.Or(p.Key, o.ID), p)
@@ -223,11 +217,38 @@ func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRe
 	}
 	o.Payload = filled
 	out, err := r.runtimes.Do(ctx, o)
-	if !keyed || err != nil || out.Session == nil || out.PaneKey == "" {
-		return out, err
+	if keyed && err == nil && out.Session != nil && out.PaneKey != "" {
+		r.keep(o.Runtime, p, out)
 	}
+	return out, err
+}
+
+// tagged tells that the book keeps a value of the start, also with no key.
+func tagged(p wire.LaunchRequest) bool {
+	return p.Model != "" || p.Effort != "" || p.Profile != "" || len(p.Env) > 0 || len(p.EnvSecrets) > 0 ||
+		p.Overseer != "" || p.DefinedAccount != "" || p.Mode != ""
+}
+
+// reuse gives the live session of the start key, and sets the new overseer on it.
+func (r *Runner) reuse(rt string, p wire.LaunchRequest) (*wire.WorkOrderResult, bool) {
+	s, ok := r.keys.ByKey(rt, p.Key)
+	if !ok {
+		return nil, false
+	}
+	ref := s.Ref()
+	if s.Terminal != "" {
+		ref.ID = s.Terminal
+	}
+	if p.Overseer != "" {
+		r.keys.Apply(session.Patch{ID: s.ID, Overseer: &p.Overseer})
+	}
+	return &wire.WorkOrderResult{Session: &ref, PaneKey: s.ID, Reused: true}, true
+}
+
+// keep puts the key and the values of a new session into the book. p is the request before the secret env.
+func (r *Runner) keep(rt string, p wire.LaunchRequest, out *wire.WorkOrderResult) {
 	// The session ref names the terminal when its id is not the session id.
-	patch := session.Patch{ID: out.PaneKey, Runtime: &o.Runtime, Workspace: &out.Session.Workspace.ID,
+	patch := session.Patch{ID: out.PaneKey, Runtime: &rt, Workspace: &out.Session.Workspace.ID,
 		Key: nonEmpty(p.Key), Model: nonEmpty(p.Model), Effort: nonEmpty(p.Effort), Profile: nonEmpty(p.Profile),
 		Overseer: nonEmpty(p.Overseer), DefinedAccount: nonEmpty(p.DefinedAccount)}
 	if keys := p.EnvKeys(); len(keys) > 0 {
@@ -237,7 +258,6 @@ func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRe
 		patch.Terminal = &out.Session.ID
 	}
 	r.keys.Apply(patch)
-	return out, nil
 }
 
 // ClaimRequest is the body of POST /v1/sessions/claim. It names the session of the caller by its env.
