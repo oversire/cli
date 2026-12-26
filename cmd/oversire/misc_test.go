@@ -180,6 +180,27 @@ func TestProjectSettingsPatch(t *testing.T) {
 	}
 }
 
+// A command with two bad flags always names the same one.
+func TestTwoBadFlagsGiveOneError(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	appDaemon(t, c)
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"project", "settings", "acme", "--lead", "", "--default-assignee", ""}, "give a person id or none to --lead"},
+		{[]string{"intake", "edit", "ACME-7", "--blocks", "bad one", "--relates-to", "bad two"}, "bad one"},
+		{[]string{"item", "time", "ACME-7", "--since", "soon", "--until", "late"}, "soon"},
+	} {
+		// The order of a Go map is random, thus one call is not enough.
+		for range 20 {
+			if err := c.dispatch(context.Background(), tc.argv); exitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%v: %v", tc.argv, err)
+			}
+		}
+	}
+}
+
 func TestInsights(t *testing.T) {
 	data := `{"runs":{"failing":2,"running":1,"passRate7d":0.875},"prs":{"open":4,"reviewsWaiting":1},
 		"items":{"mineInProgress":3,"mineNotStarted":2,"closedThisWeek":5},"merged":{"thisWeek":null},

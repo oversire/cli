@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -332,15 +334,16 @@ func (it *intakeFlags) edit(c *cli, a map[string]any, project string) (err error
 			}
 		}
 	}
-	for kind, other := range it.relate {
-		if *other == "" {
+	for _, kind := range slices.Sorted(maps.Keys(it.relate)) {
+		other := *it.relate[kind]
+		if other == "" {
 			continue
 		}
 		if a["kind"] != nil {
 			return errors.New("give only one relation flag")
 		}
 		a["kind"] = kind
-		if a["other"], err = keyIn(*other, project); err != nil {
+		if a["other"], err = keyIn(other, project); err != nil {
 			return err
 		}
 	}
