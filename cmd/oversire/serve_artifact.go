@@ -75,7 +75,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	ingest.WithInbox(artifactSvc.Feedback())
 	prefs.shareTargets(artifactSvc, syncer)
 	srv.Handle(artifactSvc.Routes()...)
-	srv.Handle(accounts.Routes()...)
+	srv.Handle(webserver.SessionAccountRoutes(accounts)...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
 	opener := webserver.NewOpener(srv, store, capt, time.Now)

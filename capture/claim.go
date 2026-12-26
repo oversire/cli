@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
@@ -32,7 +33,7 @@ func (r *ClaimRows) OnClaim(c sessions.Claim, role string) {
 		pl["freed"] = c.Freed
 	}
 	r.w.AddFor(context.Background(), s, wire.EventDraft{
-		ID:   ID("claim", s.ID, s.Key, strconv.FormatInt(now.UnixMilli(), 10)),
+		ID:   session.ID("claim", s.ID, s.Key, strconv.FormatInt(now.UnixMilli(), 10)),
 		Kind: wire.KindSessionClaimed, ActorType: wire.ActorAgent, Via: "cli", At: now,
 		Summary: summary, Payload: payload(pl),
 	})

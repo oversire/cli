@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -83,10 +82,10 @@ func (a *Accounts) load() {
 // a refusal.
 func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (wire.SessionAccount, error) {
 	if harnessSession == "" {
-		return wire.SessionAccount{}, server.Refuse(server.Invalid, "The session id is empty.")
+		return wire.SessionAccount{}, app.Refuse(app.Invalid, "The session id is empty.")
 	}
 	if err := wire.CheckAccountName(account); err != nil {
-		return wire.SessionAccount{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.SessionAccount{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	rec := wire.SessionAccount{Session: harnessSession, Account: account, Source: "cli", At: a.clock()}
 	a.mu.Lock()
@@ -162,42 +161,7 @@ func (a *Accounts) Get(harnessSession string) (wire.SessionAccount, error) {
 			}
 		}
 	}
-	return wire.SessionAccount{}, server.Refuse(server.NotFound, "No account is recorded for %s.", harnessSession)
-}
-
-// Routes gives the routes of the session accounts. Both read and write the records of this
-// Mac, so they are loopback only.
-func (a *Accounts) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "PUT /v1/session-accounts/{session}", Access: server.LoopbackOnly, Handle: a.putRoute},
-		{Pattern: "GET /v1/session-accounts/{session}", Access: server.LoopbackOnly, Handle: a.getRoute},
-	}
-}
-
-const maxAccountBody = 4 << 10
-
-func (a *Accounts) putRoute(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Account string `json:"account"`
-	}
-	if !server.Decode(w, r, maxAccountBody, "session account", &in) {
-		return
-	}
-	rec, err := a.Record(r.Context(), r.PathValue("session"), in.Account)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, rec)
-}
-
-func (a *Accounts) getRoute(w http.ResponseWriter, r *http.Request) {
-	rec, err := a.Get(r.PathValue("session"))
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, rec)
+	return wire.SessionAccount{}, app.Refuse(app.NotFound, "No account is recorded for %s.", harnessSession)
 }
 
 // shortSession names a session by the first 8 characters of its id, as the event summaries do.

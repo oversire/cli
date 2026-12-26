@@ -2,8 +2,10 @@
 package session
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
@@ -247,6 +249,39 @@ type SessionRow struct {
 	Message   string        `json:"message,omitempty"`
 	Auto      *SessionAuto  `json:"auto,omitempty"`
 	Limit     *SessionLimit `json:"limit,omitempty"`
+}
+
+// SessionAccount is the Claude account of a Claude session.
+type SessionAccount struct {
+	Session string    `json:"session"`
+	Account string    `json:"account"`
+	Source  string    `json:"source"`
+	At      time.Time `json:"at"`
+}
+
+// WaitEnd tells what ended a wait (alerts.json).
+type WaitEnd string
+
+const (
+	EndAnswer     WaitEnd = "answer"
+	EndPrompt     WaitEnd = "prompt"
+	EndAgent      WaitEnd = "agent"
+	EndSessionEnd WaitEnd = "sessionEnd"
+	EndGone       WaitEnd = "gone"
+)
+
+// ID makes the id of an event row: <source>:<parts joined by colons>.
+func ID(source string, parts ...string) string {
+	return source + ":" + strings.Join(parts, ":")
+}
+
+// AgentActor gives harness/model, or the harness alone.
+func AgentActor(harness, model string) string {
+	harness = cmp.Or(harness, "agent")
+	if model == "" {
+		return harness
+	}
+	return harness + "/" + model
 }
 
 // SessionSummary is the AI summary of a session, as the machine of the session keeps it.

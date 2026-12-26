@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
@@ -51,10 +52,10 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 	t := r.by[s.ID]
 	var out []wire.EventDraft
 	mk := func(kind string, actor wire.ActorType, summary string, payload map[string]any) wire.EventDraft {
-		d := wire.EventDraft{ID: ID("session", s.ID, strconv.FormatInt(s.StateSince.UnixMilli(), 10), kind), At: at, Kind: kind,
+		d := wire.EventDraft{ID: session.ID("session", s.ID, strconv.FormatInt(s.StateSince.UnixMilli(), 10), kind), At: at, Kind: kind,
 			ActorType: actor, Via: "daemon", Summary: summary}
 		if actor == wire.ActorAgent {
-			d.Actor = AgentActor(s.Harness, s.Model)
+			d.Actor = session.AgentActor(s.Harness, s.Model)
 		}
 		if payload != nil {
 			d.Payload, _ = json.Marshal(payload)
@@ -88,7 +89,7 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 			pl["envKeys"] = s.EnvKeys
 		}
 		d := mk(wire.KindSessionStarted, wire.ActorAgent, "Session started", pl)
-		d.ID, d.At = ID("session", s.ID, strconv.FormatInt(started.UnixMilli(), 10), "started"), started
+		d.ID, d.At = session.ID("session", s.ID, strconv.FormatInt(started.UnixMilli(), 10), "started"), started
 		out = append(out, d)
 	}
 	endWait := func(actor wire.ActorType, cause wire.WaitEnd) {

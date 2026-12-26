@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -127,7 +127,7 @@ func TestSessionAccountGetDefined(t *testing.T) {
 	}
 	// The routes through a mux, so the path values are set.
 	mux := http.NewServeMux()
-	for _, rt := range a.Routes() {
+	for _, rt := range webserver.SessionAccountRoutes(a) {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	w := httptest.NewRecorder()
@@ -164,8 +164,8 @@ func TestAccountRoutesLoopbackOnly(t *testing.T) {
 	book, path := accountsBook(t)
 	a := NewAccounts(path, book, nil)
 	loop, net := http.NewServeMux(), http.NewServeMux()
-	for _, rt := range a.Routes() {
-		if rt.Access != server.LoopbackOnly {
+	for _, rt := range webserver.SessionAccountRoutes(a) {
+		if rt.Access != webserver.LoopbackOnly {
 			t.Errorf("%s is not loopback only", rt.Pattern)
 		}
 		loop.HandleFunc(rt.Pattern, rt.Handle)
