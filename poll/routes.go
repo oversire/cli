@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/ci"
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -14,11 +15,13 @@ import (
 // Routes serves /v1/vendor-data.
 type Routes struct {
 	p   *Poller
-	h   *Handover
+	h   *engine.Handover
 	fwd *ci.Forward
 }
 
-func NewRoutes(p *Poller, h *Handover, fwd *ci.Forward) *Routes { return &Routes{p: p, h: h, fwd: fwd} }
+func NewRoutes(p *Poller, h *engine.Handover, fwd *ci.Forward) *Routes {
+	return &Routes{p: p, h: h, fwd: fwd}
+}
 
 // Routes gives the routes. A machine that is not home forwards the read. The refresh is for this machine only:
 // a mark names the actor of a row.

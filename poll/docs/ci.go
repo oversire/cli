@@ -2,13 +2,11 @@ package docs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -129,7 +127,7 @@ func (c *CI) pass(ctx context.Context) {
 // put writes docs of the keepers. It tells if they are in the mirror.
 func (c *CI) put(ctx context.Context, w batch) bool {
 	err := c.b.write(ctx, w)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, mirror.ErrAppReads) {
+	if err != nil && ctx.Err() == nil {
 		c.b.c.Log.Warn("docs: ci write", "err", err)
 	}
 	return err == nil

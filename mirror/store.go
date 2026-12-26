@@ -42,7 +42,6 @@ const (
 var (
 	ErrTooLarge = errors.New("the batch is too large")
 	ErrBadDoc   = errors.New("the doc is not valid")
-	ErrAppReads = errors.New("An app reads for itself.")
 )
 
 // Source is the app that put the docs of an older version. A home that has one had an app.
@@ -189,8 +188,8 @@ type PutResult struct {
 }
 
 // PutDaemon writes the docs that changed, in one transaction. It sets hash and seq: a doc with the same hash and v
-// is a no-op. ready can only go from false to true. When may is false, nothing is written and the error is ErrAppReads.
-func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool, may func() bool) (PutResult, error) {
+// is a no-op. ready can only go from false to true.
+func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool) (PutResult, error) {
 	if err := check(docs); err != nil {
 		return PutResult{}, err
 	}
@@ -201,10 +200,6 @@ func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool, may func() bool) (P
 		return PutResult{}, err
 	}
 	defer tx.Rollback()
-	// Inside the transaction: the store has one connection, so a reader of the index waits for this write.
-	if !may() {
-		return PutResult{}, ErrAppReads
-	}
 	m, err := readMeta(tx)
 	if err != nil {
 		return PutResult{}, err

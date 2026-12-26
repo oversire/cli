@@ -29,7 +29,6 @@ const (
 	DeviceApp     = fleet.DeviceApp
 	DeviceCLI     = fleet.DeviceCLI
 	DeviceWeb     = fleet.DeviceWeb
-	ReadsDaemon   = fleet.ReadsDaemon
 	LeaseMinTTL   = fleet.LeaseMinTTL
 	LeaseMaxTTL   = fleet.LeaseMaxTTL
 )

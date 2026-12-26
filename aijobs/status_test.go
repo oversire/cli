@@ -68,7 +68,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	}
 	t.Cleanup(func() { mirrors.Close() })
 	h.rows = rows
-	feed := docs.New(docs.Config{Store: mirrors, Changed: func() {}, May: func() bool { return true }, Log: quiet})
+	feed := docs.New(docs.Config{Store: mirrors, Changed: func() {}, Log: quiet})
 	item := func(id, key, status string) provider.Item {
 		return provider.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
 	}

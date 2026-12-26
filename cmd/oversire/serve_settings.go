@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -101,8 +100,7 @@ func (h *homeSettings) write(ctx context.Context) {
 	if body == nil {
 		return
 	}
-	err := h.feed.PutSettings(ctx, body)
-	if err != nil && !errors.Is(err, mirror.ErrAppReads) {
+	if err := h.feed.PutSettings(ctx, body); err != nil {
 		h.c.log.Warn("settings: write the doc", "err", err)
 	}
 }
