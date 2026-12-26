@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,7 +51,7 @@ func tomb(kind wire.MirrorKind, id string) wire.MirrorDoc {
 }
 
 func write(s *Store, docs ...wire.MirrorDoc) (PutResult, error) {
-	return s.PutDaemon(docs, false, yes)
+	return s.PutDaemon(docs, false)
 }
 
 func TestPutSameHashIsNoop(t *testing.T) {
@@ -259,7 +257,7 @@ func TestDeleteMakesATombstone(t *testing.T) {
 func TestTakeHomeResets(t *testing.T) {
 	s, _ := newStore(t)
 	seedSource(t, s)
-	if _, err := s.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorItem, "p/A-1", `{}`)}, true, yes); err != nil {
+	if _, err := s.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorItem, "p/A-1", `{}`)}, true); err != nil {
 		t.Fatal(err)
 	}
 	s.Seen(wire.MirrorReader{Machine: "mba", Head: 1})
@@ -379,8 +377,6 @@ func TestPutAcceptsCIKinds(t *testing.T) {
 	}
 }
 
-func yes() bool { return true }
-
 // seedSource puts the source of an app of an older version in the store.
 func seedSource(t *testing.T, s *Store) {
 	t.Helper()
@@ -395,16 +391,14 @@ func TestPutDaemon(t *testing.T) {
 		name  string
 		docs  []wire.MirrorDoc
 		ready bool
-		may   bool
 		err   error
 		head  int64
 		is    bool // ready after the call
 	}{
-		{name: "a new doc keeps ready", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`)}, may: true, head: 2, is: true},
-		{name: "ready never goes down", may: true, head: 1, is: true},
-		{name: "the same hash gives no new head", docs: []wire.MirrorDoc{item}, may: true, head: 1, is: true},
-		{name: "one bad doc writes nothing", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`), doc(wire.MirrorItem, "", `{}`)}, may: true, err: ErrBadDoc, head: 1, is: true},
-		{name: "an app reads", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`)}, err: ErrAppReads, head: 1, is: true},
+		{name: "a new doc keeps ready", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`)}, head: 2, is: true},
+		{name: "ready never goes down", head: 1, is: true},
+		{name: "the same hash gives no new head", docs: []wire.MirrorDoc{item}, head: 1, is: true},
+		{name: "one bad doc writes nothing", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`), doc(wire.MirrorItem, "", `{}`)}, err: ErrBadDoc, head: 1, is: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "mirror.db")
@@ -416,11 +410,11 @@ func TestPutDaemon(t *testing.T) {
 			if _, err := write(s, item); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.PutDaemon(nil, true, yes); err != nil {
+			if _, err := s.PutDaemon(nil, true); err != nil {
 				t.Fatal(err)
 			}
 			epoch := s.Head().Epoch
-			if _, err := s.PutDaemon(c.docs, c.ready, func() bool { return c.may }); !errors.Is(err, c.err) {
+			if _, err := s.PutDaemon(c.docs, c.ready); !errors.Is(err, c.err) {
 				t.Fatalf("err %v", err)
 			}
 			s.Close()
@@ -436,30 +430,6 @@ func TestPutDaemon(t *testing.T) {
 				t.Fatalf("source %+v", got)
 			}
 		})
-	}
-}
-
-func TestIndexAfterTheSwitch(t *testing.T) {
-	s, _ := newStore(t)
-	var may atomic.Bool
-	may.Store(true)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; ; i++ {
-			if _, err := s.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorItem, fmt.Sprintf("p/A-%d", i), `{}`)}, false, may.Load); err != nil {
-				return
-			}
-		}
-	}()
-	for s.Head().Head < 3 {
-		time.Sleep(time.Millisecond)
-	}
-	may.Store(false)
-	index := s.Index(false)
-	<-done
-	if got := s.Index(false); len(got.Docs) != len(index.Docs) || got.Head != index.Head {
-		t.Fatalf("the index after the switch had %d docs, then %d", len(index.Docs), len(got.Docs))
 	}
 }
 

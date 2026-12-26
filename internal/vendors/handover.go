@@ -14,13 +14,10 @@ import (
 // The words of Decision.Reader.
 const (
 	readerDaemon = "daemon"
-	readerApp    = "app"
 	readerNone   = "none"
 )
 
 const (
-	// restartWait lets an old app renew its lease after a restart of the daemon.
-	restartWait  = time.Minute
 	currentEvery = 10 * time.Second
 	handoverTick = 30 * time.Second // the wall clock can jump
 	probeGood    = 10 * time.Minute
@@ -71,9 +68,8 @@ type Handover struct {
 	checks  map[string]*check
 
 	// Only Run uses these.
-	stop      func()
-	holdUntil time.Time
-	probes    sync.WaitGroup
+	stop   func()
+	probes sync.WaitGroup
 }
 
 func NewHandover(c HandoverConfig) *Handover {
@@ -88,29 +84,18 @@ func (h *Handover) Wake() {
 	}
 }
 
-// AppReads is true while the last lease holds and its holder reads the vendors itself.
-func (h *Handover) AppReads() bool {
-	l, ok := h.c.Lease()
-	return ok && l.Reads != fleet.ReadsDaemon && h.c.Now().Before(l.Until)
-}
-
 func (h *Handover) State() Decision {
-	app := h.AppReads()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	d := Decision{Poll: h.polling, Ready: h.polling || h.ready, Reader: readerNone, Missing: append([]string{}, h.missing...)}
-	switch {
-	case h.polling:
+	if h.polling {
 		d.Reader = readerDaemon
-	case app:
-		d.Reader = readerApp
 	}
 	return d
 }
 
 // Run starts and stops c.Run until ctx ends.
 func (h *Handover) Run(ctx context.Context) error {
-	h.holdUntil = h.c.Now().Add(restartWait)
 	defer func() {
 		h.stopPoll()
 		h.probes.Wait()
@@ -139,8 +124,6 @@ func (h *Handover) sleep(ctx context.Context, d time.Duration) {
 }
 
 // step starts or stops the poller and gives the time until the next look.
-//
-//nolint:gocyclo // step C3 removes the branches of an old app
 func (h *Handover) step(ctx context.Context) time.Duration {
 	now := h.c.Now()
 	wait := handoverTick
@@ -149,15 +132,9 @@ func (h *Handover) step(ctx context.Context) time.Duration {
 			wait = min(wait, d)
 		}
 	}
-	lease, leased := h.c.Lease()
-	daemon := leased && lease.Reads == fleet.ReadsDaemon
-	app := h.AppReads()
 	home := h.c.IsHome()
-	if app || !home {
+	if !home {
 		h.stopPoll()
-	}
-	if app {
-		until(lease.Until)
 	}
 	polling := h.stop != nil
 
@@ -180,15 +157,12 @@ func (h *Handover) step(ctx context.Context) time.Duration {
 		ready = current && len(problems) == 0
 	}
 
-	held := leased && !daemon && now.Before(h.holdUntil)
-	if held {
-		until(h.holdUntil)
-	}
 	h.mu.Lock()
 	h.ready, h.missing = ready, missing
 	h.mu.Unlock()
-	// With reads=daemon the app reads nothing, so one bad account or no network must not stop all reads.
-	if !polling && docs && !app && !held && (daemon || ready) {
+	// A home that the daemon held before starts also with a bad account or no network: one must not stop all reads.
+	lease, leased := h.c.Lease()
+	if !polling && docs && (ready || leased && lease.Reads == fleet.ReadsDaemon) {
 		h.startPoll(ctx)
 	}
 	return wait

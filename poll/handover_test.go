@@ -130,18 +130,13 @@ func run(t *testing.T, f func(context.Context) error) {
 	synctest.Wait()
 }
 
-// changed wakes the handover and checks that the app and the daemon do not read at one time.
+// changed wakes the handover and waits for it.
 func (h *hand) changed() {
 	h.h.Wake()
 	synctest.Wait()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.running && h.h.AppReads() {
-		h.t.Fatal("the app and the daemon both read")
-	}
 }
 
-// renew is a lease of the app. reads is "" for an app that reads for itself.
+// renew takes the lease. reads is "" for a holder that does not say that the daemon reads.
 func (h *hand) renew(reads string) {
 	if _, err := h.book.Acquire("automations", wire.LeaseRequest{Holder: "app", HolderName: "mbp", TTLSeconds: 90, Reads: reads}); err != nil {
 		h.t.Fatal(err)
@@ -173,37 +168,12 @@ func handRow(t *testing.T, name string, f func(t *testing.T, h *hand)) {
 	t.Run(name, func(t *testing.T) { synctest.Test(t, func(t *testing.T) { f(t, newHand(t)) }) })
 }
 
-const daemonReads = wire.ReadsDaemon
+const daemonReads = fleet.ReadsDaemon
 
 func TestHandover(t *testing.T) {
 	const noList = "The app did not send its accounts."
 	polls := func(h *hand) { h.renew(daemonReads); h.start(); h.want("daemon") }
 	for name, f := range map[string]func(t *testing.T, h *hand){
-		"old app": func(_ *testing.T, h *hand) {
-			h.renew("")
-			h.start()
-			wait(2 * time.Minute / 2)
-			h.renew("")
-			h.want("app")
-		},
-		"new app, daemon not ready": func(t *testing.T, h *hand) {
-			h.noList = true
-			h.renew("")
-			h.start()
-			h.want("app", noList)
-			if h.h.State().Ready {
-				t.Fatal("ready")
-			}
-		},
-		"new app, daemon ready": func(t *testing.T, h *hand) {
-			h.renew("")
-			h.start()
-			if !h.h.State().Ready {
-				t.Fatal("not ready")
-			}
-			h.renew(daemonReads)
-			h.want("daemon")
-		},
 		"home with no app list": func(t *testing.T, h *hand) {
 			accounts, err := vendors.NewAccounts(vendors.Options{Path: filepath.Join(t.TempDir(), "accounts.json"),
 				Home: func() bool { return true }})
@@ -214,8 +184,7 @@ func TestHandover(t *testing.T) {
 			h.start()
 			h.want("daemon")
 		},
-		"app closed":       func(_ *testing.T, h *hand) { polls(h); h.release(); h.want("daemon") },
-		"old app connects": func(_ *testing.T, h *hand) { polls(h); h.renew(""); h.want("app") },
+		"app closed": func(_ *testing.T, h *hand) { polls(h); h.release(); h.want("daemon") },
 		"new app restarts": func(t *testing.T, h *hand) {
 			polls(h)
 			h.release()
@@ -224,22 +193,6 @@ func TestHandover(t *testing.T) {
 			if h.starts != 1 {
 				t.Fatal("starts", h.starts)
 			}
-		},
-		"old app quits": func(_ *testing.T, h *hand) {
-			h.renew("")
-			h.start()
-			h.release()
-			wait(time.Minute)
-			h.want("daemon")
-		},
-		"old app crashes": func(_ *testing.T, h *hand) {
-			h.start()
-			wait(time.Minute)
-			h.renew("")
-			wait(89 * time.Second)
-			h.want("app")
-			wait(2 * time.Second)
-			h.want("daemon")
 		},
 		"home moves": func(_ *testing.T, h *hand) {
 			polls(h)
@@ -305,19 +258,13 @@ func TestHandoverLastLease(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		reads []string // of the last lease; none: no lease
-		held  bool
-	}{{"the daemon read", []string{daemonReads}, false}, {"the app read", []string{""}, true}, {"no lease", nil, false}} {
+	}{{"the daemon read", []string{daemonReads}}, {"another holder", []string{""}}, {"no lease", nil}} {
 		handRow(t, c.name, func(t *testing.T, h *hand) {
 			for _, r := range c.reads {
 				h.renew(r)
 			}
 			wait(2 * time.Minute) // the lease ended
 			h.start()
-			if c.held {
-				wait(59 * time.Second)
-				h.want("none")
-				wait(2 * time.Second)
-			}
 			h.want("daemon")
 		})
 	}
@@ -350,7 +297,7 @@ func TestHandoverRestartBadAccount(t *testing.T) {
 	}
 }
 
-// A lease of an app that reads for itself ends the open read. It writes nothing.
+// A move of the home ends the open read. It writes nothing.
 func TestHandoverStopWaits(t *testing.T) {
 	bubble(t, "a read is open", func(t *testing.T, w *world) {
 		w.repo("o/r")
@@ -359,8 +306,9 @@ func TestHandoverStopWaits(t *testing.T) {
 		h := newHand(t)
 		h.renew(daemonReads)
 		h.h = vendors.NewHandover(vendors.HandoverConfig{
-			Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
-			IsHome: func() bool { return true }, HasDocs: func() bool { return true }, Current: func() bool { return true },
+			Lease:   func() (wire.Lease, bool) { return h.book.Last("automations") },
+			IsHome:  func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.away },
+			HasDocs: func() bool { return true }, Current: func() bool { return true },
 			Logins: func() []wire.AccountID { return nil },
 			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
@@ -369,8 +317,9 @@ func TestHandoverStopWaits(t *testing.T) {
 		if !h.h.State().Poll {
 			t.Fatal("no poll")
 		}
-		h.renew("")
-		if d := h.h.State(); d.Poll || d.Reader != "app" || len(w.puts) != 0 || len(w.ids()) != 0 {
+		h.set(func() { h.away = true })
+		h.changed()
+		if d := h.h.State(); d.Poll || d.Reader != "none" || len(w.puts) != 0 || len(w.ids()) != 0 {
 			t.Fatal(d, w.puts, w.ids())
 		}
 	})

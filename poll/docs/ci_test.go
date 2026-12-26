@@ -591,7 +591,7 @@ func TestHistoryStartsFromTheMirror(t *testing.T) {
 			}
 			list = append(list, d)
 		}
-		if _, err := c.store.PutDaemon(list, false, func() bool { return true }); err != nil {
+		if _, err := c.store.PutDaemon(list, false); err != nil {
 			t.Fatal(err)
 		}
 		c.start(t)
