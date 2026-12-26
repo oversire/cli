@@ -24,13 +24,13 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/migrate"
-	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 )
 

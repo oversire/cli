@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/service"
 )
 
 type memSecrets map[string]string

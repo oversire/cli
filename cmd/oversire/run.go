@@ -17,13 +17,13 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
