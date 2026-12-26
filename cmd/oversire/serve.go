@@ -203,7 +203,7 @@ type parts struct {
 
 	// buildServer
 	srv        *webserver.Server
-	eventSpool *events.Spool
+	eventSpool *event.Spool
 	browsers   *webserver.WebSessions
 	https      *webserver.HTTPS
 

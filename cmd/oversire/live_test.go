@@ -28,7 +28,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
@@ -622,7 +621,7 @@ func TestLiveNoticeAfterRestart(t *testing.T) {
 	after("first")
 	stop()
 
-	spool := events.NewSpool(events.SpoolPath(filepath.Join(m.root, "d")))
+	spool := event.NewSpool(event.SpoolPath(filepath.Join(m.root, "d")))
 	if err := spool.Write([]event.Draft{limit("away", time.Minute), limit("old", 11*time.Minute)}); err != nil {
 		t.Fatal(err)
 	}

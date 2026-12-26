@@ -51,8 +51,8 @@ func (r *Routes) append(w http.ResponseWriter, req *http.Request) {
 	if !webserver.Decode(w, req, maxBody, "", &body) {
 		return
 	}
-	if len(body.Events) > MaxAppend {
-		webserver.WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("at most %d events", MaxAppend))
+	if len(body.Events) > event.MaxAppend {
+		webserver.WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("at most %d events", event.MaxAppend))
 		return
 	}
 	for i, d := range body.Events {

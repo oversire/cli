@@ -169,12 +169,13 @@ func ids(p wire.EventPage) string {
 
 func TestSpoolDrain(t *testing.T) {
 	s, ctx := open(t), context.Background()
-	sp := NewSpool(filepath.Join(t.TempDir(), "events.spool"))
+	path := filepath.Join(t.TempDir(), "events.spool")
+	sp := event.NewSpool(path)
 	if n, err := sp.Drain(ctx, s); n != 0 || err != nil {
 		t.Fatalf("empty %d %v", n, err)
 	}
 	sp.Write([]wire.EventDraft{draft("hook:1", "turn.ended", "X-1"), draft("hook:1", "turn.ended", "X-1")})
-	f, _ := os.OpenFile(sp.path, os.O_APPEND|os.O_WRONLY, 0)
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("not json\n")
 	f.Close()
 	sp.Write([]wire.EventDraft{draft("hook:2", "turn.ended", "X-1")})
@@ -182,7 +183,7 @@ func TestSpoolDrain(t *testing.T) {
 	if n != 2 || err != nil {
 		t.Fatalf("%d %v", n, err)
 	}
-	if _, err := os.Stat(sp.path + ".draining"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(path + ".draining"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the spool stays")
 	}
 }
