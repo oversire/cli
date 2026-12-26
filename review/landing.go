@@ -141,7 +141,7 @@ func (l *Landing) Run(ctx context.Context) error {
 func (l *Landing) Listed(ctx context.Context, key string) []creview.ReviewPR {
 	revs, err := l.reviews(ctx, key)
 	if err != nil {
-		l.o.Log.Debug("review: not all machines answer", "key", key, "err", err)
+		l.o.Log.Debug("review: not all machines answer", "key", key, "err", err) //nolint:sloglint // the line stays as it was
 	}
 	var out []creview.ReviewPR
 	for _, r := range revs {
@@ -211,7 +211,7 @@ func (l *Landing) look(ctx context.Context) {
 	for _, m := range l.o.Group.Members() {
 		var page creview.ReviewsPage
 		if err := l.call(ctx, readLimit, m.Machine, "GET", "/v1/reviews?kind=code", nil, &page); err != nil {
-			l.o.Log.Debug("review: no list of reviews", "machine", m.Machine, "err", err)
+			l.o.Log.Debug("review: no list of reviews", "machine", m.Machine, "err", err) //nolint:sloglint // the line stays as it was
 			all = false
 		}
 		listed = append(listed, page.Reviews...)
@@ -237,7 +237,7 @@ func (l *Landing) look(ctx context.Context) {
 		ln.mu.Lock()
 		if !ln.gone && !ln.settled {
 			if _, err := l.settle(ctx, ln); err != nil {
-				l.o.Log.Warn("review: the landing waits", "key", ln.key, "err", err)
+				l.o.Log.Warn("review: the landing waits", "key", ln.key, "err", err) //nolint:sloglint // the line stays as it was
 			}
 		}
 		ln.mu.Unlock()
@@ -286,7 +286,7 @@ func (l *Landing) merged(ctx context.Context, p creview.ReviewPR) bool {
 	defer cancel()
 	h, err := codeHost(ctx, l.o.Board, p.Repo)
 	if err != nil {
-		l.o.Log.Debug("review: no code host", "repo", p.Repo, "err", err)
+		l.o.Log.Debug("review: no code host", "repo", p.Repo, "err", err) //nolint:sloglint // the line stays as it was
 		return false
 	}
 	branches, ok := h.(code.BranchDeleter)
@@ -295,7 +295,7 @@ func (l *Landing) merged(ctx context.Context, p creview.ReviewPR) bool {
 	}
 	list, err := branches.ChangesOfBranch(ctx, h.RepoRef(p.Repo), p.Branch)
 	if err != nil {
-		l.o.Log.Debug("review: no read of the pull request", "repo", p.Repo, "number", p.Number, "err", err)
+		l.o.Log.Debug("review: no read of the pull request", "repo", p.Repo, "number", p.Number, "err", err) //nolint:sloglint // the line stays as it was
 	}
 	return slices.ContainsFunc(list, func(c code.ChangeRequest) bool { return c.Number == p.Number && c.State == "MERGED" })
 }
@@ -309,16 +309,51 @@ func (l *Landing) settle(ctx context.Context, ln *landing) (LandResult, error) {
 		return res, err // not known: no write
 	}
 	if len(revs) == 0 {
-		it, err := l.o.Board.Item(ln.key)
+		byPR, err := l.prMode(ln.key)
 		if err != nil {
 			return res, err
 		}
-		if p := it.Project.Summary; l.o.Settings.Now().ReviewMode(p.Ref.SettingsProject(p.Identifier)) != "pr" {
+		if !byPR {
 			l.drop(ln)
 			return res, nil
 		}
 		revs = []remoteReview{{}} // no machine: the merged ones count alone
 	}
+	res.Merged = ln.join(revs)
+
+	var errs []error
+	if res.Merged {
+		if err := l.setDone(ctx, ln); err != nil {
+			errs = append(errs, err)
+		} else {
+			res.Done = true
+		}
+	}
+	cleanup := res.Merged && l.cleanup(ln.key)
+	errs = append(errs, l.update(ctx, ln, revs, cleanup, &res)...)
+	if err := errors.Join(errs...); err != nil {
+		return res, err
+	}
+	ln.settled = true
+	if res.Merged {
+		l.drop(ln)
+	}
+	return res, nil
+}
+
+// prMode tells if the project of key reviews with pull requests.
+func (l *Landing) prMode(key string) (bool, error) {
+	it, err := l.o.Board.Item(key)
+	if err != nil {
+		return false, err
+	}
+	p := it.Project.Summary
+	return l.o.Settings.Now().ReviewMode(p.Ref.SettingsProject(p.Identifier)) == "pr", nil
+}
+
+// join marks the merged pull requests in revs, adds to the first review those that no review lists, and tells if all
+// are merged. revs has one entry or more.
+func (ln *landing) join(revs []remoteReview) (merged bool) {
 	var all []creview.ReviewPR
 	for _, r := range revs {
 		for i := range r.prs {
@@ -333,17 +368,11 @@ func (l *Landing) settle(ctx context.Context, ln *landing) (LandResult, error) {
 			revs[0].prs, all = append(revs[0].prs, p), append(all, p)
 		}
 	}
-	res.Merged = !slices.ContainsFunc(all, func(p creview.ReviewPR) bool { return p.State != creview.PRMerged })
+	return !slices.ContainsFunc(all, func(p creview.ReviewPR) bool { return p.State != creview.PRMerged })
+}
 
-	var errs []error
-	if res.Merged {
-		if err := l.setDone(ctx, ln); err != nil {
-			errs = append(errs, err)
-		} else {
-			res.Done = true
-		}
-	}
-	cleanup := res.Merged && l.cleanup(ln.key)
+// update sends the pull requests of each review to its machine, and keeps the answers in res.
+func (l *Landing) update(ctx context.Context, ln *landing, revs []remoteReview, cleanup bool, res *LandResult) (errs []error) {
 	for _, r := range revs {
 		if r.machine == "" {
 			continue
@@ -355,14 +384,7 @@ func (l *Landing) settle(ctx context.Context, ln *landing) (LandResult, error) {
 		}
 		res.Removed, res.Kept = res.Removed || u.Removed, cmp.Or(res.Kept, u.Kept)
 	}
-	if err := errors.Join(errs...); err != nil {
-		return res, err
-	}
-	ln.settled = true
-	if res.Merged {
-		l.drop(ln)
-	}
-	return res, nil
+	return errs
 }
 
 // setDone writes the comment and the status Done, when the item is not Done.
@@ -376,7 +398,7 @@ func (l *Landing) setDone(ctx context.Context, ln *landing) error {
 	}
 	to, ok := l.o.Board.Named(it, "done")
 	if !ok {
-		return fmt.Errorf("The project of %s has no status Done.", ln.key)
+		return fmt.Errorf("The project of %s has no status Done.", ln.key) //nolint:staticcheck // a person reads the text
 	}
 	pr := ln.merged[len(ln.merged)-1]
 	if !ln.commented {
@@ -386,7 +408,7 @@ func (l *Landing) setDone(ctx context.Context, ln *landing) error {
 			err = t.Comment(ctx, it.Ref(), fmt.Sprintf("PR #%d merged on GitHub.", pr.Number))
 		}
 		if err != nil {
-			l.o.Log.Warn("review: no comment", "key", ln.key, "err", err)
+			l.o.Log.Warn("review: no comment", "key", ln.key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 	who := event.Actor{Type: event.ActorSystem, Name: "pr-landing", Via: "daemon"}

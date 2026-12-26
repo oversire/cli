@@ -115,7 +115,7 @@ const (
 	openNeeds = "Give the key, the remote, the branch, the title, the body and the head commit."
 )
 
-var methods = []settings.MergeMethod{settings.MethodSquash, settings.MethodMerge, settings.MethodRebase}
+var methods = []settings.MergeMethod{settings.MethodSquash, settings.MethodMerge, settings.MethodRebase} //nolint:gochecknoglobals // a fixed list
 
 func (c *Changes) Actions() []app.Action {
 	arg := func(name string, t app.ActionArgType, help string) app.ActionArg {
@@ -270,7 +270,7 @@ func (c *Changes) runs(ctx context.Context, repo, branch string) []map[string]an
 	args, _ := json.Marshal(map[string]any{"repo": repo, "branch": branch, "limit": 200})
 	a, err := c.o.Acts.Run(ctx, "run.list", app.Call{Args: args})
 	if err != nil {
-		c.o.Log.Warn("pr.get: no runs", "repo", repo, "err", err)
+		c.o.Log.Warn("pr.get: no runs", "repo", repo, "err", err) //nolint:sloglint // the line stays as it was
 		return latest
 	}
 	raw, _ := json.Marshal(a.Data)
@@ -333,35 +333,12 @@ func (c *Changes) write(kind code.ChangeActionType) func(context.Context, app.Ca
 		if err := call.Decode(&a); err != nil {
 			return app.Answer{}, err
 		}
-		change := code.ChangeAction{Type: kind, Body: a.Body}
-		needsBody := kind == code.ChangeRequestChanges || kind == code.ChangeComment
-		switch {
-		case needsBody && (a.Repo == "" || a.Number == 0 || a.Body == ""):
-			return app.Answer{}, app.NotAllowed("Give the repo, the PR number and the text.")
-		case a.Repo == "" || a.Number == 0:
-			return app.Answer{}, app.NotAllowed("Give the repo and the PR number.")
-		case kind == code.ChangeMerge:
-			change.Body, change.Method = "", cmp.Or(settings.MergeMethod(a.Method), settings.MethodSquash)
-			if !slices.Contains(methods, change.Method) {
-				return app.Answer{}, app.NotAllowed(badMethod)
-			}
-		case kind == code.ChangeClose:
-			change.Body = ""
+		change, err := changeOf(kind, a)
+		if err != nil {
+			return app.Answer{}, err
 		}
-		right, what, done := func(r settings.PRRights) bool { return r.Review }, "review pull requests", ""
 		ref := fmt.Sprintf("%s#%d", a.Repo, a.Number)
-		switch kind {
-		case code.ChangeApprove:
-			done = ref + " is approved."
-		case code.ChangeRequestChanges:
-			done = "Changes are requested on " + ref + "."
-		case code.ChangeComment:
-			right, what, done = func(r settings.PRRights) bool { return r.Comment }, "comment on pull requests", "Comment added to "+ref+"."
-		case code.ChangeMerge:
-			right, what, done = func(r settings.PRRights) bool { return r.Merge }, "merge pull requests", fmt.Sprintf("%s is merged (%s).", ref, change.Method)
-		case code.ChangeClose:
-			right, what, done = func(r settings.PRRights) bool { return r.Close }, "close pull requests", ref+" is closed."
-		}
+		right, what, done := wordsOf(change, ref)
 		if err := c.allowed(call.Who, right, what); err != nil {
 			return app.Answer{}, err
 		}
@@ -371,12 +348,8 @@ func (c *Changes) write(kind code.ChangeActionType) func(context.Context, app.Ca
 			key = c.o.ItemOf(repo, p)
 		}
 		if kind == code.ChangeMerge {
-			projects := c.o.Settings.Now().ProjectsOfRepo(repo)
-			if i := strings.LastIndex(key, "-"); i > 0 {
-				projects = append(projects, key[:i])
-			}
-			if call.Who.Type == event.ActorAgent && !c.ships(projects...) {
-				return app.Answer{}, app.NotAllowed("This project does not let an agent merge. A person merges %s on GitHub.", ref)
+			if err := c.mayMerge(call.Who, repo, key, ref); err != nil {
+				return app.Answer{}, err
 			}
 			change.HeadSHA = p.HeadSHA
 		}
@@ -400,6 +373,56 @@ func (c *Changes) write(kind code.ChangeActionType) func(context.Context, app.Ca
 			return app.Answer{Summary: done}, nil
 		})
 	}
+}
+
+// changeOf checks the args of a write and gives the change for the code host.
+func changeOf(kind code.ChangeActionType, a prArgs) (code.ChangeAction, error) {
+	change := code.ChangeAction{Type: kind, Body: a.Body}
+	needsBody := kind == code.ChangeRequestChanges || kind == code.ChangeComment
+	switch {
+	case needsBody && (a.Repo == "" || a.Number == 0 || a.Body == ""):
+		return change, app.NotAllowed("Give the repo, the PR number and the text.")
+	case a.Repo == "" || a.Number == 0:
+		return change, app.NotAllowed("Give the repo and the PR number.")
+	case kind == code.ChangeMerge:
+		change.Body, change.Method = "", cmp.Or(settings.MergeMethod(a.Method), settings.MethodSquash)
+		if !slices.Contains(methods, change.Method) {
+			return change, app.NotAllowed(badMethod)
+		}
+	case kind == code.ChangeClose:
+		change.Body = ""
+	}
+	return change, nil
+}
+
+// wordsOf gives the right that change needs, its name in a refusal, and the answer after the change of ref.
+func wordsOf(change code.ChangeAction, ref string) (right func(settings.PRRights) bool, what, done string) {
+	right, what = func(r settings.PRRights) bool { return r.Review }, "review pull requests"
+	switch change.Type {
+	case code.ChangeApprove:
+		done = ref + " is approved."
+	case code.ChangeRequestChanges:
+		done = "Changes are requested on " + ref + "."
+	case code.ChangeComment:
+		right, what, done = func(r settings.PRRights) bool { return r.Comment }, "comment on pull requests", "Comment added to "+ref+"."
+	case code.ChangeMerge:
+		right, what, done = func(r settings.PRRights) bool { return r.Merge }, "merge pull requests", fmt.Sprintf("%s is merged (%s).", ref, change.Method)
+	case code.ChangeClose:
+		right, what, done = func(r settings.PRRights) bool { return r.Close }, "close pull requests", ref+" is closed."
+	}
+	return right, what, done
+}
+
+// mayMerge refuses an agent when one project of the repo or of the item does not let an agent merge.
+func (c *Changes) mayMerge(who event.Actor, repo, key, ref string) error {
+	projects := c.o.Settings.Now().ProjectsOfRepo(repo)
+	if i := strings.LastIndex(key, "-"); i > 0 {
+		projects = append(projects, key[:i])
+	}
+	if who.Type == event.ActorAgent && !c.ships(projects...) {
+		return app.NotAllowed("This project does not let an agent merge. A person merges %s on GitHub.", ref)
+	}
+	return nil
 }
 
 func (c *Changes) deleteBranch(ctx context.Context, call app.Call) (app.Answer, error) {
@@ -490,46 +513,52 @@ func (c *Changes) Open(ctx context.Context, who event.Actor, a OpenAsk) (creview
 	}
 	draft := code.ChangeDraft{Head: a.Branch, Base: cmp.Or(a.Base, set.Project(project).Review.Bases[a.Folder]), Title: a.Title, Body: a.Body}
 	ans, err := c.o.Board.Finish(ctx, "", func(ctx context.Context) (app.Answer, error) {
-		h, err := codeHost(ctx, c.o.Board, repo)
-		if err != nil {
-			return app.Answer{}, err
-		}
-		opener, canOpen := h.(code.ChangeOpener)
-		branches, canList := h.(code.BranchDeleter)
-		if !canOpen || !canList {
-			return app.Answer{}, app.NotAllowed("The code host of %s cannot open pull requests.", repo)
-		}
-		made, fresh, err := openChange(ctx, opener, branches, h.RepoRef(repo), draft, a.HeadSHA)
-		if vendors.Code(err) == "422" && strings.Contains(strings.ToLower(err.Error()), "head") {
-			return app.Answer{}, fmt.Errorf("Push %s first.", a.Branch)
-		}
-		if err != nil {
-			return app.Answer{}, err
-		}
-		pr := creview.ReviewPR{Repo: repo, Folder: a.Folder, Number: made.Number, URL: made.URL, Branch: a.Branch, Base: made.BaseRefName,
-			HeadSHA: a.HeadSHA, State: creview.PROpen}
-		if made.State == "MERGED" {
-			pr.State = creview.PRMerged
-			return app.Answer{Data: pr}, nil
-		}
-		// GitHub sets the head some seconds after the push: its answer can have the old one.
-		made.HeadSHA = a.HeadSHA
-		var old []code.ChangeRequest
-		if !fresh {
-			old = []code.ChangeRequest{{Number: made.Number, HeadSHA: "-"}} // any other head: the row says updated
-		}
-		c.record(ctx, who, repo, a.Key, old, []code.ChangeRequest{made}, nil)
-		if fresh {
-			c.itemWrite(ctx, who, "item.link", map[string]any{"key": a.Key, "url": made.URL, "title": fmt.Sprintf("PR #%d", made.Number)})
-		}
-		if status, ok := c.o.Board.Named(it, "review"); ok && it.Item.StatusOptionID != status.ID {
-			c.itemWrite(ctx, who, "item.setStatus", map[string]any{"key": a.Key, "status": status.ID})
-		}
-		c.reread(ctx, who, repo)
-		return app.Answer{Data: pr}, nil
+		return c.publish(ctx, who, it, repo, a, draft)
 	})
 	pr, _ := ans.Data.(creview.ReviewPR)
 	return pr, err
+}
+
+// publish updates or opens the pull request on the code host. Then it writes the rows and the item.
+func (c *Changes) publish(ctx context.Context, who event.Actor, it work.Item, repo string, a OpenAsk,
+	draft code.ChangeDraft) (app.Answer, error) {
+	h, err := codeHost(ctx, c.o.Board, repo)
+	if err != nil {
+		return app.Answer{}, err
+	}
+	opener, canOpen := h.(code.ChangeOpener)
+	branches, canList := h.(code.BranchDeleter)
+	if !canOpen || !canList {
+		return app.Answer{}, app.NotAllowed("The code host of %s cannot open pull requests.", repo)
+	}
+	made, fresh, err := openChange(ctx, opener, branches, h.RepoRef(repo), draft, a.HeadSHA)
+	if vendors.Code(err) == "422" && strings.Contains(strings.ToLower(err.Error()), "head") {
+		return app.Answer{}, fmt.Errorf("Push %s first.", a.Branch) //nolint:staticcheck // a person reads the text
+	}
+	if err != nil {
+		return app.Answer{}, err
+	}
+	pr := creview.ReviewPR{Repo: repo, Folder: a.Folder, Number: made.Number, URL: made.URL, Branch: a.Branch, Base: made.BaseRefName,
+		HeadSHA: a.HeadSHA, State: creview.PROpen}
+	if made.State == "MERGED" {
+		pr.State = creview.PRMerged
+		return app.Answer{Data: pr}, nil
+	}
+	// GitHub sets the head some seconds after the push: its answer can have the old one.
+	made.HeadSHA = a.HeadSHA
+	var old []code.ChangeRequest
+	if !fresh {
+		old = []code.ChangeRequest{{Number: made.Number, HeadSHA: "-"}} // any other head: the row says updated
+	}
+	c.record(ctx, who, repo, a.Key, old, []code.ChangeRequest{made}, nil)
+	if fresh {
+		c.itemWrite(ctx, who, "item.link", map[string]any{"key": a.Key, "url": made.URL, "title": fmt.Sprintf("PR #%d", made.Number)})
+	}
+	if status, ok := c.o.Board.Named(it, "review"); ok && it.Item.StatusOptionID != status.ID {
+		c.itemWrite(ctx, who, "item.setStatus", map[string]any{"key": a.Key, "status": status.ID})
+	}
+	c.reread(ctx, who, repo)
+	return app.Answer{Data: pr}, nil
 }
 
 // openChange updates the open pull request of the branch, gives the merged one at sha, or opens a new one.
@@ -555,7 +584,7 @@ func openChange(ctx context.Context, opener code.ChangeOpener, branches code.Bra
 func (c *Changes) itemWrite(ctx context.Context, who event.Actor, id string, args map[string]any) {
 	raw, _ := json.Marshal(args)
 	if _, err := c.o.Acts.Run(ctx, id, app.Call{Who: who, Args: raw}); err != nil {
-		c.o.Log.Warn("review: no item write", "action", id, "key", args["key"], "err", err)
+		c.o.Log.Warn("review: no item write", "action", id, "key", args["key"], "err", err) //nolint:sloglint // the line stays as it was
 	}
 }
 
@@ -616,39 +645,17 @@ func (c *Changes) merge(ctx context.Context, who event.Actor, a MergeAsk) (LandR
 	}
 	branch := cmp.Or(a.Branch, listed.Branch)
 	if branch == "" {
-		return LandResult{}, fmt.Errorf("OverSire does not know PR #%d. Run oversire review ready first.", a.Number)
+		return LandResult{}, fmt.Errorf("OverSire does not know PR #%d. Run oversire review ready first.", a.Number) //nolint:staticcheck // a person reads the text
 	}
-	h, err := codeHost(ctx, c.o.Board, a.Repo)
+	h, current, err := c.mergeable(ctx, a, branch)
 	if err != nil {
 		return LandResult{}, err
-	}
-	branches, ok := h.(code.BranchDeleter)
-	if !ok {
-		return LandResult{}, app.NotAllowed("The code host of %s cannot merge pull requests.", a.Repo)
-	}
-	all, err := branches.ChangesOfBranch(ctx, h.RepoRef(a.Repo), branch)
-	if err != nil {
-		return LandResult{}, err
-	}
-	i := slices.IndexFunc(all, func(p code.ChangeRequest) bool { return p.Number == a.Number })
-	if i < 0 {
-		return LandResult{}, fmt.Errorf("GitHub has no PR #%d in %s.", a.Number, a.Repo)
-	}
-	current := all[i]
-	switch {
-	case current.State == "MERGED":
-		return LandResult{}, fmt.Errorf("PR #%d of %s is merged already.", a.Number, a.Repo)
-	case current.State != "OPEN":
-		return LandResult{}, fmt.Errorf("PR #%d of %s is %s.", a.Number, a.Repo, strings.ToLower(current.State))
-	case !sameCommit(current.HeadSHA, a.HeadSHA):
-		return LandResult{}, fmt.Errorf("The PR head moved: GitHub has %s, the review has %.7s. Run oversire review ready again.",
-			cmp.Or(fmt.Sprintf("%.7s", current.HeadSHA), "no commit"), a.HeadSHA)
 	}
 	err = h.Perform(ctx, code.ChangeRef{Repo: h.RepoRef(a.Repo), Number: a.Number, URL: current.URL},
 		code.ChangeAction{Type: code.ChangeMerge, Method: a.Method, HeadSHA: current.HeadSHA})
 	switch {
 	case slices.Contains([]string{"405", "409", "422"}, vendors.Code(err)):
-		return LandResult{}, errors.New("Refused: " + err.Error())
+		return LandResult{}, errors.New("Refused: " + err.Error()) //nolint:staticcheck // a person reads the text
 	case err != nil:
 		return LandResult{}, err
 	}
@@ -660,10 +667,43 @@ func (c *Changes) merge(ctx context.Context, who event.Actor, a MergeAsk) (LandR
 	if c.o.Landed != nil {
 		landed, err := c.o.Landed(ctx, a.Key, pr, a.Caller)
 		if err != nil {
-			c.o.Log.Warn("review: the landing is not finished", "key", a.Key, "err", err)
+			c.o.Log.Warn("review: the landing is not finished", "key", a.Key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 		res = landed
 	}
 	c.reread(ctx, who, a.Repo)
 	return res, nil
+}
+
+// mergeable reads the pull request of a from the code host. It gives it only when it is open and its head is the
+// commit of a.
+func (c *Changes) mergeable(ctx context.Context, a MergeAsk, branch string) (code.CodeHost, code.ChangeRequest, error) {
+	var none code.ChangeRequest
+	h, err := codeHost(ctx, c.o.Board, a.Repo)
+	if err != nil {
+		return nil, none, err
+	}
+	branches, ok := h.(code.BranchDeleter)
+	if !ok {
+		return nil, none, app.NotAllowed("The code host of %s cannot merge pull requests.", a.Repo)
+	}
+	all, err := branches.ChangesOfBranch(ctx, h.RepoRef(a.Repo), branch)
+	if err != nil {
+		return nil, none, err
+	}
+	i := slices.IndexFunc(all, func(p code.ChangeRequest) bool { return p.Number == a.Number })
+	if i < 0 {
+		return nil, none, fmt.Errorf("GitHub has no PR #%d in %s.", a.Number, a.Repo) //nolint:staticcheck // a person reads the text
+	}
+	current := all[i]
+	switch {
+	case current.State == "MERGED":
+		return nil, none, fmt.Errorf("PR #%d of %s is merged already.", a.Number, a.Repo) //nolint:staticcheck // a person reads the text
+	case current.State != "OPEN":
+		return nil, none, fmt.Errorf("PR #%d of %s is %s.", a.Number, a.Repo, strings.ToLower(current.State)) //nolint:staticcheck // a person reads the text
+	case !sameCommit(current.HeadSHA, a.HeadSHA):
+		return nil, none, fmt.Errorf("The PR head moved: GitHub has %s, the review has %.7s. Run oversire review ready again.", //nolint:staticcheck // a person reads the text
+			cmp.Or(fmt.Sprintf("%.7s", current.HeadSHA), "no commit"), a.HeadSHA)
+	}
+	return h, current, nil
 }
