@@ -11,7 +11,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 func TestData(t *testing.T) {
@@ -19,16 +18,16 @@ func TestData(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		args  []string
-		state wire.VendorDataState
+		state vendors.VendorDataState
 		fail  []vendors.VendorFailure
 		code  int
 		want  []string
 		sent  vendors.VendorRefresh
 	}{
 		{name: "the daemon reads", args: []string{"status"},
-			state: wire.VendorDataState{Ready: true, Reader: "daemon", Accounts: []vendors.VendorAccountState{{Account: acme, Error: "no\nnetwork"}}},
+			state: vendors.VendorDataState{Ready: true, Reader: "daemon", Accounts: []vendors.VendorAccountState{{Account: acme, Error: "no\nnetwork"}}},
 			want:  []string{"Reader: daemon (the daemon is ready)", "plane:acme", "no network"}},
-		{name: "nobody reads", args: []string{"status"}, state: wire.VendorDataState{Reader: "none", Missing: []string{"This machine is not home."}},
+		{name: "nobody reads", args: []string{"status"}, state: vendors.VendorDataState{Reader: "none", Missing: []string{"This machine is not home."}},
 			code: 1, want: []string{"not ready", "Missing: This machine is not home."}},
 		{name: "a refresh of all", args: []string{"refresh"}, want: []string{"The reads ended."}, sent: vendors.VendorRefresh{Wait: 30}},
 		{name: "a failed read", args: []string{"refresh", "--project", "KEY", "--repo", "o/r", "--wait", "5"},

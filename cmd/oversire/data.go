@@ -14,7 +14,6 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const dataUsage = `usage:
@@ -66,7 +65,7 @@ func (c *cli) data(ctx context.Context, args []string) error {
 }
 
 func (c *cli) dataStatus(ctx context.Context, d daemonClient, asJSON bool) error {
-	var s wire.VendorDataState
+	var s vendors.VendorDataState
 	if err := d.call(ctx, http.MethodGet, "/v1/vendor-data", nil, &s); err != nil {
 		return dataError(err)
 	}
@@ -117,7 +116,7 @@ func dataError(err error) error {
 	return err
 }
 
-func (c *cli) printDataStatus(s wire.VendorDataState) {
+func (c *cli) printDataStatus(s vendors.VendorDataState) {
 	ready := "not ready"
 	if s.Ready {
 		ready = "ready"

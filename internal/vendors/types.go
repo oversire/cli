@@ -367,6 +367,18 @@ type VendorAccountState struct {
 	Live string `json:"live,omitempty" contract:"enum=off|connecting|live|retrying|stopped"`
 }
 
+// Who reads the vendor data, and if it is complete.
+//
+//contract:vendor-data
+type VendorDataState struct {
+	Ready   bool   `json:"ready"`
+	Polling bool   `json:"polling"`
+	Reader  string `json:"reader" contract:"enum=daemon|app|none"`
+	// What has no data.
+	Missing  []string             `json:"missing"`
+	Accounts []VendorAccountState `json:"accounts"`
+}
+
 // Go-only: VendorFailure is the failed read of one place: a repo, or <account id>/<project id>.
 type VendorFailure struct {
 	// A repo, or <account id>/<project id>.
