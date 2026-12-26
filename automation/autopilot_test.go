@@ -78,6 +78,8 @@ type sessionsMachine struct {
 	launches int
 	offline  bool
 	dropped  bool // the next answer of a merge is lost
+	deaf     bool // a merge call gives no answer and does nothing
+	merges   int  // the merge calls
 }
 
 func (m *sessionsMachine) Pick(context.Context, string) (string, error) { return wire.RuntimeOrca, nil }
@@ -201,12 +203,18 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), webserver.NewReviewRoutes(m.reviews, webserver.ReviewDeps{Machines: views}).Routes()...) {
 			mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 				req = req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true}))
+				merge := strings.HasSuffix(req.URL.Path, "/merge")
 				m.mu.Lock()
-				drop := m.dropped && strings.HasSuffix(req.URL.Path, "/merge")
+				drop, deaf := m.dropped && merge, m.deaf && merge
 				m.dropped = m.dropped && !drop
+				if merge {
+					m.merges++
+				}
 				m.mu.Unlock()
-				if drop {
-					route.Handle(httptest.NewRecorder(), req)
+				if drop || deaf {
+					if drop {
+						route.Handle(httptest.NewRecorder(), req)
+					}
 					server.WriteError(w, http.StatusServiceUnavailable, "The answer is lost.")
 					return
 				}
@@ -677,6 +685,28 @@ func TestPilot(t *testing.T) {
 			r.on.set(func(m *sessionsMachine) { m.dropped = true })
 			r.look()
 			r.check(recs("FAKE-5", "merge merged"), []string{"FAKE-5:started:ship", "FAKE-5:merged"}, 1)
+		}},
+		{"a review that stays ready gets one more merge call after 10 minutes, not two", func(r *pilotRig) {
+			r.turnOn(keys("FAKE-5"))
+			r.look()
+			r.shipped("FAKE-5")
+			r.on.set(func(m *sessionsMachine) { m.deaf = true })
+			calls := func(want int) {
+				r.t.Helper()
+				r.look()
+				r.on.set(func(m *sessionsMachine) {
+					if m.merges != want {
+						r.t.Errorf("%d merge calls, want %d", m.merges, want)
+					}
+				})
+			}
+			calls(1)
+			calls(1)
+			r.now = r.now.Add(10 * time.Minute)
+			calls(2)
+			r.now = r.now.Add(10 * time.Minute)
+			calls(2)
+			r.check(recs("FAKE-5", "merge running"), []string{"FAKE-5:started:ship"}, 1)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(newPilotRig(t, false)) })
