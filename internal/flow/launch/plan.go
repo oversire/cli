@@ -4,17 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // maxPlan is the most items of one Plan session.
@@ -22,13 +22,13 @@ const maxPlan = 20
 
 // Plan starts one Plan session for the items of keys, of one project, in the order of keys (OVERSIRE-1088). The agent
 // of step 1 of the Plan runbook plans them. why is one sentence of the prompt.
-func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why string) (Started, error) {
+func (d *Desk) Plan(ctx context.Context, who event.Actor, keys []string, why string) (Started, error) {
 	keys = planKeys(keys)
 	switch {
 	case len(keys) == 0:
-		return Started{}, action.NotAllowed("Give at least one item key.")
+		return Started{}, app.NotAllowed("Give at least one item key.")
 	case len(keys) > maxPlan:
-		return Started{}, action.NotAllowed("Plan together takes at most %d items. Give fewer keys.", maxPlan)
+		return Started{}, app.NotAllowed("Plan together takes at most %d items. Give fewer keys.", maxPlan)
 	}
 	first, err := d.o.Board.Item(keys[0])
 	if err != nil {
@@ -36,73 +36,93 @@ func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why stri
 	}
 	snap := first.Project
 	id := snap.Summary.Identifier
-	var live wire.DaemonSessionsPage
-	if err := d.Call(ctx, d.Machine(), http.MethodGet, "/v1/sessions?schema=3", nil, &live); err != nil {
-		return Started{}, action.NotAllowed("%s", err)
+	items, err := d.planItems(ctx, snap, keys)
+	if err != nil {
+		return Started{}, err
 	}
-	var items []work.Item
-	for _, key := range keys {
-		i := slices.IndexFunc(snap.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) })
-		if i < 0 {
-			return Started{}, action.NotAllowed("%s is not an item of the same project.", key)
-		}
-		if slices.ContainsFunc(live.Sessions, func(s wire.DaemonSession) bool { return ticket.Live(s) && ticket.HasItem(s, key) }) {
-			return Started{}, action.NotAllowed("%s has a live session. Stop it, or leave it out.", key)
-		}
-		items = append(items, work.Item{Project: snap, Item: snap.Items[i]})
-	}
-	var book wire.Runbook
+	var book settings.Runbook
 	if d.o.PlanBook != nil {
 		book, err = d.o.PlanBook(id)
 	}
 	if err != nil || len(book.Steps) == 0 {
-		return Started{}, action.NotAllowed("%s has no Plan runbook. Set Plan with in the project settings.", id)
+		return Started{}, app.NotAllowed("%s has no Plan runbook. Set Plan with in the project settings.", id)
 	}
 	set := d.o.Settings.Now()
 	root := SavedRoot(set, snap)
 	if root == "" {
-		return Started{}, action.NotAllowed("Choose an Orca workspace folder for %s first.", id)
+		return Started{}, app.NotAllowed("Choose an Orca workspace folder for %s first.", id)
 	}
 	name, title := "plan-"+strings.ToLower(keys[0]), "Plan · "+keys[0]
 	if n := len(keys); n > 1 {
 		name, title = name+"-"+strconv.Itoa(n), title+" +"+strconv.Itoa(n-1)
 	}
-	// An agent that does not exist runs the default agent (OVERSIRE-1080).
-	agentName := book.Steps[0].Agent
-	if !strings.HasPrefix(agentName, "orca:") {
-		if _, err := d.def(agentName); err != nil {
-			agentName = set.Projects.Runtime.Agent
-		}
-	}
-	agent, err := d.Agent(agentName, snap, Vars{Name: name, Key: keys[0], Title: title})
+	agent, err := d.planAgent(book, set.Projects.Runtime.Agent, snap, Vars{Name: name, Key: keys[0], Title: title})
 	if err != nil {
-		return Started{}, action.NotAllowed("%s", err)
+		return Started{}, app.NotAllowed("%s", err)
 	}
 	startKey := "plan:" + strings.Join(keys, "+")
 	tab := epicTab(items)
 	if tab == nil {
-		tab = &wire.LaunchTab{Key: startKey, Title: title}
+		tab = &session.LaunchTab{Key: startKey, Title: title}
 	}
-	req := wire.LaunchRequest{Repo: root, Name: keys[0], Title: title, Key: startKey, Tab: tab,
+	req := session.LaunchRequest{Repo: root, Name: keys[0], Title: title, Key: startKey, Tab: tab,
 		Prompt: planPrompt(items, snap.Summary.Title, strings.TrimSpace(why))}
 	agent.Apply(&req)
 	s, err := d.open(ctx, d.Machine(), keys[0], req)
 	switch {
 	case err != nil:
-		return Started{}, action.NotAllowed("The session did not start: %s", err)
+		return Started{}, app.NotAllowed("The session did not start: %s", err)
 	case s.Reused:
-		return Started{}, action.NotAllowed("A Plan session for these items runs already. OverSire shows that session.")
+		return Started{}, app.NotAllowed("A Plan session for these items runs already. OverSire shows that session.")
 	}
+	d.planRows(ctx, who, keys, items, book, name)
+	return s, nil
+}
+
+// planItems gives the items of keys in the project snap. It refuses an item of another project, and one with a live
+// session on the sessions machine.
+func (d *Desk) planItems(ctx context.Context, snap source.ProjectSnapshot, keys []string) ([]work.Item, error) {
+	var live session.DaemonSessionsPage
+	if err := d.Call(ctx, d.Machine(), methodGet, "/v1/sessions?schema=3", nil, &live); err != nil {
+		return nil, app.NotAllowed("%s", err)
+	}
+	var items []work.Item
+	for _, key := range keys {
+		i := slices.IndexFunc(snap.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, key) })
+		if i < 0 {
+			return nil, app.NotAllowed("%s is not an item of the same project.", key)
+		}
+		if slices.ContainsFunc(live.Sessions, func(s session.DaemonSession) bool { return session.Live(s) && session.HasItem(s, key) }) {
+			return nil, app.NotAllowed("%s has a live session. Stop it, or leave it out.", key)
+		}
+		items = append(items, work.Item{Project: snap, Item: snap.Items[i]})
+	}
+	return items, nil
+}
+
+// planAgent gives the agent of step 1 of book. An agent that does not exist runs standard, the default agent
+// (OVERSIRE-1080).
+func (d *Desk) planAgent(book settings.Runbook, standard string, snap source.ProjectSnapshot, v Vars) (session.AgentLaunch, error) {
+	name := book.Steps[0].Agent
+	if !strings.HasPrefix(name, "orca:") {
+		if _, err := d.def(name); err != nil {
+			name = standard
+		}
+	}
+	return d.Agent(name, snap, v)
+}
+
+// planRows writes one row plan.started for each item. name is the name of the session.
+func (d *Desk) planRows(ctx context.Context, who event.Actor, keys []string, items []work.Item, book settings.Runbook, name string) {
 	summary := fmt.Sprintf("Plan session %s with %d item", name, len(keys))
 	if len(keys) > 1 {
 		summary += "s"
 	}
 	payload, _ := json.Marshal(map[string]any{"runbook": book.ID, "keys": keys, "step": book.Steps[0].ID}) // strings only
 	for _, it := range items {
-		d.o.Board.Wrote(ctx, who, "plan", &wire.EventDraft{Kind: wire.KindPlanStarted, Item: it.Item.Key, ParentItem: it.Subject().Parent,
-			Project: strings.ToLower(id), Summary: summary, Payload: payload}, wire.VendorRefresh{})
+		d.o.Board.Wrote(ctx, who, "plan", &event.Draft{Kind: KindPlanStarted, Item: it.Item.Key, ParentItem: it.Subject().Parent,
+			Project: strings.ToLower(it.Project.Summary.Identifier), Summary: summary, Payload: payload}, vendors.VendorRefresh{})
 	}
-	return s, nil
 }
 
 // planKeys gives the keys in upper case, in their order, each one time.
@@ -117,8 +137,8 @@ func planKeys(keys []string) []string {
 }
 
 // epicTab gives the tab of the one epic of all items, else nil.
-func epicTab(items []work.Item) *wire.LaunchTab {
-	var tab *wire.LaunchTab
+func epicTab(items []work.Item) *session.LaunchTab {
+	var tab *session.LaunchTab
 	for _, it := range items {
 		t := TabOf(it)
 		if !strings.HasPrefix(t.Key, "epic:") || tab != nil && *tab != *t {
