@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -347,6 +348,9 @@ func TestRemove(t *testing.T) {
 
 // Git permits | in a branch name. The line id has the same character between its parts.
 func TestRemoveBranchWithBar(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("git keeps a branch as a file, and Windows permits no | in a file name")
+	}
 	r := newRig(t)
 	r.branch("fake-1/x|old")
 	r.branch("old")
