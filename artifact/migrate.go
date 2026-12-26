@@ -117,7 +117,7 @@ func v1Order(old map[string]v1Record) []string {
 // reserved or taken.
 func v1Name(rec v1Record, taken map[string]bool) string {
 	name := rec.Name
-	if name == "" || reservedNames[name] || taken[name] {
+	if name == "" || reserved(name) || taken[name] {
 		name = strings.ToLower(rec.Key) + "-" + rec.Name
 		if len(name) > 64 {
 			name = name[:64]

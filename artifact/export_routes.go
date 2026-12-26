@@ -76,7 +76,7 @@ func exportVersion(q url.Values) (wire.ArtifactExport, error) {
 	switch {
 	case in.Format == "":
 		return in, errors.New("Give format: pdf, png, html, md or docx.")
-	case !slices.Contains(exportFormats, in.Format):
+	case !slices.Contains(allFormats(), in.Format):
 		return in, fmt.Errorf("The format %q is not one of pdf, png, html, md or docx.", in.Format)
 	}
 	if draft := q.Get("draft"); draft != "" {

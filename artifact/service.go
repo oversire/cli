@@ -648,7 +648,7 @@ func (s *Service) recordForPut(in wire.ArtifactPut) (Record, bool, error) {
 // uniqueName gives a free name from a base: the base, else base-2, base-3, ... A reserved base
 // gets the first number.
 func (s *Service) uniqueName(base string) string {
-	if !reservedNames[base] {
+	if !reserved(base) {
 		if _, ok := s.book.ByName(base); !ok {
 			return base
 		}
@@ -658,7 +658,7 @@ func (s *Service) uniqueName(base string) string {
 		if len(name) > 64 {
 			name = name[:64]
 		}
-		if reservedNames[name] {
+		if reserved(name) {
 			continue
 		}
 		if _, ok := s.book.ByName(name); !ok {

@@ -375,12 +375,12 @@ func moveDesign(dir, project string) error {
 
 // blobRef is a reference to an upload of claude.ai in a file of a Design canvas: /_blob/<id>.
 // The id is 1 to 128 characters of A-Z, a-z, 0-9, - and _.
-var blobRef = regexp.MustCompile(`/_blob/([A-Za-z0-9_-]{1,128})`)
+const blobRef = `/_blob/([A-Za-z0-9_-]{1,128})`
 
 // blobRefs gives each reference /_blob/<id> of a file of a Design canvas, as the file holds
 // it, once for each. It changes nothing.
 func blobRefs(b []byte) [][]byte {
-	refs := blobRef.FindAll(b, -1)
+	refs := regexp.MustCompile(blobRef).FindAll(b, -1)
 	slices.SortFunc(refs, bytes.Compare)
 	out := refs[:0]
 	for i, ref := range refs {

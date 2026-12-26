@@ -47,7 +47,7 @@ func systemFiles(t *testing.T, dir string) []string {
 }
 
 // sortedSystemFiles gives the files of a system in the order of a folder listing.
-func sortedSystemFiles() []string { return slices.Sorted(slices.Values(SystemFiles)) }
+func sortedSystemFiles() []string { return slices.Sorted(slices.Values(SystemFiles())) }
 
 func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []canvasSystem) {
 	t.Helper()
@@ -81,7 +81,7 @@ func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 	// Each missing file is one failure that names the file.
-	for _, name := range SystemFiles {
+	for _, name := range SystemFiles() {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 		t.Fatalf("CheckSystem: %v", errs)
 	}
 	for _, e := range CheckSystem(os.DirFS(dir)) {
-		if !slices.Contains(SystemFiles, e.Field) || !strings.Contains(e.Message, "missing") {
+		if !slices.Contains(SystemFiles(), e.Field) || !strings.Contains(e.Message, "missing") {
 			t.Errorf("%+v", e)
 		}
 	}

@@ -541,11 +541,11 @@ func tiffOrientation(t []byte) int {
 
 // The colors of the mark: the orange of Okabe-Ito, the same at 12% for the fill of a region,
 // and a white edge. The mark shows on dark and on light, and its shape tells the kind.
-var (
-	markColor = color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0xff}
-	markFill  = color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0x1f}
-	markEdge  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-)
+func markColor() color.NRGBA { return color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0xff} }
+
+func markFill() color.NRGBA { return color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0x1f} }
+
+func markEdge() color.NRGBA { return color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff} }
 
 // markArm is the half length of the cross of a pixel, in pixels of the crop.
 const markArm = 12
@@ -568,7 +568,7 @@ func (m mark) draw(dst draw.Image) {
 	}
 	px := func(v float64) int { return int(math.Round((v - m.clip.X) * m.scale)) }
 	py := func(v float64) int { return int(math.Round((v - m.clip.Y) * m.scale)) }
-	orange, white := image.NewUniform(markColor), image.NewUniform(markEdge)
+	orange, white := image.NewUniform(markColor()), image.NewUniform(markEdge())
 	if m.kind == artifacts.AnchorPoint {
 		x, y, r := px(m.at.X), py(m.at.Y), int(markArm*m.scale)
 		draw.Draw(dst, image.Rect(x-r, y-1, x+r+1, y+2), white, image.Point{}, draw.Src)
@@ -579,7 +579,7 @@ func (m mark) draw(dst draw.Image) {
 	}
 	box := image.Rect(px(m.box.X), py(m.box.Y), px(m.box.X+m.box.W), py(m.box.Y+m.box.H))
 	if m.kind == artifacts.AnchorRegion {
-		draw.Draw(dst, box, image.NewUniform(markFill), image.Point{}, draw.Over)
+		draw.Draw(dst, box, image.NewUniform(markFill()), image.Point{}, draw.Over)
 	}
 	// The outline is the box filled, with its inside put back.
 	inside := image.NewNRGBA(image.Rect(0, 0, box.Dx()-2, box.Dy()-2))

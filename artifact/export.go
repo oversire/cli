@@ -25,9 +25,11 @@ import (
 // defaultRenderWait is how long an export waits for the renderer that another export holds.
 const defaultRenderWait = 60 * time.Second
 
-// exportFormats are the formats of the contract, in the order of the menu.
-var exportFormats = []wire.ArtifactExportFormat{
-	wire.ArtifactExportPDF, wire.ArtifactExportPNG, wire.ArtifactExportHTML, wire.ArtifactExportMD, wire.ArtifactExportDOCX,
+// allFormats gives the formats of the contract, in the order of the menu.
+func allFormats() []wire.ArtifactExportFormat {
+	return []wire.ArtifactExportFormat{
+		wire.ArtifactExportPDF, wire.ArtifactExportPNG, wire.ArtifactExportHTML, wire.ArtifactExportMD, wire.ArtifactExportDOCX,
+	}
 }
 
 // Actor is who exports an artifact: the type, the name ("you" or "browser" for a person) and
@@ -104,7 +106,7 @@ func checkExport(in wire.ArtifactExport) error {
 	if in.Version != 0 && in.Draft {
 		return app.Refuse(app.Invalid, "Give version or draft, not both.")
 	}
-	if !slices.Contains(exportFormats, in.Format) {
+	if !slices.Contains(allFormats(), in.Format) {
 		return app.Refuse(app.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
 	}
 	if in.Paper != "" && in.Paper != "letter" && in.Paper != "a4" {

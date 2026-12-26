@@ -21,12 +21,7 @@ var scaffoldFS embed.FS
 
 // ScaffoldKinds are the kinds that have starter files: page, canvas, doc and design-system. A page and a canvas also
 // get house.css.
-func ScaffoldKinds() []string { return slices.Clone(scaffoldKinds) }
-
-// scaffoldKinds are the kinds that have starter files.
-//
-//nolint:gochecknoglobals // static table, never mutated
-var scaffoldKinds = []string{"page", "canvas", "doc", "design-system"}
+func ScaffoldKinds() []string { return []string{"page", "canvas", "doc", "design-system"} }
 
 // starterEntry gives the entry file of a starter kind: the page, the canvas and the doc. A
 // design system has no entry that a reader opens.
@@ -61,8 +56,8 @@ func StarterSum(dir, kind string) (string, error) {
 // house.css at the root of the draft. The title goes in place of [TITLE]: JSON-encoded in canvas.json, HTML-escaped
 // in index.html and doc.md, so a quote or a < keeps each file valid. Errors: an unknown kind; a folder that is not empty.
 func Scaffold(kind, dir, title string) error {
-	if !slices.Contains(scaffoldKinds, kind) {
-		return fmt.Errorf("unknown artifact kind %q: use %s", kind, strings.Join(scaffoldKinds, ", "))
+	if !slices.Contains(ScaffoldKinds(), kind) {
+		return fmt.Errorf("unknown artifact kind %q: use %s", kind, strings.Join(ScaffoldKinds(), ", "))
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

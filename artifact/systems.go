@@ -26,16 +26,14 @@ const MaxSystems = 8
 // maxTokensJSON is the size of tokens.json at most.
 const maxTokensJSON = 256 << 10
 
-// SystemFiles are the files of a design system, at the root of its bundle.
-//
-//nolint:gochecknoglobals // static table, never mutated
-var SystemFiles = []string{"README.md", "tokens.json", "tokens.css"}
+// SystemFiles gives the files of a design system, at the root of its bundle.
+func SystemFiles() []string { return []string{"README.md", "tokens.json", "tokens.css"} }
 
 // CheckSystem checks that fsys holds a design system: README.md, tokens.json (a JSON object of at most 256 KiB) and
 // tokens.css at the root. Each failure is one artifacts.FieldError with the file name as Field.
 func CheckSystem(fsys fs.FS) []artifacts.FieldError {
 	var errs []artifacts.FieldError
-	for _, name := range SystemFiles {
+	for _, name := range SystemFiles() {
 		b, err := fs.ReadFile(fsys, name)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -133,7 +131,7 @@ func (s *Service) copySystem(ctx context.Context, rec, sys Record, n int) error 
 		return err
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // the rename removes it
-	for _, name := range SystemFiles {
+	for _, name := range SystemFiles() {
 		f, _, err := s.store.OpenFile(ctx, sys.ID, n, name)
 		if err != nil {
 			return fmt.Errorf("%s of %s v%d: %w", name, sys.Name, n, err)
