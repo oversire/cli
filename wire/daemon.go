@@ -66,7 +66,7 @@ const (
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 	FeatureLaunchTabs       = "launch-tabs"        // LaunchRequest.Tab and WorkDir; RunbookStart.Place, Tab and WorkDir
 	FeatureActions          = fleet.FeatureActions // the /v1/actions routes: the table of actions
-	FeatureTickets          = "tickets"            // the built-in ticket store, and the /v1/tickets routes that move it
+	FeatureTickets          = fleet.FeatureTickets // the built-in ticket store, and the /v1/tickets routes that move it
 )
 
 // UpdateStatus is the last self-update check of a daemon.

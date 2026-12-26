@@ -6,6 +6,7 @@ import (
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // The review gate (review.json, OVERSIRE-365).
@@ -252,16 +253,7 @@ type ReviewPart struct {
 }
 
 // NotPushed is a base branch with local commits that its upstream does not have.
-type NotPushed struct {
-	Root  string `json:"root"`
-	Repo  string `json:"repo"`
-	Base  string `json:"base"`
-	Ahead int    `json:"ahead"`
-	// Items are the item keys that the commits name.
-	Items []string `json:"items,omitempty"`
-	// Machine is set only in a list of all machines.
-	Machine string `json:"machine,omitempty"`
-}
+type NotPushed = work.NotPushed
 
 // ReviewsPage is the answer of GET /v1/reviews.
 type ReviewsPage struct {

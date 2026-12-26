@@ -15,9 +15,9 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -308,9 +308,9 @@ func TestRunReadsTheBuiltinList(t *testing.T) {
 }
 
 func TestTrackBuiltin(t *testing.T) {
-	b, _, _, _ := oversiretest.Open(t, "APP")
+	b, _, _, _ := builtintest.Open(t, "APP")
 	v := newVendors()
-	v.add(oversiretest.Account, b)
+	v.add(builtintest.Account, b)
 	set := newSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
 		Put: func(context.Context, json.RawMessage) error { return nil }})
@@ -343,9 +343,9 @@ func TestTrackBuiltin(t *testing.T) {
 }
 
 func TestCreateProject(t *testing.T) {
-	b, _, _, _ := oversiretest.Open(t, "APP")
+	b, _, _, _ := builtintest.Open(t, "APP")
 	v := newVendors()
-	v.add(oversiretest.Account, b)
+	v.add(builtintest.Account, b)
 	set := newSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
 		Put: func(context.Context, json.RawMessage) error { return nil }})

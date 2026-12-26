@@ -15,15 +15,15 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
 	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/bigtimer"
-	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/wire"
 )
 
@@ -144,8 +144,8 @@ func (w *world) newCalls(install *vendors.Installer) {
 	}
 	calls := vendors.NewCalls(vendors.CallsOptions{
 		Accounts: w.a,
-		Providers: provider.NewRegistry(plane.Descriptor(plane.Env{}), bigtimer.Descriptor(provider.Env{}), github.Descriptor(github.Env{}),
-			actions.Descriptor(github.Env{}), oversire.Descriptor(nil, nil)),
+		Providers: provider.NewRegistry(plane.Descriptor(plane.Env{}), bigtimer.Descriptor(bigtimer.Env{}), github.Descriptor(github.Env{}),
+			actions.Descriptor(github.Env{}), builtin.Descriptor(nil, nil)),
 		Run: w.run, Install: install, Rows: w.rows, Machine: "mba",
 		Environ: func(k string) string { return w.environ[k] },
 		Paths:   []string{w.paths}, Now: time.Now,

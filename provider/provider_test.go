@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -40,6 +41,23 @@ func TestFlags(t *testing.T) {
 	bad := fakeLabels{fakeCI: fakeCI{flags: []provider.Capability{provider.CapLabels}}}
 	if err := provider.CheckFlags(bad); err == nil {
 		t.Error("a flag with an interface passed")
+	}
+}
+
+// The adapter test cannot see the interfaces that are only here.
+func TestBigTimerCapabilities(t *testing.T) {
+	p, err := bigtimer.Descriptor(bigtimer.Env{}).Make(
+		provider.Account{Values: map[string]string{"server": "https://bt.example"}, Token: "btk_good"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "dates epicHealth epics estimate itemKeys itemSearch liveFeed relations subItems timeline"
+	var got []string
+	for _, c := range provider.Capabilities(p) {
+		got = append(got, string(c))
+	}
+	if strings.Join(got, " ") != want {
+		t.Error(got)
 	}
 }
 

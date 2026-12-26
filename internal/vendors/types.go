@@ -337,3 +337,18 @@ const (
 	KindAccountChanged  = "account.changed"
 	KindAccountRemoved  = "account.removed"
 )
+
+// VendorRefresh asks for a read now (vendor-data.json VendorRefresh). Wait is in seconds.
+type VendorRefresh struct {
+	Projects []ProjectRef `json:"projects,omitempty"`
+	Repos    []string     `json:"repos,omitempty"`
+	Wait     int          `json:"wait,omitempty"`
+	Marks    []VendorMark `json:"marks,omitempty"`
+	Hint     bool         `json:"hint,omitempty"`
+}
+
+// VendorRefreshAnswer is the answer to a VendorRefresh (vendor-data.json VendorRefreshAnswer).
+type VendorRefreshAnswer struct {
+	Done   bool            `json:"done"`
+	Failed []VendorFailure `json:"failed"`
+}

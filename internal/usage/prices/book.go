@@ -33,19 +33,20 @@ type AgentSource interface {
 	List() ([]agent.AgentView, error)
 }
 
-// ItemUsage is the usage of the home rows (*events.Store). AccountItemHours gives the item of each cell. LoginHarnesses
-// gives the harnesses with usage and no defined account.
+// ItemUsage is the usage of the home rows (*usage.Store). ReadHours gives the usage of one account, or of all with "".
 type ItemUsage interface {
-	PeriodUsage
-	AccountItemHours(ctx context.Context, account string, links usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error)
-	LoginHarnesses(ctx context.Context, links usage.AccountLinks, since, until time.Time) ([]string, error)
+	ReadHours(ctx context.Context, account string, bounds ...time.Time) (usage.UsageHours, error)
 }
 
 // KindPriceChanged is the event kind of a change of a rate card or of the price of an account (event-kinds.json).
 const KindPriceChanged = "price.changed"
 
-// loginDays is how far back a harness with usage and no defined account gets a Mac login row.
-const loginDays = 31
+const (
+	// loginDays is how far back a harness with usage and no defined account gets a Mac login row.
+	loginDays = 31
+	// unpricedDays is how far back the page shows the models with no price.
+	unpricedDays = 30
+)
 
 // Events takes the event rows (*capture.Writer).
 type Events interface {
@@ -174,20 +175,28 @@ func (b *Book) Page(ctx context.Context) (usage.PricesPage, error) {
 	return page, b.pageAgents(e, &page, defs, now)
 }
 
-// pageAccounts adds the accounts, the Mac login rows and the models with no price to page.
+// pageAccounts adds the accounts, the Mac login rows and the models with no price to page. It reads the usage one
+// time for all of them.
 func (b *Book) pageAccounts(ctx context.Context, e *Engine, page *usage.PricesPage, defs []agent.AgentAccountView,
 	pricing map[string]usage.AccountPricing, now time.Time) error {
 	rows := make([]agent.AgentAccountDef, 0, len(defs))
 	for _, d := range defs {
 		rows = append(rows, d.Def)
 	}
-	logins, err := b.loginRows(ctx, pricing, now)
+	// The bounds of each cut below: the last days, and the period of each account. The zero pricing gives the month.
+	bounds := []time.Time{now.AddDate(0, 0, -loginDays), now.AddDate(0, 0, -unpricedDays), now}
+	for _, p := range append(slices.Collect(maps.Values(pricing)), usage.AccountPricing{}) {
+		since, until := Period(p, now, b.zone())
+		bounds = append(bounds, since, until)
+	}
+	hours, err := b.usage.ReadHours(ctx, "", bounds...)
 	if err != nil {
 		return err
 	}
+	logins := b.loginRows(hours, pricing, now)
 	unpriced := map[string]*usage.UnpricedModel{}
 	for _, def := range append(rows, logins...) {
-		v, err := b.accountView(ctx, e, def, pricing)
+		v, err := b.accountView(ctx, e, def, pricing, hours, now)
 		if err != nil {
 			return err
 		}
@@ -195,9 +204,7 @@ func (b *Book) pageAccounts(ctx context.Context, e *Engine, page *usage.PricesPa
 			continue
 		}
 		page.Accounts = append(page.Accounts, v)
-		if err := b.addUnpriced(ctx, e, def.ID, now, unpriced); err != nil {
-			return err
-		}
+		b.addUnpriced(e, hours, def.ID, now, unpriced)
 	}
 	for _, u := range unpriced {
 		page.Unpriced = append(page.Unpriced, *u)
@@ -208,13 +215,9 @@ func (b *Book) pageAccounts(ctx context.Context, e *Engine, page *usage.PricesPa
 	return nil
 }
 
-// addUnpriced adds the usage of the account in the last 30 days that no card lists.
-func (b *Book) addUnpriced(ctx context.Context, e *Engine, account string, now time.Time, unpriced map[string]*usage.UnpricedModel) error {
-	cells, err := b.usage.AccountHours(ctx, account, b.links, now.AddDate(0, 0, -30), now)
-	if err != nil {
-		return err
-	}
-	for _, c := range cells {
+// addUnpriced adds the usage of the account in the last unpricedDays days that no card lists.
+func (b *Book) addUnpriced(e *Engine, hours usage.UsageHours, account string, now time.Time, unpriced map[string]*usage.UnpricedModel) {
+	for _, c := range hours.Cells(account, b.links, now.AddDate(0, 0, -unpricedDays), now, false) {
 		if e.listed(c.Model, c.Hour) {
 			continue
 		}
@@ -228,7 +231,6 @@ func (b *Book) addUnpriced(ctx context.Context, e *Engine, account string, now t
 			u.Accounts = append(u.Accounts, account)
 		}
 	}
-	return nil
 }
 
 // pageAgents adds the agents to page. An agent of a subscription gets the factor of its account row.
@@ -263,11 +265,8 @@ func (b *Book) pageAgents(e *Engine, page *usage.PricesPage, defs []agent.AgentA
 
 // loginRows gives a def for the Mac login of each harness with usage and no defined account in the last loginDays days,
 // or with a login pricing record. The defs are in the order of the harness.
-func (b *Book) loginRows(ctx context.Context, pricing map[string]usage.AccountPricing, now time.Time) ([]agent.AgentAccountDef, error) {
-	harnesses, err := b.usage.LoginHarnesses(ctx, b.links, now.AddDate(0, 0, -loginDays), now)
-	if err != nil {
-		return nil, err
-	}
+func (b *Book) loginRows(hours usage.UsageHours, pricing map[string]usage.AccountPricing, now time.Time) []agent.AgentAccountDef {
+	harnesses := hours.LoginHarnesses(b.links, now.AddDate(0, 0, -loginDays), now)
 	for id := range pricing {
 		if h, ok := agent.LoginHarness(id); ok && !slices.Contains(harnesses, h) {
 			harnesses = append(harnesses, h)
@@ -278,7 +277,7 @@ func (b *Book) loginRows(ctx context.Context, pricing map[string]usage.AccountPr
 	for _, h := range harnesses {
 		out = append(out, loginDef(h))
 	}
-	return out, nil
+	return out
 }
 
 // loginDef is the def of the Mac login row of a harness. The provider picks the reference card.
@@ -315,8 +314,9 @@ func (b *Book) cardView(e *Engine, c usage.RateCard, edited bool, pricing map[st
 	return v
 }
 
-func (b *Book) accountView(ctx context.Context, e *Engine, def agent.AgentAccountDef, pricing map[string]usage.AccountPricing) (usage.AccountPriceView, error) {
-	now := b.clock()
+// accountView gives the row of one account. hours holds the period of its pricing that holds now.
+func (b *Book) accountView(ctx context.Context, e *Engine, def agent.AgentAccountDef, pricing map[string]usage.AccountPricing,
+	hours usage.UsageHours, now time.Time) (usage.AccountPriceView, error) {
 	p, ok := pricing[def.ID]
 	if !ok {
 		p = usage.AccountPricing{Account: def.ID, Kind: usage.PricingNone}
@@ -325,10 +325,8 @@ func (b *Book) accountView(ctx context.Context, e *Engine, def agent.AgentAccoun
 	v := usage.AccountPriceView{Account: def.ID, Label: def.DisplayLabel(), Pricing: p,
 		Period: usage.AccountPeriod{Since: since, Until: until, Ended: !now.Before(until)}}
 	_, v.MacLogin = agent.LoginHarness(def.ID)
-	cells, err := b.usage.AccountItemHours(ctx, def.ID, b.links, since, until)
-	if err != nil {
-		return v, err
-	}
+	e.keepFactor(def.ID, now, hours.Cells(def.ID, b.links, since, until, false))
+	cells := hours.Cells(def.ID, b.links, since, until, true)
 	for _, c := range cells {
 		v.Tokens += c.Tokens.Total()
 	}
@@ -565,7 +563,13 @@ func (b *Book) Pricing(ctx context.Context, account string) (usage.AccountPriceV
 	if err != nil {
 		return usage.AccountPriceView{}, err
 	}
-	return b.accountView(ctx, e, def, pricing)
+	now := b.clock()
+	since, until := Period(pricing[def.ID], now, b.zone())
+	hours, err := b.usage.ReadHours(ctx, def.ID, since, until)
+	if err != nil {
+		return usage.AccountPriceView{}, err
+	}
+	return b.accountView(ctx, e, def, pricing, hours, now)
 }
 
 // PutPricing checks and saves the pricing of a defined account, or of a Mac login row. A body that changes nothing writes nothing.

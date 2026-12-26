@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +14,6 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/server"
 )
 
 // openBackup makes the backup of the data folder. db and hasItems are nil for a restore.
@@ -128,17 +126,6 @@ func statusText(s backup.Status) string {
 		text += " The last backup failed: " + s.Fault
 	}
 	return text
-}
-
-// fromDaemon lets only another daemon of the group call h.
-func fromDaemon(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if c, ok := server.CallerFrom(r.Context()); !ok || c.Loopback || !c.IsDaemon() {
-			server.WriteError(w, http.StatusForbidden, "Only a daemon of the group can call this route.")
-			return
-		}
-		h(w, r)
-	}
 }
 
 // buildBackup builds the backups.

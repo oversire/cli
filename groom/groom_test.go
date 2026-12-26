@@ -19,11 +19,11 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -669,7 +669,7 @@ func TestUndo(t *testing.T) {
 func TestGroomLineIsAtomic(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	b, _, _, _ := oversiretest.Open(t, "ABC")
+	b, _, _, _ := builtintest.Open(t, "ABC")
 	r := &rig{t: t, items: map[string]wire.ItemRef{}}
 	projects, err := b.Projects(ctx)
 	r.must(err)

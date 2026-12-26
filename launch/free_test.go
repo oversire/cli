@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -204,7 +204,7 @@ func TestSessionNew(t *testing.T) {
 
 // A new session makes its intake item and its file in the built-in tracker.
 func TestFreeSessionBuiltin(t *testing.T) {
-	home, _, _, _ := oversiretest.Open(t, "APP")
+	home, _, _, _ := builtintest.Open(t, "APP")
 	r := newRig(t)
 	r.home = home
 	projects, err := home.Projects(t.Context())

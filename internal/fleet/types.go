@@ -33,6 +33,9 @@ const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS
 // FeatureActions is the value of the features of a daemon that has the table of actions.
 const FeatureActions = "actions"
 
+// FeatureTickets is the value of the features of a daemon that has the built-in ticket store.
+const FeatureTickets = "tickets"
+
 // StateOwner is the answer of GET /v1/state-owner: who has the state of the automatic work.
 type StateOwner struct {
 	Owner string `json:"owner"`

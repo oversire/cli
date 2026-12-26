@@ -167,7 +167,7 @@ type usageAgg struct {
 
 // UsageCell is the tokens of one account, model, item and time bucket of one group of an answer. Group is the index of the
 // group in the answer, or -1 for a cell of the total only. Account is the defined account, else the account that the
-// observed one links to, else the Mac login id of the harness (<harness>:login). Hour is the start of the 15-minute bucket. Item is set only by AccountItemHours.
+// observed one links to, else the Mac login id of the harness (<harness>:login). Hour is the start of the 15-minute bucket. Item is set only by UsageHours.Cells with byItem.
 type UsageCell struct {
 	Group   int
 	Account string

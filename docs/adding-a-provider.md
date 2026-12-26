@@ -21,13 +21,13 @@ The agent runtimes are not providers. See `adding-a-runtime.md`.
 
 `TestImports` in `internal` and in `provider` checks the import rules.
 
-The ticket store of the daemon is the built-in tracker (`provider/oversire`). It alone can import `internal/tracker` and `internal/core`. It has no account form and no token, it writes its own event rows, and it does not do the steps 7 and 8. Do not copy it for a vendor.
+The ticket store of the daemon is the built-in tracker (`internal/tracker/builtin`). It is a part of the `tracker` module, so it is not in `internal/adapter`. It has no account form and no token, it writes its own event rows, and it does not do the steps 7 and 8. Do not copy it for a vendor.
 
 ## 2. Make the package
 
-Make the folder of section 1. The package has one exported `Descriptor(env)` and one type for the adapter. The package has its own `Env`, as `github.Env` and `plane.Env`.
+Make the folder of section 1. The package has one exported `Descriptor(env)` and one type for the adapter. `env` is the `Env` of the package, as `github.Env`.
 
-The next sections use the names of `provider`. A package in `internal/` uses the same names of `internal/vendors`, `internal/code` and `internal/checks`.
+The next sections use the names of `provider`. An adapter uses the same names of `internal/vendors`, `internal/tracker/source`, `internal/code` and `internal/checks`.
 
 ## 3. Fill in the descriptor
 
