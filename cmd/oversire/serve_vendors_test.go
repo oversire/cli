@@ -13,11 +13,11 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/github"
+	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/wire"
 )
 
@@ -62,7 +62,7 @@ func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) 
 		t.Fatal(err)
 	}
 	rows = &vendorRows{}
-	calls := vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: provider.NewRegistry(plane.Descriptor(provider.Env{}), github.Descriptor(github.Env{})),
+	calls := vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: provider.NewRegistry(plane.Descriptor(plane.Env{}), github.Descriptor(github.Env{})),
 		Run: vendorRunner{}, Install: vendors.NewInstaller(vendors.InstallerOptions{Run: vendorRunner{}, Root: t.TempDir()}),
 		Rows: rows, Machine: "mbp", Environ: func(string) string { return "" }, Paths: []string{dir}, Now: time.Now})
 	book = action.NewBook(action.Options{Machine: "mbp", Log: log})

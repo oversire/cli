@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/provider/plane"
+	"github.com/oversire/cli/internal/adapter/plane"
 )
 
 func TestMarkdownExport(t *testing.T) {

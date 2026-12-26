@@ -4,18 +4,17 @@ import (
 	"context"
 	"strings"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The marker lines of the block. An item that Cat Eye wrote keeps its pair until the next write.
-var blockMarkers = [][2]string{
+var blockMarkers = [][2]string{ //nolint:gochecknoglobals // a fixed table that no code changes
 	{"OverSire block ▾ (OverSire updates this part)", "OverSire block ▴"},
 	{"Cat Eye block ▾ (Cat Eye updates this part)", "Cat Eye block ▴"},
 }
 
 // SetBlock puts the block into the raw HTML: Markdown loses parts of the text of a person.
-func (t *tracker) SetBlock(ctx context.Context, i wire.ItemRef, markdown string) (bool, error) {
+func (t *tracker) SetBlock(ctx context.Context, i vendors.ItemRef, markdown string) (bool, error) {
 	var r struct {
 		ID   ref    `json:"id"`
 		HTML string `json:"description_html"`
@@ -24,7 +23,7 @@ func (t *tracker) SetBlock(ctx context.Context, i wire.ItemRef, markdown string)
 		return false, err
 	}
 	if r.ID == "" {
-		return false, provider.Decoding("Plane gave no work item")
+		return false, vendors.Decoding("Plane gave no work item")
 	}
 	body, changed, err := mergeBlock(r.HTML, markdown)
 	if err != nil || !changed {
@@ -53,7 +52,7 @@ func mergeBlock(body, text string) (merged string, changed bool, err error) {
 		shut = strings.Index(body[at+end:], "</p>")
 	}
 	if open < 0 || shut < 0 {
-		return "", false, provider.Decoding("The OverSire block of the item has no end")
+		return "", false, vendors.Decoding("The OverSire block of the item has no end")
 	}
 	stop := at + end + shut + len("</p>")
 	// The editor adds attributes to the lines. Only a change of the text is a change.

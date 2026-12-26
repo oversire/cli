@@ -8,29 +8,29 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const refProbes = 8 // GETs in other projects for one call
 
 type relationKind struct {
 	plane string
-	kind  wire.RelationKind
+	kind  source.RelationKind
 }
 
 // relationKinds is sorted by both names. Plane also has start and finish kinds; OverSire drops them.
-var relationKinds = []relationKind{
-	{"blocked_by", wire.RelBlockedBy}, {"blocking", wire.RelBlocks},
-	{"duplicate", wire.RelDuplicate}, {"relates_to", wire.RelRelatesTo},
+var relationKinds = []relationKind{ //nolint:gochecknoglobals // a fixed table that no code changes
+	{"blocked_by", source.RelBlockedBy}, {"blocking", source.RelBlocks},
+	{"duplicate", source.RelDuplicate}, {"relates_to", source.RelRelatesTo},
 }
 
-func (t *tracker) Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRelation, error) {
+func (t *tracker) Relations(ctx context.Context, i vendors.ItemRef) ([]source.ItemRelation, error) {
 	var found map[string][]ref
 	if err := t.get(ctx, t.projectPath(i.Project)+"work-items/"+i.ID+"/relations/", nil, &found); err != nil {
 		return nil, err
 	}
-	out := []wire.ItemRelation{}
+	out := []source.ItemRelation{}
 	probes := refProbes
 	for _, k := range relationKinds {
 		for _, id := range found[k.plane] {
@@ -39,7 +39,7 @@ func (t *tracker) Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRel
 				return nil, err
 			}
 			if ok {
-				out = append(out, wire.ItemRelation{Kind: k.kind, Item: other})
+				out = append(out, source.ItemRelation{Kind: k.kind, Item: other})
 			}
 		}
 	}
@@ -47,11 +47,11 @@ func (t *tracker) Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRel
 }
 
 // Relate adds before it removes. Plane removes by the other item only, so a remove takes each kind between the two.
-func (t *tracker) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error {
-	added := map[wire.RelationKind][]string{}
+func (t *tracker) Relate(ctx context.Context, i vendors.ItemRef, p source.RelationPatch) error {
+	added := map[source.RelationKind][]string{}
 	for _, r := range p.Add {
 		if !slices.ContainsFunc(relationKinds, func(k relationKind) bool { return k.kind == r.Kind }) {
-			return provider.Unsupported(provider.CapRelations)
+			return vendors.Unsupported(source.CapRelations)
 		}
 		added[r.Kind] = append(added[r.Kind], r.Item.ID)
 	}
@@ -80,12 +80,12 @@ func (t *tracker) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPat
 	return nil
 }
 
-func (t *tracker) newRef(p wire.ProjectRef, id, key string) wire.ItemRef {
-	return wire.ItemRef{Project: p, ID: id, Key: key, URL: t.api.itemURL(key)}
+func (t *tracker) newRef(p vendors.ProjectRef, id, key string) vendors.ItemRef {
+	return vendors.ItemRef{Project: p, ID: id, Key: key, URL: t.api.itemURL(key)}
 }
 
 // keptRef finds an item in the kept refs, items and indexes.
-func (t *tracker) keptRef(match func(id, key string) bool) (wire.ItemRef, bool) {
+func (t *tracker) keptRef(match func(id, key string) bool) (vendors.ItemRef, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for id, r := range t.refs {
@@ -94,7 +94,7 @@ func (t *tracker) keptRef(match func(id, key string) bool) (wire.ItemRef, bool) 
 		}
 	}
 	for pid, s := range t.projects {
-		p := wire.ProjectRef{Account: t.account, ID: pid, Key: s.identifier}
+		p := vendors.ProjectRef{Account: t.account, ID: pid, Key: s.identifier}
 		for id, i := range s.items {
 			if match(id, i.Key) {
 				return t.newRef(p, id, i.Key), true
@@ -106,10 +106,10 @@ func (t *tracker) keptRef(match func(id, key string) bool) (wire.ItemRef, bool) 
 			}
 		}
 	}
-	return wire.ItemRef{}, false
+	return vendors.ItemRef{}, false
 }
 
-func (t *tracker) keepRef(r wire.ItemRef) {
+func (t *tracker) keepRef(r vendors.ItemRef) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.refs[r.ID] = r
@@ -117,22 +117,22 @@ func (t *tracker) keepRef(r wire.ItemRef) {
 }
 
 // probe asks one project for an item. An item that Plane has no page for gives false.
-func (t *tracker) probe(ctx context.Context, p wire.ProjectRef, id string) (wire.ItemRef, bool, error) {
+func (t *tracker) probe(ctx context.Context, p vendors.ProjectRef, id string) (vendors.ItemRef, bool, error) {
 	var r struct {
 		Sequence int `json:"sequence_id"`
 	}
 	err := t.get(ctx, t.projectPath(p)+"work-items/"+id+"/", url.Values{"fields": {"id,sequence_id"}}, &r)
 	switch {
 	case gone(err):
-		return wire.ItemRef{}, false, nil
+		return vendors.ItemRef{}, false, nil
 	case err != nil:
-		return wire.ItemRef{}, false, err
+		return vendors.ItemRef{}, false, err
 	case r.Sequence == 0:
-		return wire.ItemRef{}, false, nil
+		return vendors.ItemRef{}, false, nil
 	}
 	identifier, err := t.identifier(ctx, p)
 	if err != nil {
-		return wire.ItemRef{}, false, err
+		return vendors.ItemRef{}, false, err
 	}
 	p.Key = identifier
 	out := t.newRef(p, id, identifier+"-"+strconv.Itoa(r.Sequence))
@@ -141,7 +141,7 @@ func (t *tracker) probe(ctx context.Context, p wire.ProjectRef, id string) (wire
 }
 
 // find gives the ref of a related item: kept, else from the project near, else from the other projects.
-func (t *tracker) find(ctx context.Context, id string, near wire.ProjectRef, probes *int) (wire.ItemRef, bool, error) {
+func (t *tracker) find(ctx context.Context, id string, near vendors.ProjectRef, probes *int) (vendors.ItemRef, bool, error) {
 	if r, ok := t.keptRef(func(other, _ string) bool { return other == id }); ok {
 		if r.Project.ID == near.ID {
 			r.Project = near
@@ -152,18 +152,18 @@ func (t *tracker) find(ctx context.Context, id string, near wire.ProjectRef, pro
 	missed := t.misses[id]
 	t.mu.Unlock()
 	if t.fresh(missed, missAge) {
-		return wire.ItemRef{}, false, nil
+		return vendors.ItemRef{}, false, nil
 	}
 	if r, ok, err := t.probe(ctx, near, id); ok || err != nil {
 		return r, ok, err
 	}
 	others, all, err := t.otherProjects(ctx, near.ID)
 	if err != nil {
-		return wire.ItemRef{}, false, err
+		return vendors.ItemRef{}, false, err
 	}
 	for _, p := range others {
 		if *probes == 0 {
-			return wire.ItemRef{}, false, nil
+			return vendors.ItemRef{}, false, nil
 		}
 		*probes--
 		if r, ok, err := t.probe(ctx, p, id); ok || err != nil {
@@ -175,7 +175,7 @@ func (t *tracker) find(ctx context.Context, id string, near wire.ProjectRef, pro
 		t.misses[id] = t.env.Now()
 		t.mu.Unlock()
 	}
-	return wire.ItemRef{}, false, nil
+	return vendors.ItemRef{}, false, nil
 }
 
 // listProjects reads the projects one time. It tells if the list is there. Only a rate limit fails.
@@ -194,7 +194,7 @@ func (t *tracker) listProjects(ctx context.Context) (bool, error) {
 }
 
 // otherProjects gives the projects but skip, those with no index first.
-func (t *tracker) otherProjects(ctx context.Context, skip string) ([]wire.ProjectRef, bool, error) {
+func (t *tracker) otherProjects(ctx context.Context, skip string) ([]vendors.ProjectRef, bool, error) {
 	all, err := t.listProjects(ctx)
 	if err != nil {
 		return nil, false, err
@@ -210,10 +210,10 @@ func (t *tracker) otherProjects(ctx context.Context, skip string) ([]wire.Projec
 	ids := slices.SortedFunc(maps.Keys(t.projects), func(a, b string) int {
 		return cmp.Or(cmp.Compare(indexed(a), indexed(b)), cmp.Compare(t.projects[a].identifier, t.projects[b].identifier))
 	})
-	out := []wire.ProjectRef{}
+	out := []vendors.ProjectRef{}
 	for _, pid := range ids {
 		if pid != skip && t.projects[pid].identifier != "" {
-			out = append(out, wire.ProjectRef{Account: t.account, ID: pid, Key: t.projects[pid].identifier})
+			out = append(out, vendors.ProjectRef{Account: t.account, ID: pid, Key: t.projects[pid].identifier})
 		}
 	}
 	return out, all, nil

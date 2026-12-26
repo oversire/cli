@@ -5,8 +5,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 type activityRow struct {
@@ -23,7 +23,7 @@ type activityRow struct {
 // changeReader turns the activity rows of Plane into changes.
 type changeReader struct {
 	names    map[string]string
-	statuses []provider.StatusOption
+	statuses []source.StatusOption
 }
 
 // value gives the text of an old or new value, else the status or person of its id.
@@ -31,28 +31,28 @@ func (c changeReader) value(text string, id ref) string {
 	if text != "" || id == "" {
 		return text
 	}
-	if i := slices.IndexFunc(c.statuses, func(s provider.StatusOption) bool { return s.ID == string(id) }); i >= 0 {
+	if i := slices.IndexFunc(c.statuses, func(s source.StatusOption) bool { return s.ID == string(id) }); i >= 0 {
 		return c.statuses[i].Name
 	}
 	return c.names[string(id)]
 }
 
-func (c changeReader) change(r activityRow) (provider.ItemChange, bool) {
+func (c changeReader) change(r activityRow) (source.ItemChange, bool) {
 	from, to := c.value(r.OldValue, r.OldIdentifier), c.value(r.NewValue, r.NewIdentifier)
-	field := func(name, from, to string) (provider.ItemChange, bool) {
-		return provider.ItemChange{Kind: "field", Name: name, From: from, To: to}, true
+	field := func(name, from, to string) (source.ItemChange, bool) {
+		return source.ItemChange{Kind: "field", Name: name, From: from, To: to}, true
 	}
 	if r.Field == nil {
-		return provider.ItemChange{Kind: "added"}, r.Verb == "created"
+		return source.ItemChange{Kind: "added"}, r.Verb == "created"
 	}
 	switch *r.Field {
 	case "state":
-		return provider.ItemChange{Kind: "status", From: from, To: to}, true
+		return source.ItemChange{Kind: "status", From: from, To: to}, true
 	case "assignees":
 		if to != "" {
-			return provider.ItemChange{Kind: "assigned", User: cmp.Or(c.names[to], to)}, true
+			return source.ItemChange{Kind: "assigned", User: cmp.Or(c.names[to], to)}, true
 		}
-		return provider.ItemChange{Kind: "unassigned", User: cmp.Or(c.names[from], from)}, from != ""
+		return source.ItemChange{Kind: "unassigned", User: cmp.Or(c.names[from], from)}, from != ""
 	case "priority":
 		return field("Priority", capital(from), capital(to))
 	case "name":
@@ -65,15 +65,15 @@ func (c changeReader) change(r activityRow) (provider.ItemChange, bool) {
 		return field("Start", from, to)
 	case "archived_at":
 		if to == "" {
-			return provider.ItemChange{Kind: "reopened"}, true
+			return source.ItemChange{Kind: "reopened"}, true
 		}
-		return provider.ItemChange{Kind: "closed"}, true
+		return source.ItemChange{Kind: "closed"}, true
 	}
-	return provider.ItemChange{}, false
+	return source.ItemChange{}, false
 }
 
 // Timeline gives the activities and the comments of one item, oldest first.
-func (t *tracker) Timeline(ctx context.Context, i wire.ItemRef, statuses []provider.StatusOption, current string) ([]provider.ActivityEntry, error) {
+func (t *tracker) Timeline(ctx context.Context, i vendors.ItemRef, statuses []source.StatusOption, current string) ([]source.ActivityEntry, error) {
 	d, err := t.directory(ctx)
 	if err != nil {
 		return nil, err
@@ -86,16 +86,16 @@ func (t *tracker) Timeline(ctx context.Context, i wire.ItemRef, statuses []provi
 	if err != nil {
 		return nil, err
 	}
-	entry := func(c provider.ItemChange, actor string, at string) provider.ActivityEntry {
+	entry := func(c source.ItemChange, actor string, at string) source.ActivityEntry {
 		when := parseTime(at)
 		if when.IsZero() {
 			when = t.env.Now()
 		}
-		return provider.NewActivityEntry("", i.ID, c, actor, i.URL, when)
+		return source.NewActivityEntry("", i.ID, c, actor, i.URL, when)
 	}
-	oldest := func(a, b provider.ActivityEntry) int { return a.At.Compare(b.At) }
+	oldest := func(a, b source.ActivityEntry) int { return a.At.Compare(b.At) }
 	reader := changeReader{d.names, statuses}
-	out := []provider.ActivityEntry{}
+	out := []source.ActivityEntry{}
 	for _, r := range found {
 		if change, ok := reader.change(r); ok {
 			actor := string(r.Actor)
@@ -112,15 +112,15 @@ func (t *tracker) Timeline(ctx context.Context, i wire.ItemRef, statuses []provi
 		}
 		if e.Change.To == "" && next != "" {
 			e.Change.To = next
-			out[n] = provider.NewActivityEntry("", i.ID, e.Change, e.Actor, e.URL, e.At)
+			out[n] = source.NewActivityEntry("", i.ID, e.Change, e.Actor, e.URL, e.At)
 		}
 		next = e.Change.From
 	}
 	// The timeline is of use with no comments.
 	comments, _ := t.Comments(ctx, i)
 	for _, c := range comments {
-		change := provider.ItemChange{Kind: "comments", New: 1, Last: &c}
-		out = append(out, provider.NewActivityEntry("", i.ID, change, c.Author, i.URL, c.CreatedAt))
+		change := source.ItemChange{Kind: "comments", New: 1, Last: &c}
+		out = append(out, source.NewActivityEntry("", i.ID, change, c.Author, i.URL, c.CreatedAt))
 	}
 	slices.SortStableFunc(out, oldest)
 	return out, nil
