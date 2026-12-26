@@ -212,20 +212,28 @@ func (c ItemChange) Text() string {
 	case "unassigned":
 		return "Unassigned " + c.User
 	case "comments":
-		if c.New != 1 {
-			return fmt.Sprintf("%d new comments", c.New)
-		}
-		if c.Last == nil || c.Last.Author == "" {
-			return "New comment by someone"
-		}
-		return "New comment by " + c.Last.Author
+		return c.commentsText()
 	case "away":
-		if c.Items == 1 {
-			return "1 item changed while you were away"
-		}
-		return fmt.Sprintf("%d items changed while you were away", c.Items)
+		return c.awayText()
 	}
 	return ""
+}
+
+func (c ItemChange) commentsText() string {
+	if c.New != 1 {
+		return fmt.Sprintf("%d new comments", c.New)
+	}
+	if c.Last == nil || c.Last.Author == "" {
+		return "New comment by someone"
+	}
+	return "New comment by " + c.Last.Author
+}
+
+func (c ItemChange) awayText() string {
+	if c.Items == 1 {
+		return "1 item changed while you were away"
+	}
+	return fmt.Sprintf("%d items changed while you were away", c.Items)
 }
 
 func (c ItemChange) MarshalJSON() ([]byte, error) {

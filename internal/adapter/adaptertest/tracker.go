@@ -65,6 +65,17 @@ func TrackerReads(ctx context.Context, t source.Tracker) error {
 	if !ok {
 		return r.Err()
 	}
+	done := r.statuses(ctx, t, p)
+	r.members(ctx, t)
+	list := r.lists(ctx, t, p, done)
+	if len(list) > 0 {
+		r.firstItem(ctx, t, list[0].Ref(p), list[0])
+	}
+	return r.Err()
+}
+
+// statuses gives for each status id of p if it is done.
+func (r *Report) statuses(ctx context.Context, t source.Tracker, p vendors.ProjectRef) map[string]bool {
 	done := map[string]bool{}
 	statuses, err := t.Statuses(ctx, p)
 	if r.Step("statuses", err) {
@@ -79,12 +90,22 @@ func TrackerReads(ctx context.Context, t source.Tracker) error {
 		}
 		r.Expect(closed > 0 && closed < len(done), "the statuses have no done and open split")
 	}
-	if m, ok := t.(source.MemberLister); ok {
-		people, err := m.Members(ctx)
-		if r.Step("members", err) {
-			r.Expect(!slices.ContainsFunc(people, func(p vendors.PersonDetail) bool { return p.ID == "" }), "a member has no id")
-		}
+	return done
+}
+
+func (r *Report) members(ctx context.Context, t source.Tracker) {
+	m, ok := t.(source.MemberLister)
+	if !ok {
+		return
 	}
+	people, err := m.Members(ctx)
+	if r.Step("members", err) {
+		r.Expect(!slices.ContainsFunc(people, func(p vendors.PersonDetail) bool { return p.ID == "" }), "a member has no id")
+	}
+}
+
+// lists checks the item lists and the index of p. It gives the list of 50 items, also after an error.
+func (r *Report) lists(ctx context.Context, t source.Tracker, p vendors.ProjectRef, done map[string]bool) []source.Item {
 	list, err := t.Items(ctx, p, time.Time{}, 50)
 	if r.Step("items", err) {
 		r.items(list...)
@@ -106,20 +127,20 @@ func TrackerReads(ctx context.Context, t source.Tracker) error {
 	if r.Step("index", err) {
 		r.Expect(unique(stubs, func(s source.ItemStub) string { return s.ID }), "index gives one id more than one time")
 	}
-	if len(list) == 0 {
-		return r.Err()
-	}
-	ref := list[0].Ref(p)
+	return list
+}
+
+// firstItem checks the reads of one item. listed is the item as the list has it.
+func (r *Report) firstItem(ctx context.Context, t source.Tracker, ref vendors.ItemRef, listed source.Item) {
 	got, err := t.Item(ctx, ref)
 	if r.Step("item", err) {
 		r.items(got)
-		r.Expect(got.Title == list[0].Title && got.Key == list[0].Key, "item gave %s %q", got.Key, got.Title)
+		r.Expect(got.Title == listed.Title && got.Key == listed.Key, "item gave %s %q", got.Key, got.Title)
 	}
 	comments, err := t.Comments(ctx, ref)
 	if r.Step("comments", err) {
 		r.Expect(slices.IsSortedFunc(comments, func(a, b source.Comment) int { return a.CreatedAt.Compare(b.CreatedAt) }), "comments are not oldest first")
 	}
-	return r.Err()
 }
 
 const itemTitle = "Conformance item"
@@ -143,39 +164,64 @@ func Tracker(ctx context.Context, t source.Tracker) error {
 		_, ok := find(list, ref.ID)
 		r.Expect(ok, "items does not list the new item")
 	}
-	if s, ok := t.(source.ItemSearcher); ok {
-		hits, err := s.SearchItems(ctx, itemTitle, []vendors.ProjectRef{p}, 10)
-		if r.Step("search", err) {
-			r.items(hits...)
-			r.Expect(len(hits) <= 10, "search gave %d items for limit 10", len(hits))
-			_, ok := find(hits, ref.ID)
-			r.Expect(ok, "search for %q does not find %s", itemTitle, ref.Key)
-		}
-		none, err := s.SearchItems(ctx, "", nil, 10)
-		if r.Step("search with no query", err) {
-			r.Expect(len(none) == 0, "an empty query gave %d items", len(none))
-		}
-	}
+	r.search(ctx, t, ref)
 	created, err := t.Item(ctx, ref)
 	if r.Step("item after create", err) {
 		r.Expect(created.Title == itemTitle && created.Key == ref.Key, "item gave %s %q", created.Key, created.Title)
 	}
-	if k, ok := t.(source.ItemKeyResolver); ok {
-		found, err := k.ItemByKey(ctx, ref.Key)
-		if r.Step("item by key", err) {
-			r.Expect(found.ID == ref.ID && found.Project.ID == p.ID, "item by key gave %v", found)
-		}
-		prefix := ref.Key[:max(strings.LastIndex(ref.Key, "-"), 0)]
-		_, err = k.ItemByKey(ctx, prefix+"-999999")
-		r.Expect(errors.Is(err, vendors.ErrNotFound), "item by an unknown key gave %v", err)
-	}
+	r.byKey(ctx, t, ref)
+	r.writes(ctx, t, ref, created.Body)
+	r.dueDate(ctx, t, ref)
+	r.block(ctx, t, ref)
+	r.timeline(ctx, t, ref)
+	r.settings(ctx, t, p)
+	r.relations(ctx, t, ref)
+	r.epics(ctx, t, ref)
+	r.attachments(ctx, t, ref)
+	r.intake(ctx, t, p)
+	return r.Err()
+}
 
+func (r *Report) search(ctx context.Context, t source.Tracker, ref vendors.ItemRef) {
+	s, ok := t.(source.ItemSearcher)
+	if !ok {
+		return
+	}
+	hits, err := s.SearchItems(ctx, itemTitle, []vendors.ProjectRef{ref.Project}, 10)
+	if r.Step("search", err) {
+		r.items(hits...)
+		r.Expect(len(hits) <= 10, "search gave %d items for limit 10", len(hits))
+		_, ok := find(hits, ref.ID)
+		r.Expect(ok, "search for %q does not find %s", itemTitle, ref.Key)
+	}
+	none, err := s.SearchItems(ctx, "", nil, 10)
+	if r.Step("search with no query", err) {
+		r.Expect(len(none) == 0, "an empty query gave %d items", len(none))
+	}
+}
+
+func (r *Report) byKey(ctx context.Context, t source.Tracker, ref vendors.ItemRef) {
+	k, ok := t.(source.ItemKeyResolver)
+	if !ok {
+		return
+	}
+	found, err := k.ItemByKey(ctx, ref.Key)
+	if r.Step("item by key", err) {
+		r.Expect(found.ID == ref.ID && found.Project.ID == ref.Project.ID, "item by key gave %v", found)
+	}
+	prefix := ref.Key[:max(strings.LastIndex(ref.Key, "-"), 0)]
+	_, err = k.ItemByKey(ctx, prefix+"-999999")
+	r.Expect(errors.Is(err, vendors.ErrNotFound), "item by an unknown key gave %v", err)
+}
+
+// writes checks an update of the title and a comment. body is the body before the update.
+func (r *Report) writes(ctx context.Context, t source.Tracker, ref vendors.ItemRef, body string) {
 	title := itemTitle + " 2"
 	r.Step("update", t.Update(ctx, ref, source.ItemPatch{Title: &title}))
 	updated, err := t.Item(ctx, ref)
 	if r.Step("item after update", err) {
 		r.Expect(updated.Title == title, "update did not change the title")
-		r.Expect(updated.Body == created.Body, "update of the title changed the body")
+		r.Expect(updated.Body == body, "update of the title changed the body")
 	}
 	const comment = "Conformance comment"
 	r.Step("comment", t.Comment(ctx, ref, comment))
@@ -184,29 +230,31 @@ func Tracker(ctx context.Context, t source.Tracker) error {
 		r.Expect(slices.ContainsFunc(comments, func(c source.Comment) bool { return strings.Contains(c.Body, comment) }),
 			"comments does not list the new comment")
 	}
-	if slices.Contains(t.Flags(), source.CapDates) {
-		for _, due := range []string{"2026-12-01", ""} {
-			r.Step("update the due date", t.Update(ctx, ref, source.ItemPatch{DueDate: &due}))
-			i, err := t.Item(ctx, ref)
-			if r.Step("item after the due date", err) {
-				r.Expect(i.Fields[source.FieldDue] == due, "the due date is %q, not %q", i.Fields[source.FieldDue], due)
-			}
+}
+
+func (r *Report) dueDate(ctx context.Context, t source.Tracker, ref vendors.ItemRef) {
+	if !slices.Contains(t.Flags(), source.CapDates) {
+		return
+	}
+	for _, due := range []string{"2026-12-01", ""} {
+		r.Step("update the due date", t.Update(ctx, ref, source.ItemPatch{DueDate: &due}))
+		i, err := t.Item(ctx, ref)
+		if r.Step("item after the due date", err) {
+			r.Expect(i.Fields[source.FieldDue] == due, "the due date is %q, not %q", i.Fields[source.FieldDue], due)
 		}
 	}
-	if w, ok := t.(source.BlockWriter); ok {
-		for _, want := range []bool{true, false} {
-			changed, err := w.SetBlock(ctx, ref, "- Session: done")
-			r.Step("block", err)
-			r.Expect(changed == want, "block changed %t, not %t", changed, want)
-		}
+}
+
+func (r *Report) block(ctx context.Context, t source.Tracker, ref vendors.ItemRef) {
+	w, ok := t.(source.BlockWriter)
+	if !ok {
+		return
 	}
-	r.timeline(ctx, t, ref)
-	r.settings(ctx, t, p)
-	r.relations(ctx, t, ref)
-	r.epics(ctx, t, ref)
-	r.attachments(ctx, t, ref)
-	r.intake(ctx, t, p)
-	return r.Err()
+	for _, want := range []bool{true, false} {
+		changed, err := w.SetBlock(ctx, ref, "- Session: done")
+		r.Step("block", err)
+		r.Expect(changed == want, "block changed %t, not %t", changed, want)
+	}
 }
 
 func (r *Report) timeline(ctx context.Context, t source.Tracker, ref vendors.ItemRef) {
@@ -344,49 +392,64 @@ func (r *Report) epics(ctx context.Context, t source.Tracker, i vendors.ItemRef)
 		return
 	}
 	r.Expect(unique(before, func(e source.Epic) string { return e.ID }), "epics gives one id more than one time")
-	const name = "Conformance epic"
-	var found source.Epic
-	if n := slices.IndexFunc(before, func(e source.Epic) bool { return e.Title == name }); n >= 0 {
-		found = before[n]
-	} else if found, err = et.CreateEpic(ctx, i.Project, source.EpicDraft{Title: name}); !r.Step("create epic", err) {
+	found, ok := r.conformanceEpic(ctx, et, i.Project, before)
+	if !ok {
 		return
 	}
-	r.Expect(found.Title == name && found.URL != "", "the epic has the title %q and the url %q", found.Title, found.URL)
+	r.Expect(found.Title == epicName && found.URL != "", "the epic has the title %q and the url %q", found.Title, found.URL)
 	state := source.EpicActive
 	active, err := et.UpdateEpic(ctx, found, source.EpicPatch{State: &state})
 	if !r.Step("update epic", err) {
 		return
 	}
 	r.Expect(active.State == source.EpicActive, "update epic gave the state %s", active.State)
-	epic := func() (source.Epic, bool) {
-		list, err := et.Epics(ctx, i.Project)
-		r.Step("epics", err)
-		n := slices.IndexFunc(list, func(e source.Epic) bool { return e.ID == found.ID })
-		if n < 0 {
-			return source.Epic{}, false
-		}
-		return list[n], true
-	}
 	if u, ok := t.(source.EpicUpdater); ok {
 		r.Step("post an epic update", u.PostEpicUpdate(ctx, active, "at_risk", "Conformance update"))
 		// A vendor can give a health only when the epic has a target date.
-		if e, ok := epic(); ok && !e.TargetDate.IsZero() {
+		if e, ok := r.epic(ctx, et, i.Project, found.ID); ok && !e.TargetDate.IsZero() {
 			r.Expect(e.Health == "at_risk", "epics gave the health %q after the update", e.Health)
 		}
 	}
-	for _, id := range []string{found.ID, ""} {
-		r.Step("set epic", et.SetEpic(ctx, i, id))
-		list, err := t.Items(ctx, i.Project, time.Time{}, 200)
-		if r.Step("items after set epic", err) {
-			got, ok := find(list, i.ID)
-			r.Expect(ok && got.EpicID == id, "items shows the epic %q of %s, not %q", got.EpicID, i.Key, id)
-		}
-	}
+	r.moveEpic(ctx, t, et, i, found.ID)
 	state = source.EpicDone
 	_, err = et.UpdateEpic(ctx, active, source.EpicPatch{State: &state})
 	r.Step("close the epic", err)
-	e, ok := epic()
+	e, ok := r.epic(ctx, et, i.Project, found.ID)
 	r.Expect(ok && e.State.Closed(), "the epic is not closed")
+}
+
+const epicName = "Conformance epic"
+
+// conformanceEpic gives the epic of the suite from before, or makes it.
+func (r *Report) conformanceEpic(ctx context.Context, et source.EpicTracker, p vendors.ProjectRef, before []source.Epic) (source.Epic, bool) {
+	if n := slices.IndexFunc(before, func(e source.Epic) bool { return e.Title == epicName }); n >= 0 {
+		return before[n], true
+	}
+	made, err := et.CreateEpic(ctx, p, source.EpicDraft{Title: epicName})
+	return made, r.Step("create epic", err)
+}
+
+// epic reads the epics of p again and gives the one with id.
+func (r *Report) epic(ctx context.Context, et source.EpicTracker, p vendors.ProjectRef, id string) (source.Epic, bool) {
+	list, err := et.Epics(ctx, p)
+	r.Step("epics", err)
+	n := slices.IndexFunc(list, func(e source.Epic) bool { return e.ID == id })
+	if n < 0 {
+		return source.Epic{}, false
+	}
+	return list[n], true
+}
+
+// moveEpic puts i into the epic id, then takes it out.
+func (r *Report) moveEpic(ctx context.Context, t source.Tracker, et source.EpicTracker, i vendors.ItemRef, id string) {
+	for _, to := range []string{id, ""} {
+		r.Step("set epic", et.SetEpic(ctx, i, to))
+		list, err := t.Items(ctx, i.Project, time.Time{}, 200)
+		if r.Step("items after set epic", err) {
+			got, ok := find(list, i.ID)
+			r.Expect(ok && got.EpicID == to, "items shows the epic %q of %s, not %q", got.EpicID, i.Key, to)
+		}
+	}
 }
 
 // settings reads the project settings. It sends only an empty patch and one field that the adapter cannot write.

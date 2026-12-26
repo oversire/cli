@@ -65,7 +65,7 @@ func mentions(text, me string) bool {
 }
 
 // ReadProject reads one project. old is the stored read, or nil. me is the name of the user at the tracker.
-// It reads the comments of the items of the user that have news. Errors: the typed errors of
+// It reads the comments of the items of the user that have news. Errors: the typed errors of vendors.
 func ReadProject(ctx context.Context, t Tracker, p Project, old *TrackerRead, limit int, me string, now func() time.Time) (TrackerRead, error) {
 	out := TrackerRead{Summary: p, FetchedAt: now()}
 	ref := p.Ref
@@ -80,46 +80,79 @@ func ReadProject(ctx context.Context, t Tracker, p Project, old *TrackerRead, li
 		return out, err
 	}
 	// Intake before the items, so an accepted item is not lost.
-	if in, ok := t.(IntakeTriager); ok {
-		list, err := in.Intake(ctx, ref)
-		switch {
-		case err == nil:
-			out.Intake = orEmpty(list)
-		case vendors.Code(err) != vendors.CodeIntakeOff && old != nil:
-			out.Intake = old.Intake
-		}
-	}
+	out.readIntake(ctx, t, ref, old)
 	// Epics before the items too: the adapter then has a fresh member cache.
-	if et, ok := t.(EpicTracker); ok {
-		list, err := et.Epics(ctx, ref)
-		switch {
-		case err == nil:
-			out.Epics = orEmpty(list)
-		case !errors.Is(err, vendors.ErrUnsupported) && old != nil:
-			out.Epics = old.Epics
-		}
-	}
-	items, err := t.Items(ctx, ref, time.Time{}, limit)
-	if err != nil {
+	out.readEpics(ctx, t, ref, old)
+	if err := out.readItems(ctx, t, ref, old, limit); err != nil {
 		return out, err
 	}
-	index, err := t.Index(ctx, ref)
+	out.carryComments(old, me)
+	switch {
+	case old == nil:
+		return out, nil
+	case out.FetchedAt.Sub(old.FetchedAt) > awayAfter:
+		out.skipComments()
+		return out, nil
+	}
+	return out, out.readComments(ctx, t, ref, old.FetchedAt, me)
+}
+
+// readIntake keeps the old list after an error, but not when the intake is off.
+func (r *TrackerRead) readIntake(ctx context.Context, t Tracker, p vendors.ProjectRef, old *TrackerRead) {
+	in, ok := t.(IntakeTriager)
+	if !ok {
+		return
+	}
+	list, err := in.Intake(ctx, p)
 	switch {
 	case err == nil:
-		out.Index = orEmpty(index)
+		r.Intake = orEmpty(list)
+	case vendors.Code(err) != vendors.CodeIntakeOff && old != nil:
+		r.Intake = old.Intake
+	}
+}
+
+// readEpics keeps the old list after an error, but not when the project has no epics.
+func (r *TrackerRead) readEpics(ctx context.Context, t Tracker, p vendors.ProjectRef, old *TrackerRead) {
+	et, ok := t.(EpicTracker)
+	if !ok {
+		return
+	}
+	list, err := et.Epics(ctx, p)
+	switch {
+	case err == nil:
+		r.Epics = orEmpty(list)
+	case !errors.Is(err, vendors.ErrUnsupported) && old != nil:
+		r.Epics = old.Epics
+	}
+}
+
+func (r *TrackerRead) readItems(ctx context.Context, t Tracker, p vendors.ProjectRef, old *TrackerRead, limit int) error {
+	items, err := t.Items(ctx, p, time.Time{}, limit)
+	if err != nil {
+		return err
+	}
+	index, err := t.Index(ctx, p)
+	switch {
+	case err == nil:
+		r.Index = orEmpty(index)
 	case old != nil && old.Index != nil:
 		// With no index the list has only the newest items. The others would show as removed.
-		return out, err
+		return err
 	}
-	out.Items = orEmpty(slices.Clone(items))
+	r.Items = orEmpty(slices.Clone(items))
+	return nil
+}
 
+// carryComments gives each item the comment data of the old read, or the time up to which its comments are not news.
+func (r *TrackerRead) carryComments(old *TrackerRead, me string) {
 	var prev map[string]Item
 	var known map[string]ItemStub
 	if old != nil {
 		prev, known = old.items(), old.indexed()
 	}
-	for n := range out.Items {
-		i := &out.Items[n]
+	for n := range r.Items {
+		i := &r.Items[n]
 		was, loaded := prev[i.ID]
 		_, stub := known[i.ID]
 		switch {
@@ -135,18 +168,15 @@ func ReadProject(ctx context.Context, t Tracker, p Project, old *TrackerRead, li
 			i.CommentsAt = i.ActivityAt
 		}
 	}
-	if old == nil {
-		return out, nil
-	}
-	if out.FetchedAt.Sub(old.FetchedAt) > awayAfter {
-		for n := range out.Items {
-			if i := &out.Items[n]; commentsDue(*i) {
-				i.CommentsAt, i.MentionsMe = i.ActivityAt, false
-			}
+}
+
+// skipComments marks all comments as read: after a long time they are not news.
+func (r *TrackerRead) skipComments() {
+	for n := range r.Items {
+		if i := &r.Items[n]; commentsDue(*i) {
+			i.CommentsAt, i.MentionsMe = i.ActivityAt, false
 		}
-		return out, nil
 	}
-	return out, out.readComments(ctx, t, ref, old.FetchedAt, me)
 }
 
 // readComments reads the newest due items of the user. A failed item stays due for the next read.
@@ -227,75 +257,109 @@ func Diff(old *TrackerRead, new TrackerRead, cat Categories) []ItemDiff {
 		return nil
 	}
 	var out []ItemDiff
-	prev, known, index, items := old.items(), old.indexed(), new.indexed(), new.items()
-	name := func(r TrackerRead, id string) string {
-		o, _ := r.option(id)
-		return o.Name
-	}
+	prev, known := old.items(), old.indexed()
 	for _, item := range new.Items {
-		add := func(c ItemChange) { out = append(out, ItemDiff{item.ID, c}) }
-		was, ok := prev[item.ID]
-		if !ok {
-			// An item that the old read had only in the index came back into the item limit: it is not new.
-			_, back := known[item.ID]
-			if old.Index == nil {
-				back = !item.CreatedAt.IsZero() && item.CreatedAt.Before(old.FetchedAt)
-			}
-			if !back {
-				add(ItemChange{Kind: "added"})
-				if item.MentionsMe {
-					add(ItemChange{Kind: "mention"})
-				}
-			}
-			continue
+		var changes []ItemChange
+		if was, ok := prev[item.ID]; ok {
+			changes = slices.Concat(cat.statusChanges(*old, new, was.StatusOptionID, item.StatusOptionID),
+				item.fieldChanges(was), item.commentChanges(was, old.FetchedAt))
+		} else {
+			_, indexed := known[item.ID]
+			changes = old.arrived(item, indexed)
 		}
-		if was.StatusOptionID != item.StatusOptionID {
-			add(ItemChange{Kind: "status", From: name(*old, was.StatusOptionID), To: name(new, item.StatusOptionID)})
-		}
-		switch wasDone, isDone := cat.done(*old, was.StatusOptionID), cat.done(new, item.StatusOptionID); {
-		case isDone && !wasDone:
-			add(ItemChange{Kind: "closed"})
-		case wasDone && !isDone:
-			add(ItemChange{Kind: "reopened"})
-		}
-		fields := maps.Clone(was.Fields)
-		if fields == nil {
-			fields = map[string]string{}
-		}
-		maps.Copy(fields, item.Fields)
-		for _, f := range slices.Sorted(maps.Keys(fields)) {
-			if f != "Status" && was.Fields[f] != item.Fields[f] {
-				add(ItemChange{Kind: "field", Name: f, From: was.Fields[f], To: item.Fields[f]})
-			}
-		}
-		for _, a := range missing(item.Assignees, was.Assignees) {
-			add(ItemChange{Kind: "assigned", User: a})
-		}
-		for _, a := range missing(was.Assignees, item.Assignees) {
-			add(ItemChange{Kind: "unassigned", User: a})
-		}
-		// A comment that the stamp already covers is not news.
-		since := was.CommentsAt
-		if since.IsZero() {
-			since = old.FetchedAt
-		}
-		if last := item.LastComment; last != nil && (was.LastComment == nil || last.ID != was.LastComment.ID) && last.CreatedAt.After(since) {
-			count := 1
-			if was.LastComment != nil {
-				count = max(1, item.CommentCount-was.CommentCount)
-			}
-			add(ItemChange{Kind: "comments", New: count, Last: last})
-			if item.MentionsMe {
-				add(ItemChange{Kind: "mention"})
-			}
+		for _, c := range changes {
+			out = append(out, ItemDiff{item.ID, c})
 		}
 	}
-	for _, item := range old.Items {
+	return append(out, old.removed(new)...)
+}
+
+// arrived gives the changes of an item that the read r did not load. indexed: r had it in its index.
+func (r TrackerRead) arrived(item Item, indexed bool) []ItemChange {
+	// An item that the old read had only in the index came back into the item limit: it is not new.
+	back := indexed
+	if r.Index == nil {
+		back = !item.CreatedAt.IsZero() && item.CreatedAt.Before(r.FetchedAt)
+	}
+	switch {
+	case back:
+		return nil
+	case item.MentionsMe:
+		return []ItemChange{{Kind: "added"}, {Kind: "mention"}}
+	}
+	return []ItemChange{{Kind: "added"}}
+}
+
+// removed gives the items of r that the new read and its index no longer have.
+func (r TrackerRead) removed(new TrackerRead) []ItemDiff {
+	var out []ItemDiff
+	index, items := new.indexed(), new.items()
+	for _, item := range r.Items {
 		_, here := items[item.ID]
 		_, in := index[item.ID]
 		if !here && !in && new.Index != nil {
 			out = append(out, ItemDiff{item.ID, ItemChange{Kind: "removed"}})
 		}
+	}
+	return out
+}
+
+func (c Categories) statusChanges(old, new TrackerRead, from, to string) []ItemChange {
+	var out []ItemChange
+	if from != to {
+		was, _ := old.option(from)
+		now, _ := new.option(to)
+		out = append(out, ItemChange{Kind: "status", From: was.Name, To: now.Name})
+	}
+	switch wasDone, isDone := c.done(old, from), c.done(new, to); {
+	case isDone && !wasDone:
+		out = append(out, ItemChange{Kind: "closed"})
+	case wasDone && !isDone:
+		out = append(out, ItemChange{Kind: "reopened"})
+	}
+	return out
+}
+
+// fieldChanges gives the changes of the fields and of the assignees.
+func (i Item) fieldChanges(was Item) []ItemChange {
+	var out []ItemChange
+	fields := maps.Clone(was.Fields)
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	maps.Copy(fields, i.Fields)
+	for _, f := range slices.Sorted(maps.Keys(fields)) {
+		if f != "Status" && was.Fields[f] != i.Fields[f] {
+			out = append(out, ItemChange{Kind: "field", Name: f, From: was.Fields[f], To: i.Fields[f]})
+		}
+	}
+	for _, a := range missing(i.Assignees, was.Assignees) {
+		out = append(out, ItemChange{Kind: "assigned", User: a})
+	}
+	for _, a := range missing(was.Assignees, i.Assignees) {
+		out = append(out, ItemChange{Kind: "unassigned", User: a})
+	}
+	return out
+}
+
+// commentChanges gives the news of the comments. readAt is the time of the old read.
+func (i Item) commentChanges(was Item, readAt time.Time) []ItemChange {
+	// A comment that the stamp already covers is not news.
+	since := was.CommentsAt
+	if since.IsZero() {
+		since = readAt
+	}
+	last := i.LastComment
+	if last == nil || was.LastComment != nil && last.ID == was.LastComment.ID || !last.CreatedAt.After(since) {
+		return nil
+	}
+	count := 1
+	if was.LastComment != nil {
+		count = max(1, i.CommentCount-was.CommentCount)
+	}
+	out := []ItemChange{{Kind: "comments", New: count, Last: last}}
+	if i.MentionsMe {
+		out = append(out, ItemChange{Kind: "mention"})
 	}
 	return out
 }
