@@ -97,6 +97,7 @@ type Desk struct {
 	known   map[string]bool      // the ids of the states that hold now, also of a closed notice
 	read    bool                 // the desk read the states one time
 	after   []func(context.Context, work.NeedsList)
+	last    int64 // the seq of the last row that Step took. The cursor is behind it after a failed write
 }
 
 func NewDesk(s Sources, srv Server, now func() time.Time) *Desk {
@@ -125,7 +126,13 @@ func (d *Desk) unread(ctx context.Context) (rows []event.Row, taken func()) {
 		warn(err)
 		return nil, func() {}
 	}
-	return rows, func() { warn(done()) }
+	rows = slices.DeleteFunc(rows, func(r event.Row) bool { return r.Seq <= d.last })
+	return rows, func() {
+		if len(rows) > 0 {
+			d.last = rows[len(rows)-1].Seq
+		}
+		warn(done())
+	}
 }
 
 // Wake runs a step soon.
