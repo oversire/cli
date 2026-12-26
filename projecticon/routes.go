@@ -20,7 +20,7 @@ func (b *Book) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Rou
 	}
 	done := func(w http.ResponseWriter, err error) {
 		switch {
-		case errors.Is(err, errImage):
+		case errors.Is(err, ErrImage):
 			server.WriteError(w, http.StatusBadRequest, err.Error())
 		case err != nil:
 			server.WriteError(w, http.StatusInternalServerError, err.Error())
@@ -46,7 +46,7 @@ func (b *Book) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Rou
 		}
 		raw, err := io.ReadAll(io.LimitReader(r.Body, maxUpload+1))
 		if err != nil {
-			done(w, errImage)
+			done(w, ErrImage)
 			return
 		}
 		done(w, b.Upload(key, raw))

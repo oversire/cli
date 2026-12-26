@@ -10,15 +10,13 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/oversire/cli/internal/settings"
@@ -48,16 +46,20 @@ func pngOf(c color.Color, side int) []byte {
 	return b.Bytes()
 }
 
-// web answers the image downloads by URL.
-type web map[string][]byte
+// web answers the image downloads by URL and keeps the trusted hosts.
+type web struct {
+	images  map[string][]byte
+	trusted []string
+}
 
-func (w web) RoundTrip(r *http.Request) (*http.Response, error) {
-	raw, ok := w[r.URL.String()]
-	status := http.StatusOK
+func (w *web) Trust(hosts []string) { w.trusted = append(w.trusted, hosts...) }
+
+func (w *web) Fetch(_ context.Context, address string) ([]byte, error) {
+	raw, ok := w.images[address]
 	if !ok {
-		status = http.StatusNotFound
+		return nil, errors.New("the image answered 404 Not Found")
 	}
-	return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(bytes.NewReader(raw)), Header: http.Header{}, Request: r}, nil
+	return raw, nil
 }
 
 // gh answers `gh api PATH`.
@@ -84,6 +86,9 @@ func newBook(t *testing.T, o projecticon.Options, p provider.Project, local sett
 	}
 	if o.GitHub == nil {
 		o.GitHub = gh{}
+	}
+	if o.Fetcher == nil {
+		o.Fetcher = &web{}
 	}
 	if o.Hosts == nil {
 		o.Hosts = func(wire.ProjectRef) []string { return nil }
@@ -125,7 +130,7 @@ func TestProjectIcon(t *testing.T) {
 	}
 
 	logo := &provider.ProjectLogo{Kind: "image", Value: "https://tracker.example/logo.png"}
-	remote := web{logo.Value: pngOf(green, 8), "https://avatars.example/acme?s=128": pngOf(yellow, 8)}
+	remote := &web{images: map[string][]byte{logo.Value: pngOf(green, 8), "https://avatars.example/acme?s=128": pngOf(yellow, 8)}}
 	hub := gh{
 		"users/acme": map[string]string{"avatar_url": "https://avatars.example/acme"},
 		"repos/acme/app/contents/.github/logo.png": map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(pngOf(blue, 8))},
@@ -151,7 +156,7 @@ func TestProjectIcon(t *testing.T) {
 		{name: "choice upload with none", icon: "upload", logo: logo, mark: wire.MarkLetter},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := newBook(t, projecticon.Options{Transport: remote, GitHub: hub}, provider.Project{Logo: tc.logo},
+			b := newBook(t, projecticon.Options{Fetcher: remote, GitHub: hub}, provider.Project{Logo: tc.logo},
 				settings.ProjectSettings{Icon: tc.icon, GitHub: tc.links})
 			if tc.upload {
 				if err := b.Upload("ACME", pngOf(red, 8)); err != nil {
@@ -175,32 +180,12 @@ func TestProjectIcon(t *testing.T) {
 		})
 	}
 
-	// The default transport dials a private address only for a host of the tracker.
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	var dials atomic.Int32
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			dials.Add(1)
-			_ = c.Close()
-		}
-	}()
-	local := &provider.ProjectLogo{Kind: "image", Value: "https://" + ln.Addr().String() + "/logo.png"}
-	newBook(t, projecticon.Options{}, provider.Project{Logo: local}, settings.ProjectSettings{}).Sync(t.Context())
-	if n := dials.Load(); n != 0 {
-		t.Fatal("a private address was dialed", n)
-	}
-	newBook(t, projecticon.Options{Hosts: func(wire.ProjectRef) []string { return []string{"127.0.0.1"} }},
-		provider.Project{Logo: local}, settings.ProjectSettings{}).Sync(t.Context())
-	if dials.Load() == 0 {
-		t.Fatal("the tracker host was not dialed")
+	// The fetcher trusts the hosts of the tracker account.
+	tracker := &web{}
+	newBook(t, projecticon.Options{Fetcher: tracker, Hosts: func(wire.ProjectRef) []string { return []string{"tracker.local"} }},
+		provider.Project{}, settings.ProjectSettings{}).Sync(t.Context())
+	if !slices.Equal(tracker.trusted, []string{"tracker.local"}) {
+		t.Fatal(tracker.trusted)
 	}
 
 	// The first start on the home copies the uploads of the app one time, and the move of the home takes them.

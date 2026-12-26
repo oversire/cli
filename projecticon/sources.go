@@ -5,17 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
@@ -24,9 +18,8 @@ import (
 )
 
 const (
-	maxDownload = 2 << 20
-	timeout     = 30 * time.Second
-	syncEvery   = time.Hour
+	timeout   = 30 * time.Second
+	syncEvery = time.Hour
 )
 
 type kind string
@@ -39,11 +32,6 @@ const (
 	orgSource    kind = "org"   // the avatar of an org or a user
 	letterSource kind = "letter"
 )
-
-// The logo files of a repo. SVG files can hold script, so they are not read.
-var repoFiles = []string{"logo.png", ".github/logo.png"}
-
-var errPrivate = errors.New("the image is not at a public address")
 
 // source is one place that an icon can come from. value is the key, the emoji, the URL or the repo.
 type source struct {
@@ -179,7 +167,7 @@ func (b *Book) Sync(ctx context.Context) {
 		if !keyRE.MatchString(key) || ctx.Err() != nil {
 			continue
 		}
-		b.allow(b.o.Hosts(p.Ref))
+		b.o.Fetcher.Trust(b.o.Hosts(p.Ref))
 		got, tried := b.syncProject(ctx, key, b.sources(key, p, s.Project(key)))
 		changed, fetched = changed || got, fetched || tried
 	}
@@ -244,7 +232,7 @@ func (b *Book) fetch(ctx context.Context, s source) error {
 	var err error
 	switch s.kind {
 	case imageSource:
-		raw, err = b.download(ctx, s.value)
+		raw, err = b.o.Fetcher.Fetch(ctx, s.value)
 	case orgSource:
 		var user struct {
 			Avatar string `json:"avatar_url"`
@@ -257,10 +245,11 @@ func (b *Book) fetch(ctx context.Context, s source) error {
 			q := u.Query()
 			q.Set("s", "128")
 			u.RawQuery = q.Encode()
-			raw, err = b.download(ctx, u.String())
+			raw, err = b.o.Fetcher.Fetch(ctx, u.String())
 		}
 	case repoSource:
-		for _, file := range repoFiles {
+		// The logo files of a repo. SVG files can hold script, so they are not read.
+		for _, file := range []string{"logo.png", ".github/logo.png"} {
 			var content struct {
 				Content  string `json:"content"`
 				Encoding string `json:"encoding"`
@@ -287,75 +276,4 @@ func (b *Book) api(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("gh api %s: %w", path, err)
 	}
 	return json.Unmarshal(stdout, out)
-}
-
-// download gets an HTTPS URL with no credential.
-func (b *Book) download(ctx context.Context, address string) ([]byte, error) {
-	if !strings.HasPrefix(address, "https://") {
-		return nil, errors.New("the image address is not HTTPS")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	client := &http.Client{Transport: b.o.Transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || len(via) > 5 {
-			return errors.New("the redirect of the image is refused")
-		}
-		return nil
-	}}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the image answered %s", res.Status)
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxDownload+1))
-	if err == nil && len(raw) > maxDownload {
-		err = errImage
-	}
-	return raw, err
-}
-
-// allow lets the downloads reach the hosts of a tracker, also at a private address.
-func (b *Book) allow(hosts []string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, h := range hosts {
-		b.allowed[strings.ToLower(h)] = true
-	}
-}
-
-// sharedNet is the address range of carrier NAT and of Tailscale.
-var sharedNet = netip.MustParsePrefix("100.64.0.0/10")
-
-// transport checks each address that it dials, so a name that resolves to a private address does not pass. It uses
-// no proxy, because a proxy resolves the name itself.
-func (b *Book) transport() *http.Transport {
-	public := func(_, address string, _ syscall.RawConn) error {
-		ap, err := netip.ParseAddrPort(address)
-		if err != nil {
-			return errPrivate
-		}
-		if a := ap.Addr().Unmap(); !a.IsGlobalUnicast() || a.IsPrivate() || sharedNet.Contains(a) {
-			return errPrivate
-		}
-		return nil
-	}
-	return &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		d := net.Dialer{Timeout: timeout}
-		b.mu.Lock()
-		trusted := b.allowed[strings.ToLower(host)]
-		b.mu.Unlock()
-		if !trusted {
-			d.Control = public
-		}
-		return d.DialContext(ctx, network, address)
-	}}
 }

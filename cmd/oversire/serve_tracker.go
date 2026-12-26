@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/adapter/webimage"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
@@ -346,7 +347,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 	d.srv.Handle(set.Routes()...)
 
 	icons := projecticon.NewBook(projecticon.Options{
-		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Log: c.log,
+		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Fetcher: webimage.New(), Log: c.log,
 		Hosts: func(ref wire.ProjectRef) (out []string) {
 			for _, r := range d.accounts.List() {
 				if r.Account != ref.Account {

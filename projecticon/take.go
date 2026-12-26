@@ -11,6 +11,9 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+// maxTaken is the most that one read of the old home gives.
+const maxTaken = 2 << 20
+
 // TakeHome copies the pictures of the user from the old home at base (group.HomeTaker).
 func (b *Book) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -26,7 +29,7 @@ func (b *Book) TakeHome(ctx context.Context, base, token string) (records int, o
 			return nil, 0, err
 		}
 		defer res.Body.Close()
-		raw, err := io.ReadAll(io.LimitReader(res.Body, maxDownload))
+		raw, err := io.ReadAll(io.LimitReader(res.Body, maxTaken))
 		return raw, res.StatusCode, err
 	}
 	raw, status, err := get("/v1/project-looks")

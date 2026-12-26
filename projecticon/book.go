@@ -13,7 +13,6 @@ import (
 	"image/png"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,8 +35,8 @@ const (
 	maxAge        = 24 * time.Hour // the time between two fetches of one source
 )
 
-// errImage is the answer to a picture that OverSire does not keep.
-var errImage = errors.New("The image is a PNG or a JPEG of at most 1 MB and 1024 x 1024 pixels.")
+// ErrImage is the answer to a picture that OverSire does not keep.
+var ErrImage = errors.New("The image is a PNG or a JPEG of at most 1 MB and 1024 x 1024 pixels.")
 
 // keyRE is an upper-case project identifier, safe as a file name.
 var keyRE = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{0,63}$`)
@@ -47,6 +46,13 @@ type Runner interface {
 	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
 }
 
+// Fetcher is the network: it gets one image from an HTTPS address.
+type Fetcher interface {
+	// Trust lets each later Fetch reach these hosts, also at a private address.
+	Trust(hosts []string)
+	Fetch(ctx context.Context, address string) ([]byte, error)
+}
+
 // Options are the parts of the daemon that Book reads.
 type Options struct {
 	Data     string // uploads are in Data/icons, remote images in Data/cache/icons
@@ -54,10 +60,10 @@ type Options struct {
 	Settings func() settings.Settings
 	GitHub   Runner
 	// Hosts gives the hosts of the tracker account of a project. An image on one of them can have a private address.
-	Hosts     func(wire.ProjectRef) []string
-	Transport http.RoundTripper // nil: a transport that reaches public addresses and the tracker hosts only
-	Changed   func()            // an image changed
-	Log       *slog.Logger
+	Hosts   func(wire.ProjectRef) []string
+	Fetcher Fetcher
+	Changed func() // an image changed
+	Log     *slog.Logger
 }
 
 // Book keeps the images of the projects.
@@ -65,18 +71,14 @@ type Book struct {
 	o    Options
 	kick chan struct{}
 
-	mu      sync.Mutex
-	tried   map[string]time.Time // cache name to the last fetch
-	allowed map[string]bool      // the tracker hosts
+	mu    sync.Mutex
+	tried map[string]time.Time // cache name to the last fetch
 }
 
 func NewBook(o Options) *Book {
-	b := &Book{o: o, kick: make(chan struct{}, 1), tried: map[string]time.Time{}, allowed: map[string]bool{}}
+	b := &Book{o: o, kick: make(chan struct{}, 1), tried: map[string]time.Time{}}
 	if raw, err := os.ReadFile(b.index()); err == nil {
 		_ = json.Unmarshal(raw, &b.tried) // a bad file: each source is due
-	}
-	if o.Transport == nil {
-		b.o.Transport = b.transport()
 	}
 	return b
 }
@@ -150,11 +152,11 @@ func (b *Book) Image(key string, upload bool) ([]byte, bool) {
 func decode(raw []byte, side int) ([]byte, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || format != "png" && format != "jpeg" || cfg.Width > side || cfg.Height > side {
-		return nil, errImage
+		return nil, ErrImage
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return nil, errImage
+		return nil, ErrImage
 	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {
@@ -166,7 +168,7 @@ func decode(raw []byte, side int) ([]byte, error) {
 // Upload keeps the picture of the user for a project.
 func (b *Book) Upload(key string, raw []byte) error {
 	if len(raw) > maxUpload {
-		return errImage
+		return ErrImage
 	}
 	out, err := decode(raw, maxUploadSide)
 	if err != nil {
