@@ -16,12 +16,12 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
@@ -34,7 +34,7 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	if err := hints.Keep(ctx, rows); err != nil {
 		c.log.Warn("events: read the kept hints", "err", err)
 	}
-	book := sessions.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), sessionHints{hints, pageSignals}, time.Now)
+	book := session.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), sessionHints{hints, pageSignals}, time.Now)
 	if err := clearOpenCodePaneIDs(book, data, c.log); err != nil {
 		c.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
 	}
@@ -50,9 +50,9 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	capt := capture.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
-	accounts := sessions.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
+	accounts := session.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
 	watch := hooks.NewWatch(time.Now)
-	sessionRows := capture.NewSessionRows(capt)
+	sessionRows := session.NewSessionRows(capt)
 	userHome, _ := os.UserHomeDir()
 	p.rows, p.hints, p.book, p.places, p.capt, p.accounts = rows, hints, book, places, capt, accounts
 	p.watch, p.sessionRows, p.userHome = watch, sessionRows, userHome
@@ -106,7 +106,7 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	reg, book, store, srv, acts, keyOf := p.reg, p.book, p.store, p.srv, p.acts, p.keyOf
 	asker, jobOptions, jobsRead := p.asker, p.jobOptions, p.jobsRead
-	srv.Handle(asker.Routes()...)
+	srv.Handle(webserver.SessionAskRoutes(asker)...)
 	summaries := ask.NewSummaries(ask.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
 		Screen: jobsRead.sessions.screen, AI: jobOptions.AI, Out: jobOptions.Out, Group: store, Now: time.Now,
 		Item: func(s wire.DaemonSession) (string, string) {
@@ -120,6 +120,13 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	acts.Add(summaries.Actions()...)
 	srv.Handle(summaries.Routes()...)
 	return nil
+}
+
+// askRuntimes gives the read and send orders of the asker to the runtimes.
+type askRuntimes struct{ reg *runtime.Registry }
+
+func (a askRuntimes) Do(ctx context.Context, name, id string, p session.Payload) (*session.WorkOrderResult, error) {
+	return a.reg.Do(ctx, wire.WorkOrder{ID: id, Runtime: name, CreatedAt: time.Now(), State: wire.StateQueued, Payload: p})
 }
 
 // buildSessionAPI builds the routes of the hooks, the updates, the runtimes, the agents and the terminals.
@@ -175,7 +182,7 @@ func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
 }
 
 // clearOpenCodePaneIDs removes the OpenCode pane ids that old hook calls wrote, once, with a marker file.
-func clearOpenCodePaneIDs(book *sessions.Book, data string, log *slog.Logger) error {
+func clearOpenCodePaneIDs(book *session.Book, data string, log *slog.Logger) error {
 	marker := filepath.Join(data, "opencode-pane-ids.cleared")
 	if _, err := os.Stat(marker); err == nil {
 		return nil

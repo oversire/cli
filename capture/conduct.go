@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +38,7 @@ func (r *ConductRows) OnChange(run wire.ConductRun) {
 		if l.Kind == "" {
 			continue
 		}
-		id := ID("conduct", run.ID, l.Kind, cmp.Or(l.Key, "-"), strconv.FormatInt(l.At.UnixNano(), 10))
+		id := session.ID("conduct", run.ID, l.Kind, cmp.Or(l.Key, "-"), strconv.FormatInt(l.At.UnixNano(), 10))
 		r.mu.Lock()
 		again := r.seen[id]
 		r.seen[id] = true

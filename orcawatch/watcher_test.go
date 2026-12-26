@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -159,10 +159,10 @@ func idle(state string) []orca.WorktreeCard {
 	return []orca.WorktreeCard{{ID: "w1", Repo: "app", Path: "/p", Agents: []orca.AgentCard{{PaneKey: "t:l", State: state, AgentType: "claude"}}}}
 }
 
-func start(t *testing.T, l *fakeLister) (*Watcher, *fakeClock, *sessions.Book, func()) {
+func start(t *testing.T, l *fakeLister) (*Watcher, *fakeClock, *session.Book, func()) {
 	t.Helper()
 	c := newClock()
-	book := sessions.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", "", nil, c.Now)
 	w := NewWatcher(l, book, c)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -269,7 +269,7 @@ func TestErrorHealth(t *testing.T) {
 func TestApplyRecorded(t *testing.T) {
 	cards, terms := recorded(t)
 	c := newClock()
-	book := sessions.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", "", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	if !w.apply(cards, terms) {
 		t.Fatal("the data has working agents")
@@ -331,7 +331,7 @@ func TestApplyRecorded(t *testing.T) {
 
 func TestBlocked(t *testing.T) {
 	c := newClock()
-	book := sessions.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", "", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	w.apply(idle("blocked"), nil)
 	if s, _ := book.Get("t:l"); s.State != wire.PhaseWaiting || s.Reason != wire.ReasonPermission {
@@ -342,19 +342,19 @@ func TestBlocked(t *testing.T) {
 // The book decides between hook and Orca patches: a newer hook wins, and Orca needs OrcaLag over the last hook.
 func TestBookPrecedence(t *testing.T) {
 	c := newClock()
-	book := sessions.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", "", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	w.apply(idle("working"), nil)
 	c.advance(time.Second)
 	waiting, question := wire.PhaseWaiting, wire.ReasonQuestion
-	book.Apply(sessions.Patch{ID: "t:l", Source: sessions.SourceHook, At: c.Now(), State: &waiting, Reason: &question})
+	book.Apply(session.Patch{ID: "t:l", Source: session.FromHook, At: c.Now(), State: &waiting, Reason: &question})
 
 	c.advance(time.Second)
 	w.apply(idle("working"), nil)
 	if s, _ := book.Get("t:l"); s.State != wire.PhaseWaiting || s.Reason != wire.ReasonQuestion {
 		t.Fatalf("Orca within the lag: %+v", s)
 	}
-	c.advance(sessions.OrcaLag)
+	c.advance(session.OrcaLag)
 	w.apply(idle("waiting"), nil)
 	if s, _ := book.Get("t:l"); s.Reason != wire.ReasonQuestion {
 		t.Fatalf("Orca waiting must keep the hook reason: %+v", s)
@@ -374,11 +374,11 @@ func TestStaleMonitoring(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newClock()
-	book := sessions.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", "", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	done, end := wire.PhaseDone, wire.ReasonTurnEnd
-	book.Apply(sessions.Patch{ID: "t:l", Source: sessions.SourceHook, At: c.Now(), State: &done, Reason: &end})
-	c.advance(sessions.OrcaLag + time.Second)
+	book.Apply(session.Patch{ID: "t:l", Source: session.FromHook, At: c.Now(), State: &done, Reason: &end})
+	c.advance(session.OrcaLag + time.Second)
 	if w.apply([]orca.WorktreeCard{{ID: "w1", Repo: "app", Path: "/p", Agents: []orca.AgentCard{a}}}, nil) {
 		t.Fatal("a stale monitoring card is not busy")
 	}

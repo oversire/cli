@@ -16,7 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -91,9 +91,9 @@ func (f *paneRuntimes) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrde
 	return out, err
 }
 
-func envRig(env Env) (*Runner, *paneRuntimes, *sessions.Book) {
+func envRig(env Env) (*Runner, *paneRuntimes, *session.Book) {
 	rts := &paneRuntimes{}
-	book := sessions.NewBook("mba", "", nil, func() time.Time { return now })
+	book := session.NewBook("mba", "", nil, func() time.Time { return now })
 	r := NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 	if env != nil {
 		r.WithEnv(env)

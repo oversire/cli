@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -33,7 +33,7 @@ type Questions interface{ Open() []wire.DaemonQuestion }
 
 // Turns follows the turns of the sessions of start keys (Enhance and Groom).
 type Turns struct {
-	sessions  *sessions.Book
+	sessions  *session.Book
 	questions Questions
 	runtimes  Runtimes
 	now       func() time.Time
@@ -44,7 +44,7 @@ type Turns struct {
 	clocks map[string]*clock // by start key
 }
 
-func NewTurns(book *sessions.Book, questions Questions, runtimes Runtimes, now func() time.Time, log *slog.Logger) *Turns {
+func NewTurns(book *session.Book, questions Questions, runtimes Runtimes, now func() time.Time, log *slog.Logger) *Turns {
 	return &Turns{sessions: book, questions: questions, runtimes: runtimes, now: now, log: log, born: now(), clocks: map[string]*clock{}}
 }
 

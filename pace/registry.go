@@ -80,7 +80,7 @@ type Assessed struct {
 	Worker                                   worker.State // of the worker record of a session entry; empty when there is no record
 }
 
-// SessionReader is the session book (sessions.Book).
+// SessionReader is the session book (session.Book).
 type SessionReader interface {
 	Get(id string) (wire.DaemonSession, bool)
 	ByHarness(harnessSession string) (wire.DaemonSession, bool)

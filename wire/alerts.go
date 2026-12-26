@@ -21,17 +21,6 @@ const (
 // AlertRequests are the kinds that a client can set.
 var AlertRequests = []AlertRequest{AlertPermission, AlertQuestion, AlertPlan, AlertTurnQuestion, AlertVerifyQueue}
 
-// WaitEnd tells what ended a wait (alerts.json).
-type WaitEnd string
-
-const (
-	EndAnswer     WaitEnd = "answer"
-	EndPrompt     WaitEnd = "prompt"
-	EndAgent      WaitEnd = "agent"
-	EndSessionEnd WaitEnd = "sessionEnd"
-	EndGone       WaitEnd = "gone"
-)
-
 // ReportedWait is one open wait in a report. Text is set only when the settings ask for it.
 type ReportedWait struct {
 	ID        string       `json:"id"`

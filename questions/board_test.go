@@ -16,8 +16,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/peertest"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -48,10 +48,10 @@ func TestBoard(t *testing.T) {
 	mbp, mini := newRig(t), newRig(t)
 	mbp.session(wire.PhaseWaiting, "Bash", "")
 	mbp.ch.OnHook(hookEvent(t, "PermissionRequest"))
-	mini.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0.Add(-time.Minute), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
+	mini.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0.Add(-time.Minute), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
 		Terminal: ptr(term), State: ptr(wire.PhaseDone), LastMessage: ptr("Added it.\n\nShall I go on?")})
 	mini.ch.Check(context.Background(), pane)
-	mini.book.Apply(sessions.Patch{ID: "cli1", Source: sessions.SourceHook, At: t0.Add(time.Minute), Runtime: ptr(wire.RuntimeCLI),
+	mini.book.Apply(session.Patch{ID: "cli1", Source: session.FromHook, At: t0.Add(time.Minute), Runtime: ptr(wire.RuntimeCLI),
 		Harness: ptr("claude"), State: ptr(wire.PhaseWaiting)})
 	mini.ch.Check(context.Background(), "cli1")
 

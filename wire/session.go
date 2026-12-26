@@ -20,6 +20,8 @@ type (
 	OfflineMachine     = session.OfflineMachine
 	MachineSessions    = session.MachineSessions
 	ResumeRequest      = session.ResumeRequest
+	SessionAccount     = session.SessionAccount
+	WaitEnd            = session.WaitEnd
 	RunnerSessionState = session.RunnerSessionState
 	RunnerSession      = session.RunnerSession
 
@@ -203,6 +205,11 @@ const (
 	AskUnsupported        = session.AskUnsupported
 	AskSendFailed         = session.AskSendFailed
 	AskGone               = session.AskGone
+	EndAnswer             = session.EndAnswer
+	EndPrompt             = session.EndPrompt
+	EndAgent              = session.EndAgent
+	EndSessionEnd         = session.EndSessionEnd
+	EndGone               = session.EndGone
 
 	RuleWorktreeBash        = session.RuleWorktreeBash
 	RuleWorktreeEdits       = session.RuleWorktreeEdits

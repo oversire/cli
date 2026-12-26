@@ -20,10 +20,10 @@ import (
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -62,7 +62,7 @@ type RunOptions struct {
 	Launch    Launcher
 	Runtimes  enhance.Runtimes
 	Agents    *agents.Catalog // the env of the agent
-	Sessions  *sessions.Book
+	Sessions  *session.Book
 	Questions enhance.Questions
 	Reviews   *ai.Outputs
 	Files     string                             // the folder of POST /v1/files

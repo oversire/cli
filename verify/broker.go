@@ -79,7 +79,7 @@ type Selector interface {
 	Done(ctx context.Context, sel wire.VerifySelection, out testmap.Outcome) (wire.VerifySelection, error)
 }
 
-// Sessions gives the sessions of the book (sessions.Book).
+// Sessions gives the sessions of the book (session.Book).
 type Sessions interface{ All() []wire.DaemonSession }
 
 const (

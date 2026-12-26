@@ -1,6 +1,4 @@
-// Package sessions merges the partial updates of each source (hooks, Orca, agent-wire) into one DaemonSession for each id.
-// A change of state, reason or question sends one ProviderEvent to the log.
-package sessions
+package session
 
 import (
 	"context"
@@ -14,18 +12,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
-type Source string
+// PatchSource is who gives a patch.
+type PatchSource string
 
 const (
-	SourceHook Source = wire.SessionSourceHook
-	SourceOrca Source = wire.SessionSourceOrca
-	SourceWire Source = wire.SessionSourceWire
-	// SourcePace is the patch that parks a session at the reserve of the pace. The contract set of Sources does not name it.
-	SourcePace Source = "pace"
+	FromHook PatchSource = SessionSourceHook
+	FromOrca PatchSource = SessionSourceOrca
+	FromWire PatchSource = SessionSourceWire
+	// FromPace is the patch that parks a session at the reserve of the pace. The contract set of Sources does not name it.
+	FromPace PatchSource = "pace"
 )
 
 const (
@@ -45,11 +46,11 @@ const (
 // Patch is a partial update from one source. A nil field does not change.
 type Patch struct {
 	ID                                                                       string
-	Source                                                                   Source
+	Source                                                                   PatchSource
 	At                                                                       time.Time
 	Runtime, Harness, Workspace, Terminal, HarnessSession, Cwd, Repo, Branch *string
-	State                                                                    *wire.SessionPhase
-	Reason                                                                   *wire.SessionReason // a pointer to "" clears it
+	State                                                                    *SessionPhase
+	Reason                                                                   *SessionReason // a pointer to "" clears it
 	// Question is the open question id. A pointer to "" clears it.
 	Question        *string
 	Tool, ToolInput *string // from Orca toolName and toolInput, or the hook
@@ -65,27 +66,30 @@ type Patch struct {
 	// DefinedAccount is LaunchRequest.DefinedAccount of the start.
 	DefinedAccount *string
 	EnvKeys        *[]string // the env keys of the start, never a value
-	View           *wire.SessionView
+	View           *SessionView
 	// Overseer is the session id of the overseer of the start.
 	Overseer *string
 	// Limit holds the facts of a usage limit: Provider, Code, Message and ResetsAt.
-	Limit *wire.SessionLimit
+	Limit *SessionLimit
 }
 
-type Appender interface{ Append(e wire.ProviderEvent) }
+// Appender takes the hint rows of the book (eventlog.Log).
+type Appender interface{ Append(e vendors.ProviderEvent) }
 
 type entry struct {
-	s               wire.DaemonSession
+	s               DaemonSession
 	tool, toolInput string
 	lastHook        time.Time
 	lastOrca        time.Time
 	ended           time.Time
 	// sent is the session as the last event told it. A pending change waits until due.
-	sent    wire.DaemonSession
+	sent    DaemonSession
 	pending bool
 	due     time.Time
 }
 
+// Book merges the partial updates of each source (hooks, Orca, agent-wire) into one DaemonSession for each id.
+// A change of state, reason or question sends one ProviderEvent to the log.
 type Book struct {
 	machine string
 	mu      sync.Mutex
@@ -96,7 +100,7 @@ type Book struct {
 	dirty   bool
 	saved   time.Time
 	watch   watchers
-	onSend  func(s wire.DaemonSession, action string, at time.Time)
+	onSend  func(s DaemonSession, action string, at time.Time)
 	// kick tells Run that a coalesce window is open.
 	kick chan struct{}
 }
@@ -113,7 +117,7 @@ func NewBook(machine, path string, log Appender, clock func() time.Time) *Book {
 
 // OnSend calls fn after each change that the book sends to the log: action is the new state, "question" or "removed".
 // fn runs under the lock of the book: it must not call the book.
-func (b *Book) OnSend(fn func(s wire.DaemonSession, action string, at time.Time)) {
+func (b *Book) OnSend(fn func(s DaemonSession, action string, at time.Time)) {
 	b.mu.Lock()
 	b.onSend = fn
 	b.mu.Unlock()
@@ -133,18 +137,12 @@ func (b *Book) Apply(p Patch) {
 		if p.End {
 			return
 		}
-		start := p.At
-		if !p.Since.IsZero() && p.Since.Before(start) {
-			start = p.Since
-		}
-		e = &entry{s: wire.DaemonSession{ID: p.ID, Machine: b.machine, State: wire.PhaseStarting, StateSince: p.At, StartedAt: &start,
-			UpdatedAt: p.At, Sources: []string{}}}
-		b.byID[p.ID] = e
+		e = b.add(p)
 	}
 	before := copySession(e.s)
 	e.merge(p)
 	if p.End {
-		if e.s.Runtime == wire.RuntimeOrca {
+		if e.s.Runtime == agent.RuntimeOrca {
 			b.remove(e, p.At)
 			return
 		}
@@ -173,8 +171,44 @@ func (b *Book) Apply(p Patch) {
 	b.flush(p.At)
 }
 
+// add puts a new session of the first patch p in the book.
+func (b *Book) add(p Patch) *entry {
+	start := p.At
+	if !p.Since.IsZero() && p.Since.Before(start) {
+		start = p.Since
+	}
+	e := &entry{s: DaemonSession{ID: p.ID, Machine: b.machine, State: PhaseStarting, StateSince: p.At, StartedAt: &start,
+		UpdatedAt: p.At, Sources: []string{}}}
+	b.byID[p.ID] = e
+	return e
+}
+
 // merge applies the fields of p by the precedence rules.
 func (e *entry) merge(p Patch) {
+	e.mergeFields(p)
+	e.mergeLimit(p)
+	if p.Source != "" && p.Source != FromPace && !slices.Contains(e.s.Sources, string(p.Source)) {
+		e.s.Sources = append(e.s.Sources, string(p.Source))
+		sort.Strings(e.s.Sources)
+	}
+
+	if e.ownsState(p) {
+		e.mergeState(p)
+	}
+	switch p.Source {
+	case FromHook:
+		e.lastHook = p.At
+	case FromOrca:
+		e.lastOrca = p.At
+	}
+	// Needs input: a done turn that ends with a question.
+	if e.s.State == PhaseDone && e.s.Reason == "" && TurnQuestion(e.s.LastMessage) != "" {
+		e.s.Reason = ReasonQuestion
+	}
+}
+
+// mergeFields copies each field of p that does not depend on the precedence.
+func (e *entry) mergeFields(p Patch) {
 	set := func(dst *string, v *string) {
 		if v != nil {
 			*dst = *v
@@ -204,13 +238,16 @@ func (e *entry) merge(p Patch) {
 	set(&e.tool, p.Tool)
 	set(&e.toolInput, p.ToolInput)
 	if p.Prompt != nil {
-		e.s.Prompt = wire.Clip(*p.Prompt, wire.MaxSessionPrompt)
+		e.s.Prompt = app.Clip(*p.Prompt, MaxSessionPrompt)
 	}
 	if p.LastMessage != nil {
-		e.s.LastMessage = wire.Clip(*p.LastMessage, wire.MaxSessionLastMessage)
+		e.s.LastMessage = app.Clip(*p.LastMessage, MaxSessionLastMessage)
 	}
+}
+
+func (e *entry) mergeLimit(p Patch) {
 	if p.Limit != nil {
-		l := &wire.SessionLimit{Provider: p.Limit.Provider, Code: p.Limit.Code, Message: p.Limit.Message, Resume: wire.LimitUnknownReset}
+		l := &SessionLimit{Provider: p.Limit.Provider, Code: p.Limit.Code, Message: p.Limit.Message, Resume: LimitUnknownReset}
 		if p.Limit.ResetsAt != nil {
 			t := *p.Limit.ResetsAt
 			l.ResetsAt = &t
@@ -223,50 +260,43 @@ func (e *entry) merge(p Patch) {
 	if p.End {
 		e.s.Limit = nil
 	}
-	if p.Source != "" && p.Source != SourcePace && !slices.Contains(e.s.Sources, string(p.Source)) {
-		e.s.Sources = append(e.s.Sources, string(p.Source))
-		sort.Strings(e.s.Sources)
-	}
+}
 
-	if e.ownsState(p) {
-		// A park of the pace with a planned resume stays against each state but a new turn (working, starting).
-		keepLimited := p.Source == SourceOrca && e.s.State == wire.PhaseLimited && p.State != nil && *p.State != wire.PhaseWorking
-		if l := e.s.Limit; p.State != nil && e.s.State == wire.PhaseLimited && l != nil && l.Provider == wire.LimitProviderPace && l.Resume == wire.LimitPlanned &&
-			*p.State != wire.PhaseWorking && *p.State != wire.PhaseStarting {
-			keepLimited = true
-		}
-		if p.State != nil && !keepLimited {
-			e.s.State = *p.State
-			if p.Reason == nil {
-				e.s.Reason = ""
-			}
-		}
-		if p.Reason != nil && !keepLimited && (*p.Reason != wire.ReasonMonitoring || p.Source == SourceOrca) {
-			e.s.Reason = *p.Reason
+// keepsLimit tells whether a limited session stays limited against the state of p.
+func (e *entry) keepsLimit(p Patch) bool {
+	keepLimited := p.Source == FromOrca && e.s.State == PhaseLimited && p.State != nil && *p.State != PhaseWorking
+	// A park of the pace with a planned resume stays against each state but a new turn (working, starting).
+	if l := e.s.Limit; p.State != nil && e.s.State == PhaseLimited && l != nil && l.Provider == LimitProviderPace && l.Resume == LimitPlanned &&
+		*p.State != PhaseWorking && *p.State != PhaseStarting {
+		keepLimited = true
+	}
+	return keepLimited
+}
+
+// mergeState sets the state and the reason of a patch that owns them.
+func (e *entry) mergeState(p Patch) {
+	keepLimited := e.keepsLimit(p)
+	if p.State != nil && !keepLimited {
+		e.s.State = *p.State
+		if p.Reason == nil {
+			e.s.Reason = ""
 		}
 	}
-	switch p.Source {
-	case SourceHook:
-		e.lastHook = p.At
-	case SourceOrca:
-		e.lastOrca = p.At
-	}
-	// Needs input: a done turn that ends with a question.
-	if e.s.State == wire.PhaseDone && e.s.Reason == "" && TurnQuestion(e.s.LastMessage) != "" {
-		e.s.Reason = wire.ReasonQuestion
+	if p.Reason != nil && !keepLimited && (*p.Reason != ReasonMonitoring || p.Source == FromOrca) {
+		e.s.Reason = *p.Reason
 	}
 }
 
 // ownsState tells whether p may set the state and the reason.
 // Wire is the truth for its own sessions, with the park of the pace. For Orca sessions the newer of hook and Orca wins, but Orca lags, so it needs OrcaLag.
 func (e *entry) ownsState(p Patch) bool {
-	if e.s.Runtime == wire.RuntimeOversire {
-		return p.Source == SourceWire || p.Source == SourcePace
+	if e.s.Runtime == agent.RuntimeOversire {
+		return p.Source == FromWire || p.Source == FromPace
 	}
 	switch p.Source {
-	case SourceHook:
+	case FromHook:
 		return !p.At.Before(e.lastOrca)
-	case SourceOrca:
+	case FromOrca:
 		return e.lastHook.IsZero() || !p.At.Before(e.lastHook.Add(OrcaLag))
 	}
 	return true
@@ -308,7 +338,7 @@ func (b *Book) remove(e *entry, now time.Time) {
 	b.send(e.s, "removed", now)
 }
 
-func (b *Book) send(s wire.DaemonSession, action string, now time.Time) {
+func (b *Book) send(s DaemonSession, action string, now time.Time) {
 	if b.onSend != nil {
 		b.onSend(copySession(s), action, now)
 	}
@@ -336,8 +366,8 @@ func (b *Book) Prune(now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, e := range b.byID {
-		done := e.s.State == wire.PhaseDone || e.s.State == wire.PhaseFailed
-		limited := e.s.State == wire.PhaseLimited
+		done := e.s.State == PhaseDone || e.s.State == PhaseFailed
+		limited := e.s.State == PhaseLimited
 		since := e.s.StateSince
 		if limited && e.s.Limit != nil && e.s.Limit.ResetsAt != nil && e.s.Limit.ResetsAt.After(since) {
 			since = *e.s.Limit.ResetsAt
@@ -353,10 +383,10 @@ func (b *Book) Prune(now time.Time) {
 }
 
 // All is sorted by updatedAt, newest first.
-func (b *Book) All() []wire.DaemonSession {
+func (b *Book) All() []DaemonSession {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]wire.DaemonSession, 0, len(b.byID))
+	out := make([]DaemonSession, 0, len(b.byID))
 	for _, e := range b.byID {
 		out = append(out, copySession(e.s))
 	}
@@ -369,12 +399,12 @@ func (b *Book) All() []wire.DaemonSession {
 	return out
 }
 
-func (b *Book) Get(id string) (wire.DaemonSession, bool) {
+func (b *Book) Get(id string) (DaemonSession, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e, ok := b.byID[id]
 	if !ok {
-		return wire.DaemonSession{}, false
+		return DaemonSession{}, false
 	}
 	return copySession(e.s), true
 }
@@ -421,12 +451,12 @@ func (b *Book) SetHarnessSession(id, harnessSession string) bool {
 
 // Unlinked gives the Orca sessions of harness with no vendor session id whose StartedAt is within
 // of at. A session with a nil StartedAt is skipped. OpenCode takes either harness name.
-func (b *Book) Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession {
+func (b *Book) Unlinked(harness string, at time.Time, within time.Duration) []DaemonSession {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []wire.DaemonSession
+	var out []DaemonSession
 	for _, e := range b.byID {
-		if e.s.Runtime != wire.RuntimeOrca || e.s.HarnessSession != "" || e.s.StartedAt == nil {
+		if e.s.Runtime != agent.RuntimeOrca || e.s.HarnessSession != "" || e.s.StartedAt == nil {
 			continue
 		}
 		if !harnessSame(e.s.Harness, harness) {
@@ -465,7 +495,7 @@ const ActionAuto = "auto"
 const ActionLimit = "limit"
 
 // cloneLimit gives a deep copy of l. A nil l stays nil.
-func cloneLimit(l *wire.SessionLimit) *wire.SessionLimit {
+func cloneLimit(l *SessionLimit) *SessionLimit {
 	if l == nil {
 		return nil
 	}
@@ -482,7 +512,7 @@ func cloneLimit(l *wire.SessionLimit) *wire.SessionLimit {
 }
 
 // sameLimit tells if two limits have the same values.
-func sameLimit(a, b *wire.SessionLimit) bool {
+func sameLimit(a, b *SessionLimit) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -497,7 +527,7 @@ func sameLimit(a, b *wire.SessionLimit) bool {
 
 // UpdateLimit changes the limit of an existing session with f and sends the change.
 // A session with no limit starts with a zero limit. It gives false for an unknown id or a session with no limit and no limited phase.
-func (b *Book) UpdateLimit(id string, f func(*wire.SessionLimit)) bool {
+func (b *Book) UpdateLimit(id string, f func(*SessionLimit)) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e, ok := b.byID[id]
@@ -505,10 +535,10 @@ func (b *Book) UpdateLimit(id string, f func(*wire.SessionLimit)) bool {
 		return false
 	}
 	if e.s.Limit == nil {
-		if e.s.State != wire.PhaseLimited {
+		if e.s.State != PhaseLimited {
 			return false
 		}
-		e.s.Limit = &wire.SessionLimit{}
+		e.s.Limit = &SessionLimit{}
 	}
 	l := cloneLimit(e.s.Limit)
 	was := cloneLimit(l)
@@ -540,14 +570,14 @@ func (b *Book) ClearLimit(id string) bool {
 
 // UpdateAuto changes the auto counts of an existing session with f and sends the change.
 // A session with no counts starts with KeepGoing on. It gives false for an unknown id.
-func (b *Book) UpdateAuto(id string, f func(*wire.SessionAuto)) bool {
+func (b *Book) UpdateAuto(id string, f func(*SessionAuto)) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e, ok := b.byID[id]
 	if !ok {
 		return false
 	}
-	auto := wire.SessionAuto{KeepGoing: true}
+	auto := SessionAuto{KeepGoing: true}
 	if e.s.Auto != nil {
 		auto = *e.s.Auto
 	}
@@ -565,7 +595,7 @@ func (b *Book) UpdateAuto(id string, f func(*wire.SessionAuto)) bool {
 }
 
 // ByKey gives the live session of the runtime with the start key. An ended session frees its key.
-func (b *Book) ByKey(runtime, key string) (wire.DaemonSession, bool) {
+func (b *Book) ByKey(runtime, key string) (DaemonSession, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, e := range b.byID {
@@ -573,20 +603,20 @@ func (b *Book) ByKey(runtime, key string) (wire.DaemonSession, bool) {
 			return copySession(e.s), true
 		}
 	}
-	return wire.DaemonSession{}, false
+	return DaemonSession{}, false
 }
 
 // OrcaByHarness gives the Orca session with that harness session id, the newest UpdatedAt first.
 // An ended Orca entry is removed from the book, so the entry is live. An empty id gives false.
-func (b *Book) OrcaByHarness(harnessSession string) (wire.DaemonSession, bool) {
+func (b *Book) OrcaByHarness(harnessSession string) (DaemonSession, bool) {
 	if harnessSession == "" {
-		return wire.DaemonSession{}, false
+		return DaemonSession{}, false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var best *entry
 	for _, e := range b.byID {
-		if e.s.Runtime != wire.RuntimeOrca || e.s.HarnessSession != harnessSession {
+		if e.s.Runtime != agent.RuntimeOrca || e.s.HarnessSession != harnessSession {
 			continue
 		}
 		if best == nil || e.s.UpdatedAt.After(best.s.UpdatedAt) {
@@ -594,7 +624,7 @@ func (b *Book) OrcaByHarness(harnessSession string) (wire.DaemonSession, bool) {
 		}
 	}
 	if best == nil {
-		return wire.DaemonSession{}, false
+		return DaemonSession{}, false
 	}
 	return copySession(best.s), true
 }
@@ -614,7 +644,7 @@ func (b *Book) TakeHarnessSession(id, harnessSession string) (cleared []string) 
 	}
 	target.s.HarnessSession = harnessSession
 	for _, o := range b.byID {
-		if o != target && o.s.Runtime == wire.RuntimeOrca && o.s.HarnessSession == harnessSession {
+		if o != target && o.s.Runtime == agent.RuntimeOrca && o.s.HarnessSession == harnessSession {
 			o.s.HarnessSession = ""
 			cleared = append(cleared, o.s.ID)
 		}
@@ -631,10 +661,10 @@ func (b *Book) ClearHookHarnessSessions() []string {
 	defer b.mu.Unlock()
 	var cleared []string
 	for _, e := range b.byID {
-		if e.s.Runtime != wire.RuntimeOrca || e.s.HarnessSession == "" || !harnessSame(e.s.Harness, "opencode") {
+		if e.s.Runtime != agent.RuntimeOrca || e.s.HarnessSession == "" || !harnessSame(e.s.Harness, "opencode") {
 			continue
 		}
-		if !slices.Contains(e.s.Sources, string(SourceHook)) {
+		if !slices.Contains(e.s.Sources, string(FromHook)) {
 			continue
 		}
 		e.s.HarnessSession = ""
@@ -646,9 +676,9 @@ func (b *Book) ClearHookHarnessSessions() []string {
 }
 
 // ByHarness gives the session with that harness session id, the newest UpdatedAt first. It includes an ended session that the book keeps.
-func (b *Book) ByHarness(harnessSession string) (wire.DaemonSession, bool) {
+func (b *Book) ByHarness(harnessSession string) (DaemonSession, bool) {
 	if harnessSession == "" {
-		return wire.DaemonSession{}, false
+		return DaemonSession{}, false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -659,7 +689,7 @@ func (b *Book) ByHarness(harnessSession string) (wire.DaemonSession, bool) {
 		}
 	}
 	if best == nil {
-		return wire.DaemonSession{}, false
+		return DaemonSession{}, false
 	}
 	return copySession(best.s), true
 }
@@ -676,14 +706,14 @@ func (b *Book) Unkey(ref string) {
 }
 
 // ErrNoSession is the error of Claim for an unknown or ended session.
-var ErrNoSession = errors.New("The daemon has no live session with this id.")
+var ErrNoSession = errors.New("The daemon has no live session with this id.") //nolint:staticcheck // a person reads the text
 
 // Claim is the result of Book.Claim. It is also the answer of POST /v1/sessions/claim.
 type Claim struct {
-	Session  wire.DaemonSession `json:"session"`            // the session after the claim
-	Previous string             `json:"previous,omitempty"` // the key that the session held before
-	Freed    []string           `json:"freed,omitempty"`    // the ids of the sessions that lost the key
-	Changed  bool               `json:"changed"`            // false: the session held the key already
+	Session  DaemonSession `json:"session"`            // the session after the claim
+	Previous string        `json:"previous,omitempty"` // the key that the session held before
+	Freed    []string      `json:"freed,omitempty"`    // the ids of the sessions that lost the key
+	Changed  bool          `json:"changed"`            // false: the session held the key already
 }
 
 // Claim gives the start key to the live session with the id. Each other live session of the same runtime loses the key.
@@ -754,13 +784,13 @@ func (b *Book) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			b.Save(true)
+			_ = b.Save(true) // the daemon stops: there is no later try
 			return nil
 		case <-house.C:
 			now := b.clock()
 			b.Flush(now)
 			b.Prune(now)
-			b.Save(false)
+			_ = b.Save(false) // the book stays dirty only until the next change
 			rearm()
 		case <-b.kick:
 			rearm()
@@ -779,14 +809,14 @@ func (b *Book) Save(force bool) error {
 		b.mu.Unlock()
 		return nil
 	}
-	list := make([]wire.DaemonSession, 0, len(b.byID))
+	list := make([]DaemonSession, 0, len(b.byID))
 	for _, e := range b.byID {
 		list = append(list, copySession(e.s))
 	}
 	b.dirty, b.saved = false, now
 	b.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
-	data, err := json.Marshal(wire.DaemonSessionsPage{Sessions: list})
+	data, err := json.Marshal(DaemonSessionsPage{Sessions: list})
 	if err != nil {
 		return err
 	}
@@ -802,7 +832,7 @@ func (b *Book) load() {
 	if err != nil {
 		return
 	}
-	var page wire.DaemonSessionsPage
+	var page DaemonSessionsPage
 	if err := json.Unmarshal(data, &page); err != nil {
 		return
 	}
@@ -813,14 +843,14 @@ func (b *Book) load() {
 		s.Machine = b.machine
 		e := &entry{s: s, sent: s}
 		// Give the first Orca poll time to report the session again.
-		if slices.Contains(s.Sources, string(SourceOrca)) {
+		if slices.Contains(s.Sources, string(FromOrca)) {
 			e.lastOrca = b.clock()
 		}
 		b.byID[s.ID] = e
 	}
 }
 
-func copySession(s wire.DaemonSession) wire.DaemonSession {
+func copySession(s DaemonSession) DaemonSession {
 	s.Sources = append([]string{}, s.Sources...)
 	s.EnvKeys = slices.Clone(s.EnvKeys)
 	if s.Auto != nil {

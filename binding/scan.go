@@ -26,7 +26,7 @@ type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
 }
 
-// Sessions gives the live sessions. *sessions.Book is the real one.
+// Sessions gives the live sessions. *session.Book is the real one.
 type Sessions interface{ All() []wire.DaemonSession }
 
 const (

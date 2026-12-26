@@ -8,8 +8,8 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/agent/agentsecret"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -33,7 +33,7 @@ type trialRunner interface {
 	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
 }
 
-// trialBook follows the sessions of this machine (*sessions.Book).
+// trialBook follows the sessions of this machine (*session.Book).
 type trialBook interface {
 	Get(id string) (wire.DaemonSession, bool)
 	Watch() (<-chan string, func())
@@ -70,7 +70,7 @@ func trialOrder(kind string) runtime.Order {
 }
 
 // agentSessions gives the session book to the agent modules (agentaccount.SessionBook, agents.Sessions).
-type agentSessions struct{ book *sessions.Book }
+type agentSessions struct{ book *session.Book }
 
 func (a agentSessions) SetAccount(id, account string) bool { return a.book.SetAccount(id, account) }
 

@@ -20,10 +20,10 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -53,7 +53,7 @@ type Options struct {
 	Launch    Launcher
 	Runtimes  Runtimes
 	Agents    *agents.Catalog // the env of the agent
-	Sessions  *sessions.Book
+	Sessions  *session.Book
 	Questions Questions
 	Relations *work.Relations
 	Actions   Runner // the writes of Apply
@@ -320,7 +320,7 @@ func (s subject) prompt(template, vision string) string {
 }
 
 // Free ends the old sessions of a start key. A session that works or waits keeps its key: Free then gives false.
-func Free(ctx context.Context, book *sessions.Book, launch Launcher, order func() runtime.Order, log *slog.Logger, key string) bool {
+func Free(ctx context.Context, book *session.Book, launch Launcher, order func() runtime.Order, log *slog.Logger, key string) bool {
 	for _, s := range book.All() {
 		if s.Key != key || book.Ended(s.ID) {
 			continue

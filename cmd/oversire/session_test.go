@@ -17,11 +17,11 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -697,7 +697,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	harness, state, key := "claude", wire.PhaseWorking, "work:OVERSIRE-3"
-	appBook.Apply(sessions.Patch{ID: "s1", Harness: &harness, State: &state, Key: &key})
+	appBook.Apply(session.Patch{ID: "s1", Harness: &harness, State: &state, Key: &key})
 	for args, want := range map[string]string{"session ls --machine mbp": "mbp      OVERSIRE-3", "machine sessions mbp": "s1  claude"} {
 		out.Reset()
 		if err := c.dispatch(context.Background(), strings.Fields(args)); err != nil {

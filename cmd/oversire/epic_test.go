@@ -19,8 +19,8 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -78,7 +78,7 @@ func (a *fakeApp) args(t *testing.T) map[string]any {
 }
 
 // appBook is the session book of the server of the last appDaemon call. A test adds the sessions that it needs.
-var appBook *sessions.Book
+var appBook *session.Book
 
 // appDaemon runs a real server on a free loopback port and points the config of c at it. The fake app answers
 // the actions, unless extra has the routes of a table of actions.
@@ -94,7 +94,7 @@ func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
-	appBook = sessions.NewBook("mbp", "", events, nil)
+	appBook = session.NewBook("mbp", "", events, nil)
 	srv := server.NewServer(cfg, info, nil, events, appBook, nil)
 	srv.Log = c.log
 	app := &fakeApp{answer: func(c appCall) wire.AppCallResult {

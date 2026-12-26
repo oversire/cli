@@ -16,7 +16,7 @@ type Events interface {
 	Page(after, limit int) wire.EventsPage
 }
 
-// Sessions is the session book (sessions.Book).
+// Sessions is the session book (session.Book).
 type Sessions interface {
 	All() []wire.DaemonSession
 	Get(id string) (wire.DaemonSession, bool)

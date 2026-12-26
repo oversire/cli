@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -66,7 +66,7 @@ func (OpenCode) Exes(cfg []byte) []string {
 }
 
 // Map uses the tool "question", not "AskUserQuestion": the question channel answers that one through the Claude form.
-func (o OpenCode) Map(ev Event) (sessions.Patch, bool) {
+func (o OpenCode) Map(ev Event) (session.Patch, bool) {
 	return eventMap{harness: o.Name(), questions: []string{"question"}}.patch(ev)
 }
 

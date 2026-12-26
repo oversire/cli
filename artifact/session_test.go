@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -23,14 +23,14 @@ var linkT0 = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 // harness session id. at is the time of its last change, in seconds from linkT0.
 func (e *env) bookSession(id, runtime, harness, hs string, st wire.SessionPhase, reason wire.SessionReason, at time.Duration) {
 	e.t.Helper()
-	source := sessions.SourceOrca
+	source := session.FromOrca
 	switch runtime {
 	case wire.RuntimeCLI:
-		source = sessions.SourceHook
+		source = session.FromHook
 	case wire.RuntimeOversire:
-		source = sessions.SourceWire
+		source = session.FromWire
 	}
-	p := sessions.Patch{ID: id, Source: source, At: linkT0.Add(at * time.Second), Runtime: &runtime, Harness: &harness,
+	p := session.Patch{ID: id, Source: source, At: linkT0.Add(at * time.Second), Runtime: &runtime, Harness: &harness,
 		State: &st, Reason: &reason, Cwd: ptr("/src/" + id), Terminal: ptr("tty-" + id)}
 	if hs != "" {
 		p.HarnessSession = &hs
@@ -40,7 +40,7 @@ func (e *env) bookSession(id, runtime, harness, hs string, st wire.SessionPhase,
 
 // endSession says to the book of e that the session with the id ended.
 func (e *env) endSession(id string) {
-	e.book.Apply(sessions.Patch{ID: id, Source: sessions.SourceHook, At: linkT0.Add(time.Hour), End: true})
+	e.book.Apply(session.Patch{ID: id, Source: session.FromHook, At: linkT0.Add(time.Hour), End: true})
 }
 
 // claudeCaller is the caller of the Claude session with the harness session id hs.
@@ -59,7 +59,7 @@ func TestLinkStateRules(t *testing.T) {
 		cannotType = "OverSire cannot type into a terminal session. The batch goes in at the next prompt."
 		waits      = "The session waits for an answer or a permission."
 	)
-	noTerminal := func(e *env, id string) { e.book.Apply(sessions.Patch{ID: id, At: linkT0, Terminal: ptr("")}) }
+	noTerminal := func(e *env, id string) { e.book.Apply(session.Patch{ID: id, At: linkT0, Terminal: ptr("")}) }
 	for i, tc := range []struct {
 		name     string
 		runtime  string // "": the book does not have the session
@@ -402,7 +402,7 @@ func TestHistoryKeepsTwenty(t *testing.T) {
 func TestLinkEventRow(t *testing.T) {
 	e := newEnv(t, 0)
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f", wire.PhaseDone, wire.ReasonTurnEnd, 0)
-	e.book.Apply(sessions.Patch{ID: "pane-1", At: linkT0, Prompt: ptr("SECRET PROMPT TEXT")})
+	e.book.Apply(session.Patch{ID: "pane-1", At: linkT0, Prompt: ptr("SECRET PROMPT TEXT")})
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Harness: "claude", Caller: claudeCaller("5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f")})
 	rows := e.events.of(wire.KindArtifactSessionLinked)
 	if len(rows) != 1 {
@@ -551,7 +551,7 @@ func TestWatchLinksSendsAFrame(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = e.svc.Feedback().Run(ctx) }()
-	e.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceOrca, At: linkT0.Add(time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonTurnEnd)})
+	e.book.Apply(session.Patch{ID: "pane-1", Source: session.FromOrca, At: linkT0.Add(time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonTurnEnd)})
 	select {
 	case <-sent:
 	case <-time.After(5 * time.Second):
@@ -560,7 +560,7 @@ func TestWatchLinksSendsAFrame(t *testing.T) {
 	if det, err := e.svc.Detail("ui-preview"); err != nil || det.Artifact.Session.State != wire.ArtifactSessionLive {
 		t.Fatalf("%v %+v", err, det.Artifact.Session)
 	}
-	e.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceOrca, At: linkT0.Add(2 * time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonInterrupted)})
+	e.book.Apply(session.Patch{ID: "pane-1", Source: session.FromOrca, At: linkT0.Add(2 * time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonInterrupted)})
 	select {
 	case <-sent:
 		t.Fatal("a second change for the same state")

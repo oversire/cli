@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events/eventstest"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -20,10 +20,10 @@ type noLog struct{}
 func (noLog) Append(wire.ProviderEvent) {}
 
 // session gives a session book with one working session of FAKE-3.
-func session() *sessions.Book {
-	book := sessions.NewBook("mbp", "", noLog{}, func() time.Time { return now })
+func session() *sessionbook.Book {
+	book := sessionbook.NewBook("mbp", "", noLog{}, func() time.Time { return now })
 	key, prompt, state := "FAKE-3", "Fix the hinge of the door", wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "claude:s1", Key: &key, Prompt: &prompt, State: &state})
+	book.Apply(sessionbook.Patch{ID: "claude:s1", Key: &key, Prompt: &prompt, State: &state})
 	return book
 }
 

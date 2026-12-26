@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -52,9 +52,9 @@ func keyed(id, key string) wire.WorkOrder {
 	return o
 }
 
-func keyRig() (*Runner, *slowRuntimes, *sessions.Book) {
+func keyRig() (*Runner, *slowRuntimes, *session.Book) {
 	rts := &slowRuntimes{}
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	r := NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 	return r.WithKeys(book), rts, book
 }
@@ -87,7 +87,7 @@ func TestKeyedOrdersStartOneSession(t *testing.T) {
 func TestKeyedOrderAfterTheEndLaunchesAgain(t *testing.T) {
 	r, rts, book := keyRig()
 	r.Run(trusted(), keyed("wo-1", "enhance:K-1"), Hooks{})
-	book.Apply(sessions.Patch{ID: "s-1", Source: sessions.SourceWire, End: true})
+	book.Apply(session.Patch{ID: "s-1", Source: session.FromWire, End: true})
 	res, _ := r.Run(trusted(), keyed("wo-2", "enhance:K-1"), Hooks{})
 	if rts.count() != 2 || res.Result.Session.ID != "s-2" {
 		t.Fatalf("launches = %d, result = %+v", rts.count(), res.Result)
@@ -148,7 +148,7 @@ func TestStartKeyAllowsManyPlanItems(t *testing.T) {
 
 func TestKeyedOrderGivesTheTerminal(t *testing.T) {
 	r, rts, book := keyRig()
-	book.Apply(sessions.Patch{ID: "tab-1:leaf-1", Source: sessions.SourceOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
+	book.Apply(session.Patch{ID: "tab-1:leaf-1", Source: session.FromOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
 		Terminal: ptr("term_1"), Key: ptr("enhance:K-1")})
 	res, _ := r.Run(trusted(), onOrca(keyed("wo-1", "enhance:K-1")), Hooks{})
 	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "orca", ID: "local"}, ID: "wt-1"}, ID: "term_1"}
@@ -159,7 +159,7 @@ func TestKeyedOrderGivesTheTerminal(t *testing.T) {
 
 func TestStopFreesTheKey(t *testing.T) {
 	r, rts, book := keyRig()
-	book.Apply(sessions.Patch{ID: "tab-1:leaf-1", Source: sessions.SourceOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
+	book.Apply(session.Patch{ID: "tab-1:leaf-1", Source: session.FromOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
 		Terminal: ptr("term_1"), Key: ptr("enhance:K-1")})
 	stop := order("wo-1", "claude", now.Add(time.Hour))
 	stop.Payload = wire.StopPayload{Session: wire.SessionRef{Workspace: wire.WorkspaceRef{ID: "wt-1"}, ID: "term_1"}}
@@ -316,8 +316,8 @@ func TestRunnerSendRunsASessionSendOrder(t *testing.T) {
 }
 
 // handStarted adds a live session that the daemon did not start.
-func handStarted(book *sessions.Book, id, runtime string) {
-	book.Apply(sessions.Patch{ID: id, Source: sessions.SourceHook, Runtime: ptr(runtime), Harness: ptr("claude")})
+func handStarted(book *session.Book, id, runtime string) {
+	book.Apply(session.Patch{ID: id, Source: session.FromHook, Runtime: ptr(runtime), Harness: ptr("claude")})
 }
 
 func refusal(t *testing.T, err error, kind server.RefusalKind) {
@@ -345,7 +345,7 @@ func TestClaimFindsThePaneThenTheSession(t *testing.T) {
 func TestClaimChecks(t *testing.T) {
 	r, _, book := keyRig()
 	handStarted(book, "t1:l1", wire.RuntimeOrca)
-	book.Apply(sessions.Patch{ID: "t1:l1", HarnessSession: ptr("h1")})
+	book.Apply(session.Patch{ID: "t1:l1", HarnessSession: ptr("h1")})
 	handStarted(book, "cli:h2", wire.RuntimeCLI)
 
 	_, err := r.Claim(trusted(), ClaimRequest{Key: "bad key", PaneKey: "t1:l1"})

@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -21,7 +22,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -85,7 +85,7 @@ func TestGroomCommands(t *testing.T) {
 	journal := groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter("", ""), func() time.Time { return now })
 	reviews := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)
-	held := sessions.NewBook("mbp", "", nil, nil)
+	held := session.NewBook("mbp", "", nil, nil)
 	launcher := &bookLauncher{book: held}
 	runs := groom.NewRuns(groom.RunOptions{Writes: grooms, Board: board, Settings: set, Launch: launcher, Runtimes: groomRuntimes{},
 		Agents: agents.NewCatalog(oplog, nil, nil, func() string { return "mbp" }, nil), Sessions: held, Questions: noQuestions{},
@@ -113,7 +113,7 @@ func TestGroomCommands(t *testing.T) {
 	// The agent of the start ends its turn with a result.
 	end := func() {
 		done, rt, text := wire.PhaseDone, wire.RuntimeOversire, "```oversire-result\n{\"proposals\":[]}\n```"
-		held.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceWire, Runtime: &rt, State: &done, LastMessage: &text})
+		held.Apply(session.Patch{ID: "s1", Source: session.FromWire, Runtime: &rt, State: &done, LastMessage: &text})
 		runs.Check(ctx)
 	}
 	at := now.Local().Format("2006-01-02 15:04")

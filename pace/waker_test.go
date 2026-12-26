@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -47,7 +47,7 @@ func (m *fakeModel) put(st wire.PaceState) {
 // fakePlanner is the Resumer: it keeps the last plan and the kept text of each session, and plans in the book.
 type fakePlanner struct {
 	mu    sync.Mutex
-	book  *sessions.Book
+	book  *session.Book
 	wakes map[string]time.Time
 	texts map[string]string
 }
@@ -140,7 +140,7 @@ func newWakeRig(t *testing.T) *wakeRig {
 	g := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), now: t0}
 	g.path = GatePath(g.data)
 	clock := func() time.Time { return g.now }
-	g.book = sessions.NewBook("mbp", "", nil, clock)
+	g.book = session.NewBook("mbp", "", nil, clock)
 	g.reg = NewRegistry(g.model, g.data, g.book, e, fakeRuns{"rb_1": {ID: "rb_1", Item: wire.ItemRef{Key: "OVERSIRE-1068"}, Origin: wire.RunOriginAutopilot}}, clock)
 	g.keep = NewKeeper(g.model, g.reg, g.path, g.stop, clock)
 	r := &wakeRig{gateRig: g, t: t, plan: &fakePlanner{book: g.book, wakes: map[string]time.Time{}, texts: map[string]string{}}, sends: &fakeSender{}, engine: e,
@@ -153,12 +153,12 @@ func newWakeRig(t *testing.T) *wakeRig {
 // work puts an oversire session of the item in the book, with the commits of its group.
 func (r *wakeRig) work(id, key string) {
 	r.session(id, "hs_"+id, "claude", wire.RuntimeOversire, key, glm)
-	r.book.Apply(sessions.Patch{ID: id, At: r.now, Cwd: strp(groupCwd)})
+	r.book.Apply(session.Patch{ID: id, At: r.now, Cwd: strp(groupCwd)})
 }
 
 // turn sets the state of a session from the wire.
 func (r *wakeRig) turn(id string, state wire.SessionPhase, reason wire.SessionReason) {
-	r.book.Apply(sessions.Patch{ID: id, Source: sessions.SourceWire, At: r.now, State: &state, Reason: &reason})
+	r.book.Apply(session.Patch{ID: id, Source: session.FromWire, At: r.now, State: &state, Reason: &reason})
 }
 
 // gate is the call of `oversire pace gate` of the oversire session r.session of the rig.
@@ -173,12 +173,12 @@ func (r *wakeRig) gate() wire.PaceGateAnswer {
 
 // subagentGate is the call of `oversire pace gate` of a Claude subagent: its PreToolUse binds the agent id, then
 // the command registers it. The book session of the conductor has the commits of the group.
-func (r *wakeRig) subagentGate(session, agent string) wire.PaceGateAnswer {
+func (r *wakeRig) subagentGate(sid, agent string) wire.PaceGateAnswer {
 	r.t.Helper()
-	r.session("cli:"+session, session, "claude", wire.RuntimeCLI, "", glm)
-	r.book.Apply(sessions.Patch{ID: "cli:" + session, At: r.now, Cwd: strp(groupCwd)})
-	r.reg.PreTool(paceCall("claude", session, agent, "cli:"+session, "", r.now))
-	a, err := r.keep.Gate(wire.PaceGateRequest{Harness: "claude", Session: session, Key: "oversire-1068"})
+	r.session("cli:"+sid, sid, "claude", wire.RuntimeCLI, "", glm)
+	r.book.Apply(session.Patch{ID: "cli:" + sid, At: r.now, Cwd: strp(groupCwd)})
+	r.reg.PreTool(paceCall("claude", sid, agent, "cli:"+sid, "", r.now))
+	a, err := r.keep.Gate(wire.PaceGateRequest{Harness: "claude", Session: sid, Key: "oversire-1068"})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestWakerPlansThePluginWake(t *testing.T) {
 	r.session("pane9", "oc9", "opencode", wire.RuntimeOrca, "runbook:rb_1.plan.1", glm)
 	r.model.set(80)
 	done, turnEnd := wire.PhaseDone, wire.ReasonTurnEnd
-	r.book.Apply(sessions.Patch{ID: "pane9", Source: sessions.SourceHook, At: r.now, Runtime: strp(wire.RuntimeOrca), Harness: strp("opencode"), Cwd: strp(groupCwd),
+	r.book.Apply(session.Patch{ID: "pane9", Source: session.FromHook, At: r.now, Runtime: strp(wire.RuntimeOrca), Harness: strp("opencode"), Cwd: strp(groupCwd),
 		State: &done, Reason: &turnEnd})
 	if a, err := r.keep.Gate(wire.PaceGateRequest{Harness: "opencode", Session: "oc9", PaneKey: "pane9", Key: "oversire-1068"}); err != nil || a.Verdict != wire.PacePark {
 		t.Fatalf("the gate: %+v %v", a, err)

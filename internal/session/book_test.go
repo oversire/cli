@@ -1,4 +1,4 @@
-package sessions
+package session
 
 import (
 	"context"
@@ -12,15 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 type memLog struct {
 	mu     sync.Mutex
-	events []wire.ProviderEvent
+	events []vendors.ProviderEvent
 }
 
-func (m *memLog) Append(e wire.ProviderEvent) {
+func (m *memLog) Append(e vendors.ProviderEvent) {
 	m.mu.Lock()
 	m.events = append(m.events, e)
 	m.mu.Unlock()
@@ -42,12 +43,12 @@ func ptr[T any](v T) *T { return &v }
 
 func at(d time.Duration) time.Time { return t0.Add(d) }
 
-func orca(id string, d time.Duration, st wire.SessionPhase) Patch {
-	return Patch{ID: id, Source: SourceOrca, At: at(d), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"), Cwd: ptr("/src/app"), State: &st}
+func orca(id string, d time.Duration, st SessionPhase) Patch {
+	return Patch{ID: id, Source: FromOrca, At: at(d), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("claude"), Cwd: ptr("/src/app"), State: &st}
 }
 
-func hook(id string, d time.Duration, st wire.SessionPhase) Patch {
-	return Patch{ID: id, Source: SourceHook, At: at(d), State: &st}
+func hook(id string, d time.Duration, st SessionPhase) Patch {
+	return Patch{ID: id, Source: FromHook, At: at(d), State: &st}
 }
 
 func newBook(path string) (*Book, *memLog) {
@@ -59,25 +60,25 @@ func TestPrecedence(t *testing.T) {
 	cases := []struct {
 		name    string
 		patches []Patch
-		state   wire.SessionPhase
-		reason  wire.SessionReason
+		state   SessionPhase
+		reason  SessionReason
 	}{
-		{"hook then lagging orca", []Patch{orca("s", 0, wire.PhaseWorking), hook("s", time.Second, wire.PhaseWorking), orca("s", 3*time.Second, wire.PhaseWaiting)}, wire.PhaseWorking, ""},
-		{"orca 6 s after hook", []Patch{orca("s", 0, wire.PhaseWorking), hook("s", time.Second, wire.PhaseWorking), orca("s", 7*time.Second, wire.PhaseWaiting)}, wire.PhaseWaiting, ""},
-		{"hook newer than orca", []Patch{orca("s", 0, wire.PhaseWaiting), hook("s", time.Second, wire.PhaseWorking)}, wire.PhaseWorking, ""},
-		{"hook older than orca", []Patch{orca("s", 2*time.Second, wire.PhaseWaiting), hook("s", time.Second, wire.PhaseWorking)}, wire.PhaseWaiting, ""},
+		{"hook then lagging orca", []Patch{orca("s", 0, PhaseWorking), hook("s", time.Second, PhaseWorking), orca("s", 3*time.Second, PhaseWaiting)}, PhaseWorking, ""},
+		{"orca 6 s after hook", []Patch{orca("s", 0, PhaseWorking), hook("s", time.Second, PhaseWorking), orca("s", 7*time.Second, PhaseWaiting)}, PhaseWaiting, ""},
+		{"hook newer than orca", []Patch{orca("s", 0, PhaseWaiting), hook("s", time.Second, PhaseWorking)}, PhaseWorking, ""},
+		{"hook older than orca", []Patch{orca("s", 2*time.Second, PhaseWaiting), hook("s", time.Second, PhaseWorking)}, PhaseWaiting, ""},
 		{"monitoring from orca", []Patch{func() Patch {
-			p := orca("s", 0, wire.PhaseWorking)
-			p.Reason = ptr(wire.ReasonMonitoring)
+			p := orca("s", 0, PhaseWorking)
+			p.Reason = ptr(ReasonMonitoring)
 			return p
-		}()}, wire.PhaseWorking, wire.ReasonMonitoring},
-		{"no monitoring from hook", []Patch{orca("s", 0, wire.PhaseWorking), {ID: "s", Source: SourceHook, At: at(time.Second), Reason: ptr(wire.ReasonMonitoring)}}, wire.PhaseWorking, ""},
+		}()}, PhaseWorking, ReasonMonitoring},
+		{"no monitoring from hook", []Patch{orca("s", 0, PhaseWorking), {ID: "s", Source: FromHook, At: at(time.Second), Reason: ptr(ReasonMonitoring)}}, PhaseWorking, ""},
 		{"wire owns its session", []Patch{
-			{ID: "s", Source: SourceWire, At: at(0), Runtime: ptr(wire.RuntimeOversire), State: ptr(wire.PhaseWorking)},
-			hook("s", time.Second, wire.PhaseDone),
-		}, wire.PhaseWorking, ""},
-		{"done with a question", []Patch{{ID: "s", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseDone), LastMessage: ptr("Fixed.\n\nShould I push?")}}, wire.PhaseDone, wire.ReasonQuestion},
-		{"done without a question", []Patch{{ID: "s", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseDone), LastMessage: ptr("Pushed.")}}, wire.PhaseDone, ""},
+			{ID: "s", Source: FromWire, At: at(0), Runtime: ptr(agent.RuntimeOversire), State: ptr(PhaseWorking)},
+			hook("s", time.Second, PhaseDone),
+		}, PhaseWorking, ""},
+		{"done with a question", []Patch{{ID: "s", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseDone), LastMessage: ptr("Fixed.\n\nShould I push?")}}, PhaseDone, ReasonQuestion},
+		{"done without a question", []Patch{{ID: "s", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseDone), LastMessage: ptr("Pushed.")}}, PhaseDone, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -95,7 +96,7 @@ func TestPrecedence(t *testing.T) {
 
 func TestEvents(t *testing.T) {
 	b, l := newBook("")
-	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Apply(orca("s", 0, PhaseWorking))
 	if l.actions() != "" {
 		t.Fatal("sent before the window ends")
 	}
@@ -110,34 +111,34 @@ func TestEvents(t *testing.T) {
 	}
 
 	// The last message alone sends no event.
-	b.Apply(Patch{ID: "s", Source: SourceOrca, At: at(time.Second), LastMessage: ptr("hi")})
+	b.Apply(Patch{ID: "s", Source: FromOrca, At: at(time.Second), LastMessage: ptr("hi")})
 	b.Flush(at(2 * time.Second))
 	if l.actions() != "working" {
 		t.Fatalf("got %q", l.actions())
 	}
 	// Coalescing: waiting then working then done within 300 ms gives only done.
-	b.Apply(orca("s", 3*time.Second, wire.PhaseWaiting))
-	b.Apply(orca("s", 3*time.Second+100*time.Millisecond, wire.PhaseWorking))
-	b.Apply(orca("s", 3*time.Second+200*time.Millisecond, wire.PhaseDone))
+	b.Apply(orca("s", 3*time.Second, PhaseWaiting))
+	b.Apply(orca("s", 3*time.Second+100*time.Millisecond, PhaseWorking))
+	b.Apply(orca("s", 3*time.Second+200*time.Millisecond, PhaseDone))
 	b.Flush(at(4 * time.Second))
 	if l.actions() != "working,done" {
 		t.Fatalf("got %q", l.actions())
 	}
 	// A flap back to the sent state within the window sends nothing.
-	b.Apply(orca("s", 5*time.Second, wire.PhaseWorking))
-	b.Apply(orca("s", 5*time.Second+100*time.Millisecond, wire.PhaseDone))
+	b.Apply(orca("s", 5*time.Second, PhaseWorking))
+	b.Apply(orca("s", 5*time.Second+100*time.Millisecond, PhaseDone))
 	b.Flush(at(6 * time.Second))
 	if l.actions() != "working,done" {
 		t.Fatalf("got %q", l.actions())
 	}
 	// A new question with the same state.
-	b.Apply(Patch{ID: "s", Source: SourceHook, At: at(7 * time.Second), Question: ptr("q1")})
+	b.Apply(Patch{ID: "s", Source: FromHook, At: at(7 * time.Second), Question: ptr("q1")})
 	b.Flush(at(8 * time.Second))
 	if l.actions() != "working,done,question" {
 		t.Fatalf("got %q", l.actions())
 	}
 	// Orca no longer lists the pane.
-	b.Apply(Patch{ID: "s", Source: SourceOrca, At: at(9 * time.Second), End: true})
+	b.Apply(Patch{ID: "s", Source: FromOrca, At: at(9 * time.Second), End: true})
 	if l.actions() != "working,done,question,removed" {
 		t.Fatalf("got %q", l.actions())
 	}
@@ -149,7 +150,7 @@ func TestEvents(t *testing.T) {
 func TestStableIDs(t *testing.T) {
 	ids := func() string {
 		b, l := newBook("")
-		b.Apply(orca("s", 0, wire.PhaseWorking))
+		b.Apply(orca("s", 0, PhaseWorking))
 		b.Flush(at(time.Second))
 		return l.events[0].ID
 	}
@@ -160,10 +161,10 @@ func TestStableIDs(t *testing.T) {
 
 func TestExpiry(t *testing.T) {
 	b, l := newBook("")
-	b.Apply(orca("done", 0, wire.PhaseDone))
-	b.Apply(Patch{ID: "cli", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseWorking)})
-	b.Apply(Patch{ID: "cli", Source: SourceHook, At: at(time.Minute), End: true})
-	b.Apply(orca("live", 0, wire.PhaseWorking))
+	b.Apply(orca("done", 0, PhaseDone))
+	b.Apply(Patch{ID: "cli", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking)})
+	b.Apply(Patch{ID: "cli", Source: FromHook, At: at(time.Minute), End: true})
+	b.Apply(orca("live", 0, PhaseWorking))
 	b.Flush(at(2 * time.Minute))
 
 	b.Prune(at(10 * time.Minute))
@@ -186,8 +187,8 @@ func TestExpiry(t *testing.T) {
 func TestOrcaKeepsDone(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, l := newBook(path)
-	b.Apply(orca("s", 0, wire.PhaseDone))
-	b.Apply(orca("s", DoneTTL, wire.PhaseDone))
+	b.Apply(orca("s", 0, PhaseDone))
+	b.Apply(orca("s", DoneTTL, PhaseDone))
 	b.Prune(at(DoneTTL + time.Hour))
 	if _, ok := b.Get("s"); !ok {
 		t.Fatal("pruned while Orca reports it")
@@ -208,11 +209,11 @@ func TestOrcaKeepsDone(t *testing.T) {
 
 func TestOrder(t *testing.T) {
 	b, _ := newBook("")
-	b.Apply(orca("a", 0, wire.PhaseWorking))
-	b.Apply(orca("b", time.Second, wire.PhaseWorking))
-	b.Apply(Patch{ID: "a", Source: SourceOrca, At: at(2 * time.Second), Prompt: ptr(strings.Repeat("x", wire.MaxSessionPrompt+5))})
+	b.Apply(orca("a", 0, PhaseWorking))
+	b.Apply(orca("b", time.Second, PhaseWorking))
+	b.Apply(Patch{ID: "a", Source: FromOrca, At: at(2 * time.Second), Prompt: ptr(strings.Repeat("x", MaxSessionPrompt+5))})
 	all := b.All()
-	if all[0].ID != "a" || all[1].ID != "b" || len([]rune(all[0].Prompt)) != wire.MaxSessionPrompt {
+	if all[0].ID != "a" || all[1].ID != "b" || len([]rune(all[0].Prompt)) != MaxSessionPrompt {
 		t.Fatalf("%+v", all)
 	}
 }
@@ -220,8 +221,8 @@ func TestOrder(t *testing.T) {
 func TestPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, _ := newBook(path)
-	b.Apply(orca("s", 0, wire.PhaseWaiting))
-	b.Apply(Patch{ID: "s", Source: SourceOrca, At: at(time.Second), Repo: ptr("app"), Branch: ptr("main")})
+	b.Apply(orca("s", 0, PhaseWaiting))
+	b.Apply(Patch{ID: "s", Source: FromOrca, At: at(time.Second), Repo: ptr("app"), Branch: ptr("main")})
 	if err := b.Save(true); err != nil {
 		t.Fatal(err)
 	}
@@ -242,9 +243,9 @@ func TestPersistence(t *testing.T) {
 func TestOverseerSurvivesARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, _ := newBook(path)
-	b.Apply(orca("s", 0, wire.PhaseWorking))
-	b.Apply(Patch{ID: "s", Source: SourceWire, At: at(time.Second), Overseer: ptr("claude-1")})
-	b.Apply(Patch{ID: "s", Source: SourceOrca, At: at(2 * time.Second), Repo: ptr("app")})
+	b.Apply(orca("s", 0, PhaseWorking))
+	b.Apply(Patch{ID: "s", Source: FromWire, At: at(time.Second), Overseer: ptr("claude-1")})
+	b.Apply(Patch{ID: "s", Source: FromOrca, At: at(2 * time.Second), Repo: ptr("app")})
 	if s, _ := b.Get("s"); s.Overseer != "claude-1" {
 		t.Fatalf("overseer = %q", s.Overseer)
 	}
@@ -264,7 +265,7 @@ func TestRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
-	b.Apply(Patch{ID: "s", Source: SourceHook, Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseWorking)})
+	b.Apply(Patch{ID: "s", Source: FromHook, Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking)})
 	deadline := time.Now().Add(2 * time.Second)
 	for l.actions() == "" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
@@ -280,14 +281,14 @@ func TestRun(t *testing.T) {
 
 func TestSince(t *testing.T) {
 	b, _ := newBook("")
-	p := orca("s", time.Minute, wire.PhaseWaiting)
+	p := orca("s", time.Minute, PhaseWaiting)
 	p.Since = at(10 * time.Second)
 	b.Apply(p)
 	if s, _ := b.Get("s"); !s.StateSince.Equal(at(10 * time.Second)) {
 		t.Fatalf("got %v", s.StateSince)
 	}
 	// The same state keeps its start. A start after At is not trusted.
-	p = orca("s", 2*time.Minute, wire.PhaseWorking)
+	p = orca("s", 2*time.Minute, PhaseWorking)
 	p.Since = at(3 * time.Minute)
 	b.Apply(p)
 	s, _ := b.Get("s")
@@ -303,40 +304,40 @@ func TestSince(t *testing.T) {
 func TestByKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, _ := newBook(path)
-	b.Apply(Patch{ID: "live", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseWorking), Key: ptr("enhance:K-1")})
-	b.Apply(Patch{ID: "gone", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseDone), Key: ptr("enhance:K-2")})
-	b.Apply(Patch{ID: "gone", Source: SourceHook, At: at(time.Second), End: true})
-	if s, ok := b.ByKey(wire.RuntimeCLI, "enhance:K-1"); !ok || s.ID != "live" || s.Key != "enhance:K-1" {
+	b.Apply(Patch{ID: "live", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking), Key: ptr("enhance:K-1")})
+	b.Apply(Patch{ID: "gone", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseDone), Key: ptr("enhance:K-2")})
+	b.Apply(Patch{ID: "gone", Source: FromHook, At: at(time.Second), End: true})
+	if s, ok := b.ByKey(agent.RuntimeCLI, "enhance:K-1"); !ok || s.ID != "live" || s.Key != "enhance:K-1" {
 		t.Fatalf("live: %+v %v", s, ok)
 	}
-	if _, ok := b.ByKey(wire.RuntimeCLI, "enhance:K-2"); ok {
+	if _, ok := b.ByKey(agent.RuntimeCLI, "enhance:K-2"); ok {
 		t.Fatal("an ended session keeps its key")
 	}
-	if _, ok := b.ByKey(wire.RuntimeCLI, "enhance:K-3"); ok {
+	if _, ok := b.ByKey(agent.RuntimeCLI, "enhance:K-3"); ok {
 		t.Fatal("a missing key gives a session")
 	}
 	if err := b.Save(true); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := newBook(path)
-	if s, ok := c.ByKey(wire.RuntimeCLI, "enhance:K-1"); !ok || s.ID != "live" {
+	if s, ok := c.ByKey(agent.RuntimeCLI, "enhance:K-1"); !ok || s.ID != "live" {
 		t.Fatalf("after load: %+v %v", s, ok)
 	}
 }
 
 func TestUnseenKeyedSessionExpires(t *testing.T) {
 	b, _ := newBook("")
-	b.Apply(Patch{ID: "tab-1:leaf-1", At: at(0), Runtime: ptr(wire.RuntimeOrca), Key: ptr("enhance:K-1")})
-	b.Apply(Patch{ID: "tab-2:leaf-1", At: at(0), Runtime: ptr(wire.RuntimeOrca), Key: ptr("enhance:K-2")})
-	b.Apply(orca("tab-2:leaf-1", time.Second, wire.PhaseWorking))
-	if s, _ := b.Get("tab-1:leaf-1"); len(s.Sources) != 0 || s.State != wire.PhaseStarting {
+	b.Apply(Patch{ID: "tab-1:leaf-1", At: at(0), Runtime: ptr(agent.RuntimeOrca), Key: ptr("enhance:K-1")})
+	b.Apply(Patch{ID: "tab-2:leaf-1", At: at(0), Runtime: ptr(agent.RuntimeOrca), Key: ptr("enhance:K-2")})
+	b.Apply(orca("tab-2:leaf-1", time.Second, PhaseWorking))
+	if s, _ := b.Get("tab-1:leaf-1"); len(s.Sources) != 0 || s.State != PhaseStarting {
 		t.Fatalf("a key patch is no source: %+v", s)
 	}
 	b.Prune(at(UnseenTTL))
-	if _, ok := b.ByKey(wire.RuntimeOrca, "enhance:K-1"); ok {
+	if _, ok := b.ByKey(agent.RuntimeOrca, "enhance:K-1"); ok {
 		t.Fatal("a session that no source reported keeps its key")
 	}
-	if _, ok := b.ByKey(wire.RuntimeOrca, "enhance:K-2"); !ok {
+	if _, ok := b.ByKey(agent.RuntimeOrca, "enhance:K-2"); !ok {
 		t.Fatal("a reported session lost its key")
 	}
 }
@@ -346,8 +347,8 @@ func TestNextDue(t *testing.T) {
 	if _, ok := b.nextDue(); ok {
 		t.Fatal("empty book has a due time")
 	}
-	b.Apply(orca("a", 0, wire.PhaseWorking))
-	b.Apply(orca("b", 100*time.Millisecond, wire.PhaseWorking))
+	b.Apply(orca("a", 0, PhaseWorking))
+	b.Apply(orca("b", 100*time.Millisecond, PhaseWorking))
 	if d, ok := b.nextDue(); !ok || !d.Equal(at(Coalesce)) {
 		t.Fatalf("got %v %v", d, ok)
 	}
@@ -355,7 +356,7 @@ func TestNextDue(t *testing.T) {
 	if _, ok := b.nextDue(); ok {
 		t.Fatal("due time after the flush")
 	}
-	p := orca("a", 2*time.Second, wire.PhaseWorking)
+	p := orca("a", 2*time.Second, PhaseWorking)
 	p.LastMessage = ptr("hello")
 	b.Apply(p)
 	if _, ok := b.nextDue(); ok {
@@ -370,7 +371,7 @@ func TestRunSendsAtTheEndOfTheWindow(t *testing.T) {
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
 	start := time.Now()
-	b.Apply(Patch{ID: "s", Source: SourceHook, Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseWorking)})
+	b.Apply(Patch{ID: "s", Source: FromHook, Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking)})
 	for l.actions() == "" && time.Since(start) < 2*time.Second {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -388,7 +389,7 @@ func TestRunSavesOnTheHouseTick(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
-	b.Apply(Patch{ID: "s", Source: SourceHook, Runtime: ptr(wire.RuntimeCLI), State: ptr(wire.PhaseWorking)})
+	b.Apply(Patch{ID: "s", Source: FromHook, Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking)})
 	limit := houseInterval + persistGap + time.Second
 	start := time.Now()
 	for time.Since(start) < limit {
@@ -413,7 +414,7 @@ func TestApplyDoesNotBlockOnKick(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 1000; i++ {
-			b.Apply(orca("s"+strconv.Itoa(i), 0, wire.PhaseWorking))
+			b.Apply(orca("s"+strconv.Itoa(i), 0, PhaseWorking))
 		}
 		close(done)
 	}()
@@ -436,11 +437,11 @@ func TestRunWithConcurrentApply(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
 				id := "s" + strconv.Itoa(g) + "-" + strconv.Itoa(i%10)
-				st := wire.PhaseWorking
+				st := PhaseWorking
 				if i%2 == 0 {
-					st = wire.PhaseWaiting
+					st = PhaseWaiting
 				}
-				b.Apply(Patch{ID: id, Source: SourceHook, Runtime: ptr(wire.RuntimeCLI), State: &st})
+				b.Apply(Patch{ID: id, Source: FromHook, Runtime: ptr(agent.RuntimeCLI), State: &st})
 				b.Get(id)
 				b.All()
 			}
@@ -454,7 +455,7 @@ func TestRunWithConcurrentApply(t *testing.T) {
 }
 
 func keyed(b *Book, id, runtime, key string) {
-	p := Patch{ID: id, Source: SourceHook, At: at(0), Runtime: ptr(runtime), State: ptr(wire.PhaseWorking)}
+	p := Patch{ID: id, Source: FromHook, At: at(0), Runtime: ptr(runtime), State: ptr(PhaseWorking)}
 	if key != "" {
 		p.Key = ptr(key)
 	}
@@ -463,20 +464,20 @@ func keyed(b *Book, id, runtime, key string) {
 
 func TestClaimSetsTheKey(t *testing.T) {
 	b, _ := newBook("")
-	b.Apply(orca("t1:l1", 0, wire.PhaseWorking))
+	b.Apply(orca("t1:l1", 0, PhaseWorking))
 	c, err := b.Claim("t1:l1", "work:A-1")
 	if err != nil || !c.Changed || c.Session.Key != "work:A-1" || c.Previous != "" || len(c.Freed) != 0 {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
-	if s, ok := b.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
+	if s, ok := b.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("by key = %+v %v", s, ok)
 	}
 }
 
 func TestClaimMovesTheKeyOnOneRuntime(t *testing.T) {
 	b, _ := newBook("")
-	keyed(b, "a", wire.RuntimeOrca, "work:A-1")
-	keyed(b, "b", wire.RuntimeOrca, "")
+	keyed(b, "a", agent.RuntimeOrca, "work:A-1")
+	keyed(b, "b", agent.RuntimeOrca, "")
 	keyed(b, "w", "oversire", "work:A-1")
 	c, err := b.Claim("b", "work:A-1")
 	if err != nil || !c.Changed || len(c.Freed) != 1 || c.Freed[0] != "a" {
@@ -488,14 +489,14 @@ func TestClaimMovesTheKeyOnOneRuntime(t *testing.T) {
 	if s, ok := b.ByKey("oversire", "work:A-1"); !ok || s.ID != "w" {
 		t.Fatalf("w = %+v %v", s, ok)
 	}
-	if s, ok := b.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "b" {
+	if s, ok := b.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "b" {
 		t.Fatalf("b = %+v %v", s, ok)
 	}
 }
 
 func TestClaimGivesThePreviousKey(t *testing.T) {
 	b, _ := newBook("")
-	keyed(b, "s", wire.RuntimeOrca, "plan:A-1")
+	keyed(b, "s", agent.RuntimeOrca, "plan:A-1")
 	c, err := b.Claim("s", "work:A-1")
 	if err != nil || c.Previous != "plan:A-1" || !c.Changed {
 		t.Fatalf("claim = %+v, %v", c, err)
@@ -505,7 +506,7 @@ func TestClaimGivesThePreviousKey(t *testing.T) {
 func TestClaimSameKeyChangesNothing(t *testing.T) {
 	clock := t0
 	b := NewBook("mini", "", &memLog{}, func() time.Time { return clock })
-	keyed(b, "s", wire.RuntimeOrca, "")
+	keyed(b, "s", agent.RuntimeOrca, "")
 	if c, err := b.Claim("s", "work:A-1"); err != nil || !c.Changed {
 		t.Fatalf("first = %+v, %v", c, err)
 	}
@@ -525,8 +526,8 @@ func TestClaimUnknownOrEndedSession(t *testing.T) {
 	if _, err := b.Claim("nope", "work:A-1"); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unknown: %v", err)
 	}
-	keyed(b, "c", wire.RuntimeCLI, "")
-	b.Apply(Patch{ID: "c", Source: SourceHook, At: at(time.Second), End: true})
+	keyed(b, "c", agent.RuntimeCLI, "")
+	b.Apply(Patch{ID: "c", Source: FromHook, At: at(time.Second), End: true})
 	if _, err := b.Claim("c", "work:A-1"); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("ended: %v", err)
 	}
@@ -535,7 +536,7 @@ func TestClaimUnknownOrEndedSession(t *testing.T) {
 func TestClaimLivesThroughARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, _ := newBook(path)
-	b.Apply(orca("t1:l1", 0, wire.PhaseWorking))
+	b.Apply(orca("t1:l1", 0, PhaseWorking))
 	if _, err := b.Claim("t1:l1", "work:A-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +544,7 @@ func TestClaimLivesThroughARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ := newBook(path)
-	if s, ok := c.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
+	if s, ok := c.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("after load: %+v %v", s, ok)
 	}
 }
@@ -557,8 +558,10 @@ func TestSetAccountOnlyExisting(t *testing.T) {
 	if _, ok := b.Get("nope"); ok || len(b.All()) != 0 {
 		t.Fatal("SetAccount made an entry")
 	}
-	b.Apply(orca("s", 0, wire.PhaseWorking))
-	b.Save(true)
+	b.Apply(orca("s", 0, PhaseWorking))
+	if err := b.Save(true); err != nil {
+		t.Fatal(err)
+	}
 	if !b.SetAccount("s", "claude-0123") {
 		t.Fatal("a known id gave false")
 	}
@@ -578,10 +581,10 @@ func TestSetAccountOnlyExisting(t *testing.T) {
 
 func TestSetAccountSendsNoEvent(t *testing.T) {
 	b, l := newBook("")
-	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Apply(orca("s", 0, PhaseWorking))
 	b.Flush(at(time.Minute))
 	calls := 0
-	b.OnSend(func(wire.DaemonSession, string, time.Time) { calls++ })
+	b.OnSend(func(DaemonSession, string, time.Time) { calls++ })
 	before := l.actions()
 	b.SetAccount("s", "claude-0123")
 	b.Flush(at(2 * time.Minute))
@@ -593,18 +596,18 @@ func TestSetAccountSendsNoEvent(t *testing.T) {
 func TestUpdateAutoCounts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, l := newBook(path)
-	if b.UpdateAuto("nope", func(*wire.SessionAuto) { t.Fatal("f ran for an unknown id") }) {
+	if b.UpdateAuto("nope", func(*SessionAuto) { t.Fatal("f ran for an unknown id") }) {
 		t.Fatal("an unknown id gave true")
 	}
 	if len(b.All()) != 0 {
 		t.Fatal("UpdateAuto made an entry")
 	}
-	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Apply(orca("s", 0, PhaseWorking))
 	b.Flush(at(time.Minute))
 	var actions []string
-	b.OnSend(func(_ wire.DaemonSession, action string, _ time.Time) { actions = append(actions, action) })
+	b.OnSend(func(_ DaemonSession, action string, _ time.Time) { actions = append(actions, action) })
 	before := l.actions()
-	if !b.UpdateAuto("s", func(a *wire.SessionAuto) { a.Allowed++ }) {
+	if !b.UpdateAuto("s", func(a *SessionAuto) { a.Allowed++ }) {
 		t.Fatal("a known id gave false")
 	}
 	got, _ := b.Get("s")
@@ -614,13 +617,13 @@ func TestUpdateAutoCounts(t *testing.T) {
 	if len(actions) != 1 || actions[0] != ActionAuto || !strings.HasPrefix(l.actions(), before) || !strings.HasSuffix(l.actions(), ActionAuto) {
 		t.Fatalf("actions %v, events %q", actions, l.actions())
 	}
-	b.UpdateAuto("s", func(a *wire.SessionAuto) { a.KeepGoing, a.Answered, a.InRow = false, 2, 1 })
+	b.UpdateAuto("s", func(a *SessionAuto) { a.KeepGoing, a.Answered, a.InRow = false, 2, 1 })
 	got, _ = b.Get("s")
-	if *got.Auto != (wire.SessionAuto{KeepGoing: false, Allowed: 1, Answered: 2, InRow: 1}) {
+	if *got.Auto != (SessionAuto{KeepGoing: false, Allowed: 1, Answered: 2, InRow: 1}) {
 		t.Fatalf("auto %+v", got.Auto)
 	}
 	// A change that sets the same values sends nothing.
-	b.UpdateAuto("s", func(a *wire.SessionAuto) { a.Allowed = 1 })
+	b.UpdateAuto("s", func(a *SessionAuto) { a.Allowed = 1 })
 	if len(actions) != 2 {
 		t.Fatalf("actions %v", actions)
 	}
@@ -634,8 +637,8 @@ func TestUpdateAutoCounts(t *testing.T) {
 
 func TestCopySessionCopiesAuto(t *testing.T) {
 	b, _ := newBook("")
-	b.Apply(orca("s", 0, wire.PhaseWorking))
-	b.UpdateAuto("s", func(a *wire.SessionAuto) { a.Allowed = 3 })
+	b.Apply(orca("s", 0, PhaseWorking))
+	b.UpdateAuto("s", func(a *SessionAuto) { a.Allowed = 3 })
 	got, _ := b.Get("s")
 	got.Auto.Allowed = 99
 	if again, _ := b.Get("s"); again.Auto.Allowed != 3 {
@@ -650,10 +653,10 @@ func TestCopySessionCopiesAuto(t *testing.T) {
 
 func TestBookByHarness(t *testing.T) {
 	b, _ := newBook("")
-	st := wire.PhaseWorking
-	b.Apply(Patch{ID: "old", Source: SourceHook, At: at(0), HarnessSession: ptr("h1"), State: &st})
-	b.Apply(Patch{ID: "new", Source: SourceHook, At: at(time.Minute), HarnessSession: ptr("h1"), State: &st})
-	b.Apply(Patch{ID: "other", Source: SourceHook, At: at(time.Hour), HarnessSession: ptr("h2"), State: &st})
+	st := PhaseWorking
+	b.Apply(Patch{ID: "old", Source: FromHook, At: at(0), HarnessSession: ptr("h1"), State: &st})
+	b.Apply(Patch{ID: "new", Source: FromHook, At: at(time.Minute), HarnessSession: ptr("h1"), State: &st})
+	b.Apply(Patch{ID: "other", Source: FromHook, At: at(time.Hour), HarnessSession: ptr("h2"), State: &st})
 	if s, ok := b.ByHarness("h1"); !ok || s.ID != "new" {
 		t.Fatal(s.ID, ok)
 	}
@@ -668,7 +671,7 @@ func TestBookByHarness(t *testing.T) {
 func TestBookSetHarnessSession(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	b, l := newBook(path)
-	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Apply(orca("s", 0, PhaseWorking))
 	b.Flush(at(Coalesce))
 	before := len(l.events)
 	if b.SetHarnessSession("unknown", "h1") {
@@ -697,21 +700,21 @@ func TestBookSetHarnessSession(t *testing.T) {
 
 func TestBookUnlinked(t *testing.T) {
 	b, _ := newBook("")
-	st := wire.PhaseWorking
+	st := PhaseWorking
 	put := func(id, harness, runtime string, d time.Duration, hs string) {
-		p := Patch{ID: id, Source: SourceOrca, At: at(d), Runtime: &runtime, Harness: &harness, State: &st}
+		p := Patch{ID: id, Source: FromOrca, At: at(d), Runtime: &runtime, Harness: &harness, State: &st}
 		if hs != "" {
 			p.HarnessSession = ptr(hs)
 		}
 		b.Apply(p)
 	}
-	put("omp-close", "omp", wire.RuntimeOrca, time.Hour+10*time.Second, "")
-	put("omp-far", "omp", wire.RuntimeOrca, time.Hour+3*time.Minute, "")
-	put("omp-linked", "omp", wire.RuntimeOrca, time.Hour, "h1")
-	put("omp-oversire", "omp", wire.RuntimeOversire, time.Hour, "")
-	put("claude", "claude", wire.RuntimeOrca, time.Hour, "")
-	put("oc2", "opencode2", wire.RuntimeOrca, time.Hour-20*time.Second, "")
-	put("nil-start", "omp", wire.RuntimeOrca, time.Hour, "")
+	put("omp-close", "omp", agent.RuntimeOrca, time.Hour+10*time.Second, "")
+	put("omp-far", "omp", agent.RuntimeOrca, time.Hour+3*time.Minute, "")
+	put("omp-linked", "omp", agent.RuntimeOrca, time.Hour, "h1")
+	put("omp-oversire", "omp", agent.RuntimeOversire, time.Hour, "")
+	put("claude", "claude", agent.RuntimeOrca, time.Hour, "")
+	put("oc2", "opencode2", agent.RuntimeOrca, time.Hour-20*time.Second, "")
+	put("nil-start", "omp", agent.RuntimeOrca, time.Hour, "")
 	b.mu.Lock()
 	b.byID["nil-start"].s.StartedAt = nil
 	b.mu.Unlock()
@@ -730,11 +733,11 @@ func TestBookUnlinked(t *testing.T) {
 
 func TestOrcaByHarness(t *testing.T) {
 	b, _ := newBook("")
-	st := wire.PhaseWorking
-	b.Apply(Patch{ID: "p1", Source: SourceOrca, At: at(0), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
-	b.Apply(Patch{ID: "cli:S1", Source: SourceHook, At: at(time.Minute), Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	st := PhaseWorking
+	b.Apply(Patch{ID: "p1", Source: FromOrca, At: at(0), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	b.Apply(Patch{ID: "cli:S1", Source: FromHook, At: at(time.Minute), Runtime: ptr(agent.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
 	got, ok := b.OrcaByHarness("S1")
-	if !ok || got.ID != "p1" || got.Runtime != wire.RuntimeOrca {
+	if !ok || got.ID != "p1" || got.Runtime != agent.RuntimeOrca {
 		t.Fatalf("%+v %v", got, ok)
 	}
 	if _, ok := b.OrcaByHarness(""); ok {
@@ -747,10 +750,10 @@ func TestOrcaByHarness(t *testing.T) {
 
 func TestTakeHarnessSessionMovesTheID(t *testing.T) {
 	b, l := newBook("")
-	st := wire.PhaseWorking
-	b.Apply(Patch{ID: "P2", Source: SourceOrca, At: at(0), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
-	b.Apply(Patch{ID: "P1", Source: SourceOrca, At: at(0), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("opencode"), State: &st})
-	b.Apply(Patch{ID: "cli:S1", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	st := PhaseWorking
+	b.Apply(Patch{ID: "P2", Source: FromOrca, At: at(0), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	b.Apply(Patch{ID: "P1", Source: FromOrca, At: at(0), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("opencode"), State: &st})
+	b.Apply(Patch{ID: "cli:S1", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
 	b.Flush(at(Coalesce))
 	before := len(l.events)
 	cleared := b.TakeHarnessSession("P1", "S1")
@@ -779,20 +782,20 @@ func TestTakeHarnessSessionMovesTheID(t *testing.T) {
 
 func TestClearHookHarnessSessions(t *testing.T) {
 	b, _ := newBook("")
-	st := wire.PhaseWorking
+	st := PhaseWorking
 	put := func(id, runtime, harness, hs, source string) {
 		t.Helper()
-		p := Patch{ID: id, Source: Source(source), At: at(0), Runtime: ptr(runtime), Harness: ptr(harness), State: &st}
+		p := Patch{ID: id, Source: PatchSource(source), At: at(0), Runtime: ptr(runtime), Harness: ptr(harness), State: &st}
 		if hs != "" {
 			p.HarnessSession = ptr(hs)
 		}
 		b.Apply(p)
 	}
-	put("A", wire.RuntimeOrca, "opencode", "S1", string(SourceHook))
-	b.Apply(Patch{ID: "A", Source: SourceOrca, At: at(time.Second)})
-	put("B", wire.RuntimeOrca, "opencode2", "S2", string(SourceOrca))
-	put("C", wire.RuntimeOrca, "claude", "S4", string(SourceHook))
-	put("cli:S3", wire.RuntimeCLI, "opencode", "S3", string(SourceHook))
+	put("A", agent.RuntimeOrca, "opencode", "S1", string(FromHook))
+	b.Apply(Patch{ID: "A", Source: FromOrca, At: at(time.Second)})
+	put("B", agent.RuntimeOrca, "opencode2", "S2", string(FromOrca))
+	put("C", agent.RuntimeOrca, "claude", "S4", string(FromHook))
+	put("cli:S3", agent.RuntimeCLI, "opencode", "S3", string(FromHook))
 	cleared := b.ClearHookHarnessSessions()
 	if !slices.Equal(cleared, []string{"A"}) {
 		t.Fatalf("cleared %v", cleared)
@@ -820,12 +823,12 @@ func TestEnded(t *testing.T) {
 	}
 	c, cancel := b.Watch()
 	defer cancel()
-	b.Apply(hook("cli:s1", 0, wire.PhaseDone))
+	b.Apply(hook("cli:s1", 0, PhaseDone))
 	<-c
 	if b.Ended("cli:s1") {
 		t.Error("a session that runs is ended")
 	}
-	b.Apply(Patch{ID: "cli:s1", Source: SourceHook, At: at(time.Second), End: true})
+	b.Apply(Patch{ID: "cli:s1", Source: FromHook, At: at(time.Second), End: true})
 	if !b.Ended("cli:s1") {
 		t.Error("a session after its SessionEnd is not ended")
 	}

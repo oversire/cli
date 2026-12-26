@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -86,7 +86,7 @@ func (s *stopSpy) count() int {
 // gateRig is a registry and a keeper on the fake model, the real session book and a temporary data folder.
 type gateRig struct {
 	model *fakeModel
-	book  *sessions.Book
+	book  *session.Book
 	stop  *stopSpy
 	reg   *Registry
 	keep  *Keeper
@@ -100,7 +100,7 @@ func newGateRig(t *testing.T, workers fakeWorkers, runs fakeRuns) *gateRig {
 	r := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), now: t0}
 	r.path = GatePath(r.data)
 	clock := func() time.Time { return r.now }
-	r.book = sessions.NewBook("mbp", "", nil, clock)
+	r.book = session.NewBook("mbp", "", nil, clock)
 	r.reg = NewRegistry(r.model, r.data, r.book, workers, runs, clock)
 	r.keep = NewKeeper(r.model, r.reg, r.path, r.stop, clock)
 	return r
@@ -108,7 +108,7 @@ func newGateRig(t *testing.T, workers fakeWorkers, runs fakeRuns) *gateRig {
 
 // session puts a session in the book with the harness session id hs, and its account when known.
 func (r *gateRig) session(id, hs, harness, runtime, key, account string) {
-	r.book.Apply(sessions.Patch{ID: id, Harness: &harness, Runtime: &runtime, Key: &key, HarnessSession: &hs})
+	r.book.Apply(session.Patch{ID: id, Harness: &harness, Runtime: &runtime, Key: &key, HarnessSession: &hs})
 	if account != "" {
 		r.book.SetAccount(id, account)
 	}

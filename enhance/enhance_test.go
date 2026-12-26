@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -28,7 +29,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -118,7 +118,7 @@ type rig struct {
 	board    *work.Board
 	settings *settings.Book
 	store    *fleet.Records
-	sessions *sessions.Book
+	sessions *session.Book
 	run      *launches
 	root     string
 	path     string
@@ -151,7 +151,7 @@ func newRig(t *testing.T) *rig {
 	projects, err := r.f.Projects(t.Context())
 	r.must(err)
 	r.p = projects[0]
-	r.sessions = sessions.NewBook("mbp", filepath.Join(dir, "sessions.json"), nil, clock)
+	r.sessions = session.NewBook("mbp", filepath.Join(dir, "sessions.json"), nil, clock)
 	r.run.runs = func(key string) { r.session("new-"+key, key, wire.PhaseWorking) }
 	r.docs = docs.New(docs.Config{Store: m, Now: clock})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{desk{r.f, &r.edits}}, Settings: r.settings, Store: r.store, Machine: device, Now: clock,
@@ -230,7 +230,7 @@ func (r *rig) add(body string) provider.IntakeItem {
 // session puts a session with the start key in the book.
 func (r *rig) session(id, key string, state wire.SessionPhase) {
 	rt := wire.RuntimeOversire
-	r.sessions.Apply(sessions.Patch{ID: id, Source: sessions.SourceWire, At: r.now, Runtime: &rt, Key: &key, State: &state})
+	r.sessions.Apply(session.Patch{ID: id, Source: session.FromWire, At: r.now, Runtime: &rt, Key: &key, State: &state})
 }
 
 // daemon makes the Enhance of a daemon that starts now.

@@ -36,7 +36,7 @@ type Repos interface {
 	Repos(ctx context.Context) wire.DaemonReposPage
 }
 
-// Sessions is the session book (sessions.Book).
+// Sessions is the session book (session.Book).
 type Sessions interface {
 	All() []wire.DaemonSession
 	Get(id string) (wire.DaemonSession, bool)
