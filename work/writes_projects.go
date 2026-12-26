@@ -21,12 +21,17 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-var settingsLabels = map[source.SettingsField]string{
-	"name": "name", "description": "description", "logo": "logo", "lead": "lead", "defaultAssignee": "default assignee",
-	"visibility": "visibility", "features": "features", "labels": "labels",
+// settingsLabel is the word of a setting in a refusal.
+func settingsLabel(f source.SettingsField) string {
+	if f == "defaultAssignee" {
+		return "default assignee"
+	}
+	return string(f)
 }
 
-var projectFeatures = []string{"iterations", "modules", "intake", "pages", "estimates", "timeTracking"}
+func projectFeatures() []string {
+	return []string{"iterations", "modules", "intake", "pages", "estimates", "timeTracking"}
+}
 
 // ProjectWrites changes the facts of loaded projects: at their tracker, or in the home store (OVERSIRE-1266).
 type ProjectWrites struct{ b *Board }
@@ -98,7 +103,7 @@ func (w *ProjectWrites) setNorthStar(ctx context.Context, c app.Call) (app.Answe
 	length := utf8.RuneCountInString(text)
 	switch {
 	case length > maxMemoryText:
-		return app.Answer{}, fmt.Errorf("A north star has at most %d characters. This one has %d.", maxMemoryText, length)
+		return app.Answer{}, fmt.Errorf("A north star has at most %d characters. This one has %d.", maxMemoryText, length) //nolint:staticcheck // a person reads the text
 	case text == "":
 		return app.Answer{}, app.NotAllowed("Give a text.")
 	}
@@ -153,8 +158,9 @@ func settingsPatch(raw json.RawMessage) (source.SettingsPatch, []source.Settings
 	// An adapter takes an unknown word as a value of its own, for example a visibility as private.
 	bad := p.Visibility != nil && *p.Visibility != "public" && *p.Visibility != "private" ||
 		p.Logo != nil && !slices.Contains([]string{"", "emoji", "icon", "image"}, p.Logo.Kind)
+	features := projectFeatures()
 	for feature := range p.Features {
-		bad = bad || !slices.Contains(projectFeatures, feature)
+		bad = bad || !slices.Contains(features, feature)
 	}
 	var fields []source.SettingsField
 	for _, f := range []struct {
@@ -194,7 +200,7 @@ func (w *ProjectWrites) updateSettings(ctx context.Context, c app.Call) (app.Ans
 	names := make([]string, len(fields))
 	for n, f := range fields {
 		if !slices.Contains(editor.EditableSettings(), f) {
-			return app.Answer{}, app.NotAllowed("%s cannot change %s.", w.b.o.Vendors.Name(t.ID()), settingsLabels[f])
+			return app.Answer{}, app.NotAllowed("%s cannot change %s.", w.b.o.Vendors.Name(t.ID()), settingsLabel(f))
 		}
 		names[n] = string(f)
 	}
@@ -273,7 +279,7 @@ func (w *ProjectWrites) refresh(ctx context.Context, c app.Call) (app.Answer, er
 	case len(a.Failed) > 0:
 		return app.Answer{}, errors.New(a.Failed[0].Error)
 	case !a.Done:
-		return app.Answer{}, fmt.Errorf("The read of %s did not end in 60 seconds. It goes on.", s.Summary.Identifier)
+		return app.Answer{}, fmt.Errorf("The read of %s did not end in 60 seconds. It goes on.", s.Summary.Identifier) //nolint:staticcheck // a person reads the text
 	}
 	return app.Answer{Summary: s.Summary.Identifier + " is loaded again."}, nil
 }
