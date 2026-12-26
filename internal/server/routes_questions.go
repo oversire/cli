@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/questions"
 )
@@ -116,7 +117,7 @@ func (a questionActions) list(ctx context.Context, c Call) (Answer, error) {
 	if len(rows) == 1 {
 		summary = "1 question."
 	}
-	return Answer{Summary: summary, Data: Clip(map[string]any{"questions": rows}, ReadLimit)}, nil
+	return Answer{Summary: summary, Data: app.ClipData(map[string]any{"questions": rows}, app.ReadLimit)}, nil
 }
 
 func (a questionActions) answer(ctx context.Context, c Call) (Answer, error) {

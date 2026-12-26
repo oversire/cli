@@ -76,14 +76,14 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
 	book, places, rows, oplog, store, device := p.book, p.places, p.rows, p.oplog, p.store, p.device
 	bindings, acts, relations, asked, keyOf, starts := p.bindings, p.acts, p.relations, p.asked, p.keyOf, p.starts
-	itemCtx := itemContext(work.ContextOptions{Board: p.board, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
+	itemCtx, sessions := itemContext(work.ContextOptions{Board: p.board, Docs: p.feed, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
 		Orders: fleet.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
-	parts := work.NewItemParts(p.board, itemCtx)
+	parts := work.NewItemParts(p.board, sessions)
 	acts.Add(itemCtx.Actions()...)
 	acts.Add(parts.Actions()...)
-	acts.Add(work.NewPeople(p.board, p.poller, store.Members).Actions()...)
-	acts.Add(work.NewSearch(p.board, p.poller, book, 0).Actions()...)
-	acts.Add(work.NewInsights(p.board, p.poller, rows, book).Actions()...)
+	acts.Add(work.NewPeople(p.board, p.feed, p.poller, store.Members).Actions()...)
+	acts.Add(work.NewSearch(p.board, p.feed, p.poller, book, 0).Actions()...)
+	acts.Add(work.NewInsights(p.board, p.feed, p.poller, rows, book).Actions()...)
 	return nil
 }
 
@@ -151,7 +151,7 @@ func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.C
 
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
 func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(wire.DaemonSession) string,
-	places *events.Resolver, members *fleet.Roster) *work.Context {
+	places *events.Resolver, members *fleet.Roster) (*work.Context, func(string) []work.SessionFact) {
 	o.Sessions = func(key string) (out []work.SessionFact) {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
 		defer cancel()
@@ -186,7 +186,7 @@ func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Bo
 		defer cancel()
 		return asked.Of(ctx, key)
 	}
-	return work.NewContext(o)
+	return work.NewContext(o), o.Sessions
 }
 
 // followBindings puts the store ops on the index of the bindings. A change of a binding calls changed, the sender of

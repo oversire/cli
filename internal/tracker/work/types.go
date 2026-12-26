@@ -568,6 +568,9 @@ type ProjectMemory struct {
 	Facts   []MemoryEntry `json:"facts"`
 }
 
+// CollectionReadMarks is the collection of the ReadMark records.
+const CollectionReadMarks = "read-marks"
+
 // ReadMark is a record of read-marks (store.json $defs.ReadMark): what the user saw of one item. ID is the item key
 // in upper case. A nil ReadAt is "not read".
 type ReadMark struct {

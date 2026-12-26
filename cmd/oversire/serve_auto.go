@@ -159,7 +159,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	feed, binder, starts, itemOf, plan, autopilot := p.feed, p.binder, p.starts, p.itemOf, p.plan, p.autopilot
 	limits, starter, jobOptions, ops, jobsRead, gitRows := p.limits, p.starter, p.jobOptions, p.ops, p.jobsRead, p.gitRows
 	reviews, scanner := p.reviews, p.scanner
-	cleaner := cleanup.NewCleaner(cleanup.Options{Board: p.board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
+	cleaner := cleanup.NewCleaner(cleanup.Options{Board: p.board, Docs: feed, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
 		Runs: p.runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
 	repoRuns := func() map[string][]wire.CIRun {
 		out := map[string][]wire.CIRun{}

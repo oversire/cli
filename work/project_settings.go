@@ -12,10 +12,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	twork "github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // maxMemoryText is MemoryDraft.maxText of the app.
@@ -24,34 +27,34 @@ const maxMemoryText = 500
 // TrackerSettings is the data of the action project.trackerSettings (project-look.json ProjectTrackerSettings): the
 // settings of a project at its tracker, and the fields that the adapter can change.
 type TrackerSettings struct {
-	provider.ProjectSettings
-	Project  string                   `json:"project"`
-	Editable []provider.SettingsField `json:"editable"`
+	source.ProjectSettings
+	Project  string                 `json:"project"`
+	Editable []source.SettingsField `json:"editable"`
 }
 
-func (w *ProjectWrites) trackerSettings(ctx context.Context, c action.Call) (action.Answer, error) {
+func (w *ProjectWrites) trackerSettings(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ Project string }
 	s, err := w.open(c, &in, &in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	t, err := w.b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	reader, err := Need[provider.SettingsReader](w.b, t, "project settings")
+	reader, err := Need[source.SettingsReader](w.b, t, "project settings")
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	settings, err := reader.Settings(provider.WithUser(ctx), s.Summary.Ref)
+	settings, err := reader.Settings(vendors.WithUser(ctx), s.Summary.Ref)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	out := TrackerSettings{ProjectSettings: settings, Project: s.Summary.Identifier, Editable: []provider.SettingsField{}}
-	if editor, ok := t.(provider.SettingsEditor); ok {
+	out := TrackerSettings{ProjectSettings: settings, Project: s.Summary.Identifier, Editable: []source.SettingsField{}}
+	if editor, ok := t.(source.SettingsEditor); ok {
 		out.Editable = editor.EditableSettings()
 	}
-	return action.Answer{Summary: "The settings of " + s.Summary.Identifier + " in " + w.b.o.Vendors.Name(t.ID()) + ".", Data: out}, nil
+	return app.Answer{Summary: "The settings of " + s.Summary.Identifier + " in " + w.b.o.Vendors.Name(t.ID()) + ".", Data: out}, nil
 }
 
 func (w *ProjectWrites) facts() fleet.Collection[map[string]any] {
@@ -59,19 +62,19 @@ func (w *ProjectWrites) facts() fleet.Collection[map[string]any] {
 }
 
 // factsOf gives the facts of a project, the oldest first.
-func (w *ProjectWrites) factsOf(ref wire.ProjectRef) ([]wire.MemoryEntry, error) {
-	all, err := fleet.NewCollection[wire.MemoryEntry](w.b.o.Store, "memory", w.b.o.Machine).All()
-	out := []wire.MemoryEntry{}
+func (w *ProjectWrites) factsOf(ref session.ProjectRef) ([]twork.MemoryEntry, error) {
+	all, err := fleet.NewCollection[twork.MemoryEntry](w.b.o.Store, "memory", w.b.o.Machine).All()
+	out := []twork.MemoryEntry{}
 	for _, e := range all {
 		if e.Scope != "project" || e.Kind != "" && e.Kind != "fact" || e.ScopeRef == nil || e.ScopeRef.Kind != "project" {
 			continue
 		}
-		var of wire.ProjectRef
+		var of session.ProjectRef
 		if json.Unmarshal(e.ScopeRef.Ref, &of) == nil && of.StoreKey() == ref.StoreKey() {
 			out = append(out, e)
 		}
 	}
-	slices.SortFunc(out, func(a, b wire.MemoryEntry) int {
+	slices.SortFunc(out, func(a, b twork.MemoryEntry) int {
 		if c := a.UpdatedAt.Compare(b.UpdatedAt); c != 0 {
 			return c
 		}
@@ -86,24 +89,24 @@ func (w *ProjectWrites) fact(s Snap, id string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(all, func(e wire.MemoryEntry) bool { return e.ID == id }) {
-		return action.NotAllowed("%s has no fact %s.", s.Summary.Identifier, id)
+	if !slices.ContainsFunc(all, func(e twork.MemoryEntry) bool { return e.ID == id }) {
+		return app.NotAllowed("%s has no fact %s.", s.Summary.Identifier, id)
 	}
 	return nil
 }
 
-func (w *ProjectWrites) memory(_ context.Context, c action.Call) (action.Answer, error) {
+func (w *ProjectWrites) memory(_ context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ Project string }
 	s, err := w.open(c, &in, &in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	facts, err := w.factsOf(s.Summary.Ref)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	n := fmt.Sprintf("Facts of %s: %d.", s.Summary.Identifier, len(facts))
-	return action.Answer{Summary: n, Data: wire.ProjectMemory{Project: s.Summary.Identifier, Facts: facts}}, nil
+	return app.Answer{Summary: n, Data: twork.ProjectMemory{Project: s.Summary.Identifier, Facts: facts}}, nil
 }
 
 // putFact writes the fields of a fact over its record. It reads the record again when a write of an other machine
@@ -126,46 +129,46 @@ func (w *ProjectWrites) putFact(id string, fields map[string]any) error {
 	}
 }
 
-func (w *ProjectWrites) setMemory(ctx context.Context, c action.Call) (action.Answer, error) {
+func (w *ProjectWrites) setMemory(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ Project, ID, Text string }
 	s, err := w.open(c, &in, &in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	text := strings.TrimSpace(in.Text)
 	switch length := utf8.RuneCountInString(text); {
 	case length > maxMemoryText:
-		return action.Answer{}, fmt.Errorf("A fact has at most %d characters. This one has %d.", maxMemoryText, length)
+		return app.Answer{}, fmt.Errorf("A fact has at most %d characters. This one has %d.", maxMemoryText, length)
 	case text == "":
-		return action.Answer{}, action.NotAllowed("Give a text.")
+		return app.Answer{}, app.NotAllowed("Give a text.")
 	}
 	if in.ID == "" {
 		in.ID = "fact-" + uuid.NewString()
 	} else if err := w.fact(s, in.ID); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	ref, _ := json.Marshal(s.Summary.Ref) // strings only
-	err = w.putFact(in.ID, map[string]any{"id": in.ID, "scope": "project", "scopeRef": wire.SubjectRef{Kind: "project", Ref: ref},
+	err = w.putFact(in.ID, map[string]any{"id": in.ID, "scope": "project", "scopeRef": event.SubjectRef{Kind: "project", Ref: ref},
 		"text": text, "kind": "fact", "source": "user", "updatedAt": w.b.o.Now().UTC().Format(time.RFC3339)})
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	w.changed(ctx, c.Who, s, map[string]any{}, []string{"memory"}, wire.VendorRefresh{})
-	return action.Answer{Summary: "The fact of " + s.Summary.Identifier + " is saved.", Data: map[string]any{"id": in.ID}}, nil
+	w.changed(ctx, c.Who, s, map[string]any{}, []string{"memory"}, vendors.VendorRefresh{})
+	return app.Answer{Summary: "The fact of " + s.Summary.Identifier + " is saved.", Data: map[string]any{"id": in.ID}}, nil
 }
 
-func (w *ProjectWrites) removeMemory(ctx context.Context, c action.Call) (action.Answer, error) {
+func (w *ProjectWrites) removeMemory(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ Project, ID string }
 	s, err := w.open(c, &in, &in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if err := w.fact(s, in.ID); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if err := w.facts().Delete(in.ID); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	w.changed(ctx, c.Who, s, map[string]any{}, []string{"memory"}, wire.VendorRefresh{})
-	return action.Answer{Summary: "The fact of " + s.Summary.Identifier + " is deleted."}, nil
+	w.changed(ctx, c.Who, s, map[string]any{}, []string{"memory"}, vendors.VendorRefresh{})
+	return app.Answer{Summary: "The fact of " + s.Summary.Identifier + " is deleted."}, nil
 }

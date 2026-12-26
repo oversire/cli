@@ -180,7 +180,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 			return action.Answer{Data: map[string]any{"runs": []map[string]any{
 				{"id": "3", "workflow": "test"}, {"id": "2", "workflow": "test"}, {"id": "1", "workflow": "lint"}}}}, nil
 		}})
-	changes := review.NewChanges(review.ChangeOptions{Board: board, Settings: set, Acts: p.book,
+	changes := review.NewChanges(review.ChangeOptions{Board: board, Docs: p.docs, Settings: set, Acts: p.book,
 		ItemOf: func(_ string, c provider.ChangeRequest) string { return c.HeadRefName },
 		Listed: func(context.Context, string) []wire.ReviewPR { return p.listed },
 		Landed: func(_ context.Context, key string, pr wire.ReviewPR, caller *wire.MergeCaller) (review.LandResult, error) {

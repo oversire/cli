@@ -187,7 +187,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board, Books: books})
 	runs := runbook.NewRuns(machines, starter, books)
-	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Settings: set, Bindings: index, Desk: desk, Runs: runs, Group: machines,
+	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Settings: set, Bindings: index, Desk: desk, Runs: runs, Group: machines,
 		Cmds: proc.Local{}, Watch: watch, Scanner: binding.NewScanner(watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, launched.book, time.Now),
 		ItemOf: func(string, provider.ChangeRequest) string { return "" }, Log: quiet})
 	runner, _, _, _ := openAutomations(automation.Deps{Board: board, Settings: set, Owns: func() bool { return true }, Log: quiet},

@@ -7,15 +7,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // EpicHit is a loaded epic with its project.
 type EpicHit struct {
 	Project Snap
-	Epic    provider.Epic
+	Epic    source.Epic
 	ShortID string
 }
 
@@ -72,13 +71,13 @@ func (b *Board) Epic(text, project string) (EpicHit, error) {
 		if project != "" {
 			more = "Give more characters."
 		}
-		return EpicHit{}, action.NotAllowed("%s matches %d epics: %s. %s", text, len(hits), labels(hits, true), more)
+		return EpicHit{}, app.NotAllowed("%s matches %d epics: %s. %s", text, len(hits), labels(hits, true), more)
 	case project == "":
-		return EpicHit{}, action.NotAllowed("No loaded project has an epic %s.", text)
+		return EpicHit{}, app.NotAllowed("No loaded project has an epic %s.", text)
 	case len(all) == 0:
-		return EpicHit{}, action.NotAllowed("%s has no epics.", pool[0].Summary.Identifier)
+		return EpicHit{}, app.NotAllowed("%s has no epics.", pool[0].Summary.Identifier)
 	}
-	return EpicHit{}, action.NotAllowed("%s has no epic %s. It has: %s.", pool[0].Summary.Identifier, text, labels(all, false))
+	return EpicHit{}, app.NotAllowed("%s has no epic %s. It has: %s.", pool[0].Summary.Identifier, text, labels(all, false))
 }
 
 // findEpics matches the full id, the key, the tail of the id (4 or more hex characters) or the title. The first of
@@ -89,14 +88,14 @@ func findEpics(all []EpicHit, text string) []EpicHit {
 		return nil
 	}
 	tail, isHex := hexID(q)
-	for _, match := range []func(provider.Epic) bool{
-		func(e provider.Epic) bool { return strings.EqualFold(e.ID, q) },
-		func(e provider.Epic) bool { return strings.EqualFold(e.Key, q) },
-		func(e provider.Epic) bool {
+	for _, match := range []func(source.Epic) bool{
+		func(e source.Epic) bool { return strings.EqualFold(e.ID, q) },
+		func(e source.Epic) bool { return strings.EqualFold(e.Key, q) },
+		func(e source.Epic) bool {
 			h, ok := hexID(e.ID)
 			return ok && isHex && len(tail) >= 4 && strings.HasSuffix(h, tail)
 		},
-		func(e provider.Epic) bool { return strings.EqualFold(e.Title, q) },
+		func(e source.Epic) bool { return strings.EqualFold(e.Title, q) },
 	} {
 		var hits []EpicHit
 		for _, h := range all {
@@ -117,7 +116,7 @@ func hexID(id string) (string, bool) {
 	return h, h != "" && strings.Trim(h, "0123456789abcdef") == ""
 }
 
-func epicSlot(e provider.Epic) string { return e.Project.Account.ID + "/" + e.Project.ID + "|" + e.ID }
+func epicSlot(e source.Epic) string { return e.Project.Account.ID + "/" + e.Project.ID + "|" + e.ID }
 
 // shortIDs gives the short ID of each loaded epic: the vendor key, else the tail of the native id. A tail starts with
 // 6 characters and grows until no other epic of any project has it.
@@ -188,15 +187,15 @@ type rollup struct {
 
 // rollup counts the members. The counts of the vendor win. Late: the target date is before today, the epic is not
 // closed and an item is open.
-func (s Snap) rollup(e provider.Epic, today int) rollup {
+func (s Snap) rollup(e source.Epic, today int) rollup {
 	var r rollup
 	for _, m := range s.members(e.ID) {
 		r.total++
 		if s.Closed(m.status) {
 			r.done++
 		}
-		if o, ok := s.option(m.status); ok {
-			if c := s.category(o); c == provider.StatusProgress || c == provider.StatusReview {
+		if o, ok := s.Option(m.status); ok {
+			if c := s.category(o); c == source.StatusProgress || c == source.StatusReview {
 				r.started++
 			}
 		}
@@ -213,7 +212,7 @@ func (s Snap) rollup(e provider.Epic, today int) rollup {
 }
 
 // Progress counts the open members of an epic. An epic is ready to close when it is open and all its members are done.
-func (s Snap) Progress(e provider.Epic) (open int, readyToClose bool) {
+func (s Snap) Progress(e source.Epic) (open int, readyToClose bool) {
 	r := s.rollup(e, 0) // the day counts only for the late days
 	return r.open, r.readyToClose
 }
@@ -221,16 +220,16 @@ func (s Snap) Progress(e provider.Epic) (open int, readyToClose bool) {
 // nextReady gives the loaded items of an epic that can start: open, not in progress or review, not blocked. Priority
 // first, then the page order.
 func (s Snap) nextReady(epic string, blocked map[string]bool) []string {
-	ready := slices.DeleteFunc(s.Sorted(), func(i provider.Item) bool {
-		c := s.group(i.StatusOptionID)
-		return i.EpicID != epic || blocked[i.ID] || c == provider.StatusProgress || c == provider.StatusReview || c == provider.StatusDone
+	ready := slices.DeleteFunc(s.Sorted(), func(i source.Item) bool {
+		c := s.Group(i.StatusOptionID)
+		return i.EpicID != epic || blocked[i.ID] || c == source.StatusProgress || c == source.StatusReview || c == source.StatusDone
 	})
-	rank := func(i provider.Item) int {
-		p := i.Fields[provider.FieldPriority]
-		n := slices.IndexFunc(provider.Priorities, func(o provider.StatusOption) bool { return o.ID == strings.ToLower(p) || o.Name == p })
-		return cmp.Or(n+1, len(provider.Priorities)+1)
+	rank := func(i source.Item) int {
+		p := i.Fields[source.FieldPriority]
+		n := slices.IndexFunc(source.Priorities, func(o source.StatusOption) bool { return o.ID == strings.ToLower(p) || o.Name == p })
+		return cmp.Or(n+1, len(source.Priorities)+1)
 	}
-	slices.SortStableFunc(ready, func(a, b provider.Item) int { return cmp.Compare(rank(a), rank(b)) })
+	slices.SortStableFunc(ready, func(a, b source.Item) int { return cmp.Compare(rank(a), rank(b)) })
 	keys := []string{}
 	for _, i := range ready {
 		keys = append(keys, i.Key)
@@ -250,17 +249,19 @@ func NewEpicReads(b *Board, rel *Relations, sig func() Signals) *EpicReads {
 }
 
 // Actions gives the entries of the table.
-func (r *EpicReads) Actions() []action.Spec {
-	arg := func(name, help string) action.Arg { return action.Arg{Name: name, Type: action.String, Help: help} }
+func (r *EpicReads) Actions() []app.Action {
+	arg := func(name, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: app.ArgString, Help: help}
+	}
 	project := arg("project", "The project identifier, for example OVERSIRE.")
 	anyProject := arg("project", project.Help+" Optional: without it, the search covers all projects.")
 	epic := arg("epic", "The short ID, the id, the key or the title of the epic.")
 	required := epic
 	required.Required = true
-	read := func(id, title, command, help string, run func(context.Context, action.Call) (action.Answer, error), args ...action.Arg) action.Spec {
-		return action.Spec{ID: id, Title: title, Kind: action.Read, Command: command, Help: help, Args: args, Run: run}
+	read := func(id, title, command, help string, run func(context.Context, app.Call) (app.Answer, error), args ...app.ActionArg) app.Action {
+		return app.Action{ID: id, Title: title, Kind: app.ActionRead, Command: command, Help: help, Args: args, Run: run}
 	}
-	return []action.Spec{
+	return []app.Action{
 		read("epic.list", "List epics", "epic list",
 			"Lists the epics of a project, or of all projects, with the progress, the late days and the next items to start.", r.list, project),
 		read("epic.show", "Show epic", "epic show",
@@ -283,33 +284,33 @@ type epicArgs struct {
 	Key     string `json:"key"`
 }
 
-func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error) {
+func (r *EpicReads) list(_ context.Context, c app.Call) (app.Answer, error) {
 	var in epicArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	var projects []Snap
 	if in.Project == "" {
 		all, err := r.b.Projects()
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		projects = all
 	} else {
 		s, err := r.b.Project(in.Project)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		projects = []Snap{s}
 	}
-	ids, outside, today := r.b.shortIDs(), r.b.outside(), civilDay(r.b.o.Now())
+	ids, outside, today := r.b.shortIDs(), r.b.Outside(), civilDay(r.b.o.Now())
 	rows := []map[string]any{}
 	for _, s := range projects {
 		blocked := map[string]bool{}
 		for _, i := range s.Items {
 			relations, _ := r.rel.Of(i.Key)
 			for _, x := range relations {
-				if done, _ := outside(strings.ToUpper(x.Item.Key)); x.Kind == wire.RelBlockedBy && !done {
+				if done, _ := outside(strings.ToUpper(x.Item.Key)); x.Kind == source.RelBlockedBy && !done {
 					blocked[i.ID] = true
 				}
 			}
@@ -321,7 +322,7 @@ func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error
 				"started": p.started, "total": p.total, "done": p.done}
 			s.owner(e, row)
 			if !e.TargetDate.IsZero() {
-				row["targetDate"] = stamp(e.TargetDate)
+				row["targetDate"] = Stamp(e.TargetDate)
 			}
 			if p.lateDays > 0 {
 				row["lateDays"] = p.lateDays
@@ -335,7 +336,7 @@ func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error
 			rows = append(rows, row)
 		}
 	}
-	return action.Answer{Summary: count(len(rows), "epic") + ".", Data: rows}, nil
+	return app.Answer{Summary: count(len(rows), "epic") + ".", Data: rows}, nil
 }
 
 // planOf loads the relations of the plan, then builds it.
@@ -346,41 +347,41 @@ func (r *EpicReads) planOf(ctx context.Context, s Snap, scope PlanScope) (Plan, 
 	return r.b.Plan(s, scope, r.rel, r.sig()), nil
 }
 
-func (r *EpicReads) show(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *EpicReads) show(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in epicArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	hit, err := r.b.Epic(in.Epic, in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	p, err := r.planOf(ctx, hit.Project, PlanScope{Epic: &hit.Epic})
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	data := p.EpicJSON(hit.ShortID)
 	hit.Project.owner(hit.Epic, data)
-	return action.Answer{Summary: p.EpicText(), Data: data}, nil
+	return app.Answer{Summary: p.EpicText(), Data: data}, nil
 }
 
 // owner adds the event key, the lead and mine of an epic. An epic is yours when you lead it or one of its items is yours.
-func (s Snap) owner(e provider.Epic, row map[string]any) {
+func (s Snap) owner(e source.Epic, row map[string]any) {
 	row["eventKey"] = e.EventKey()
 	if e.Lead != "" {
 		row["lead"] = e.Lead
 	}
-	if s.mine(e.Lead) || slices.ContainsFunc(s.Items, func(i provider.Item) bool {
+	if s.mine(e.Lead) || slices.ContainsFunc(s.Items, func(i source.Item) bool {
 		return i.EpicID == e.ID && (s.mine(i.Author) || slices.ContainsFunc(i.Assignees, s.mine))
 	}) {
 		row["mine"] = true
 	}
 }
 
-func (r *EpicReads) plan(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *EpicReads) plan(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in epicArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	var s Snap
 	var scope PlanScope
@@ -388,67 +389,67 @@ func (r *EpicReads) plan(ctx context.Context, c action.Call) (action.Answer, err
 	case in.Epic != "":
 		hit, err := r.b.Epic(in.Epic, in.Project)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		s, scope.Epic = hit.Project, &hit.Epic
 	case in.Project == "":
-		return action.Answer{}, action.NotAllowed("Give the project or an epic.")
+		return app.Answer{}, app.NotAllowed("Give the project or an epic.")
 	default:
 		var err error
 		if s, err = r.b.Project(in.Project); err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 	}
 	p, err := r.planOf(ctx, s, scope)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	return action.Answer{Summary: p.PlanText(), Data: p.PlanJSON(r.b.shortIDs())}, nil
+	return app.Answer{Summary: p.PlanText(), Data: p.PlanJSON(r.b.shortIDs())}, nil
 }
 
-func (r *EpicReads) scope(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *EpicReads) scope(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in epicArgs
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	switch {
 	case in.Epic == "" && in.Key == "":
-		return action.Answer{}, action.NotAllowed("Give an epic or the key of a parent item.")
+		return app.Answer{}, app.NotAllowed("Give an epic or the key of a parent item.")
 	case in.Epic != "" && in.Key != "":
-		return action.Answer{}, action.NotAllowed("Give an epic or a key, not both.")
+		return app.Answer{}, app.NotAllowed("Give an epic or a key, not both.")
 	}
-	answer := func(s Snap, scope PlanScope, shortID string) (action.Answer, error) {
+	answer := func(s Snap, scope PlanScope, shortID string) (app.Answer, error) {
 		p, err := r.planOf(ctx, s, scope)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
-		return action.Answer{Summary: p.ScopeText(), Data: p.ScopeJSON(shortID)}, nil
+		return app.Answer{Summary: p.ScopeText(), Data: p.ScopeJSON(shortID)}, nil
 	}
 	if in.Epic != "" {
 		hit, err := r.b.Epic(in.Epic, in.Project)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		return answer(hit.Project, PlanScope{Epic: &hit.Epic}, hit.ShortID)
 	}
 	// A key that names an epic (a Jira key) is that epic.
 	projects, err := r.b.Projects()
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	for _, s := range projects {
-		if n := slices.IndexFunc(s.Epics, func(e provider.Epic) bool { return strings.EqualFold(e.Key, in.Key) }); n >= 0 {
+		if n := slices.IndexFunc(s.Epics, func(e source.Epic) bool { return strings.EqualFold(e.Key, in.Key) }); n >= 0 {
 			e := s.Epics[n]
 			return answer(s, PlanScope{Epic: &e}, r.b.shortIDs()[epicSlot(e)])
 		}
 	}
 	it, err := r.b.Item(in.Key)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	s := withCategories(it.Project, r.b.o.Settings.Now())
+	s := WithCategories(it.Project, r.b.o.Settings.Now())
 	if !s.OpenBelow()[it.Item.ID] {
-		return action.Answer{}, action.NotAllowed("%s is one ticket. A run of one ticket is a Ship.", it.Item.Key)
+		return app.Answer{}, app.NotAllowed("%s is one ticket. A run of one ticket is a Ship.", it.Item.Key)
 	}
 	return answer(s, PlanScope{Parent: &it.Item}, "")
 }

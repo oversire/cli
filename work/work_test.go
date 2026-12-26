@@ -196,7 +196,7 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 	r.book.Add(writes.Intake.Actions()...)
 	r.book.Add(writes.Items.Actions()...)
 	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
-	r.book.Add(work.NewPeople(r.board, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
+	r.book.Add(work.NewPeople(r.board, r.docs, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
 }
 
 // track adds a repo to the tracked repos.

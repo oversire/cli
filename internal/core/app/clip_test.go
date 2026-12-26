@@ -1,4 +1,4 @@
-package server_test
+package app_test
 
 import (
 	"encoding/json"
@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The cases of testClipKeepsSmallValuesAndCutsLargeOnes in the app.
-func TestClip(t *testing.T) {
+func TestClipData(t *testing.T) {
 	list := make([]string, 500)
 	for n := range list {
 		list[n] = fmt.Sprintf("entry %d", n)
@@ -28,7 +28,7 @@ func TestClip(t *testing.T) {
 			cut: "body: text cut", key: "SLING-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := json.Marshal(server.Clip(tc.data, tc.limit))
+			got, err := json.Marshal(app.ClipData(tc.data, tc.limit))
 			if err != nil || len(got) > tc.limit {
 				t.Fatalf("%d bytes, %v", len(got), err)
 			}

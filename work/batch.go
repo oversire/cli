@@ -15,12 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	twork "github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -49,8 +50,8 @@ type Writes struct {
 }
 
 // specs gives the actions of a batch by id.
-func (w Writes) specs() map[string]action.Spec {
-	out := map[string]action.Spec{}
+func (w Writes) specs() map[string]app.Action {
+	out := map[string]app.Action{}
 	for _, s := range slices.Concat(w.Items.Actions(), w.Epics.Actions(), w.Intake.Actions(), w.Creates.Actions()) {
 		if slices.Contains(batchActions, s.ID) {
 			out[s.ID] = s
@@ -71,29 +72,29 @@ type Batches struct {
 	b     *Board
 	w     Writes
 	r     Receipts
-	specs map[string]action.Spec
+	specs map[string]app.Action
 }
 
 func NewBatches(b *Board, w Writes, r Receipts) *Batches { return &Batches{b, w, r, w.specs()} }
 
 // Actions gives the entries of the table.
-func (x *Batches) Actions() []action.Spec {
-	return []action.Spec{{ID: "item.batch", Title: "Batch", Kind: action.Change, Command: "item batch",
+func (x *Batches) Actions() []app.Action {
+	return []app.Action{{ID: "item.batch", Title: "Batch", Kind: app.ActionChange, Command: "item batch",
 		Help: "Makes many changes of items, epics and intake in one call. For a project in OverSire all are made or none. " +
 			"Send the same batch again to get the same answer, with no second change.",
 		Args: batchArgs(), Run: x.b.whole("item.batch", x.run)}}
 }
 
-func batchArgs() []action.Arg {
-	return []action.Arg{
-		{Name: "id", Type: action.String, Required: true, Help: "An id of 8 to 64 characters. The answer stays with it for 7 days."},
-		{Name: "calls", Type: action.Objects, Required: true, Help: fmt.Sprintf("At most %d calls, in their order.", maxBatch),
-			Fields: []action.Arg{
-				{Name: "action", Type: action.String, Required: true, Help: "One of: " + strings.Join(batchActions, ", ") + "."},
-				{Name: "args", Type: action.Object, Help: "The args of the action. `@name` is what an earlier call made."},
-				{Name: "as", Type: action.String, Help: "A name for the item or the epic that the call makes."},
+func batchArgs() []app.ActionArg {
+	return []app.ActionArg{
+		{Name: "id", Type: app.ArgString, Required: true, Help: "An id of 8 to 64 characters. The answer stays with it for 7 days."},
+		{Name: "calls", Type: app.ArgObjects, Required: true, Help: fmt.Sprintf("At most %d calls, in their order.", maxBatch),
+			Fields: []app.ActionArg{
+				{Name: "action", Type: app.ArgString, Required: true, Help: "One of: " + strings.Join(batchActions, ", ") + "."},
+				{Name: "args", Type: app.ArgObject, Help: "The args of the action. `@name` is what an earlier call made."},
+				{Name: "as", Type: app.ArgString, Help: "A name for the item or the epic that the call makes."},
 			}},
-		{Name: "dryRun", Type: action.Bool, Help: "True does the checks and changes nothing."},
+		{Name: "dryRun", Type: app.ArgBool, Help: "True does the checks and changes nothing."},
 	}
 }
 
@@ -109,7 +110,7 @@ type batch struct {
 	Calls  []batchCall `json:"calls"`
 	DryRun bool        `json:"dryRun"`
 
-	who  server.Who
+	who  event.Actor
 	hash string  // of the calls
 	uses [][]int // for each call, the calls whose names it has
 }
@@ -149,7 +150,7 @@ func (in *batch) answer(atomic bool) batchAnswer {
 }
 
 // done marks each call that did not fail as ok, with what its operations made.
-func (a *batchAnswer) done(results []provider.OpResult) {
+func (a *batchAnswer) done(results []source.OpResult) {
 	for i := range a.Results {
 		if a.Results[i].Status != "failed" {
 			a.Results[i].Status = "ok"
@@ -167,7 +168,7 @@ func (a *batchAnswer) done(results []provider.OpResult) {
 }
 
 // reply is the answer of the action. It fails when a call is not done.
-func (a batchAnswer) reply(dryRun bool) (action.Answer, error) {
+func (a batchAnswer) reply(dryRun bool) (app.Answer, error) {
 	done, failed := 0, -1
 	for i, r := range a.Results {
 		switch r.Status {
@@ -188,7 +189,7 @@ func (a batchAnswer) reply(dryRun bool) (action.Answer, error) {
 		a.Applied = done
 	}
 	if done == len(a.Results) {
-		return action.Answer{Summary: summary, Data: a}, nil
+		return app.Answer{Summary: summary, Data: a}, nil
 	}
 	text := fmt.Sprintf("%d of %d calls are not done.", len(a.Results)-done, len(a.Results))
 	if failed >= 0 {
@@ -198,21 +199,21 @@ func (a batchAnswer) reply(dryRun bool) (action.Answer, error) {
 	if a.More {
 		text += " Send the same batch again."
 	}
-	return action.Answer{Data: a}, errors.New(text)
+	return app.Answer{Data: a}, errors.New(text)
 }
 
-func (x *Batches) run(ctx context.Context, c action.Call) (action.Answer, error) {
+func (x *Batches) run(ctx context.Context, c app.Call) (app.Answer, error) {
 	in, err := x.read(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	account, err := x.account(in)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	p, err := x.b.o.Vendors.Provider(ctx, account)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	var out batchAnswer
 	if t, ok := p.(storeTracker); ok {
@@ -221,37 +222,37 @@ func (x *Batches) run(ctx context.Context, c action.Call) (action.Answer, error)
 		out, err = x.inTurn(ctx, in)
 	}
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	return out.reply(in.DryRun)
 }
 
 // read gives the batch of the call. It refuses all that no call of it can put right.
-func (x *Batches) read(c action.Call) (*batch, error) {
-	if err := action.Check(batchArgs(), c.Args); err != nil {
-		return nil, action.NotAllowed("%s", err)
+func (x *Batches) read(c app.Call) (*batch, error) {
+	if err := app.CheckArgs(batchArgs(), c.Args); err != nil {
+		return nil, app.NotAllowed("%s", err)
 	}
 	in := &batch{who: c.Who}
 	if err := c.Decode(in); err != nil {
 		return nil, err
 	}
 	if n := len(in.ID); n < 8 || n > 64 {
-		return nil, action.NotAllowed("Give an id of 8 to 64 characters.")
+		return nil, app.NotAllowed("Give an id of 8 to 64 characters.")
 	}
 	if n := len(in.Calls); n == 0 || n > maxBatch {
-		return nil, action.NotAllowed("Give 1 to %d calls. The batch has %d.", maxBatch, n)
+		return nil, app.NotAllowed("Give 1 to %d calls. The batch has %d.", maxBatch, n)
 	}
 	taken, names := map[string]bool{}, map[string]int{} // names: the calls that make a thing
 	in.uses = make([][]int, len(in.Calls))
 	for i, call := range in.Calls {
 		refuse := func(format string, a ...any) error {
-			return action.NotAllowed("Call %d (%s): %s", i+1, call.Action, fmt.Sprintf(format, a...))
+			return app.NotAllowed("Call %d (%s): %s", i+1, call.Action, fmt.Sprintf(format, a...))
 		}
 		spec, ok := x.specs[call.Action]
 		if !ok {
 			return nil, refuse("a batch cannot do this action.")
 		}
-		if spec.HumanOnly && c.Who.Type == wire.ActorAgent {
+		if spec.HumanOnly && c.Who.Type == event.ActorAgent {
 			return nil, refuse("an agent cannot run it.")
 		}
 		for _, name := range []string{"worktree", "machine", "branch", "shareParentGroup"} {
@@ -263,16 +264,16 @@ func (x *Batches) read(c action.Call) (*batch, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := action.Check(spec.Args, raw); err != nil {
+		if err := app.CheckArgs(spec.Args, raw); err != nil {
 			return nil, refuse("%s", err)
 		}
-		if _, err := named(call.Args, func(name string) (wire.ItemRef, error) {
+		if _, err := named(call.Args, func(name string) (session.ItemRef, error) {
 			n, ok := names[name]
 			if !ok {
-				return wire.ItemRef{}, refuse("no earlier call makes @%s.", name)
+				return session.ItemRef{}, refuse("no earlier call makes @%s.", name)
 			}
 			in.uses[i] = append(in.uses[i], n)
-			return wire.ItemRef{}, nil
+			return session.ItemRef{}, nil
 		}); err != nil {
 			return nil, err
 		}
@@ -294,27 +295,27 @@ func (x *Batches) read(c action.Call) (*batch, error) {
 }
 
 // named gives a copy of args with each "@name" changed to what made gives for the name.
-func named(args map[string]any, made func(string) (wire.ItemRef, error)) (map[string]any, error) {
+func named(args map[string]any, made func(string) (session.ItemRef, error)) (map[string]any, error) {
 	var failed error
-	find := func(v any) (wire.ItemRef, bool) {
+	find := func(v any) (session.ItemRef, bool) {
 		text, _ := v.(string)
 		name, ok := strings.CutPrefix(text, "@")
 		if !ok {
-			return wire.ItemRef{}, false
+			return session.ItemRef{}, false
 		}
 		ref, err := made(name)
 		failed = cmp.Or(failed, err)
 		return ref, true
 	}
-	key := func(r wire.ItemRef) string { return r.Key }
-	id := func(r wire.ItemRef) string { return r.ID }
-	put := func(m map[string]any, arg string, of func(wire.ItemRef) string) {
+	key := func(r session.ItemRef) string { return r.Key }
+	id := func(r session.ItemRef) string { return r.ID }
+	put := func(m map[string]any, arg string, of func(session.ItemRef) string) {
 		if ref, ok := find(m[arg]); ok {
 			m[arg] = of(ref)
 		}
 	}
 	out := maps.Clone(args)
-	for arg, of := range map[string]func(wire.ItemRef) string{"key": key, "other": key, "of": key, "parent": key, "id": id, "epic": id} {
+	for arg, of := range map[string]func(session.ItemRef) string{"key": key, "other": key, "of": key, "parent": key, "id": id, "epic": id} {
 		put(out, arg, of)
 	}
 	if keys, ok := out["keys"].([]any); ok {
@@ -352,8 +353,8 @@ func named(args map[string]any, made func(string) (wire.ItemRef, error)) (map[st
 }
 
 // targets gives the accounts of the projects, items and epics that the args name. It skips a name of the batch.
-func (x *Batches) targets(args map[string]any) (map[string]wire.AccountID, error) {
-	out := map[string]wire.AccountID{}
+func (x *Batches) targets(args map[string]any) (map[string]vendors.AccountID, error) {
+	out := map[string]vendors.AccountID{}
 	var failed error
 	text := func(v any) string {
 		s, _ := v.(string)
@@ -391,45 +392,45 @@ func (x *Batches) targets(args map[string]any) (map[string]wire.AccountID, error
 
 // account gives the one tracker account of the batch. The call of a target that is not loaded fails in its turn. A
 // batch with no loaded target is for the built-in store.
-func (x *Batches) account(in *batch) (wire.AccountID, error) {
-	var first wire.AccountID
+func (x *Batches) account(in *batch) (vendors.AccountID, error) {
+	var first vendors.AccountID
 	at := ""
 	for _, call := range in.Calls {
 		targets, _ := x.targets(call.Args)
 		for _, name := range slices.Sorted(maps.Keys(targets)) {
 			a := targets[name]
 			if at != "" && a != first {
-				return first, action.NotAllowed("A batch writes to one tracker account. %s is in %s:%s, %s is in %s:%s.",
+				return first, app.NotAllowed("A batch writes to one tracker account. %s is in %s:%s, %s is in %s:%s.",
 					at, first.Provider, first.ID, name, a.Provider, a.ID)
 			}
 			first, at = a, name
 		}
 	}
 	if at == "" {
-		return wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}, nil
+		return vendors.AccountID{Provider: vendors.BuiltinID, ID: vendors.BuiltinAccount}, nil
 	}
 	return first, nil
 }
 
 // call runs one call of the batch on the board of specs, and keeps what it made under its name.
-func (x *Batches) call(ctx context.Context, b *Board, specs map[string]action.Spec, in *batch, call batchCall,
-	made map[string]wire.ItemRef) (action.Answer, map[string]any, error) {
-	args, err := named(call.Args, func(name string) (wire.ItemRef, error) { return made[name], nil })
+func (x *Batches) call(ctx context.Context, b *Board, specs map[string]app.Action, in *batch, call batchCall,
+	made map[string]session.ItemRef) (app.Answer, map[string]any, error) {
+	args, err := named(call.Args, func(name string) (session.ItemRef, error) { return made[name], nil })
 	if err != nil {
-		return action.Answer{}, nil, err
+		return app.Answer{}, nil, err
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return action.Answer{}, nil, err
+		return app.Answer{}, nil, err
 	}
-	a, err := specs[call.Action].Run(ctx, action.Call{Who: in.who, Args: raw})
+	a, err := specs[call.Action].Run(ctx, app.Call{Who: in.who, Args: raw})
 	if err != nil || call.As == "" || !strings.HasSuffix(call.Action, ".create") {
 		return a, args, err
 	}
 	project, _ := args["project"].(string)
 	s, err := b.Project(project)
 	data, _ := a.Data.(map[string]any)
-	ref := wire.ItemRef{Project: s.Summary.Ref}
+	ref := session.ItemRef{Project: s.Summary.Ref}
 	ref.ID, _ = data["id"].(string)
 	ref.Key, _ = data["key"].(string)
 	made[call.As] = ref
@@ -439,12 +440,12 @@ func (x *Batches) call(ctx context.Context, b *Board, specs map[string]action.Sp
 // together runs all calls on a draft, then writes their operations in one step.
 func (x *Batches) together(ctx context.Context, in *batch, t storeTracker) (batchAnswer, error) {
 	out := in.answer(true)
-	ask := provider.Batch{ID: in.ID, Caller: in.caller(), Hash: in.hash}
+	ask := source.Batch{ID: in.ID, Caller: in.caller(), Hash: in.hash}
 	// apply writes, and tells the call that stopped it.
-	apply := func() ([]provider.OpResult, error) {
+	apply := func() ([]source.OpResult, error) {
 		results, replayed, err := t.Apply(ctx, ask)
-		if errors.Is(err, provider.ErrOtherBatch) {
-			return nil, action.NotAllowed(otherBatch, in.ID)
+		if errors.Is(err, vendors.ErrOtherBatch) {
+			return nil, app.NotAllowed(otherBatch, in.ID)
 		}
 		out.Replayed = replayed
 		return results, err
@@ -458,7 +459,7 @@ func (x *Batches) together(ctx context.Context, in *batch, t storeTracker) (batc
 	}
 	d, rec := x.b.draft(t)
 	specs := Writes{NewItemWrites(d, x.w.Items.rel), NewEpicWrites(d), &IntakeWrites{d, noFolders{}}, &Creates{d, noFolders{}}}.specs()
-	made := map[string]wire.ItemRef{}
+	made := map[string]session.ItemRef{}
 	failed := -1
 	for i, call := range in.Calls {
 		rec.call, rec.as = i, cmp.Or(call.As, ":"+strconv.Itoa(i))
@@ -472,14 +473,14 @@ func (x *Batches) together(ctx context.Context, in *batch, t storeTracker) (batc
 		}
 	}
 	if n := len(rec.ops); n > maxBatch {
-		return out, action.NotAllowed("The calls give %d operations. The limit is %d.", n, maxBatch)
+		return out, app.NotAllowed("The calls give %d operations. The limit is %d.", n, maxBatch)
 	}
-	var results []provider.OpResult
+	var results []source.OpResult
 	if len(rec.ops) > 0 && (failed < 0 || in.DryRun) {
 		ask.DryRun, ask.Ops = in.DryRun, rec.ops
 		var err error
 		results, err = apply()
-		if stopped, ok := errors.AsType[*provider.OpError](err); ok {
+		if stopped, ok := errors.AsType[*source.OpError](err); ok {
 			failed = rec.ops[stopped.Index].Call
 			out.Results[failed].fail(stopped.Err)
 		} else if err != nil {
@@ -501,12 +502,12 @@ func (x *Batches) together(ctx context.Context, in *batch, t storeTracker) (batc
 }
 
 // settle follows a written batch: one read of each project, then the folders of the new items.
-func (x *Batches) settle(ctx context.Context, who server.Who, ops []provider.Op, results []provider.OpResult, out *batchAnswer) {
-	var read []wire.ProjectRef
+func (x *Batches) settle(ctx context.Context, who event.Actor, ops []source.Op, results []source.OpResult, out *batchAnswer) {
+	var read []session.ProjectRef
 	var related []string
 	keys := map[string]string{} // by "@name"
 	for i, op := range ops {
-		projects := []wire.ProjectRef{op.Project, op.Item.Project, op.Epic.Project}
+		projects := []session.ProjectRef{op.Project, op.Item.Project, op.Epic.Project}
 		if op.Relate != nil {
 			related = append(related, results[i].Ref.Key)
 			for _, r := range slices.Concat(op.Relate.Add, op.Relate.Remove) {
@@ -523,7 +524,7 @@ func (x *Batches) settle(ctx context.Context, who server.Who, ops []provider.Op,
 			keys["@"+op.As] = results[i].Ref.Key
 		}
 	}
-	x.b.Wrote(ctx, who, "", nil, wire.VendorRefresh{Projects: read, Wait: batchRead})
+	x.b.Wrote(ctx, who, "", nil, vendors.VendorRefresh{Projects: read, Wait: batchRead})
 	if related != nil {
 		x.w.Items.rel.Forget(related...)
 	}
@@ -537,10 +538,10 @@ func (x *Batches) settle(ctx context.Context, who server.Who, ops []provider.Op,
 				p, _ := Snap{ProjectSnapshot: s}.item(op.Create.Parent)
 				parent = p.Key
 			}
-			subject := binding.Subject{Key: results[i].Ref.Key, Title: op.Create.Title, Parent: parent, Project: op.Project}
-			_, err = x.w.Creates.binder.Bind(ctx, who, subject, binding.Request{}, "create")
+			subject := twork.Subject{Key: results[i].Ref.Key, Title: op.Create.Title, Parent: parent, Project: op.Project}
+			_, err = x.w.Creates.binder.Bind(ctx, who, subject, twork.Request{}, "create")
 		case op.Triage != nil && op.Triage.Kind == "accept":
-			subject := binding.Subject{Key: results[i].Ref.Key, Title: op.Intake.Name, Project: op.Item.Project}
+			subject := twork.Subject{Key: results[i].Ref.Key, Title: op.Intake.Name, Project: op.Item.Project}
 			_, err = x.w.Intake.binder.Ensure(ctx, who, subject, "intake")
 		}
 		if err != nil {
@@ -550,8 +551,8 @@ func (x *Batches) settle(ctx context.Context, who server.Who, ops []provider.Op,
 }
 
 // addProject adds p to the list when it is a project that the list does not have.
-func addProject(list []wire.ProjectRef, p wire.ProjectRef) []wire.ProjectRef {
-	if p.ID == "" || slices.ContainsFunc(list, func(x wire.ProjectRef) bool { return x.StoreKey() == p.StoreKey() }) {
+func addProject(list []session.ProjectRef, p session.ProjectRef) []session.ProjectRef {
+	if p.ID == "" || slices.ContainsFunc(list, func(x session.ProjectRef) bool { return x.StoreKey() == p.StoreKey() }) {
 		return list
 	}
 	return append(list, p)
@@ -563,10 +564,10 @@ type linkedKey struct{}
 type linkedRun struct {
 	id   string
 	call int
-	read []wire.ProjectRef
+	read []session.ProjectRef
 }
 
-func (r *linkedRun) later(projects []wire.ProjectRef) {
+func (r *linkedRun) later(projects []session.ProjectRef) {
 	for _, p := range projects {
 		r.read = addProject(r.read, p)
 	}
@@ -574,8 +575,8 @@ func (r *linkedRun) later(projects []wire.ProjectRef) {
 
 // progress is what the receipt of a linked batch keeps.
 type progress struct {
-	Results []batchResult           `json:"results"`
-	Made    map[string]wire.ItemRef `json:"made"`
+	Results []batchResult              `json:"results"`
+	Made    map[string]session.ItemRef `json:"made"`
 }
 
 // inTurn runs the calls one after the other. The receipt keeps each result, so a second send goes on and makes no call
@@ -591,7 +592,7 @@ func (x *Batches) inTurn(ctx context.Context, in *batch) (batchAnswer, error) {
 		}
 		return out, nil
 	}
-	kept := progress{Results: out.Results, Made: map[string]wire.ItemRef{}}
+	kept := progress{Results: out.Results, Made: map[string]session.ItemRef{}}
 	receipt, err := x.r.Receipt(ctx, in.caller(), in.ID)
 	out.Replayed = err == nil
 	switch {
@@ -600,7 +601,7 @@ func (x *Batches) inTurn(ctx context.Context, in *batch) (batchAnswer, error) {
 	case err != nil:
 		return out, err
 	case receipt.Hash != in.hash:
-		return out, action.NotAllowed(otherBatch, in.ID)
+		return out, app.NotAllowed(otherBatch, in.ID)
 	default:
 		if err := json.Unmarshal(receipt.Body, &kept); err != nil {
 			return out, fmt.Errorf("work: batch %s: %w", in.ID, err)
@@ -655,13 +656,13 @@ func (x *Batches) inTurn(ctx context.Context, in *batch) (batchAnswer, error) {
 			return out, err
 		}
 	}
-	x.b.Wrote(ctx, in.who, "", nil, wire.VendorRefresh{Projects: run.read})
+	x.b.Wrote(ctx, in.who, "", nil, vendors.VendorRefresh{Projects: run.read})
 	out.Results = kept.Results
 	return out, nil
 }
 
 // note puts the result of a done call of a linked batch.
-func (x *Batches) note(res *batchResult, call batchCall, args map[string]any, a action.Answer) {
+func (x *Batches) note(res *batchResult, call batchCall, args map[string]any, a app.Answer) {
 	res.Status = "ok"
 	data, _ := a.Data.(map[string]any)
 	key, _ := data["key"].(string)
@@ -676,7 +677,7 @@ func (x *Batches) note(res *batchResult, call batchCall, args map[string]any, a 
 		}
 	case "intake.create": // a later call of the batch finds it before the read
 		project, _ := args["project"].(string)
-		entry, ok := data["intake"].(provider.IntakeItem)
+		entry, ok := data["intake"].(source.IntakeItem)
 		if s, err := x.b.Project(project); err == nil && ok {
 			x.b.showIntake(s.Summary.Ref, entry)
 		}

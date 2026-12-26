@@ -9,6 +9,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // CIOps serves the CI operations of the daemon as actions.
@@ -203,5 +204,5 @@ func (c *CIOps) listAction(_ context.Context, _ Call, a ciArgs) (Answer, error) 
 	if a.Failed {
 		text += " failing"
 	}
-	return Answer{Summary: text + ".", Data: Clip(map[string]any{"runs": rows, "total": total}, ReadLimit)}, nil
+	return Answer{Summary: text + ".", Data: app.ClipData(map[string]any{"runs": rows, "total": total}, app.ReadLimit)}, nil
 }

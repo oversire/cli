@@ -9,15 +9,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/internal/code/binding"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	twork "github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // triageWords are the words of the failure of each triage.
-var triageWords = map[provider.IntakeActionKind]string{
+var triageWords = map[source.IntakeActionKind]string{
 	"accept": "accept", "decline": "decline", "snooze": "snooze", "duplicate": "mark as duplicate", "delete": "delete",
 	"pending": "put the item back in the intake", "update": "write the changes",
 }
@@ -25,63 +26,63 @@ var triageWords = map[provider.IntakeActionKind]string{
 // IntakeWrites makes and triages intake items (OVERSIRE-1266).
 type IntakeWrites struct {
 	b      *Board
-	binder folderBinder
+	binder Branches
 }
 
-func NewIntakeWrites(b *Board, binder *binding.Binder) *IntakeWrites { return &IntakeWrites{b, binder} }
+func NewIntakeWrites(b *Board, binder Branches) *IntakeWrites { return &IntakeWrites{b, binder} }
 
 // intakeChange makes the triage of one call from its args.
-type intakeChange func(context.Context, action.Call, Snap, IntakeHit) (provider.IntakeAction, error)
+type intakeChange func(context.Context, app.Call, Snap, IntakeHit) (source.IntakeAction, error)
 
 // Actions gives the entries of the table.
-func (x *IntakeWrites) Actions() []action.Spec {
-	arg := func(name string, t action.ArgType, help string) action.Arg {
-		return action.Arg{Name: name, Type: t, Help: help}
+func (x *IntakeWrites) Actions() []app.Action {
+	arg := func(name string, t app.ActionArgType, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: t, Help: help}
 	}
-	required := func(name string, help string) action.Arg {
-		return action.Arg{Name: name, Type: action.String, Help: help, Required: true}
+	required := func(name string, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: app.ArgString, Help: help, Required: true}
 	}
 	project := required("project", "The project identifier, for example OVERSIRE.")
-	spec := func(id, title, command, help string, change intakeChange, args ...action.Arg) action.Spec {
-		return action.Spec{ID: id, Title: title, Kind: action.Change, Command: command, Help: help, Run: x.b.whole(id, x.run(title, change)),
-			Args: append([]action.Arg{project, required("id", "The intake item id, the work item id or the key, for example OVERSIRE-12."),
-				arg("comment", action.String, "A comment for the work item, in Markdown. It goes first. When it fails, the item stays as it is.")}, args...)}
+	spec := func(id, title, command, help string, change intakeChange, args ...app.ActionArg) app.Action {
+		return app.Action{ID: id, Title: title, Kind: app.ActionChange, Command: command, Help: help, Run: x.b.whole(id, x.run(title, change)),
+			Args: append([]app.ActionArg{project, required("id", "The intake item id, the work item id or the key, for example OVERSIRE-12."),
+				arg("comment", app.ArgString, "A comment for the work item, in Markdown. It goes first. When it fails, the item stays as it is.")}, args...)}
 	}
-	plain := func(kind provider.IntakeActionKind) intakeChange {
-		return func(context.Context, action.Call, Snap, IntakeHit) (provider.IntakeAction, error) {
-			return provider.IntakeAction{Kind: kind}, nil
+	plain := func(kind source.IntakeActionKind) intakeChange {
+		return func(context.Context, app.Call, Snap, IntakeHit) (source.IntakeAction, error) {
+			return source.IntakeAction{Kind: kind}, nil
 		}
 	}
 	remove := spec("intake.delete", "Delete", "intake delete", "Deletes an intake item and its work item. This cannot be undone.", plain("delete"))
-	remove.Kind, remove.HumanOnly = action.Outward, true
-	return []action.Spec{
-		{ID: "intake.create", Title: "New intake item", Kind: action.Change, Command: "intake create",
+	remove.Kind, remove.HumanOnly = app.ActionOutward, true
+	return []app.Action{
+		{ID: "intake.create", Title: "New intake item", Kind: app.ActionChange, Command: "intake create",
 			Help: "Makes an intake item in a project. Returns the key, the work item id, the url and the intake item.", Run: x.b.whole("intake.create", x.create),
-			Args: []action.Arg{project, required("title", "The title."), arg("body", action.String, "The Markdown description."),
-				arg("priority", action.String, "A priority name.")}},
+			Args: []app.ActionArg{project, required("title", "The title."), arg("body", app.ArgString, "The Markdown description."),
+				arg("priority", app.ArgString, "A priority name.")}},
 		spec("intake.accept", "Accept", "intake accept", "Accepts an intake item: it becomes a work item.", plain("accept"),
-			arg("queue", action.Bool, "True also sets the start label of the settings, so the work queue takes the item.")),
+			arg("queue", app.ArgBool, "True also sets the start label of the settings, so the work queue takes the item.")),
 		spec("intake.decline", "Decline", "intake decline", "Declines an intake item.", plain("decline")),
 		spec("intake.snooze", "Snooze", "intake snooze", "Hides an intake item until a day at 9:00.", x.snooze,
-			arg("days", action.Int, "Days from today. Default 1."),
-			arg("until", action.String, "A day as YYYY-MM-DD (9:00 local time), or an ISO 8601 time, in place of days.")),
+			arg("days", app.ArgInt, "Days from today. Default 1."),
+			arg("until", app.ArgString, "A day as YYYY-MM-DD (9:00 local time), or an ISO 8601 time, in place of days.")),
 		spec("intake.merge", "Mark as duplicate", "intake duplicate", "Marks an intake item as a duplicate of a work item.", x.merge,
 			required("of", "The key or id of the work item that it duplicates. An intake key also works.")),
 		remove,
 		spec("intake.edit", "Edit", "intake edit",
 			"Writes the description, the priority, other fields or relations of an intake item. The item stays in the intake.", x.edit,
-			arg("body", action.String, "The new description, in Markdown."), arg("priority", action.String, "The priority: urgent, high, medium, low or none."),
-			arg("patch", action.Object, "The change: ItemPatch. `body` and `priority` replace the same fields of it."),
-			arg("relations", action.Objects, "The relations to add: [ItemRelation]."),
-			arg("parent", action.String, "The key of the parent item, or none to remove the parent."),
-			arg("kind", action.String, "With other: the relation to add: blockedBy, blocks, relatesTo or duplicate."),
-			arg("other", action.String, "With kind: the key of the other item.")),
+			arg("body", app.ArgString, "The new description, in Markdown."), arg("priority", app.ArgString, "The priority: urgent, high, medium, low or none."),
+			arg("patch", app.ArgObject, "The change: ItemPatch. `body` and `priority` replace the same fields of it."),
+			arg("relations", app.ArgObjects, "The relations to add: [ItemRelation]."),
+			arg("parent", app.ArgString, "The key of the parent item, or none to remove the parent."),
+			arg("kind", app.ArgString, "With other: the relation to add: blockedBy, blocks, relatesTo or duplicate."),
+			arg("other", app.ArgString, "With kind: the key of the other item.")),
 	}
 }
 
 // run finds the intake item of the call and triages it.
 func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
-	return func(ctx context.Context, c action.Call) (action.Answer, error) {
+	return func(ctx context.Context, c app.Call) (app.Answer, error) {
 		var in struct {
 			Project string `json:"project"`
 			ID      string `json:"id"`
@@ -89,64 +90,64 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 			Queue   bool   `json:"queue"` // intake.accept only
 		}
 		if err := c.Decode(&in); err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		p, err := x.b.Project(in.Project)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		hit, err := x.b.FindIntake(ctx, p, in.ID)
 		switch {
-		case errors.Is(err, provider.ErrNotFound):
-			return action.Answer{}, action.NotAllowed("No intake item %s in %s.", in.ID, in.Project)
-		case errors.Is(err, provider.ErrUnsupported):
-			return action.Answer{}, action.NotAllowed("%s has no intake.", x.b.o.Vendors.Name(p.Summary.Ref.Account.Provider))
+		case errors.Is(err, vendors.ErrNotFound):
+			return app.Answer{}, app.NotAllowed("No intake item %s in %s.", in.ID, in.Project)
+		case errors.Is(err, vendors.ErrUnsupported):
+			return app.Answer{}, app.NotAllowed("%s has no intake.", x.b.o.Vendors.Name(p.Summary.Ref.Account.Provider))
 		case err != nil:
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		a, err := change(ctx, c, p, hit)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		comment := in.Comment
 		if a.Kind == "accept" && in.Queue {
 			// The label goes first, with the comment: the accept is the last write.
 			if err := x.label(ctx, c.Who, p, hit, comment); err != nil {
-				return action.Answer{}, err
+				return app.Answer{}, err
 			}
 			comment = ""
 		}
 		if err := x.Triage(ctx, c.Who, p, hit, a, comment); err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		done := title // title is of all calls of the action
 		if hit.Key != "" {
 			done += " " + hit.Key
 		}
-		return action.Answer{Summary: done + ": " + hit.Item.Name + "."}, nil
+		return app.Answer{Summary: done + ": " + hit.Item.Name + "."}, nil
 	}
 }
 
 // label adds the start label to the labels of an intake item. It makes the label when the project has none.
-func (x *IntakeWrites) label(ctx context.Context, w server.Who, p Snap, i IntakeHit, comment string) error {
+func (x *IntakeWrites) label(ctx context.Context, w event.Actor, p Snap, i IntakeHit, comment string) error {
 	name := x.b.o.Settings.Now().Agents.StartLabel
 	if name == "" {
-		return action.NotAllowed("No start label is set.")
+		return app.NotAllowed("No start label is set.")
 	}
 	project := p.Summary.Ref
 	t, err := x.b.Tracker(ctx, project.Account)
 	if err != nil {
 		return err
 	}
-	labels, err := Need[provider.LabelManager](x.b, t, "labels")
+	labels, err := Need[source.LabelManager](x.b, t, "labels")
 	if err != nil {
 		return err
 	}
-	d, _, err := x.b.IntakeText(provider.WithUser(ctx), p, i.Item)
+	d, _, err := x.b.IntakeText(vendors.WithUser(ctx), p, i.Item)
 	if err != nil {
 		return err
 	}
-	all, err := labels.Labels(provider.WithUser(ctx), project)
+	all, err := labels.Labels(vendors.WithUser(ctx), project)
 	if err != nil {
 		return err
 	}
@@ -158,31 +159,31 @@ func (x *IntakeWrites) label(ctx context.Context, w server.Who, p Snap, i Intake
 	}
 	start, ok := findOption(all, name)
 	if !ok {
-		if start.ID, err = labels.CreateLabel(provider.WithUser(ctx), project, name, labelColor); err != nil {
+		if start.ID, err = labels.CreateLabel(vendors.WithUser(ctx), project, name, labelColor); err != nil {
 			return fmt.Errorf("Could not find or make the label %q in the project: %w", name, err)
 		}
 	}
 	if !slices.Contains(ids, start.ID) {
 		ids = append(ids, start.ID)
 	}
-	return x.Triage(ctx, w, p, i, provider.IntakeAction{Kind: "update", Patch: wire.ItemPatch{Labels: ids}}, comment)
+	return x.Triage(ctx, w, p, i, source.IntakeAction{Kind: "update", Patch: source.ItemPatch{Labels: ids}}, comment)
 }
 
 // Triage changes one intake item. A comment goes to the work item first: when it fails, the item stays as it is. The
 // read of the project goes on after the answer.
-func (x *IntakeWrites) Triage(ctx context.Context, w server.Who, p Snap, i IntakeHit, a provider.IntakeAction, comment string) error {
+func (x *IntakeWrites) Triage(ctx context.Context, w event.Actor, p Snap, i IntakeHit, a source.IntakeAction, comment string) error {
 	project := p.Summary.Ref
 	t, err := x.b.Tracker(ctx, project.Account)
 	if err != nil {
 		return err
 	}
-	triager, err := Need[provider.IntakeTriager](x.b, t, "intake")
+	triager, err := Need[source.IntakeTriager](x.b, t, "intake")
 	if err != nil {
 		return err
 	}
-	ctx = provider.WithUser(ctx)
+	ctx = vendors.WithUser(ctx)
 	if comment = strings.TrimSpace(comment); comment != "" {
-		ref := wire.ItemRef{Project: project, ID: i.Item.WorkItemID, Key: i.Key, URL: p.Summary.URL}
+		ref := session.ItemRef{Project: project, ID: i.Item.WorkItemID, Key: i.Key, URL: p.Summary.URL}
 		if err := t.Comment(ctx, ref, comment); err != nil {
 			return fmt.Errorf("Could not comment: %w", err)
 		}
@@ -195,7 +196,7 @@ func (x *IntakeWrites) Triage(ctx context.Context, w server.Who, p Snap, i Intak
 	case "accept":
 		kind, payload["commented"] = "intake.accepted", comment != ""
 		if i.Key != "" {
-			subject := binding.Subject{Key: i.Key, Title: i.Item.Name, Project: project}
+			subject := twork.Subject{Key: i.Key, Title: i.Item.Name, Project: project}
 			if _, err := x.binder.Ensure(ctx, w, subject, "intake"); err != nil {
 				x.b.o.Log.Warn("work: no binding of an accepted item", "item", i.Key, "err", err)
 			}
@@ -211,7 +212,7 @@ func (x *IntakeWrites) Triage(ctx context.Context, w server.Who, p Snap, i Intak
 	case "update":
 		kind, payload["fields"] = "intake.updated", editedFields(a)
 	}
-	var row *wire.EventDraft
+	var row *event.Draft
 	if kind != "" { // a put back to pending writes none
 		wr := &write{s: p}
 		row = wr.row(kind, i.Item.Name, payload)
@@ -220,11 +221,11 @@ func (x *IntakeWrites) Triage(ctx context.Context, w server.Who, p Snap, i Intak
 	if a.Kind != "update" && a.Kind != "pending" { // these keep the item in the intake
 		x.b.HideIntake(project, i.Item.ID)
 	}
-	x.b.Wrote(ctx, w, "intake:"+i.Item.ID, row, wire.VendorRefresh{Projects: []wire.ProjectRef{project}})
+	x.b.Wrote(ctx, w, "intake:"+i.Item.ID, row, vendors.VendorRefresh{Projects: []session.ProjectRef{project}})
 	return nil
 }
 
-func editedFields(a provider.IntakeAction) []string {
+func editedFields(a source.IntakeAction) []string {
 	p, out := a.Patch, []string{}
 	for _, f := range []struct {
 		name string
@@ -238,12 +239,12 @@ func editedFields(a provider.IntakeAction) []string {
 	return out
 }
 
-func (x *IntakeWrites) snooze(_ context.Context, c action.Call, _ Snap, _ IntakeHit) (provider.IntakeAction, error) {
+func (x *IntakeWrites) snooze(_ context.Context, c app.Call, _ Snap, _ IntakeHit) (source.IntakeAction, error) {
 	var in struct {
 		Days  int    `json:"days"`
 		Until string `json:"until"`
 	}
-	a := provider.IntakeAction{Kind: "snooze"}
+	a := source.IntakeAction{Kind: "snooze"}
 	if err := c.Decode(&in); err != nil {
 		return a, err
 	}
@@ -258,45 +259,45 @@ func (x *IntakeWrites) snooze(_ context.Context, c action.Call, _ Snap, _ Intake
 	}
 	day, err := time.ParseInLocation(time.DateOnly, in.Until, time.Local)
 	if err != nil {
-		return a, action.NotAllowed("Give until as YYYY-MM-DD or an ISO 8601 time.")
+		return a, app.NotAllowed("Give until as YYYY-MM-DD or an ISO 8601 time.")
 	}
 	a.Until = at9(day)
 	return a, nil
 }
 
-func (x *IntakeWrites) merge(ctx context.Context, c action.Call, p Snap, i IntakeHit) (provider.IntakeAction, error) {
+func (x *IntakeWrites) merge(ctx context.Context, c app.Call, p Snap, i IntakeHit) (source.IntakeAction, error) {
 	var in struct {
 		Of string `json:"of"`
 	}
-	a := provider.IntakeAction{Kind: "duplicate"}
+	a := source.IntakeAction{Kind: "duplicate"}
 	if err := c.Decode(&in); err != nil {
 		return a, err
 	}
 	if in.Of == "" {
-		return a, action.NotAllowed("Give the key of the work item.")
+		return a, app.NotAllowed("Give the key of the work item.")
 	}
 	keep, err := x.ref(ctx, p, in.Of)
 	if err != nil {
 		return a, err
 	}
 	if keep.ID == i.Item.WorkItemID {
-		return a, action.NotAllowed("An item cannot duplicate itself.")
+		return a, app.NotAllowed("An item cannot duplicate itself.")
 	}
 	a.DuplicateOf = keep.ID
 	return a, nil
 }
 
-func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, hit IntakeHit) (provider.IntakeAction, error) {
+func (x *IntakeWrites) edit(ctx context.Context, c app.Call, p Snap, hit IntakeHit) (source.IntakeAction, error) {
 	var in struct {
-		Body      *string             `json:"body"`
-		Priority  *string             `json:"priority"`
-		Parent    *string             `json:"parent"`
-		Kind      string              `json:"kind"`
-		Other     string              `json:"other"`
-		Patch     wire.ItemPatch      `json:"patch"`
-		Relations []wire.ItemRelation `json:"relations"`
+		Body      *string               `json:"body"`
+		Priority  *string               `json:"priority"`
+		Parent    *string               `json:"parent"`
+		Kind      string                `json:"kind"`
+		Other     string                `json:"other"`
+		Patch     source.ItemPatch      `json:"patch"`
+		Relations []source.ItemRelation `json:"relations"`
 	}
-	none := provider.IntakeAction{}
+	none := source.IntakeAction{}
 	if err := c.Decode(&in); err != nil {
 		return none, err
 	}
@@ -308,9 +309,9 @@ func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, hit Inta
 		patch.Priority = in.Priority
 	}
 	if patch.Priority != nil {
-		o, ok := findOption(provider.Priorities, *patch.Priority)
+		o, ok := findOption(source.Priorities, *patch.Priority)
 		if !ok {
-			return none, action.NotAllowed("No priority %s. Use: %s.", *patch.Priority, optionNames(provider.Priorities))
+			return none, app.NotAllowed("No priority %s. Use: %s.", *patch.Priority, optionNames(source.Priorities))
 		}
 		patch.Priority = &o.ID
 	}
@@ -330,7 +331,7 @@ func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, hit Inta
 		if err != nil {
 			return none, err
 		}
-		lm, err := Need[provider.LabelManager](x.b, t, "labels")
+		lm, err := Need[source.LabelManager](x.b, t, "labels")
 		if err != nil {
 			return none, err
 		}
@@ -342,7 +343,7 @@ func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, hit Inta
 		for _, word := range patch.Labels {
 			l, ok := findOption(all, word)
 			if !ok {
-				return none, action.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
+				return none, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
 			}
 			ids = append(ids, l.ID)
 		}
@@ -351,39 +352,39 @@ func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, hit Inta
 	relations := in.Relations
 	if in.Kind != "" || in.Other != "" {
 		if in.Kind == "" || in.Other == "" {
-			return none, action.NotAllowed("Give kind and other together.")
+			return none, app.NotAllowed("Give kind and other together.")
 		}
 		other, err := x.ref(ctx, p, in.Other)
 		if err != nil {
 			return none, err
 		}
-		n := slices.IndexFunc(relationKinds, func(k wire.RelationKind) bool { return strings.EqualFold(string(k), in.Kind) })
+		n := slices.IndexFunc(relationKinds, func(k source.RelationKind) bool { return strings.EqualFold(string(k), in.Kind) })
 		if n < 0 {
-			return none, action.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
+			return none, app.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
 		}
-		relations = append(relations, wire.ItemRelation{Kind: relationKinds[n], Item: other})
+		relations = append(relations, source.ItemRelation{Kind: relationKinds[n], Item: other})
 	}
-	at := wire.ItemRef{Project: p.Summary.Ref, ID: hit.Item.WorkItemID, Key: hit.Key}
+	at := session.ItemRef{Project: p.Summary.Ref, ID: hit.Item.WorkItemID, Key: hit.Key}
 	if err := relationRefusal(at, relations); err != nil {
 		return none, err
 	}
 	for _, r := range relations {
 		// The store of OverSire has such a relation at the built-in item. Its item.relate action writes it.
 		if !builtin(at.Project.Account) && builtin(r.Item.Project.Account) {
-			return none, action.NotAllowed("%s is an item of OverSire. Add this relation with oversire item relate %s.", r.Item.Key, r.Item.Key)
+			return none, app.NotAllowed("%s is an item of OverSire. Add this relation with oversire item relate %s.", r.Item.Key, r.Item.Key)
 		}
 	}
-	return provider.IntakeAction{Kind: "update", Patch: patch, Relations: relations}, nil
+	return source.IntakeAction{Kind: "update", Patch: patch, Relations: relations}, nil
 }
 
 // ref finds a loaded item by key or id, else an intake item of the project.
-func (x *IntakeWrites) ref(ctx context.Context, p Snap, value string) (wire.ItemRef, error) {
+func (x *IntakeWrites) ref(ctx context.Context, p Snap, value string) (session.ItemRef, error) {
 	projects, err := x.b.Projects()
 	if err != nil {
-		return wire.ItemRef{}, err
+		return session.ItemRef{}, err
 	}
 	for _, s := range projects {
-		if n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, value) || i.ID == value }); n >= 0 {
+		if n := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, value) || i.ID == value }); n >= 0 {
 			return s.Items[n].Ref(s.Summary.Ref), nil
 		}
 	}
@@ -392,12 +393,12 @@ func (x *IntakeWrites) ref(ctx context.Context, p Snap, value string) (wire.Item
 	}
 	hit, err := x.b.FindIntake(ctx, p, value)
 	if err != nil {
-		return wire.ItemRef{}, action.NotAllowed("OverSire has no loaded item %s.", value)
+		return session.ItemRef{}, app.NotAllowed("OverSire has no loaded item %s.", value)
 	}
-	return wire.ItemRef{Project: p.Summary.Ref, ID: hit.Item.WorkItemID, Key: cmp.Or(hit.Key, value), URL: p.Summary.URL}, nil
+	return session.ItemRef{Project: p.Summary.Ref, ID: hit.Item.WorkItemID, Key: cmp.Or(hit.Key, value), URL: p.Summary.URL}, nil
 }
 
-func (x *IntakeWrites) create(ctx context.Context, c action.Call) (action.Answer, error) {
+func (x *IntakeWrites) create(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project  string `json:"project"`
 		Title    string `json:"title"`
@@ -405,38 +406,38 @@ func (x *IntakeWrites) create(ctx context.Context, c action.Call) (action.Answer
 		Priority string `json:"priority"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	p, err := x.b.Project(in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	project := p.Summary.Ref
 	t, err := x.b.Tracker(ctx, project.Account)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	creator, err := Need[provider.IntakeCreator](x.b, t, "intake")
+	creator, err := Need[source.IntakeCreator](x.b, t, "intake")
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	draft := provider.ItemDraft{Title: in.Title, BodyMarkdown: strings.TrimSpace(in.Body)}
+	draft := source.ItemDraft{Title: in.Title, BodyMarkdown: strings.TrimSpace(in.Body)}
 	if in.Priority != "" {
-		o, ok := findOption(provider.Priorities, in.Priority)
+		o, ok := findOption(source.Priorities, in.Priority)
 		if !ok {
-			return action.Answer{}, action.NotAllowed("No priority %s. Use: %s.", in.Priority, optionNames(provider.Priorities))
+			return app.Answer{}, app.NotAllowed("No priority %s. Use: %s.", in.Priority, optionNames(source.Priorities))
 		}
 		draft.Priority = o.ID
 	}
 	ref, entry, err := creator.CreateIntake(ctx, project, draft)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	r := wire.VendorRefresh{Projects: []wire.ProjectRef{project}}
-	if c.Who.Type != wire.ActorHuman {
-		r.Marks = []wire.VendorMark{mark(c.Who, ref.ID, "")} // the read writes intake.created with this actor
+	r := vendors.VendorRefresh{Projects: []session.ProjectRef{project}}
+	if c.Who.Type != event.ActorHuman {
+		r.Marks = []vendors.VendorMark{mark(c.Who, ref.ID, "")} // the read writes intake.created with this actor
 	}
 	x.b.Wrote(ctx, c.Who, "", nil, r)
-	return action.Answer{Summary: ref.Key + " is in the intake.",
+	return app.Answer{Summary: ref.Key + " is in the intake.",
 		Data: map[string]any{"key": ref.Key, "id": ref.ID, "url": ref.URL, "intake": entry}}, nil
 }
