@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/automation"
+
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/ai"
@@ -224,7 +226,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
-	r.g = groom.New(r.board, groom.NewJournal(r.dir, store.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
+	r.g = groom.New(r.board, groom.NewJournal(r.dir, automation.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
 	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	r.acts.Add(r.g.Actions()...)
 	r.publish()
@@ -706,7 +708,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(err)
 	r.must(book.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
-	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
+	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
 		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
 	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	r.acts.Add(g.Actions()...)

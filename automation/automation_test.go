@@ -13,9 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
@@ -296,7 +296,7 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 // deps are new for each call, as after a restart: the memory is in its files.
 func (r *rig) deps() automation.Deps {
 	return automation.Deps{Board: r.board, Since: func() time.Time { return r.since }, Settings: r.settings,
-		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), store.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
+		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), automation.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
 		Owns:   func() bool { return r.owns }, Now: func() time.Time { return r.now }, Log: slog.Default()}
 }
 

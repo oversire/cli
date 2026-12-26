@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
@@ -24,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/cleanup"
 
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
