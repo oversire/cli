@@ -487,7 +487,7 @@ func (e priceEdit) apply(card *usagestore.RateCard, today string) (usagestore.Ra
 	}
 	if idx >= 0 {
 		row = card.Rows[idx]
-		if !(e.set["input"] || e.set["output"] || e.set["write-5m"] || e.set["write-1h"] || e.set["cache-read"] || e.set["note"]) {
+		if !slices.ContainsFunc([]string{"input", "output", "write-5m", "write-1h", "cache-read", "note"}, func(k string) bool { return e.set[k] }) {
 			return row, agentUsageError(pricesSetLine + pricesNote)
 		}
 	} else {
@@ -502,6 +502,17 @@ func (e priceEdit) apply(card *usagestore.RateCard, today string) (usagestore.Ra
 		}
 		row = usagestore.RateRow{Model: e.model, ValidFrom: date}
 	}
+	e.fill(&row)
+	if idx >= 0 {
+		card.Rows[idx] = row
+	} else {
+		card.Rows = append(card.Rows, row)
+	}
+	return row, nil
+}
+
+// fill writes the values of the flags into row.
+func (e priceEdit) fill(row *usagestore.RateRow) {
 	for k, dst := range map[string]*float64{"input": &row.Input, "output": &row.Output, "write-5m": &row.Write5m, "write-1h": &row.Write1h, "cache-read": &row.CacheRead} {
 		if e.set[k] {
 			*dst = *e.prices[k]
@@ -510,12 +521,6 @@ func (e priceEdit) apply(card *usagestore.RateCard, today string) (usagestore.Ra
 	if e.set["note"] {
 		row.Note = e.note
 	}
-	if idx >= 0 {
-		card.Rows[idx] = row
-	} else {
-		card.Rows = append(card.Rows, row)
-	}
-	return row, nil
 }
 
 func (c *cli) pricesRm(ctx context.Context, args []string) error {
@@ -917,15 +922,17 @@ func (p priceChange) kinds() int {
 
 func (p priceChange) check() error {
 	set, kinds := p.set, p.kinds()
+	terms := set["period"] || set["renews"] || set["weigh"]
+	extra := terms || set["discount"] // a flag that needs a kind of price
 	bad := func(format string, a ...any) error { return &exitError{2, fmt.Errorf(format, a...)} }
 	switch {
 	case kinds > 1:
 		return bad("Give only one of --subscription, --card and --none.")
-	case kinds == 0 && (set["period"] || set["renews"] || set["weigh"] || set["discount"]):
+	case kinds == 0 && extra:
 		return bad("--period, --renews and --weigh need --subscription. --discount needs --card.")
-	case set["subscription"] && set["discount"], set["card"] && (set["period"] || set["renews"] || set["weigh"]):
+	case set["subscription"] && set["discount"], set["card"] && terms:
 		return bad("--period, --renews and --weigh are for --subscription. --discount is for --card.")
-	case p.none && (set["period"] || set["renews"] || set["weigh"] || set["discount"]):
+	case p.none && extra:
 		return bad("--none takes no other flag.")
 	}
 	if set["period"] && p.period != "monthly" && p.period != "yearly" {

@@ -74,7 +74,7 @@ func (t agentTable) usage() string {
 }
 
 // run runs `oversire agent <path> ...` with the longest path of the table.
-func (t agentTable) run(c *cli, ctx context.Context, args []string) error {
+func (t agentTable) run(ctx context.Context, c *cli, args []string) error {
 	for n := len(args); n > 0; n-- {
 		path := strings.Join(args[:n], " ")
 		i := slices.IndexFunc(t, func(a agentCmd) bool { return a.path == path })
@@ -91,7 +91,7 @@ func (t agentTable) run(c *cli, ctx context.Context, args []string) error {
 
 // agent runs `oversire agent <path> ...`.
 func (c *cli) agent(ctx context.Context, args []string) error {
-	return agentCmds().run(c, ctx, args)
+	return agentCmds().run(ctx, c, args)
 }
 
 // agentCaller names the agent session that runs the command, as harness/session. A person gets "".
