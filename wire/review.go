@@ -15,6 +15,7 @@ type (
 	ReviewMode        = review.ReviewMode
 	PRState           = review.PRState
 	ReviewPR          = review.ReviewPR
+	PullRow           = review.PullRow
 	PRUpdate          = review.PRUpdate
 	PRUpdateResult    = review.PRUpdateResult
 	ReviewSession     = review.ReviewSession

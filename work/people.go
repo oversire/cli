@@ -138,7 +138,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 			add(m.Person, ref.Account)
 		}
 	}
-	repos := TrackedRepos(p.b, p.docs)
+	repos := p.docs.TrackedRepos(p.b.Options().Settings.Now())
 	for _, repo := range repos[:min(len(repos), peopleRepos)] {
 		h, ok := p.repos.Host(repo)
 		if !ok {

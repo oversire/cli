@@ -297,21 +297,22 @@ func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
 	if w, ok := x.o.Bindings.Get(f.Key); ok {
 		links.Worktrees = []poll.Worktree{{Branch: w.Branch, Item: f.Key}}
 	}
-	user, repos := Changes(b, x.o.Docs, "")
+	user := x.o.Docs.CodeUser()
 	linked := map[string][]wire.CIRun{}
-	for _, r := range repos {
-		links.Changes = map[string][]provider.ChangeRequest{r.Repo: r.List}
-		for _, p := range r.List {
-			if links.OfChange(r.Repo, p) == f.Key {
-				f.PRs = append(f.PRs, prFact{Repo: r.Repo, Number: p.Number, Title: p.Title, State: p.State, URL: p.URL,
+	for _, repo := range x.o.Docs.TrackedRepos(b.Options().Settings.Now()) {
+		list, _ := x.o.Docs.Changes(repo)
+		links.Changes = map[string][]provider.ChangeRequest{repo: list}
+		for _, p := range list {
+			if links.OfChange(repo, p) == f.Key {
+				f.PRs = append(f.PRs, prFact{Repo: repo, Number: p.Number, Title: p.Title, State: p.State, URL: p.URL,
 					Head: p.HeadRefName, Base: p.BaseRefName, Draft: p.IsDraft, Review: p.ReviewDecision, Author: p.Author.Login,
 					Mine: user != "" && strings.EqualFold(p.Author.Login, user), UpdatedAt: p.UpdatedAt})
 			}
 		}
-		runs, _ := x.o.Docs.Runs(r.Repo)
+		runs, _ := x.o.Docs.Runs(repo)
 		for _, run := range runs {
-			if links.OfRun(r.Repo, run) == f.Key {
-				linked[r.Repo] = append(linked[r.Repo], run)
+			if links.OfRun(repo, run) == f.Key {
+				linked[repo] = append(linked[repo], run)
 			}
 		}
 	}

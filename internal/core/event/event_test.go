@@ -200,6 +200,33 @@ func TestEmit(t *testing.T) {
 	})
 }
 
+func TestNormalize(t *testing.T) {
+	t.Parallel()
+	draft := func() event.Draft {
+		return event.Draft{ID: "hook:b", At: time.Now(), Kind: "turn.ended", Item: "X-1", ActorType: event.ActorAgent,
+			Actor: "claude/opus-5-5", Via: "hook", Summary: "turn.ended X-1", Payload: json.RawMessage(`{"turn":1}`)}
+	}
+	d := draft()
+	d.Summary = strings.Repeat("é", 300)
+	d.Payload = json.RawMessage(`{"a":"` + strings.Repeat("x", event.MaxPayload) + `"}`)
+	n, err := event.Normalize(d)
+	if err != nil || len([]rune(n.Summary)) != event.MaxSummary || string(n.Payload) != "{}" {
+		t.Fatalf("%d %s %v", len([]rune(n.Summary)), n.Payload, err)
+	}
+	for _, bad := range []func(*event.Draft){
+		func(d *event.Draft) { d.ID = "nosource" },
+		func(d *event.Draft) { d.Kind = "Turn" },
+		func(d *event.Draft) { d.ActorType = "robot" },
+		func(d *event.Draft) { d.Via = "" },
+	} {
+		d := draft()
+		bad(&d)
+		if _, err := event.Normalize(d); err == nil {
+			t.Fatalf("no error for %+v", d)
+		}
+	}
+}
+
 func TestOnRows(t *testing.T) {
 	db, log := open(t)
 	emit(context.Background(), t, db, turn, event.Subject{ID: "t:old"})

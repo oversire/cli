@@ -252,28 +252,6 @@ type CIRunView struct {
 	Flaky      bool            `json:"flaky,omitempty"`
 }
 
-// PullRow is one row of the actions pr.list and pr.get.
-type PullRow struct {
-	Repo      string   `json:"repo"`
-	Number    int      `json:"number"`
-	Title     string   `json:"title"`
-	State     string   `json:"state"`
-	URL       string   `json:"url"`
-	Head      string   `json:"head"`
-	Base      string   `json:"base"`
-	Draft     bool     `json:"draft"`
-	Author    string   `json:"author"`
-	Mine      bool     `json:"mine"`
-	UpdatedAt string   `json:"updatedAt"`
-	HeadSHA   string   `json:"headSha,omitempty"`
-	Review    string   `json:"review,omitempty"`
-	Item      string   `json:"item,omitempty"`
-	Additions int      `json:"additions,omitempty"`
-	Deletions int      `json:"deletions,omitempty"`
-	Body      string   `json:"body,omitempty"`
-	Labels    []string `json:"labels,omitempty"`
-}
-
 // CIRollup is the answer of GET /v1/ci/status and GET /v1/ci/wait.
 type CIRollup struct {
 	Repo   string        `json:"repo"`
