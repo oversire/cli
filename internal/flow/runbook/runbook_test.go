@@ -1,4 +1,4 @@
-package runbook
+package runbook_test
 
 import (
 	"encoding/json"
@@ -8,21 +8,23 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // serve puts the routes on a loopback mux and on a Tailscale mux, as the server does.
 // On Tailscale, "Bearer good" is an app, "Bearer home" is the home daemon and "Bearer peer" is another daemon.
-func serve(t *testing.T, e *Engine) (loop, tailnet string) {
+func serve(t *testing.T, e *runbook.Engine) (loop, tailnet string) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	callers := map[string]server.Caller{
-		"Bearer good": {DeviceID: "D1", Name: "mba app", Kind: string(wire.DeviceApp)},
-		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon)},
-		"Bearer home": {DeviceID: "D3", Name: "mbp", Kind: string(wire.DeviceDaemon), Machine: "home"},
+		"Bearer good": {DeviceID: "D1", Name: "mba app", Kind: string(fleet.DeviceApp)},
+		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(fleet.DeviceDaemon)},
+		"Bearer home": {DeviceID: "D3", Name: "mbp", Kind: string(fleet.DeviceDaemon), Machine: "home"},
 	}
-	for _, r := range NewRoutes(e, func() string { return "home" }).Routes() {
+	for _, r := range server.NewRunbookRuns(e, func() string { return "home" }).Routes() {
 		if r.Access != server.Member {
 			t.Fatalf("%s is not for members", r.Pattern)
 		}
@@ -59,11 +61,9 @@ func send(t *testing.T, method, url, body string, header ...string) (int, string
 	return resp.StatusCode, strings.TrimSpace(string(b))
 }
 
-func startBody(t *testing.T, key string, b wire.Runbook) string {
+func startBody(t *testing.T, key string, b settings.Runbook) string {
 	t.Helper()
-	it := item
-	it.Key = key
-	data, err := json.Marshal(wire.RunbookStart{Item: it, Repo: "/r/app", Runbook: b, Agents: agents})
+	data, err := json.Marshal(runbook.StartOf(key, b))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,20 +71,20 @@ func startBody(t *testing.T, key string, b wire.Runbook) string {
 }
 
 func TestRoutes(t *testing.T) {
-	g := newRig(t, "")
-	loop, tailnet := serve(t, g.e)
+	e, wait := runbook.RouteRig(t)
+	loop, tailnet := serve(t, e)
 
-	code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-341", linear()))
-	var run wire.RunbookRun
-	if code != 201 || json.Unmarshal([]byte(body), &run) != nil || run.State != wire.RunRunning {
+	code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-341", runbook.Linear()))
+	var run runbook.RunbookRun
+	if code != 201 || json.Unmarshal([]byte(body), &run) != nil || run.State != runbook.RunRunning {
 		t.Fatal(code, body)
 	}
-	g.e.wg.Wait()
+	wait()
 	id := run.ID
-	if code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-341", linear())); code != 409 || body != `{"error":"OVERSIRE-341 has the open run `+id+`."}` {
+	if code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-341", runbook.Linear())); code != 409 || body != `{"error":"OVERSIRE-341 has the open run `+id+`."}` {
 		t.Fatal(code, body)
 	}
-	bad := linear()
+	bad := runbook.Linear()
 	bad.Steps[0].Prompt = "No done."
 	if code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-9", bad)); code != 400 ||
 		body != `{"error":"The runbook is not valid.","problems":[{"step":"plan","text":"Plan: the prompt has no {done}."}]}` {
@@ -122,7 +122,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/v1/runbook-runs?item=OVERSIRE-341&open=1", "", 200, `[]`},
 	} {
 		code, body := send(t, c.method, loop+c.path, c.body)
-		g.e.wg.Wait()
+		wait()
 		if code != c.code || !strings.Contains(body, c.has) {
 			t.Errorf("%s %s: %d %s", c.method, c.path, code, body)
 		}
@@ -138,23 +138,25 @@ func TestRoutes(t *testing.T) {
 	if code, body := send(t, "GET", tailnet+"/v1/runbook-runs/"+id, "", "Authorization", "Bearer peer"); code != 200 || !strings.Contains(body, `"state":"done"`) {
 		t.Fatal("daemon read", code, body)
 	}
-	if code, body := send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-7", linear()), "Authorization", "Bearer peer"); code != 403 {
+	if code, body := send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-7", runbook.Linear()), "Authorization", "Bearer peer"); code != 403 {
 		t.Fatal("daemon start", code, body)
 	}
-	code, body = send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-7", linear()), "Authorization", "Bearer good")
+	code, body = send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-7", runbook.Linear()), "Authorization", "Bearer good")
 	if code != 201 {
 		t.Fatal("app start", code, body)
 	}
-	json.Unmarshal([]byte(body), &run)
-	g.e.wg.Wait()
+	if err := json.Unmarshal([]byte(body), &run); err != nil {
+		t.Fatal(err)
+	}
+	wait()
 	if code, body := send(t, "POST", tailnet+"/v1/runbook-runs/"+run.ID+"/stop", "", "Authorization", "Bearer good"); code != 200 || !strings.Contains(body, `"state":"stopped"`) {
 		t.Fatal("app stop", code, body)
 	}
-	code, body = send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-8", linear()), "Authorization", "Bearer home")
+	code, body = send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-8", runbook.Linear()), "Authorization", "Bearer home")
 	if code != 201 || json.Unmarshal([]byte(body), &run) != nil {
 		t.Fatal("home start", code, body)
 	}
-	g.e.wg.Wait()
+	wait()
 
 	// An agent ends its step, and does not start or stop a run.
 	for _, c := range []struct {
@@ -162,22 +164,14 @@ func TestRoutes(t *testing.T) {
 		code       int
 		has        string
 	}{
-		{"/v1/runbook-runs", startBody(t, "OVERSIRE-9", linear()), 403, "An agent cannot run runbook.start. Ask the user to run it."},
+		{"/v1/runbook-runs", startBody(t, "OVERSIRE-9", runbook.Linear()), 403, "An agent cannot run runbook.start. Ask the user to run it."},
 		{"/v1/runbook-runs/" + run.ID + "/stop", "", 403, "An agent cannot run runbook.stop. Ask the user to run it."},
 		{"/v1/runbook-runs/" + run.ID + "/steps/plan/done", `{"verdict":"done"}`, 200, `"current":"build"`},
 	} {
 		code, body := send(t, "POST", loop+c.path, c.body, server.AgentHeader, "claude s1")
-		g.e.wg.Wait()
+		wait()
 		if code != c.code || !strings.Contains(body, c.has) {
 			t.Errorf("agent %s: %d %s", c.path, code, body)
 		}
-	}
-}
-
-func TestReplyRefusalWithoutProblems(t *testing.T) {
-	rec := httptest.NewRecorder()
-	reply(rec, http.StatusOK, wire.RunbookRun{}, server.Refuse(server.Conflict, "Busy."))
-	if rec.Code != 409 || rec.Body.String() != "{\"error\":\"Busy.\"}\n" {
-		t.Fatalf("%d %q", rec.Code, rec.Body.String())
 	}
 }

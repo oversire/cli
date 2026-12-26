@@ -1,4 +1,3 @@
-// Package runbook runs runbooks: a fixed list of steps on one item, one agent session for each step.
 package runbook
 
 import (
@@ -10,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // MaxRounds is the highest round limit of a review.
@@ -32,7 +33,7 @@ func placeholderNames() []string {
 }
 
 // Validate checks the rules of a runbook, but not the agent list.
-func Validate(b wire.Runbook) []Problem {
+func Validate(b settings.Runbook) []Problem {
 	var out []Problem
 	for _, p := range check(b, nil) {
 		out = append(out, p.Problem)
@@ -41,7 +42,7 @@ func Validate(b wire.Runbook) []Problem {
 }
 
 // check gives the problems of b in the order of the steps. agent, when not nil, gives the problem of the agent of a step.
-func check(b wire.Runbook, agent func(label string, s wire.RunbookStep) *CheckProblem) []CheckProblem {
+func check(b settings.Runbook, agent func(label string, s settings.RunbookStep) *CheckProblem) []CheckProblem {
 	var out checkList
 	if strings.TrimSpace(b.Name) == "" {
 		out.add("", "The runbook has no name.")
@@ -85,7 +86,7 @@ func (l *checkList) add(step, format string, a ...any) {
 	*l = append(*l, CheckProblem{Problem: Problem{Step: step, Text: fmt.Sprintf(format, a...)}, Level: levelError})
 }
 
-func (l *checkList) prompt(s wire.RunbookStep, label string) {
+func (l *checkList) prompt(s settings.RunbookStep, label string) {
 	if !strings.Contains(s.Prompt, "{done}") {
 		l.add(s.ID, "%s: the prompt has no {done}.", label)
 	}
@@ -97,7 +98,7 @@ func (l *checkList) prompt(s wire.RunbookStep, label string) {
 }
 
 // review checks the review of step i. fixes holds the review of each fix step before it.
-func (l *checkList) review(b wire.Runbook, i int, label string, fixes map[string]string) {
+func (l *checkList) review(b settings.Runbook, i int, label string, fixes map[string]string) {
 	s := b.Steps[i]
 	if s.Review.Rounds < 0 || s.Review.Rounds > MaxRounds {
 		l.add(s.ID, "%s: the rounds must be 0 to %d.", label, MaxRounds)
@@ -121,7 +122,7 @@ func (l *checkList) review(b wire.Runbook, i int, label string, fixes map[string
 }
 
 // validateStart checks the start: the runbook, the item, the repo, the start step, the place and the agent of each step.
-func validateStart(s wire.RunbookStart) []Problem {
+func validateStart(s RunbookStart) []Problem {
 	out := Validate(s.Runbook)
 	if s.Item.Key == "" {
 		out = append(out, Problem{Text: "The start needs an item with a key."})
@@ -145,14 +146,14 @@ func validateStart(s wire.RunbookStart) []Problem {
 }
 
 // placeProblems checks the place, the tab and the work folder of a start.
-func placeProblems(s wire.RunbookStart) []Problem {
+func placeProblems(s RunbookStart) []Problem {
 	var out []Problem
 	switch {
-	case s.Place != "" && s.Place != wire.PlaceTab && s.Place != wire.PlaceWorkspace:
+	case s.Place != "" && s.Place != PlaceTab && s.Place != PlaceWorkspace:
 		out = append(out, Problem{Text: fmt.Sprintf("The place %q is not tab or workspace.", s.Place)})
-	case s.Place != wire.PlaceTab && (s.Tab != nil || s.WorkDir != ""):
+	case s.Place != PlaceTab && (s.Tab != nil || s.WorkDir != ""):
 		out = append(out, Problem{Text: "tab and workDir need the place tab."})
-	case s.Place == wire.PlaceTab && s.Tab == nil:
+	case s.Place == PlaceTab && s.Tab == nil:
 		out = append(out, Problem{Text: "place tab needs a tab."})
 	}
 	// The app runs on macOS and sends Unix paths: a daemon on another OS still accepts them.
@@ -166,12 +167,12 @@ func placeProblems(s wire.RunbookStart) []Problem {
 }
 
 // launchProblems checks the launch of one agent of a start.
-func launchProblems(name string, a wire.AgentLaunch) []Problem {
+func launchProblems(name string, a session.AgentLaunch) []Problem {
 	var out []Problem
-	if err := (wire.LaunchRequest{Env: a.Env, EnvSecrets: a.EnvSecrets}).CheckEnv(); err != nil {
+	if err := (session.LaunchRequest{Env: a.Env, EnvSecrets: a.EnvSecrets}).CheckEnv(); err != nil {
 		out = append(out, Problem{Text: fmt.Sprintf("The agent %s: %v", name, err)})
 	}
-	if a.DefinedAccount != "" && !wire.ValidAccountID(a.DefinedAccount) {
+	if a.DefinedAccount != "" && !agent.ValidAccountID(a.DefinedAccount) {
 		out = append(out, Problem{Text: fmt.Sprintf("The agent %s: the account %q is not <harness>:<name>.", name, a.DefinedAccount)})
 	}
 	// An agent kind of the runtime starts itself: it takes no command, env or account.
@@ -193,7 +194,7 @@ func launchProblems(name string, a wire.AgentLaunch) []Problem {
 }
 
 // fixOf gives the review whose fix step is id, else nil.
-func fixOf(b wire.Runbook, id string) *wire.RunbookStep {
+func fixOf(b settings.Runbook, id string) *settings.RunbookStep {
 	for i := range b.Steps {
 		if r := b.Steps[i].Review; r != nil && r.Fix == id {
 			return &b.Steps[i]

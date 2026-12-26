@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -137,7 +138,7 @@ func TestSessionRows(t *testing.T) {
 
 func TestRunbookRows(t *testing.T) {
 	st, w := open(t)
-	r := NewRunbookRows(w)
+	r := runbook.NewRunRows(w)
 	t0 := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	t1 := t0.Add(4 * time.Minute)
 	run := wire.RunbookRun{ID: "r1", Item: wire.ItemRef{Key: "OVERSIRE-9"}, Machine: "mini", Started: t0, Updated: t0,
