@@ -7,7 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/session"
 )
 
 // The default limits of a Fold.
@@ -15,12 +16,6 @@ const (
 	DefaultMaxText   = 4000
 	DefaultTailLines = 8
 )
-
-// readTools are the tools that only read. A run of them in sequence becomes one line.
-var readTools = map[string]bool{"read": true, "grep": true, "glob": true, "ls": true, "list": true, "view": true, "find": true, "search": true}
-
-// readCommands are the first words of a shell command that only reads.
-var readCommands = map[string]bool{"cat": true, "ls": true, "rg": true, "grep": true, "head": true, "tail": true, "find": true, "wc": true, "nl": true}
 
 // Fold renders a Read as short text for an overseer: the header, the agent text up to MaxText,
 // one line for each tool call, and the tail of a failed tool.
@@ -50,7 +45,7 @@ func (f Fold) Write(w io.Writer, r Read) error {
 }
 
 // WriteTurns writes the turns with no header.
-func (f Fold) WriteTurns(w io.Writer, turns []wire.SessionTurn) error {
+func (f Fold) WriteTurns(w io.Writer, turns []session.SessionTurn) error {
 	var b strings.Builder
 	f.turns(&b, turns)
 	_, err := io.WriteString(w, b.String())
@@ -124,7 +119,7 @@ func (f Fold) header(b *strings.Builder, h Header) {
 	}
 }
 
-func repoLine(r wire.ReviewRepo) string {
+func repoLine(r review.ReviewRepo) string {
 	return fmt.Sprintf("%s +%d -%d, %d files", r.Name, r.Added, r.Removed, r.Files)
 }
 
@@ -173,14 +168,14 @@ func elapsed(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-func (f Fold) turns(b *strings.Builder, turns []wire.SessionTurn) {
+func (f Fold) turns(b *strings.Builder, turns []session.SessionTurn) {
 	maxText, tail := f.limits()
 	for i := 0; i < len(turns); i++ {
 		t := turns[i]
 		switch {
-		case t.Tool != nil && isRead(t) && t.Tool.Status == wire.ToolDone:
+		case t.Tool != nil && isRead(t) && t.Tool.Status == session.ToolDone:
 			n := 1
-			for i+n < len(turns) && isRead(turns[i+n]) && turns[i+n].Tool.Status == wire.ToolDone {
+			for i+n < len(turns) && isRead(turns[i+n]) && turns[i+n].Tool.Status == session.ToolDone {
 				n++
 			}
 			if n == 1 {
@@ -191,9 +186,9 @@ func (f Fold) turns(b *strings.Builder, turns []wire.SessionTurn) {
 			i += n - 1
 		case t.Tool != nil:
 			f.tool(b, t, tail)
-		case t.Role == wire.RoleUser:
+		case t.Role == session.RoleUser:
 			fmt.Fprintf(b, "%s %s\n", userLabel(t.Origin), cut(t.Text, maxText))
-		case t.Role == wire.RoleSystem:
+		case t.Role == session.RoleSystem:
 			fmt.Fprintf(b, "[system] %s\n", cut(t.Text, maxText))
 		default:
 			fmt.Fprintf(b, "%s\n", cut(t.Text, maxText))
@@ -201,47 +196,51 @@ func (f Fold) turns(b *strings.Builder, turns []wire.SessionTurn) {
 	}
 }
 
-func userLabel(o wire.TurnOrigin) string {
+func userLabel(o session.TurnOrigin) string {
 	switch o {
-	case wire.OriginOverseer:
+	case session.OriginOverseer:
 		return "[overseer]"
-	case wire.OriginSystem:
+	case session.OriginSystem:
 		return "[daemon]"
 	}
 	return "[you]"
 }
 
-func (f Fold) tool(b *strings.Builder, t wire.SessionTurn, tail int) {
+func (f Fold) tool(b *strings.Builder, t session.SessionTurn, tail int) {
 	mark := "✓"
 	switch t.Tool.Status {
-	case wire.ToolFailed:
+	case session.ToolFailed:
 		mark = "✗"
-	case wire.ToolRunning:
+	case session.ToolRunning:
 		mark = "…"
 	}
 	fmt.Fprintf(b, "%s %s %s", mark, t.Tool.Name, oneLine(t.Tool.Input))
-	if t.Tool.Status == wire.ToolRunning {
+	if t.Tool.Status == session.ToolRunning {
 		b.WriteString(" (running)")
 	}
 	b.WriteByte('\n')
-	if t.Tool.Status == wire.ToolFailed {
+	if t.Tool.Status == session.ToolFailed {
 		for _, l := range tailLines(t.Tool.Summary, tail) {
 			fmt.Fprintf(b, "    %s\n", l)
 		}
 	}
 }
 
-func isRead(t wire.SessionTurn) bool {
+// isRead tells if the call of a tool only reads. A run of such calls in sequence becomes one line.
+func isRead(t session.SessionTurn) bool {
 	if t.Tool == nil {
 		return false
 	}
-	name := strings.ToLower(t.Tool.Name)
-	if readTools[name] {
+	switch strings.ToLower(t.Tool.Name) {
+	case "read", "grep", "glob", "ls", "list", "view", "find", "search":
 		return true
-	}
-	if name == "bash" || name == "shell" || name == "exec" {
+	case "bash", "shell", "exec":
+		// The first words of a shell command that only reads.
 		first, _, _ := strings.Cut(strings.TrimSpace(t.Tool.Input), " ")
-		return readCommands[first]
+		switch first {
+		case "cat", "ls", "rg", "grep", "head", "tail", "find", "wc", "nl":
+			return true
+		}
 	}
 	return false
 }

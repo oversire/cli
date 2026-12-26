@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/flow/pace"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Prompt is the first prompt of a worker: the plan and the fixed worker contract. Run is the conductor run of the
@@ -23,7 +23,7 @@ func (p Prompt) String() string {
 	}
 	b.WriteString("You are the worker for " + p.Key + run + ". An overseer reads your work and answers you.\n")
 	b.WriteString("- Stay in the worktree group of this folder. Do not change files outside it.\n")
-	b.WriteString("- " + ticket.ImpactedTests + "\n")
+	b.WriteString("- " + session.ImpactedTests + "\n")
 	b.WriteString("- Do not push. Do not merge. Do not open a pull request.\n")
 	b.WriteString("- Do not end your turn to wait for a command. When a command moves to the background, read its output again until it ends, " +
 		"and keep each wait below 10 minutes. When it makes no progress, stop it and run it again, or report blocked.\n")

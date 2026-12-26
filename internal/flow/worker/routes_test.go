@@ -1,4 +1,4 @@
-package worker
+package worker_test
 
 import (
 	"encoding/json"
@@ -9,15 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/worker"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
-func serve(t *testing.T, e *Engine) string {
+func serve(t *testing.T, e *worker.Engine) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(e).Routes() {
+	for _, r := range server.NewWorkerRoutes(e).Routes() {
 		if r.Access != server.LoopbackOnly {
 			t.Fatalf("%s is not for loopback", r.Pattern)
 		}
@@ -42,19 +44,19 @@ func send(t *testing.T, method, url, body string) (int, string) {
 }
 
 func TestRoutesReadAndCommit(t *testing.T) {
-	r := newRig(t, turnsTo(5), live("s1", "work:OVERSIRE-12"), wire.DaemonSession{ID: "o1", Runtime: "orca"})
-	base := serve(t, r.e)
+	r := worker.NewRig(t, worker.TurnsTo(5), worker.Live("s1", "work:OVERSIRE-12"), session.DaemonSession{ID: "o1", Runtime: "orca"})
+	base := serve(t, r.Engine())
 
 	code, body := send(t, "GET", base+"/v1/workers/OVERSIRE-12/read?reader=overseer&limit=3", "")
-	var got Read
-	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || !equalInts(seqs(got.Turns), []int{1, 2, 3}) || got.Next != 3 {
+	var got worker.Read
+	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || !worker.EqualInts(worker.Seqs(got.Turns), []int{1, 2, 3}) || got.Next != 3 {
 		t.Fatalf("%d %s", code, body)
 	}
 	if code, _ = send(t, "PUT", base+"/v1/workers/s1/cursors/overseer", `{"seq":3}`); code != http.StatusNoContent {
 		t.Fatalf("commit %d", code)
 	}
 	code, body = send(t, "GET", base+"/v1/workers/s1/read?reader=overseer", "")
-	if json.Unmarshal([]byte(body), &got); code != 200 || !equalInts(seqs(got.Turns), []int{4, 5}) {
+	if _ = json.Unmarshal([]byte(body), &got); code != 200 || !worker.EqualInts(worker.Seqs(got.Turns), []int{4, 5}) {
 		t.Fatalf("%d %s", code, body)
 	}
 
@@ -78,18 +80,18 @@ func TestRoutesReadAndCommit(t *testing.T) {
 }
 
 func TestRoutesWaitAndBrief(t *testing.T) {
-	r := newRig(t, turnsTo(3), live("s1", "work:OVERSIRE-12"))
-	r.e.Poll = 5 * time.Millisecond
-	r.book.setPhase("s1", wire.PhaseWaiting, wire.ReasonTurnEnd)
-	base := serve(t, r.e)
+	r := worker.NewRig(t, worker.TurnsTo(3), worker.Live("s1", "work:OVERSIRE-12"))
+	r.Engine().Poll = 5 * time.Millisecond
+	r.SetPhase("s1", session.PhaseWaiting, session.ReasonTurnEnd)
+	base := serve(t, r.Engine())
 
 	code, body := send(t, "GET", base+"/v1/workers/OVERSIRE-12/wait?max=1s", "")
-	var w Wake
-	if code != 200 || json.Unmarshal([]byte(body), &w) != nil || w.Reason != WakeInput {
+	var w worker.Wake
+	if code != 200 || json.Unmarshal([]byte(body), &w) != nil || w.Reason != worker.WakeInput {
 		t.Fatalf("%d %s", code, body)
 	}
 	code, body = send(t, "GET", base+"/v1/workers/s1/brief", "")
-	var b Brief
+	var b worker.Brief
 	if code != 200 || json.Unmarshal([]byte(body), &b) != nil || b.Last != "text" {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -109,37 +111,37 @@ func TestRoutesWaitAndBrief(t *testing.T) {
 }
 
 func TestStartRouteAnswers409WithTheHold(t *testing.T) {
-	r := newRig(t, nil)
-	r.e.WithPace(&pacer{ok: true, hold: wire.PaceHold{Account: "codex-11111111111111111111", Harness: "codex", State: wire.PaceAhead, Window: "five_hour",
-		Text: "Codex Plus …1111 is ahead of its pace."}})
-	base := serve(t, r.e)
-	dir, _ := json.Marshal(groupDir)
+	r := worker.NewRig(t, nil)
+	r.Engine().WithPace(worker.HoldingPacer(pace.PaceHold{Account: "codex-11111111111111111111", Harness: "codex", State: pace.PaceAhead, Window: "five_hour",
+		Text: "Codex Plus …1111 is ahead of its pace."}))
+	base := serve(t, r.Engine())
+	dir, _ := json.Marshal(worker.GroupDir)
 	code, body := send(t, "POST", base+"/v1/workers", `{"key":"oversire-12","harness":"codex","dir":`+string(dir)+`,"overseer":"ov1"}`)
-	var got HeldReply
-	if code != http.StatusConflict || json.Unmarshal([]byte(body), &got) != nil || got.Error != got.Held.Text || got.Held.State != wire.PaceAhead ||
+	var got worker.HeldReply
+	if code != http.StatusConflict || json.Unmarshal([]byte(body), &got) != nil || got.Error != got.Held.Text || got.Held.State != pace.PaceAhead ||
 		got.Held.Account != "codex-11111111111111111111" || got.Held.Window != "five_hour" {
 		t.Fatalf("%d %s", code, body)
 	}
-	if len(r.orders.launches) != 0 {
+	if len(r.Launches()) != 0 {
 		t.Fatal("a held start launched")
 	}
 }
 
 func TestRoutesLifecycle(t *testing.T) {
-	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
-	base := serve(t, r.e)
-	r.watch.set("s1", runtime.Inspection{Session: wire.RunnerSession{State: wire.SessionWaitingInput,
-		Question: &wire.RunnerQuestion{ID: "q-1", Items: []wire.RunnerQuestionItem{{ID: "i1", Text: "Which?"}}}}})
+	r := worker.NewRig(t, nil, worker.Overseen("s1", "work:OVERSIRE-12"))
+	base := serve(t, r.Engine())
+	r.Inspect("s1", runtime.Inspection{Session: session.RunnerSession{State: session.SessionWaitingInput,
+		Question: &session.RunnerQuestion{ID: "q-1", Items: []session.RunnerQuestionItem{{ID: "i1", Text: "Which?"}}}}})
 
-	dir, _ := json.Marshal(groupDir)
+	dir, _ := json.Marshal(worker.GroupDir)
 	code, body := send(t, "POST", base+"/v1/workers", `{"key":"oversire-12","harness":"codex","dir":`+string(dir)+`,"overseer":"ov1","budget":7200000000000}`)
-	var st Started
+	var st worker.Started
 	if code != 200 || json.Unmarshal([]byte(body), &st) != nil || st.Reused || st.Record.Session != "s1" || st.Record.Budget != 2*time.Hour {
 		t.Fatalf("start %d %s", code, body)
 	}
 	code, body = send(t, "GET", base+"/v1/workers/OVERSIRE-12", "")
-	var rec Record
-	if code != 200 || json.Unmarshal([]byte(body), &rec) != nil || rec.Harness != "codex" || rec.State != StateWorking {
+	var rec worker.Record
+	if code != 200 || json.Unmarshal([]byte(body), &rec) != nil || rec.Harness != "codex" || rec.State != worker.StateWorking {
 		t.Fatalf("get %d %s", code, body)
 	}
 	for _, c := range []struct {
@@ -163,7 +165,7 @@ func TestRoutesLifecycle(t *testing.T) {
 			t.Fatalf("%s %s: %d %s", c.path, c.body, code, body)
 		}
 	}
-	if rec, _ := r.store.Load("s1"); rec.State != StateStopped || rec.Verdict != "done" {
+	if rec, _ := r.Record("s1"); rec.State != worker.StateStopped || rec.Verdict != "done" {
 		t.Fatalf("record %+v", rec)
 	}
 	if code, _ := send(t, "POST", base+"/v1/workers/nope/stop", ""); code != 404 {
