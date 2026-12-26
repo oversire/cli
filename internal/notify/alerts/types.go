@@ -77,34 +77,6 @@ type ReporterSettings struct {
 	IncludeText bool           `json:"includeText"`
 }
 
-// Values of AlertOutcome.Kind.
-const (
-	OutcomeSent          = "sent"
-	OutcomeSkipped       = "skipped"
-	OutcomeChannelPaused = "channelPaused"
-)
-
-// AlertOutcome is one result of the hub. The home daemon writes one event row for each.
-type AlertOutcome struct {
-	Seq         int64        `json:"seq"`
-	At          time.Time    `json:"at"`
-	Kind        string       `json:"kind"`
-	Wait        string       `json:"wait,omitempty"`
-	Request     AlertRequest `json:"request,omitempty"`
-	Machine     string       `json:"machine,omitempty"`
-	Session     string       `json:"session,omitempty"`
-	Repo        string       `json:"repo,omitempty"`
-	Item        string       `json:"item,omitempty"`
-	Reason      string       `json:"reason,omitempty"`
-	WaitedSec   int          `json:"waitedSec,omitempty"`
-	DelayMin    int          `json:"delayMin,omitempty"`
-	Channels    int          `json:"channels,omitempty"`
-	Channel     string       `json:"channel,omitempty"`
-	ChannelKind string       `json:"channelKind,omitempty"`
-	ChannelName string       `json:"channelName,omitempty"`
-	Status      int          `json:"status,omitempty"`
-}
-
 // WaitReportAnswer is the answer of POST /v1/alerts/report. EverySec is the time to the next report.
 type WaitReportAnswer struct {
 	Settings ReporterSettings `json:"settings"`

@@ -231,8 +231,8 @@ func (q verifyQueue) text(now time.Time) string {
 	return fmt.Sprintf("%d %s. The oldest waits %d min. %s", q.waiting, waits, int(now.Sub(q.oldest)/time.Minute), cause)
 }
 
-// SetQueues opens one wait for each stuck Verify queue and ends it when the queue is clear.
-func (b *Book) SetQueues(runs []checks.VerifyRun, now time.Time) {
+// verifyQueues gives the Verify queue of each machine of runs.
+func verifyQueues(runs []checks.VerifyRun) map[string]verifyQueue {
 	queues := map[string]verifyQueue{}
 	for _, r := range runs {
 		q := queues[r.Machine]
@@ -249,6 +249,12 @@ func (b *Book) SetQueues(runs []checks.VerifyRun, now time.Time) {
 		}
 		queues[r.Machine] = q
 	}
+	return queues
+}
+
+// SetQueues opens one wait for each stuck Verify queue and ends it when the queue is clear.
+func (b *Book) SetQueues(runs []checks.VerifyRun, now time.Time) {
+	queues := verifyQueues(runs)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	open := map[string]string{} // machine to wait id

@@ -342,71 +342,121 @@ func (r *Reporter) Status() DaemonAlerts {
 	return d
 }
 
+// Values of AlertOutcome.Kind.
+const (
+	OutcomeSent          = "sent"
+	OutcomeSkipped       = "skipped"
+	OutcomeChannelPaused = "channelPaused"
+)
+
+// AlertOutcome is one result of the hub. The home daemon writes one event row for each.
+type AlertOutcome struct {
+	Seq         int64        `json:"seq"`
+	At          time.Time    `json:"at"`
+	Kind        string       `json:"kind"`
+	Wait        string       `json:"wait,omitempty"`
+	Request     AlertRequest `json:"request,omitempty"`
+	Machine     string       `json:"machine,omitempty"`
+	Session     string       `json:"session,omitempty"`
+	Repo        string       `json:"repo,omitempty"`
+	Item        string       `json:"item,omitempty"`
+	Reason      string       `json:"reason,omitempty"`
+	WaitedSec   int          `json:"waitedSec,omitempty"`
+	DelayMin    int          `json:"delayMin,omitempty"`
+	Channels    int          `json:"channels,omitempty"`
+	Channel     string       `json:"channel,omitempty"`
+	ChannelKind string       `json:"channelKind,omitempty"`
+	ChannelName string       `json:"channelName,omitempty"`
+	Status      int          `json:"status,omitempty"`
+}
+
 // OutcomeRows makes one event row for each outcome. The ids are fixed, so a repeat outcome adds no row.
 // machine is the machine of a row with no wait. No row holds a URL or the request text.
 func OutcomeRows(machine string, outcomes []AlertOutcome) []event.Draft {
 	var out []event.Draft
 	for _, o := range outcomes {
-		d := event.Draft{At: o.At, Item: o.Item, Repo: o.Repo, Session: o.Session, Corr: o.Wait, Machine: o.Machine,
-			ActorType: event.ActorSystem, Actor: "cloud-alerts", Via: "cloud"}
-		if d.At.IsZero() {
-			continue
+		if d, ok := o.row(machine); ok {
+			out = append(out, d)
 		}
-		queue := o.Request == AlertVerifyQueue
-		if queue {
-			d.Session = ""
-		}
-		var payload map[string]any
-		switch o.Kind {
-		case OutcomeSent:
-			if o.Wait == "" {
-				continue
-			}
-			delay := o.DelayMin
-			if delay < 1 {
-				delay = max(1, o.WaitedSec/60)
-			}
-			d.ID, d.Kind = "cloud-alert:"+o.Wait+":sent", KindAlertSent
-			d.Summary = fmt.Sprintf("Alert sent: %s, after %d min, to %d %s", o.Request, delay, o.Channels, plural(o.Channels, "channel"))
-			payload = map[string]any{"wait": o.Wait, "request": o.Request, "delayMin": delay, "channels": o.Channels}
-		case OutcomeSkipped:
-			if o.Wait == "" {
-				continue
-			}
-			d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", KindAlertSkipped
-			why := skipText(o.Reason)
-			if queue && o.Reason == "sessionGone" {
-				why = "ended: the queue is clear"
-			}
-			d.Summary = "No alert: " + string(o.Request) + " " + why + waited(o.WaitedSec)
-			payload = map[string]any{"wait": o.Wait, "request": o.Request, "reason": o.Reason}
-			if o.WaitedSec > 0 {
-				payload["waitedSec"] = o.WaitedSec
-			}
-		case OutcomeChannelPaused:
-			if o.Channel == "" {
-				continue
-			}
-			d.ID, d.Kind = fmt.Sprintf("cloud-alert:channel:%s:paused:%d", o.Channel, o.At.UnixMilli()), KindAlertChannelPaused
-			if d.Machine == "" {
-				d.Machine = machine
-			}
-			name := o.ChannelName
-			if name == "" {
-				name = o.Channel
-			}
-			d.Summary = fmt.Sprintf("Alert channel %s paused: %s gave %d", name, title(o.ChannelKind), o.Status)
-			payload = map[string]any{"channel": o.Channel, "kind": o.ChannelKind, "status": o.Status}
-			if o.ChannelName != "" {
-				payload["name"] = o.ChannelName
-			}
-		default:
-			continue
-		}
-		d.Payload, _ = json.Marshal(payload)
-		out = append(out, d)
 	}
 	return out
+}
+
+// row gives the event row of the outcome. ok is false when the outcome makes no row.
+func (o AlertOutcome) row(machine string) (event.Draft, bool) {
+	d := event.Draft{At: o.At, Item: o.Item, Repo: o.Repo, Session: o.Session, Corr: o.Wait, Machine: o.Machine,
+		ActorType: event.ActorSystem, Actor: "cloud-alerts", Via: "cloud"}
+	if d.At.IsZero() {
+		return d, false
+	}
+	if o.Request == AlertVerifyQueue {
+		d.Session = ""
+	}
+	var payload map[string]any
+	switch o.Kind {
+	case OutcomeSent:
+		payload = o.sent(&d)
+	case OutcomeSkipped:
+		payload = o.skipped(&d)
+	case OutcomeChannelPaused:
+		payload = o.paused(&d, machine)
+	}
+	if payload == nil {
+		return d, false
+	}
+	d.Payload, _ = json.Marshal(payload)
+	return d, true
+}
+
+// sent, skipped and paused fill the row of their kind and give its payload. nil: no row.
+func (o AlertOutcome) sent(d *event.Draft) map[string]any {
+	if o.Wait == "" {
+		return nil
+	}
+	delay := o.DelayMin
+	if delay < 1 {
+		delay = max(1, o.WaitedSec/60)
+	}
+	d.ID, d.Kind = "cloud-alert:"+o.Wait+":sent", KindAlertSent
+	d.Summary = fmt.Sprintf("Alert sent: %s, after %d min, to %d %s", o.Request, delay, o.Channels, plural(o.Channels, "channel"))
+	return map[string]any{"wait": o.Wait, "request": o.Request, "delayMin": delay, "channels": o.Channels}
+}
+
+func (o AlertOutcome) skipped(d *event.Draft) map[string]any {
+	if o.Wait == "" {
+		return nil
+	}
+	d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", KindAlertSkipped
+	why := skipText(o.Reason)
+	if o.Request == AlertVerifyQueue && o.Reason == "sessionGone" {
+		why = "ended: the queue is clear"
+	}
+	d.Summary = "No alert: " + string(o.Request) + " " + why + waited(o.WaitedSec)
+	payload := map[string]any{"wait": o.Wait, "request": o.Request, "reason": o.Reason}
+	if o.WaitedSec > 0 {
+		payload["waitedSec"] = o.WaitedSec
+	}
+	return payload
+}
+
+func (o AlertOutcome) paused(d *event.Draft, machine string) map[string]any {
+	if o.Channel == "" {
+		return nil
+	}
+	d.ID, d.Kind = fmt.Sprintf("cloud-alert:channel:%s:paused:%d", o.Channel, o.At.UnixMilli()), KindAlertChannelPaused
+	if d.Machine == "" {
+		d.Machine = machine
+	}
+	name := o.ChannelName
+	if name == "" {
+		name = o.Channel
+	}
+	d.Summary = fmt.Sprintf("Alert channel %s paused: %s gave %d", name, title(o.ChannelKind), o.Status)
+	payload := map[string]any{"channel": o.Channel, "kind": o.ChannelKind, "status": o.Status}
+	if o.ChannelName != "" {
+		payload["name"] = o.ChannelName
+	}
+	return payload
 }
 
 func plural(n int, word string) string {
