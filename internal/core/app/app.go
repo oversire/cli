@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,4 +102,38 @@ func (j Job) guarded(ctx context.Context) (err error) {
 		}
 	}()
 	return j.Run(ctx)
+}
+
+// Newer tells if latest is a higher version than current. A version that does not parse is never newer.
+func Newer(latest, current string) bool {
+	l, lpre, ok1 := parse(latest)
+	c, cpre, ok2 := parse(current)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range 3 {
+		if l[i] != c[i] {
+			return l[i] > c[i]
+		}
+	}
+	return cpre != "" && (lpre == "" || lpre > cpre)
+}
+
+func parse(v string) ([3]int, string, bool) {
+	var n [3]int
+	v = strings.TrimPrefix(v, "v")
+	v, pre, _ := strings.Cut(v, "-")
+	v, _, _ = strings.Cut(v, "+")
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return n, "", false
+	}
+	for i, p := range parts {
+		x, err := strconv.Atoi(p)
+		if err != nil || x < 0 {
+			return n, "", false
+		}
+		n[i] = x
+	}
+	return n, pre, true
 }

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -314,9 +314,9 @@ func versionNote(theirs, mine string) string {
 	switch {
 	case theirs == "":
 		return "runs an oversire before 0.2.2"
-	case update.Newer(mine, theirs):
+	case app.Newer(mine, theirs):
 		return "is updating (runs " + theirs + ", needs " + mine + ")"
-	case update.Newer(theirs, mine):
+	case app.Newer(theirs, mine):
 		return "runs a newer oversire (" + theirs + ", this machine " + mine + ")"
 	}
 	return "runs oversire " + theirs + ", this machine " + mine
