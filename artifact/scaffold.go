@@ -86,18 +86,9 @@ func Scaffold(kind, dir, title string) error {
 		if err != nil {
 			return err
 		}
-		body := src
-		switch f.Name() {
-		case "canvas.json":
-			encoded, err := json.Marshal(title)
-			if err != nil {
-				return err
-			}
-			body = []byte(strings.ReplaceAll(string(src), `"[TITLE]"`, string(encoded)))
-		case "index.html", "doc.md":
-			body = []byte(strings.ReplaceAll(string(src), "[TITLE]", html.EscapeString(title)))
-		case "README.md":
-			body = []byte(strings.ReplaceAll(string(src), "[TITLE]", title))
+		body, err := withTitle(f.Name(), src, title)
+		if err != nil {
+			return err
 		}
 		if err := os.WriteFile(filepath.Join(dir, f.Name()), body, 0o600); err != nil {
 			return err
@@ -107,4 +98,21 @@ func Scaffold(kind, dir, title string) error {
 		return os.WriteFile(filepath.Join(dir, "house.css"), houseCSS, 0o600)
 	}
 	return nil
+}
+
+// withTitle gives the starter file name with the title in place of [TITLE], in the form that the file needs.
+func withTitle(name string, src []byte, title string) ([]byte, error) {
+	switch name {
+	case "canvas.json":
+		encoded, err := json.Marshal(title)
+		if err != nil {
+			return nil, err
+		}
+		return []byte(strings.ReplaceAll(string(src), `"[TITLE]"`, string(encoded))), nil
+	case "index.html", "doc.md":
+		return []byte(strings.ReplaceAll(string(src), "[TITLE]", html.EscapeString(title))), nil
+	case "README.md":
+		return []byte(strings.ReplaceAll(string(src), "[TITLE]", title)), nil
+	}
+	return src, nil
 }

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/trebi-ai/trebi-artifacts"
@@ -124,12 +123,9 @@ func pullCommand(link, dir string, tickets []string, name string) string {
 // pullStore imports the files that the agent saved in the inbox folder. A caller links the
 // artifact to the session of the caller, as Put does.
 func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug string, tickets []string, name string) (wire.ArtifactAnswer, error) {
-	dir := filepath.Clean(in.Dir)
-	if !filepath.IsAbs(dir) {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The folder %q is not an absolute path on this machine.", in.Dir)
-	}
-	if !strings.HasPrefix(dir+string(os.PathSeparator), filepath.Join(s.root, "inbox")+string(os.PathSeparator)) {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The folder %q is not in the inbox of this daemon.", in.Dir)
+	dir, err := s.inboxFolder(in.Dir)
+	if err != nil {
+		return wire.ArtifactAnswer{}, err
 	}
 	// A Claude Design canvas comes in its project folder: the daemon maps it into a canvas first.
 	_, warnings, err := normalizeDesign(dir)
@@ -139,12 +135,8 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 	for _, w := range warnings {
 		log.Printf("artifact: pull %s: %s", name, w)
 	}
-	rep, err := artifacts.Check(ctx, os.DirFS(dir), artifacts.CheckOptions{MaxBytes: s.max})
+	rep, err := s.checkBundle(ctx, dir)
 	if err != nil {
-		var limit *artifacts.LimitError
-		if errors.As(err, &limit) {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
-		}
 		return wire.ArtifactAnswer{}, err
 	}
 	if rep.Tier != artifacts.TierA && !rep.Design {
@@ -154,34 +146,13 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 	if len(tickets) > 0 {
 		project = ProjectOf(tickets[0])
 	}
-	// A Design canvas stays on This Mac: its format changed, so the daemon does not publish it back.
-	target := "mac"
-	unchecked := false
-	if !rep.Design {
-		account, u := s.pullAccount(in, project)
-		if account == "" {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "Give the account: run pull from a Claude session on that account.")
-		}
-		target, unchecked = "claude:"+account, u
+	target, unchecked, err := s.pullTarget(in, project, rep.Design)
+	if err != nil {
+		return wire.ArtifactAnswer{}, err
 	}
-	rec, ok := s.book.ByName(name)
-	if !ok {
-		id, err := NewID(Slug(name), s.book.IDs(), rand.Reader)
-		if err != nil {
-			return wire.ArtifactAnswer{}, err
-		}
-		rec = Record{ID: id, Name: name, Tracker: map[string]map[string]string{}}
-	}
-	if rec.LinkToken == "" {
-		if rec.LinkToken, err = NewToken(); err != nil {
-			return wire.ArtifactAnswer{}, err
-		}
-	}
-	if rec.Tracker == nil {
-		rec.Tracker = map[string]map[string]string{}
-	}
-	if rec.Copies == nil {
-		rec.Copies = map[string]wire.ArtifactCopy{}
+	rec, err := s.pullRecord(name)
+	if err != nil {
+		return wire.ArtifactAnswer{}, err
 	}
 	v, err := s.store.Put(ctx, rec.ID, os.DirFS(dir))
 	if err != nil {
@@ -190,48 +161,97 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 	now := s.now().UTC()
 	ver := wire.ArtifactVersion{N: v.N, At: now, By: byOf(wire.ArtifactPut{Harness: in.Harness}), Files: rep.Files, Bytes: rep.Bytes, Tier: string(rep.Tier)}
 	ver.Local = s.versionLink(rec.LinkToken, v.N)
-	rec.Versions = append(rec.Versions, ver)
-	sort.Slice(rec.Versions, func(i, j int) bool { return rec.Versions[i].N > rec.Versions[j].N })
+	rec.addVersion(ver)
 	rec.Name = name
 	rec.Tickets = tickets
 	rec.Project = project
+	rec.takeReport(v, rep)
+	// A pull sets the kind also for a design system.
 	rec.Kind = kindOf(v, rep)
-	rec.Tier = string(rep.Tier)
-	rec.Uses = rep.Uses
-	rec.Capabilities = capabilityNames(rep.Capabilities)
-	rec.Design = rep.Design
 	rec.UpdatedAt = now
 	rec.Target = target
-	var copy wire.ArtifactCopy
+	var made wire.ArtifactCopy
 	if rep.Design {
 		rec.Source = strings.TrimSpace(in.Link)
-		copy = s.publishMac(&rec, v.N)
-		if copy.State != wire.ArtifactPublished {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Unavailable, "This Mac did not publish %s: %s", name, copy.Reason)
+		made = s.publishMac(&rec, v.N)
+		if made.State != wire.ArtifactPublished {
+			return wire.ArtifactAnswer{}, server.Refuse(server.Unavailable, "This Mac did not publish %s: %s", name, made.Reason)
 		}
 	} else {
-		copy = wire.ArtifactCopy{Target: target, State: wire.ArtifactPublished, Version: v.N, URL: "https://claude.ai/artifact/" + slug, Unchecked: unchecked, At: now}
+		made = wire.ArtifactCopy{Target: target, State: wire.ArtifactPublished, Version: v.N, URL: "https://claude.ai/artifact/" + slug, Unchecked: unchecked, At: now}
 	}
-	rec.Copies[target] = copy
-	s.linkTicket(ctx, &rec, target, s.trackerURL(rec, target), "")
-	by := agentOf(wire.ArtifactPut{Harness: in.Harness})
-	prev, note := s.autoLink(&rec, in.Caller, by, "pull")
-	if err := s.book.Put(rec); err != nil {
+	rec.Copies[target] = made
+	note, err := s.keepPull(ctx, &rec, in, target, v.N)
+	if err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
-	if note.Linked() {
-		s.linkEvent(ctx, rec, prev, Actor{Type: wire.ActorAgent, Name: by, Via: "cli"})
-	}
-	s.event(ctx, rec, wire.ArtifactPut{Session: in.Session, Harness: in.Harness}, "artifact.saved", wire.ActorAgent,
-		by, "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", name, v.N, firstTicket(rec), rec.Tier),
-		map[string]any{"id": rec.ID, "name": name, "version": v.N, "target": target, "tier": rec.Tier})
-	s.changed(rec)
-	s.pushTimeline(rec)
-	s.reanchor.Kick(rec.ID)
 	if err := os.RemoveAll(dir); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
-	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: wire.ArtifactNext{Next: "done", Link: copy.URL}, SessionLink: note}, nil
+	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: wire.ArtifactNext{Next: "done", Link: made.URL}, SessionLink: note}, nil
+}
+
+// inboxFolder gives the clean path of a folder of the inbox of this daemon.
+func (s *Service) inboxFolder(in string) (string, error) {
+	dir := filepath.Clean(in)
+	if !filepath.IsAbs(dir) {
+		return "", server.Refuse(server.Invalid, "The folder %q is not an absolute path on this machine.", in)
+	}
+	if !strings.HasPrefix(dir+string(os.PathSeparator), filepath.Join(s.root, "inbox")+string(os.PathSeparator)) {
+		return "", server.Refuse(server.Invalid, "The folder %q is not in the inbox of this daemon.", in)
+	}
+	return dir, nil
+}
+
+// pullTarget gives the target of a pull. unchecked tells that the daemon did not check the Claude account.
+func (s *Service) pullTarget(in wire.ArtifactPull, project string, design bool) (target string, unchecked bool, err error) {
+	// A Design canvas stays on This Mac: its format changed, so the daemon does not publish it back.
+	if design {
+		return "mac", false, nil
+	}
+	account, unchecked := s.pullAccount(in, project)
+	if account == "" {
+		return "", false, server.Refuse(server.Invalid, "Give the account: run pull from a Claude session on that account.")
+	}
+	return "claude:" + account, unchecked, nil
+}
+
+// pullRecord gives the record that a pull writes: the one with the name, else a new one, with a link token.
+func (s *Service) pullRecord(name string) (Record, error) {
+	rec, ok := s.book.ByName(name)
+	if !ok {
+		id, err := NewID(Slug(name), s.book.IDs(), rand.Reader)
+		if err != nil {
+			return Record{}, err
+		}
+		rec = Record{ID: id, Name: name}
+	}
+	if rec.Tracker == nil {
+		rec.Tracker = map[string]map[string]string{}
+	}
+	err := rec.prepare()
+	return rec, err
+}
+
+// keepPull writes the record of a pull of version, then the ticket links, the events and the frames. It gives what
+// the pull did to the session link.
+func (s *Service) keepPull(ctx context.Context, rec *Record, in wire.ArtifactPull, target string, version int) (*wire.ArtifactLinkNote, error) {
+	s.linkTicket(ctx, rec, target, s.trackerURL(*rec, target), "")
+	by := agentOf(wire.ArtifactPut{Harness: in.Harness})
+	prev, note := s.autoLink(rec, in.Caller, by, "pull")
+	if err := s.book.Put(*rec); err != nil {
+		return nil, err
+	}
+	if note.Linked() {
+		s.linkEvent(ctx, *rec, prev, Actor{Type: wire.ActorAgent, Name: by, Via: "cli"})
+	}
+	s.event(ctx, *rec, wire.ArtifactPut{Session: in.Session, Harness: in.Harness}, "artifact.saved", wire.ActorAgent,
+		by, "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", rec.Name, version, firstTicket(*rec), rec.Tier),
+		map[string]any{"id": rec.ID, "name": rec.Name, "version": version, "target": target, "tier": rec.Tier})
+	s.changed(*rec)
+	s.pushTimeline(*rec)
+	s.reanchor.Kick(rec.ID)
+	return note, nil
 }
 
 // pullAccount gives the Claude account of a pull: the account of the session, else the account
@@ -268,7 +288,30 @@ func normalizeDesign(dir string) (design bool, warnings []string, err error) {
 		}
 		return false, nil, err
 	}
-	if err := filepath.WalkDir(project, func(path string, d fs.DirEntry, err error) error {
+	if err := checkDesign(dir, project); err != nil {
+		return false, nil, err
+	}
+	if err := moveDesign(dir, project); err != nil {
+		return false, nil, err
+	}
+	if err := os.RemoveAll(project); err != nil {
+		return false, nil, err
+	}
+	manifest := filepath.Join(dir, "trebi.json")
+	if _, err := os.Stat(manifest); errors.Is(err, fs.ErrNotExist) {
+		if err := os.WriteFile(manifest, []byte("{\"type\":\"canvas\"}\n"), 0o600); err != nil {
+			return false, nil, err
+		}
+	} else if err != nil {
+		return false, nil, err
+	}
+	warnings, err = rewriteBlobs(dir)
+	return true, warnings, err
+}
+
+// checkDesign checks each entry of the project folder of a Design canvas before moveDesign moves one.
+func checkDesign(dir, project string) error {
+	return filepath.WalkDir(project, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -279,32 +322,39 @@ func normalizeDesign(dir string) (design bool, warnings []string, err error) {
 		if rel == "." {
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return server.Refuse(server.Invalid, "%s is a link: pull reads plain files only.", filepath.ToSlash(rel))
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return server.Refuse(server.Invalid, "%s is not a plain file.", filepath.ToSlash(rel))
-		}
-		if d.Name() == "support.js" {
-			return nil
-		}
-		dest := filepath.Join(dir, rel)
-		if inside, err := filepath.Rel(dir, dest); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(os.PathSeparator)) {
-			return server.Refuse(server.Invalid, "%s leaves the inbox folder.", filepath.ToSlash(rel))
-		}
-		if _, err := os.Lstat(dest); err == nil {
-			return server.Refuse(server.Invalid, "%s exists already at the top of the folder: pull does not overwrite it.", filepath.ToSlash(rel))
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}); err != nil {
-		return false, nil, err
+		return checkDesignEntry(dir, rel, d)
+	})
+}
+
+// checkDesignEntry checks the entry at rel of the project folder: it can move to the same place under dir.
+func checkDesignEntry(dir, rel string, d fs.DirEntry) error {
+	if d.Type()&fs.ModeSymlink != 0 {
+		return server.Refuse(server.Invalid, "%s is a link: pull reads plain files only.", filepath.ToSlash(rel))
 	}
-	err = filepath.WalkDir(project, func(path string, d fs.DirEntry, err error) error {
+	if d.IsDir() {
+		return nil
+	}
+	if !d.Type().IsRegular() {
+		return server.Refuse(server.Invalid, "%s is not a plain file.", filepath.ToSlash(rel))
+	}
+	if d.Name() == "support.js" {
+		return nil
+	}
+	dest := filepath.Join(dir, rel)
+	if inside, err := filepath.Rel(dir, dest); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(os.PathSeparator)) {
+		return server.Refuse(server.Invalid, "%s leaves the inbox folder.", filepath.ToSlash(rel))
+	}
+	if _, err := os.Lstat(dest); err == nil {
+		return server.Refuse(server.Invalid, "%s exists already at the top of the folder: pull does not overwrite it.", filepath.ToSlash(rel))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// moveDesign moves each file of the project folder up one level and drops each support.js.
+func moveDesign(dir, project string) error {
+	return filepath.WalkDir(project, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -321,22 +371,6 @@ func normalizeDesign(dir string) (design bool, warnings []string, err error) {
 		}
 		return os.Rename(path, dest)
 	})
-	if err != nil {
-		return false, nil, err
-	}
-	if err := os.RemoveAll(project); err != nil {
-		return false, nil, err
-	}
-	manifest := filepath.Join(dir, "trebi.json")
-	if _, err := os.Stat(manifest); errors.Is(err, fs.ErrNotExist) {
-		if err := os.WriteFile(manifest, []byte("{\"type\":\"canvas\"}\n"), 0o600); err != nil {
-			return false, nil, err
-		}
-	} else if err != nil {
-		return false, nil, err
-	}
-	warnings, err = rewriteBlobs(dir)
-	return true, warnings, err
 }
 
 // blobRef is a reference to an upload of claude.ai in a file of a Design canvas: /_blob/<id>.

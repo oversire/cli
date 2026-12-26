@@ -70,47 +70,60 @@ func anchorLine(a artifacts.Anchor) string {
 	if kind != artifacts.AnchorPoint && a.Element != nil && a.Element.Tag != "" {
 		parts = append(parts, a.Element.Tag)
 	}
-	switch kind {
+	return strings.Join(append(parts, anchorPlace(a)...), " ")
+}
+
+// anchorPlace gives the parts of anchorLine that depend on the kind of the anchor.
+func anchorPlace(a artifacts.Anchor) []string {
+	switch a.Kind() {
 	case artifacts.AnchorPoint:
 		p := a.Point
-		parts = append(parts, fmt.Sprintf("%s (%d, %d) of %dx%d", pictureName(p.Path, p.Src), p.X, p.Y, p.Natural.W, p.Natural.H))
+		return []string{fmt.Sprintf("%s (%d, %d) of %dx%d", pictureName(p.Path, p.Src), p.X, p.Y, p.Natural.W, p.Natural.H)}
 	case artifacts.AnchorRegion:
-		r := a.Region
-		size := fmt.Sprintf("%gx%g at (%g, %g)", r.W, r.H, r.X, r.Y)
-		if a.Image != nil {
-			size += fmt.Sprintf(" on %s px %g,%g %gx%g", pictureName(a.Image.Path, a.Image.Src), a.Image.Box.X, a.Image.Box.Y, a.Image.Box.W, a.Image.Box.H)
-		}
-		parts = append(parts, size)
-		var under []string
-		for _, el := range a.Under {
-			under = append(under, cmp.Or(el.Path, el.ID, el.Tag))
-		}
-		if len(under) > 0 {
-			parts[len(parts)-1] += ": " + strings.Join(under, ", ")
-		}
+		return []string{regionPlace(a)}
 	case artifacts.AnchorText:
 		if a.Block != "" {
-			parts = append(parts, "in "+a.Block)
+			return []string{"in " + a.Block, strconv.Quote(a.Quote)}
 		}
-		parts = append(parts, strconv.Quote(a.Quote))
+		return []string{strconv.Quote(a.Quote)}
 	case artifacts.AnchorElement:
+		var parts []string
 		if a.Element.Text != "" {
 			parts = append(parts, strconv.Quote(a.Element.Text))
 		}
 		if a.Element.OID != "" {
 			parts = append(parts, "[data-oid="+a.Element.OID+"]")
 		}
+		return parts
 	case artifacts.AnchorBlock:
-		parts = append(parts, a.Block)
+		return []string{a.Block}
 	case artifacts.AnchorCanvas:
-		parts = append(parts, fmt.Sprintf("at (%g, %g)", a.Canvas.X, a.Canvas.Y))
+		parts := []string{fmt.Sprintf("at (%g, %g)", a.Canvas.X, a.Canvas.Y)}
 		if a.Near != "" {
 			parts = append(parts, "near board "+a.Near)
 		}
+		return parts
 	case artifacts.AnchorBoard:
-		parts = append(parts, a.Board)
+		return []string{a.Board}
 	}
-	return strings.Join(parts, " ")
+	return nil
+}
+
+// regionPlace names the size and the place of a region, the picture under it and the elements in it.
+func regionPlace(a artifacts.Anchor) string {
+	r := a.Region
+	size := fmt.Sprintf("%gx%g at (%g, %g)", r.W, r.H, r.X, r.Y)
+	if a.Image != nil {
+		size += fmt.Sprintf(" on %s px %g,%g %gx%g", pictureName(a.Image.Path, a.Image.Src), a.Image.Box.X, a.Image.Box.Y, a.Image.Box.W, a.Image.Box.H)
+	}
+	var under []string
+	for _, el := range a.Under {
+		under = append(under, cmp.Or(el.Path, el.ID, el.Tag))
+	}
+	if len(under) > 0 {
+		size += ": " + strings.Join(under, ", ")
+	}
+	return size
 }
 
 // pictureName names a picture for an agent: the file name of its path in the bundle, else its URL.
@@ -186,13 +199,9 @@ func (f *Feedback) route(ctx context.Context, artifact, batch string) {
 // of the artifact live.
 // Errors: NotFound for an unknown artifact; Invalid for a max that is not above 0 and at most 25s.
 func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedbackWait) (wire.ArtifactFeedbackPage, error) {
-	max := maxWait
-	if w.Max != "" {
-		d, err := time.ParseDuration(w.Max)
-		if err != nil || d <= 0 || d > maxWait {
-			return wire.ArtifactFeedbackPage{}, server.Refuse(server.Invalid, "The max is above 0 and at most 25s.")
-		}
-		max = d
+	max, err := waitFor(w.Max)
+	if err != nil {
+		return wire.ArtifactFeedbackPage{}, err
 	}
 	rec, ok := f.s.book.Resolve(ref)
 	if !ok {
@@ -202,20 +211,11 @@ func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedback
 	defer f.leave(rec.ID, ch)
 	// The session is an id of the session book, else a harness session id. The book may not know it yet.
 	ses, _ := f.s.links.find(SessionLink{Session: w.Session, HarnessSession: w.Session})
-	linked := w.Session != "" && (ses.ID != "" || w.Harness != "")
 	t := time.NewTimer(max)
 	defer t.Stop()
 	for {
-		batches, err := f.s.comments.Batches(ctx, art.BatchFilter{Artifact: rec.ID, States: []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}})
-		if err == nil && len(batches) > 0 {
-			d := wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathWait, Session: cmp.Or(ses.ID, w.Session)}
-			if ok, err := f.s.comments.Claim(ctx, batches[0].ID, []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}, d); err == nil && ok {
-				if linked {
-					f.s.linkWait(ctx, rec, ses, w.Session, w.Harness)
-				}
-				fb, err := f.Show(ctx, batches[0].ID)
-				return wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{fb}}, err
-			}
+		if page, took, err := f.takeWaiting(ctx, rec, ses, w); took {
+			return page, err
 		}
 		select {
 		case <-ctx.Done():
@@ -225,6 +225,36 @@ func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedback
 		case <-ch:
 		}
 	}
+}
+
+// waitFor gives the time of a feedback wait from the max of its call.
+func waitFor(text string) (time.Duration, error) {
+	if text == "" {
+		return maxWait, nil
+	}
+	d, err := time.ParseDuration(text)
+	if err != nil || d <= 0 || d > maxWait {
+		return 0, server.Refuse(server.Invalid, "The max is above 0 and at most 25s.")
+	}
+	return d, nil
+}
+
+// takeWaiting claims the oldest batch of the artifact of rec that waits, for the session ses of the call. took is
+// false when no batch waits or another path took it.
+func (f *Feedback) takeWaiting(ctx context.Context, rec Record, ses wire.DaemonSession, w wire.ArtifactFeedbackWait) (page wire.ArtifactFeedbackPage, took bool, err error) {
+	batches, err := f.s.comments.Batches(ctx, art.BatchFilter{Artifact: rec.ID, States: []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}})
+	if err != nil || len(batches) == 0 {
+		return page, false, nil
+	}
+	d := wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathWait, Session: cmp.Or(ses.ID, w.Session)}
+	if ok, err := f.s.comments.Claim(ctx, batches[0].ID, []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}, d); err != nil || !ok {
+		return page, false, nil
+	}
+	if w.Session != "" && (ses.ID != "" || w.Harness != "") {
+		f.s.linkWait(ctx, rec, ses, w.Session, w.Harness)
+	}
+	fb, err := f.Show(ctx, batches[0].ID)
+	return wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{fb}}, true, err
 }
 
 // arrive marks a wait call of the artifact open. The first present waiter of the artifact sends a frame, so the chip

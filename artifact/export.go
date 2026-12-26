@@ -60,14 +60,8 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	if !ok {
 		return artifacts.ExportFile{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
 	}
-	if in.Version != 0 && in.Draft {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "Give version or draft, not both.")
-	}
-	if !slices.Contains(exportFormats, in.Format) {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
-	}
-	if in.Paper != "" && in.Paper != "letter" && in.Paper != "a4" {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "The paper %q is not letter or a4.", in.Paper)
+	if err := checkExport(in); err != nil {
+		return artifacts.ExportFile{}, err
 	}
 	src, err := s.exportSource(rec, in)
 	if err != nil {
@@ -89,10 +83,7 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	var renderer artifacts.Renderer
 	if format == artifacts.ExportPDF || format == artifacts.ExportPNG {
-		if renderer, err = s.Renderer(); err != nil {
-			return artifacts.ExportFile{}, exportErr(err, s.machine)
-		}
-		if err := s.takeRenderer(ctx); err != nil {
+		if renderer, err = s.holdRenderer(ctx); err != nil {
 			return artifacts.ExportFile{}, err
 		}
 		defer s.Release()
@@ -110,6 +101,29 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	s.exported(ctx, rec, src, in.Format, actor)
 	return file, nil
+}
+
+// checkExport checks the arguments of an export that do not need the artifact.
+func checkExport(in wire.ArtifactExport) error {
+	if in.Version != 0 && in.Draft {
+		return server.Refuse(server.Invalid, "Give version or draft, not both.")
+	}
+	if !slices.Contains(exportFormats, in.Format) {
+		return server.Refuse(server.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
+	}
+	if in.Paper != "" && in.Paper != "letter" && in.Paper != "a4" {
+		return server.Refuse(server.Invalid, "The paper %q is not letter or a4.", in.Paper)
+	}
+	return nil
+}
+
+// holdRenderer gives the renderer and takes it for one render. The caller calls Release.
+func (s *Service) holdRenderer(ctx context.Context) (artifacts.Renderer, error) {
+	renderer, err := s.Renderer()
+	if err != nil {
+		return nil, exportErr(err, s.machine)
+	}
+	return renderer, s.takeRenderer(ctx)
 }
 
 // exportSource picks the bundle of an export: the draft folder, or a saved version of the

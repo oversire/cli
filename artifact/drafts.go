@@ -213,66 +213,15 @@ func (s *Service) draftInfo(id string) *wire.ArtifactDraft {
 // Errors: Conflict for a taken name; Invalid for a bad or reserved name, a bad ticket or an
 // unknown kind; I/O errors.
 func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCreated, error) {
-	var name string
-	var err error
-	switch {
-	case in.Name != "":
-		name, err = NormalName(in.Name, "")
-	case in.Title != "":
-		name = s.uniqueName(Slug(in.Title))
-	default:
-		name = s.uniqueName("artifact")
-	}
-	if err != nil {
-		return wire.ArtifactCreated{}, server.Refuse(server.Invalid, "%s", err)
-	}
-	if holder, ok := s.book.ByName(name); ok {
-		return wire.ArtifactCreated{}, server.Refuse(server.Conflict, "The name %q is in use by %s.", name, holder.ID)
-	}
-	tickets, err := normalTickets(in.Tickets)
-	if err != nil {
-		return wire.ArtifactCreated{}, server.Refuse(server.Invalid, "%s", err)
-	}
-	id, err := NewID(Slug(name), s.book.IDs(), rand.Reader)
+	rec, err := s.newRecord(in)
 	if err != nil {
 		return wire.ArtifactCreated{}, err
 	}
-	token, err := NewToken()
-	if err != nil {
+	dir := s.draftDir(rec.ID)
+	if err := newDraft(&rec, dir, in); err != nil {
 		return wire.ArtifactCreated{}, err
 	}
-	now := s.now().UTC()
-	rec := Record{
-		ID: id, Name: name, Title: in.Title, Tickets: tickets, Tracker: map[string]map[string]string{},
-		Target: "mac", UpdatedAt: now, LinkToken: token, Copies: map[string]wire.ArtifactCopy{},
-	}
-	if in.Project != "" {
-		rec.Project = in.Project
-	} else if len(tickets) > 0 {
-		rec.Project = ProjectOf(tickets[0])
-	}
-	dir := s.draftDir(id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return wire.ArtifactCreated{}, err
-	}
-	if in.Kind != "" {
-		title := in.Title
-		if title == "" {
-			title = name
-		}
-		if err := Scaffold(in.Kind, dir, title); err != nil {
-			_ = os.RemoveAll(dir)
-			return wire.ArtifactCreated{}, server.Refuse(server.Invalid, "%s", err)
-		}
-		rec.Kind = rowKind(in.Kind)
-		if sum, err := StarterSum(dir, in.Kind); err == nil {
-			rec.Starter = sum
-		}
-	}
-	actorType, actor := wire.ActorHuman, "you"
-	if in.Agent != "" {
-		actorType, actor = wire.ActorAgent, in.Agent
-	}
+	actorType, actor := personOrAgent(in.Agent)
 	prev, note := s.autoLink(&rec, in.Caller, actor, "new")
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactCreated{}, err
@@ -290,15 +239,88 @@ func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCr
 	// no longer fits must not stop the new artifact: the draft stands without the system.
 	if takesSystem(in.Kind) && !in.NoSystem {
 		if def := s.Settings().DesignSystem; def != "" {
-			_, _ = s.Install(ctx, id, wire.ArtifactInstall{System: def}, in.Agent)
+			_, _ = s.Install(ctx, rec.ID, wire.ArtifactInstall{System: def}, in.Agent)
 		}
 	}
 	// The install writes the systems of the book copy; the answer carries that copy.
-	if updated, ok := s.book.Get(id); ok {
+	if updated, ok := s.book.Get(rec.ID); ok {
 		rec = updated
 	}
 	s.changed(rec)
 	return wire.ArtifactCreated{Artifact: s.row(rec), Draft: dir, Live: s.stableLocal(rec), SessionLink: note}, nil
+}
+
+// newRecord checks a new call and gives its record, which the book does not hold yet.
+func (s *Service) newRecord(in wire.ArtifactNew) (Record, error) {
+	var name string
+	var err error
+	switch {
+	case in.Name != "":
+		name, err = NormalName(in.Name, "")
+	case in.Title != "":
+		name = s.uniqueName(Slug(in.Title))
+	default:
+		name = s.uniqueName("artifact")
+	}
+	if err != nil {
+		return Record{}, server.Refuse(server.Invalid, "%s", err)
+	}
+	if holder, ok := s.book.ByName(name); ok {
+		return Record{}, server.Refuse(server.Conflict, "The name %q is in use by %s.", name, holder.ID)
+	}
+	tickets, err := normalTickets(in.Tickets)
+	if err != nil {
+		return Record{}, server.Refuse(server.Invalid, "%s", err)
+	}
+	id, err := NewID(Slug(name), s.book.IDs(), rand.Reader)
+	if err != nil {
+		return Record{}, err
+	}
+	token, err := NewToken()
+	if err != nil {
+		return Record{}, err
+	}
+	rec := Record{
+		ID: id, Name: name, Title: in.Title, Tickets: tickets, Tracker: map[string]map[string]string{},
+		Target: "mac", UpdatedAt: s.now().UTC(), LinkToken: token, Copies: map[string]wire.ArtifactCopy{},
+	}
+	if in.Project != "" {
+		rec.Project = in.Project
+	} else if len(tickets) > 0 {
+		rec.Project = ProjectOf(tickets[0])
+	}
+	return rec, nil
+}
+
+// newDraft makes the draft folder dir of a new artifact, with the starter files of the kind of the call.
+func newDraft(rec *Record, dir string, in wire.ArtifactNew) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if in.Kind == "" {
+		return nil
+	}
+	title := in.Title
+	if title == "" {
+		title = rec.Name
+	}
+	if err := Scaffold(in.Kind, dir, title); err != nil {
+		_ = os.RemoveAll(dir)
+		return server.Refuse(server.Invalid, "%s", err)
+	}
+	rec.Kind = rowKind(in.Kind)
+	if sum, err := StarterSum(dir, in.Kind); err == nil {
+		rec.Starter = sum
+	}
+	return nil
+}
+
+// personOrAgent gives the actor of a call: the agent when the call names one, else the person.
+func personOrAgent(agent string) (wire.ActorType, string) {
+	if agent != "" {
+		return wire.ActorAgent, agent
+	}
+	return wire.ActorHuman, "you"
 }
 
 // putRef gives the reference that a put without a folder names: the id, else the name.

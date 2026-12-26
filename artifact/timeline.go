@@ -101,24 +101,9 @@ func (t *treeSums) read(dir string, cache map[string]fileSum) (map[string]string
 		if artifacts.Skip(rel) {
 			return nil
 		}
-		info, err := d.Info()
+		sum, err := sumOf(p, d, cache)
 		if err != nil {
 			return err
-		}
-		sum, hit := "", false
-		if old, ok := cache[p]; ok && old.size == info.Size() && old.mtime.Equal(info.ModTime()) {
-			sum, hit = old.sum, true
-		}
-		if !hit {
-			raw, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			h := sha256.Sum256(raw)
-			sum = hex.EncodeToString(h[:])
-			if cache != nil {
-				cache[p] = fileSum{size: info.Size(), mtime: info.ModTime(), sum: sum}
-			}
 		}
 		seen[p] = true
 		sums[rel] = sum
@@ -128,6 +113,27 @@ func (t *treeSums) read(dir string, cache map[string]fileSum) (map[string]string
 		return nil, nil, err
 	}
 	return sums, seen, nil
+}
+
+// sumOf gives the SHA-256 of the file at p. A file with the size and the mtime of its entry in cache keeps that sum.
+func sumOf(p string, d fs.DirEntry, cache map[string]fileSum) (string, error) {
+	info, err := d.Info()
+	if err != nil {
+		return "", err
+	}
+	if old, ok := cache[p]; ok && old.size == info.Size() && old.mtime.Equal(info.ModTime()) {
+		return old.sum, nil
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(raw)
+	sum := hex.EncodeToString(h[:])
+	if cache != nil {
+		cache[p] = fileSum{size: info.Size(), mtime: info.ModTime(), sum: sum}
+	}
+	return sum, nil
 }
 
 // diffSums gives the sorted paths that a and b do not share with the same sum: added, removed
@@ -235,8 +241,7 @@ func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.Arti
 	now := s.now().UTC()
 	ver := wire.ArtifactVersion{N: v.N, At: now, By: by.Name, Files: rep.Files, Bytes: rep.Bytes, Tier: string(rep.Tier), Label: snapshotLabel}
 	ver.Local = s.versionLink(rec.LinkToken, v.N)
-	rec.Versions = append(rec.Versions, ver)
-	slices.SortFunc(rec.Versions, func(a, b wire.ArtifactVersion) int { return cmp.Compare(b.N, a.N) })
+	rec.addVersion(ver)
 	rec.takeReport(v, rep)
 	rec.UpdatedAt = now
 	if err := s.book.Put(rec); err != nil {
