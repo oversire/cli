@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 //go:embed plugins/opencode.js
@@ -54,8 +53,8 @@ func (OpenCode) Install(cfg []byte, exe string) ([]byte, error) {
 
 func (OpenCode) Remove(cfg []byte) ([]byte, error) { return openCodePlugin.remove(cfg) }
 
-func (o OpenCode) Status(cfg, _ []byte) wire.HarnessHooks {
-	return wire.HarnessHooks{Name: o.Name(), Hooks: openCodePlugin.state(cfg)}
+func (o OpenCode) Status(cfg, _ []byte) session.HarnessHooks {
+	return session.HarnessHooks{Name: o.Name(), Hooks: openCodePlugin.state(cfg)}
 }
 
 func (OpenCode) Exes(cfg []byte) []string {
@@ -87,8 +86,8 @@ func (OpenCode) Feeds(event string) (bool, bool) {
 	return feeds, feeds
 }
 
-func (OpenCode) Feed(_ string, it FeedItem, harnessSession string) wire.HookAnswer {
-	return wire.HookAnswer{Feedback: &wire.FeedbackOrder{Batch: it.Batch, SessionID: harnessSession, Text: it.Text}}
+func (OpenCode) Feed(_ string, it FeedItem, harnessSession string) session.HookAnswer {
+	return session.HookAnswer{Feedback: &session.FeedbackOrder{Batch: it.Batch, SessionID: harnessSession, Text: it.Text}}
 }
 
 func (OpenCode) Deny(reason string) []byte { return denyReply(reason) }
@@ -105,7 +104,7 @@ func (OpenCode) Companions(home string) []CompanionFile {
 			Install: openCodeTUIPlugin.install,
 			Remove:  openCodeTUIPlugin.remove,
 			State: func(cur []byte, _ string) (bool, error) {
-				return openCodeTUIPlugin.state(cur) == wire.HooksInstalled, nil
+				return openCodeTUIPlugin.state(cur) == session.HooksInstalled, nil
 			},
 		},
 		{

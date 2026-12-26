@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -55,7 +56,7 @@ func (r *resumeRig) applyLimited(id string, resets *time.Time) {
 
 func (r *resumeRig) stopFailure(session, instance string) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "StopFailure", "instance": instance})
-	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: session})
+	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: session})
 }
 
 func (r *resumeRig) limit(session string, resets *time.Time, instance string) {
@@ -71,29 +72,29 @@ func (r *resumeRig) nextLimit(session string, resets time.Time, instance string)
 func (r *resumeRig) answerResume(session, instance string) wire.HookAnswer {
 	sid := strings.TrimPrefix(session, "cli:")
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "LimitResume", "session_id": sid, "instance": instance})
-	return r.res.Answer(hooks.Event{Harness: "opencode", Name: "LimitResume", Payload: raw, Session: session})
+	return r.res.Answer(sessionhooks.Event{Harness: "opencode", Name: "LimitResume", Payload: raw, Session: session})
 }
 
 func (r *resumeRig) answerPending(harness, instance, dir string) wire.HookAnswer {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "LimitPending", "instance": instance, "directory": dir})
-	return r.res.Answer(hooks.Event{Harness: harness, Name: "LimitPending", Payload: raw})
+	return r.res.Answer(sessionhooks.Event{Harness: harness, Name: "LimitPending", Payload: raw})
 }
 
 func (r *resumeRig) prompt(session, text string, own bool) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": text})
-	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "UserPromptSubmit", Payload: raw, Session: session, Own: own})
+	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "UserPromptSubmit", Payload: raw, Session: session, Own: own})
 }
 
 func (r *resumeRig) resumed(session string, ok bool, errText string) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "LimitResumed", "resume_id": "p1", "ok": ok, "error": errText})
-	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "LimitResumed", Payload: raw, Session: session})
+	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "LimitResumed", Payload: raw, Session: session})
 }
 
 func (r *resumeRig) stop(sid string) {
 	st, reason := wire.PhaseDone, wire.ReasonTurnEnd
 	r.book.Apply(session.Patch{ID: sid, Source: session.FromHook, At: r.now, State: &st, Reason: &reason})
 	raw := []byte(`{"hook_event_name":"Stop","is_interrupt":false}`)
-	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "Stop", Payload: raw, Session: sid})
+	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "Stop", Payload: raw, Session: sid})
 }
 
 func (r *resumeRig) lastRow(t *testing.T) wire.EventDraft {
@@ -563,14 +564,14 @@ func TestResumeSurvivesADaemonRestart(t *testing.T) {
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), Cwd: ptr("/work"),
 		State: &st, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: &resets}})
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "StopFailure", "instance": "inst-1"})
-	res.OnHook(hooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: "s1"})
+	res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: "s1"})
 	if err := book.Save(true); err != nil {
 		t.Fatal(err)
 	}
 	book2 := session.NewBook("mbp", path, nil, func() time.Time { return now })
 	res2 := NewResumer(set, book2, sw, rows, func() time.Time { return now })
 	raw, _ = json.Marshal(map[string]any{"hook_event_name": "LimitPending", "instance": "inst-2", "directory": "/work"})
-	ans := res2.Answer(hooks.Event{Harness: "opencode", Name: "LimitPending", Payload: raw})
+	ans := res2.Answer(sessionhooks.Event{Harness: "opencode", Name: "LimitPending", Payload: raw})
 	if len(ans.Sessions) != 1 || ans.Sessions[0] != "s1" {
 		t.Fatalf("sessions %v", ans.Sessions)
 	}

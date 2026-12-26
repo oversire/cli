@@ -15,6 +15,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/hooks"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -352,10 +353,10 @@ func (f *Feedback) idle(batch string) bool {
 // Take gives the oldest queued batch of an artifact linked to the session of the hook call, and claims it. A Claude
 // hook delivers the batch at once: at the end of a turn, or with the next prompt. The OpenCode plugin sends it, and
 // Settle ends the claim. It gives false when no such batch waits.
-func (f *Feedback) Take(ctx context.Context, c hooks.FeedCall) (hooks.FeedItem, bool) {
+func (f *Feedback) Take(ctx context.Context, c hooks.FeedCall) (sessionhooks.FeedItem, bool) {
 	batches, err := f.s.comments.Batches(ctx, BatchFilter{States: []string{wire.ArtifactDeliveryQueued}})
 	if err != nil {
-		return hooks.FeedItem{}, false
+		return sessionhooks.FeedItem{}, false
 	}
 	caller := wire.DaemonSession{ID: c.Session, HarnessSession: c.HarnessSession}
 	for _, b := range batches {
@@ -375,11 +376,11 @@ func (f *Feedback) Take(ctx context.Context, c hooks.FeedCall) (hooks.FeedItem, 
 		}
 		text, err := f.message(ctx, rec, b.ID)
 		if err != nil {
-			return hooks.FeedItem{}, false
+			return sessionhooks.FeedItem{}, false
 		}
-		return hooks.FeedItem{Batch: b.ID, Text: text}, true
+		return sessionhooks.FeedItem{Batch: b.ID, Text: text}, true
 	}
-	return hooks.FeedItem{}, false
+	return sessionhooks.FeedItem{}, false
 }
 
 // Settle ends the claim of a plugin prompt. ok delivers the batch. Else the batch goes back to queued with the reason.

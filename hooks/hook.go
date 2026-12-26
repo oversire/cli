@@ -1,3 +1,4 @@
+// Package hooks runs `oversire hook <harness>` and turns the hook calls into session patches and event rows.
 package hooks
 
 import (
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -36,14 +38,8 @@ type Replying interface{ Reply() []byte }
 // Asking is a harness whose hook call needs the answer of the daemon on stdout.
 type Asking interface{ Asks(event string) bool }
 
-func (Claude) Reply() []byte { return []byte("{}\n") }
-
 // Approving is a harness that takes an allow reply to a PermissionRequest.
 type Approving interface{ Allow() []byte }
-
-func (Claude) Allow() []byte {
-	return []byte(`{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` + "\n")
-}
 
 // ApprovalRequest is one tool call that waits for approval.
 type ApprovalRequest struct {
@@ -85,17 +81,6 @@ type Normalizing interface{ Normalize(payload []byte) []byte }
 
 // Denying is a harness that can refuse a PreToolUse call.
 type Denying interface{ Deny(reason string) []byte }
-
-func denyReply(reason string) []byte {
-	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
-		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
-	return append(b, '\n')
-}
-
-func (Claude) Deny(reason string) []byte { return denyReply(reason) }
-
-// Deny uses the Claude format. The Codex deny format is not checked against a live Codex run.
-func (Codex) Deny(reason string) []byte { return denyReply(reason) }
 
 // Forwarder sends the hook call of a session of the daemon to the visor of the session.
 type Forwarder interface {
@@ -144,7 +129,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 		return
 	}
 	valid := len(data) <= MaxPayload && json.Valid(data)
-	hs, known := Lookup(harness)
+	hs, known := sessionhooks.Lookup(harness)
 	if known && valid {
 		if n, ok := hs.(Normalizing); ok {
 			data = n.Normalize(data)
@@ -155,7 +140,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 		_, _ = out.Write(reply)
 		return
 	}
-	event := readPayload(data).HookEventName
+	event := sessionhooks.ReadPayload(data).HookEventName
 	env := h.Env()
 	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
@@ -163,7 +148,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	// PaneSession and the feedback calls go only to the book: agent-visor would make a hook row for an unknown name.
 	// The daemon counts the pace refusals of a visor session, so that one call goes to the book too.
 	paceRefusal := redirect == "pace" && env.OversireSession != ""
-	if h.Visor != nil && event != PaneSession && event != FeedbackPending && event != FeedbackSettled {
+	if h.Visor != nil && event != sessionhooks.PaneSession && event != sessionhooks.FeedbackPending && event != sessionhooks.FeedbackSettled {
 		h.Visor.Forward(ctx, harness, data)
 		if env.PaneKey == "" {
 			if paceRefusal {
@@ -190,7 +175,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 			_, _ = out.Write(reply)
 			if !reached {
 				switch event {
-				case LimitPending, LimitResume, FeedbackPending: // a poll asks again
+				case sessionhooks.LimitPending, sessionhooks.LimitResume, sessionhooks.FeedbackPending: // a poll asks again
 				default:
 					h.spool(harness, call)
 				}
@@ -208,9 +193,9 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 // reply gives the stdout of the hook: a deny for a refused PreToolUse call, an allow for an approved PermissionRequest,
 // else the normal reply of the harness. redirect is the name of the gate that refused, or "".
 func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redirect string, approval *wire.HookApproval) {
-	if hs, ok := Lookup(harness); ok {
+	if hs, ok := sessionhooks.Lookup(harness); ok {
 		if d, ok := hs.(Denying); ok && valid && len(h.Gates) > 0 {
-			if p := readPayload(data); p.HookEventName == "PreToolUse" {
+			if p := sessionhooks.ReadPayload(data); p.HookEventName == "PreToolUse" {
 				for _, g := range h.Gates {
 					var reason string
 					var refused bool
@@ -227,7 +212,7 @@ func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redir
 			}
 		}
 		if ap, ok := hs.(Approving); ok && valid && h.Approver != nil {
-			if approval = h.approve(readPayload(data)); approval != nil && approval.Verdict == wire.VerdictAllowed {
+			if approval = h.approve(sessionhooks.ReadPayload(data)); approval != nil && approval.Verdict == wire.VerdictAllowed {
 				return ap.Allow(), "", approval
 			}
 		}
@@ -239,7 +224,7 @@ func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redir
 }
 
 // approve asks the Approver about a PermissionRequest. A panic gives no decision.
-func (h *Hook) approve(p payload) (approval *wire.HookApproval) {
+func (h *Hook) approve(p sessionhooks.Payload) (approval *wire.HookApproval) {
 	if p.HookEventName != "PermissionRequest" {
 		return nil
 	}
@@ -256,7 +241,7 @@ func (h *Hook) approve(p payload) (approval *wire.HookApproval) {
 	if cwd == "" {
 		cwd = env.Pwd
 	}
-	return h.Approver.Approve(ApprovalRequest{Session: BookID(env, p.SessionID), Cwd: cwd, ToolName: p.ToolName,
+	return h.Approver.Approve(ApprovalRequest{Session: sessionhooks.BookID(env, p.SessionID), Cwd: cwd, ToolName: p.ToolName,
 		AgentType: p.AgentType, ToolInput: p.ToolInput, Getenv: h.Getenv})
 }
 

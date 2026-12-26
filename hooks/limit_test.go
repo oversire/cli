@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -24,7 +25,7 @@ const openCodeLimitFailure = `{"hook_event_name":"StopFailure","session_id":"ses
 var wantZAIReset = time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
 
 func TestOpenCodeStopFailureLimited(t *testing.T) {
-	p, ok := (OpenCode{}).Map(Event{Harness: "opencode", Name: "StopFailure", Payload: []byte(openCodeLimitFailure), At: time.Unix(100, 0)})
+	p, ok := (sessionhooks.OpenCode{}).Map(sessionhooks.Event{Harness: "opencode", Name: "StopFailure", Payload: []byte(openCodeLimitFailure), At: time.Unix(100, 0)})
 	if !ok || p.State == nil || *p.State != wire.PhaseLimited {
 		t.Fatalf("ok %v patch %+v", ok, p)
 	}
@@ -39,7 +40,7 @@ func TestOpenCodeStopFailureLimited(t *testing.T) {
 
 func TestOpenCodeStopFailurePlainError(t *testing.T) {
 	raw := `{"hook_event_name":"StopFailure","session_id":"ses_1","cwd":"/work","provider":"zai","limit_error":{"type":"provider.error","message":"internal error","status":500,"body":"{}"}}`
-	p, ok := (OpenCode{}).Map(Event{Harness: "opencode", Name: "StopFailure", Payload: []byte(raw), At: time.Unix(100, 0)})
+	p, ok := (sessionhooks.OpenCode{}).Map(sessionhooks.Event{Harness: "opencode", Name: "StopFailure", Payload: []byte(raw), At: time.Unix(100, 0)})
 	if !ok || p.State == nil || *p.State != wire.PhaseDone || p.Reason == nil || *p.Reason != wire.ReasonError || p.Limit != nil {
 		t.Fatalf("ok %v patch %+v", ok, p)
 	}
@@ -56,8 +57,8 @@ func TestLimitEventsChangeNoSession(t *testing.T) {
 		`{"hook_event_name":"LimitResumed","session_id":"ses_1","resume_id":"p1","ok":true}`,
 	}
 	for _, raw := range payloads {
-		ev := Event{Harness: "opencode", Name: readPayload([]byte(raw)).HookEventName, Payload: []byte(raw), At: now}
-		if _, ok := (OpenCode{}).Map(ev); ok {
+		ev := sessionhooks.Event{Harness: "opencode", Name: sessionhooks.ReadPayload([]byte(raw)).HookEventName, Payload: []byte(raw), At: now}
+		if _, ok := (sessionhooks.OpenCode{}).Map(ev); ok {
 			t.Fatalf("%s made a patch", ev.Name)
 		}
 		if _, err := g.Ingest(context.Background(), "opencode", server.HookCall{Payload: []byte(raw)}); err != nil {
@@ -92,7 +93,7 @@ func TestHookAsksTheDaemonForOpenCodeLimits(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if path != "/v1/hooks/opencode" || readPayload(got.Payload).HookEventName != "StopFailure" {
+	if path != "/v1/hooks/opencode" || sessionhooks.ReadPayload(got.Payload).HookEventName != "StopFailure" {
 		t.Fatalf("path %q call %+v", path, got)
 	}
 }
@@ -115,7 +116,7 @@ func TestHookAskFallsBackWhenTheDaemonIsDown(t *testing.T) {
 	}
 	out.Reset()
 	// A poll asks again: it needs no spool line.
-	for _, poll := range []string{LimitResume, LimitPending, FeedbackPending} {
+	for _, poll := range []string{sessionhooks.LimitResume, sessionhooks.LimitPending, sessionhooks.FeedbackPending} {
 		h.Run(context.Background(), "opencode", strings.NewReader(`{"hook_event_name":"`+poll+`","session_id":"ses_1","instance":"inst-1"}`), &out)
 	}
 	if out.String() != "{}\n{}\n{}\n" {
@@ -156,18 +157,18 @@ func TestClaudeStopFailureDoesNotAsk(t *testing.T) {
 	if out.buf.String() != "{}\n" {
 		t.Fatalf("stdout %q", out.buf.String())
 	}
-	if called.IsZero() || readPayload(got.Payload).HookEventName != "StopFailure" || out.at.After(called) {
+	if called.IsZero() || sessionhooks.ReadPayload(got.Payload).HookEventName != "StopFailure" || out.at.After(called) {
 		t.Fatalf("reply %v, post %v", out.at, called)
 	}
 }
 
 type fakeAnswerer struct {
 	mu   sync.Mutex
-	evs  []Event
+	evs  []sessionhooks.Event
 	answ wire.HookAnswer
 }
 
-func (f *fakeAnswerer) Answer(ev Event) wire.HookAnswer {
+func (f *fakeAnswerer) Answer(ev sessionhooks.Event) wire.HookAnswer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.evs = append(f.evs, ev)

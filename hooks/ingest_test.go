@@ -18,18 +18,36 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 var _ server.HookSink = (*Ingest)(nil)
 
-type sink struct {
-	mu  sync.Mutex
-	evs []Event
+// read gives a recorded file of the harness tests.
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "internal", "session", "hooks", "testdata", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
-func (s *sink) OnHook(ev Event) {
+var orcaEnv = wire.HookEnv{PaneKey: "tab1:leaf1", TabID: "tab1", WorktreeID: "repo::/Users/ada/Projects/app", TerminalHandle: "term_1", WorktreePath: "/Users/ada/Projects/app"}
+
+const (
+	cliClaude   = "cli:5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11"
+	cliOpenCode = "cli:ses_2f9a1c7e5b0d"
+)
+
+type sink struct {
+	mu  sync.Mutex
+	evs []sessionhooks.Event
+}
+
+func (s *sink) OnHook(ev sessionhooks.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.evs = append(s.evs, ev)
@@ -122,9 +140,9 @@ func TestIngestIgnores(t *testing.T) {
 
 func TestIngestPermissionNotification(t *testing.T) {
 	g, _, _, _ := newIngest(t)
-	note := readPayload(read(t, "payloads/claude/Notification-permission.json"))
+	note := sessionhooks.ReadPayload(read(t, "payloads/claude/Notification-permission.json"))
 	patch := func() session.Patch {
-		p, _ := Claude{}.Map(event(t, "claude", "Notification-permission", wire.HookEnv{}))
+		p, _ := sessionhooks.Claude{}.Map(sessionhooks.Event{Payload: read(t, "payloads/claude/Notification-permission.json")})
 		g.track(&p, "Notification", note, false)
 		return p
 	}
@@ -218,7 +236,7 @@ func TestHookNoDaemon(t *testing.T) {
 		}
 		var line spoolLine
 		if err := json.Unmarshal(b, &line); err != nil || line.Harness != "claude" || !json.Valid(line.Payload) || line.At.IsZero() ||
-			readPayload(line.Payload).HookEventName != file {
+			sessionhooks.ReadPayload(line.Payload).HookEventName != file {
 			t.Fatalf("line: %v %+v", err, line)
 		}
 	}
@@ -260,7 +278,7 @@ func TestHookPosts(t *testing.T) {
 	h.PPID = 42
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(read(t, "payloads/claude/Stop.json")), &out)
-	if calls.Load() != 1 || path != "/v1/hooks/claude" || got.Env.PaneKey != "tab1:leaf1" || got.Env.TerminalHandle != "term_1" || got.Env.PPID != 42 || readPayload(got.Payload).HookEventName != "Stop" {
+	if calls.Load() != 1 || path != "/v1/hooks/claude" || got.Env.PaneKey != "tab1:leaf1" || got.Env.TerminalHandle != "term_1" || got.Env.PPID != 42 || sessionhooks.ReadPayload(got.Payload).HookEventName != "Stop" {
 		t.Fatalf("calls %d %s %+v", calls.Load(), path, got.Env)
 	}
 	if out.String() != "{}\n" {
@@ -299,7 +317,7 @@ func TestHookForwardsToTheVisor(t *testing.T) {
 	h.Visor = spy
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(read(t, "payloads/claude/Stop.json")), &out)
-	if spy.harness != "claude" || readPayload(spy.payload).HookEventName != "Stop" || out.String() != "{}\n" {
+	if spy.harness != "claude" || sessionhooks.ReadPayload(spy.payload).HookEventName != "Stop" || out.String() != "{}\n" {
 		t.Fatalf("forward %q %s stdout %q", spy.harness, spy.payload, out.String())
 	}
 	// The book gets no copy of a visor session.
@@ -333,7 +351,7 @@ func TestOrcaPaneHookGoesToTheVisorAndTheBook(t *testing.T) {
 
 func TestIngestTellsTheWatch(t *testing.T) {
 	g, _, _, _ := newIngest(t)
-	w := NewWatch(time.Now)
+	w := sessionhooks.NewWatch(time.Now)
 	g.WithWatch(w)
 	last := func() time.Time {
 		st := w.Annotate([]wire.HarnessHooks{{Name: "claude", Hooks: wire.HooksInstalled}})
@@ -465,9 +483,33 @@ func TestIngestOpenCode2Alias(t *testing.T) {
 	if !ok || got.Harness != "opencode2" || got.State != wire.PhaseWorking {
 		t.Fatalf("%+v", got)
 	}
-	for _, s := range NewInstaller("/h", testExe).WithFS(memFS{}).Status() {
+	for _, s := range sessionhooks.NewInstaller("/h", "/usr/local/bin/oversire").Status() {
 		if s.Name == "opencode2" {
 			t.Fatalf("status has %+v", s)
 		}
+	}
+}
+
+func TestIngestOMPChangesNoSession(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	w := sessionhooks.NewWatch(func() time.Time { return now }, sessionhooks.OMP{})
+	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(func() time.Time { return now })
+	for _, name := range []string{"PreToolUse", "UserPromptSubmit"} {
+		call := server.HookCall{
+			Env:     wire.HookEnv{PaneKey: "tab1:leaf1", TerminalHandle: "term_1"},
+			Payload: openCodePayload(name, "bash", "ls"),
+		}
+		if _, err := g.Ingest(context.Background(), "omp", call); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(book.All()) != 0 || len(r.got) != 0 {
+		t.Fatalf("sessions %v rows %v", book.All(), r.got)
+	}
+	st := w.Annotate([]wire.HarnessHooks{{Name: "omp", Hooks: wire.HooksInstalled}})
+	if st[0].LastCall == nil || !st[0].LastCall.Equal(now) {
+		t.Fatalf("status %+v", st[0])
 	}
 }

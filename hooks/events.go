@@ -11,14 +11,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/shellcmd"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/wire"
 )
-
-// EventAdder takes the event rows of the hook calls (capture.Writer).
-type EventAdder interface {
-	AddSession(ctx context.Context, session string, d wire.EventDraft)
-}
 
 // SpanAdder takes the "you" spans of the hook calls (usage.Capture). AddSpans must not block.
 type SpanAdder interface {
@@ -36,7 +32,7 @@ var (
 // recorder keeps the open turn and the open wait of each session in memory, and makes the rows of each hook call.
 // Tool calls make no row: they add to the counts of the open turn.
 type recorder struct {
-	add   EventAdder
+	add   sessionhooks.EventAdder
 	spans SpanAdder
 	mu    sync.Mutex
 	by    map[string]*sessionTrack
@@ -75,14 +71,14 @@ type waitTrack struct {
 	atTurnEnd  bool
 }
 
-func newRecorder(add EventAdder) *recorder {
+func newRecorder(add sessionhooks.EventAdder) *recorder {
 	return &recorder{add: add, by: map[string]*sessionTrack{}}
 }
 
 // record makes the rows of one hook call. reason is the session reason after the call (the book patch).
 // The feedback calls of the plugin are polls, not session events.
-func (r *recorder) record(ctx context.Context, ev Event, p payload, session string, reason wire.SessionReason) {
-	if ev.Name == FeedbackPending || ev.Name == FeedbackSettled {
+func (r *recorder) record(ctx context.Context, ev sessionhooks.Event, p sessionhooks.Payload, session string, reason wire.SessionReason) {
+	if ev.Name == sessionhooks.FeedbackPending || ev.Name == sessionhooks.FeedbackSettled {
 		return
 	}
 	r.mu.Lock()
@@ -136,7 +132,7 @@ func (s *sessionTrack) closeAsks(agent string, one bool, at time.Time) []wire.Ag
 }
 
 // askName is the tool name of an approval, or the command head of a shell call. It never holds the input.
-func askName(p payload) string {
+func askName(p sessionhooks.Payload) string {
 	if p.ToolName == "Bash" || p.ToolName == "command" {
 		var in struct {
 			Command string `json:"command"`
@@ -149,7 +145,7 @@ func askName(p payload) string {
 	return p.ToolName
 }
 
-func (r *recorder) rows(ev Event, p payload, session string, reason wire.SessionReason) ([]wire.EventDraft, []wire.AgentSpan) {
+func (r *recorder) rows(ev sessionhooks.Event, p sessionhooks.Payload, session string, reason wire.SessionReason) ([]wire.EventDraft, []wire.AgentSpan) {
 	s := r.by[session]
 	if s == nil {
 		s = &sessionTrack{harness: ev.Harness, started: ev.At}
@@ -199,7 +195,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 			pl["tool"] = tool
 		}
 		if question != "" {
-			pl["question"] = clip(question)
+			pl["question"] = sessionhooks.ClipText(question)
 		}
 		summary := "Waits for " + why
 		if question != "" {
@@ -356,7 +352,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		if reason == wire.ReasonQuestion {
 			why = "question"
 		}
-		startWait(why, p.ToolName, toolInputText(p.ToolInput), false)
+		startWait(why, p.ToolName, sessionhooks.ToolInputText(p.ToolInput), false)
 	case "Notification":
 		switch p.NotificationType {
 		case "permission_prompt":
@@ -409,12 +405,12 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 }
 
 // approvalRow makes the row of a check in the hook. mk is the row maker of the call.
-func approvalRow(mk func(string, wire.ActorType, string, map[string]any) wire.EventDraft, a *wire.HookApproval, p payload) wire.EventDraft {
+func approvalRow(mk func(string, wire.ActorType, string, map[string]any) wire.EventDraft, a *wire.HookApproval, p sessionhooks.Payload) wire.EventDraft {
 	pl := map[string]any{"tool": p.ToolName}
 	if a.Rule != "" {
 		pl["rule"] = a.Rule
 	}
-	if in := toolInputText(p.ToolInput); in != "" {
+	if in := sessionhooks.ToolInputText(p.ToolInput); in != "" {
 		pl["input"] = in
 	}
 	if p.AgentType != "" {
@@ -450,7 +446,7 @@ func (t *turnTrack) add(o *turnTrack) {
 }
 
 // count adds one tool call to the turn. redirect names the gate that refused the call, or "".
-func (t *turnTrack) count(p payload, redirect string) {
+func (t *turnTrack) count(p sessionhooks.Payload, redirect string) {
 	t.tools++
 	var in map[string]any
 	_ = json.Unmarshal(p.ToolInput, &in)

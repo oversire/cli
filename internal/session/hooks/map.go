@@ -8,7 +8,9 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/usagelimit"
-	"github.com/oversire/cli/wire"
+
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The hook names of the OpenCode usage limit events, and of the feedback poll of the plugin.
@@ -25,7 +27,7 @@ const (
 const PaneSession = "PaneSession"
 
 // payload holds the hook fields that the mapping reads. Claude and Codex use the same names.
-type payload struct {
+type Payload struct {
 	SessionID            string          `json:"session_id"`
 	TranscriptPath       string          `json:"transcript_path"`
 	Cwd                  string          `json:"cwd"`
@@ -45,15 +47,15 @@ type payload struct {
 	Reason       string          `json:"reason"`
 	AgentType    string          `json:"agent_type"`
 	// LimitError and Provider come from the OpenCode plugin. So do Batch, OK and Error of FeedbackSettled.
-	LimitError *wire.HookError `json:"limit_error"`
-	Provider   string          `json:"provider"`
-	Batch      string          `json:"batch"`
-	OK         bool            `json:"ok"`
-	Error      string          `json:"error"`
+	LimitError *session.HookError `json:"limit_error"`
+	Provider   string             `json:"provider"`
+	Batch      string             `json:"batch"`
+	OK         bool               `json:"ok"`
+	Error      string             `json:"error"`
 }
 
-func readPayload(raw []byte) payload {
-	var p payload
+func ReadPayload(raw []byte) Payload {
+	var p Payload
 	_ = json.Unmarshal(raw, &p)
 	return p
 }
@@ -69,7 +71,7 @@ type eventMap struct {
 }
 
 func (m eventMap) patch(ev Event) (session.Patch, bool) {
-	p := readPayload(ev.Payload)
+	p := ReadPayload(ev.Payload)
 	name := ev.Name
 	if name == "" {
 		name = p.HookEventName
@@ -80,7 +82,7 @@ func (m eventMap) patch(ev Event) (session.Patch, bool) {
 	}
 	question := slices.Contains(m.questions, p.ToolName)
 	// A call that a rule allowed changes nothing: the session keeps working.
-	if name == "PermissionRequest" && ev.Approval != nil && ev.Approval.Verdict == wire.VerdictAllowed {
+	if name == "PermissionRequest" && ev.Approval != nil && ev.Approval.Verdict == session.VerdictAllowed {
 		return out, p.AgentID == ""
 	}
 	// A subagent event changes the session only when it waits for the user.
@@ -93,57 +95,57 @@ func (m eventMap) patch(ev Event) (session.Patch, bool) {
 		if p.Source == "compact" {
 			return out, false
 		}
-		set(&out, wire.PhaseDone, wire.ReasonTurnEnd)
+		set(&out, session.PhaseDone, session.ReasonTurnEnd)
 	case "UserPromptSubmit":
-		set(&out, wire.PhaseWorking, "")
+		set(&out, session.PhaseWorking, "")
 		out.Prompt = &p.Prompt
 	case "PreToolUse":
 		switch {
 		case question:
-			set(&out, wire.PhaseWaiting, wire.ReasonQuestion)
+			set(&out, session.PhaseWaiting, session.ReasonQuestion)
 			m.tool(&out, p)
 		case m.plan != "" && p.ToolName == m.plan:
-			set(&out, wire.PhaseWaiting, wire.ReasonPermission)
+			set(&out, session.PhaseWaiting, session.ReasonPermission)
 			m.tool(&out, p)
 		default:
-			set(&out, wire.PhaseWorking, "")
+			set(&out, session.PhaseWorking, "")
 		}
 	case "PostToolUse":
-		set(&out, wire.PhaseWorking, "")
+		set(&out, session.PhaseWorking, "")
 	case "PermissionRequest":
 		if question {
-			set(&out, wire.PhaseWaiting, wire.ReasonQuestion)
+			set(&out, session.PhaseWaiting, session.ReasonQuestion)
 		} else {
-			set(&out, wire.PhaseWaiting, wire.ReasonPermission)
+			set(&out, session.PhaseWaiting, session.ReasonPermission)
 		}
 		m.tool(&out, p)
 	case "Notification":
 		if p.NotificationType == "permission_prompt" {
-			set(&out, wire.PhaseWaiting, wire.ReasonPermission)
+			set(&out, session.PhaseWaiting, session.ReasonPermission)
 		}
 	case "Stop":
-		reason := wire.ReasonTurnEnd
+		reason := session.ReasonTurnEnd
 		if p.IsInterrupt {
-			reason = wire.ReasonInterrupted
+			reason = session.ReasonInterrupted
 		}
-		set(&out, wire.PhaseDone, reason)
+		set(&out, session.PhaseDone, reason)
 		out.LastMessage = p.LastAssistantMessage
 	case "Interrupt":
-		set(&out, wire.PhaseDone, wire.ReasonInterrupted)
+		set(&out, session.PhaseDone, session.ReasonInterrupted)
 	case "StopFailure":
 		e := usagelimit.Error{Provider: p.Provider}
 		if p.LimitError != nil {
 			e.Type, e.Message, e.Body, e.Status = p.LimitError.Type, p.LimitError.Message, p.LimitError.Body, p.LimitError.Status
 		}
 		if f := usagelimit.Rules.Find(e); f.Limit {
-			set(&out, wire.PhaseLimited, "")
-			out.Limit = &wire.SessionLimit{Provider: f.Provider, Code: f.Code, Message: f.Message}
+			set(&out, session.PhaseLimited, "")
+			out.Limit = &session.SessionLimit{Provider: f.Provider, Code: f.Code, Message: f.Message}
 			if !f.ResetsAt.IsZero() {
 				at := f.ResetsAt
 				out.Limit.ResetsAt = &at
 			}
 		} else {
-			set(&out, wire.PhaseDone, wire.ReasonError)
+			set(&out, session.PhaseDone, session.ReasonError)
 		}
 	case "SessionEnd":
 		out.End = true
@@ -154,7 +156,7 @@ func (m eventMap) patch(ev Event) (session.Patch, bool) {
 }
 
 // BookID gives the session book id of a hook call: the Orca pane, else "cli:" and the harness session id, else "".
-func BookID(env wire.HookEnv, sessionID string) string {
+func BookID(env session.HookEnv, sessionID string) string {
 	switch {
 	case env.PaneKey != "":
 		return env.PaneKey
@@ -165,7 +167,7 @@ func BookID(env wire.HookEnv, sessionID string) string {
 }
 
 // identity gives the session fields. An Orca pane is the session id; else the harness session id is.
-func (m eventMap) identity(ev Event, p payload) (session.Patch, bool) {
+func (m eventMap) identity(ev Event, p Payload) (session.Patch, bool) {
 	out := session.Patch{Source: session.FromHook, At: ev.At, Harness: ptr(m.harness)}
 	if p.SessionID != "" {
 		out.HarnessSession = ptr(p.SessionID)
@@ -176,7 +178,7 @@ func (m eventMap) identity(ev Event, p payload) (session.Patch, bool) {
 	}
 	out.ID = BookID(ev.Env, p.SessionID)
 	if e := ev.Env; e.PaneKey != "" {
-		out.Runtime = ptr(wire.RuntimeOrca)
+		out.Runtime = ptr(agent.RuntimeOrca)
 		if e.WorktreeID != "" {
 			out.Workspace = ptr(e.WorktreeID)
 		}
@@ -190,7 +192,7 @@ func (m eventMap) identity(ev Event, p payload) (session.Patch, bool) {
 		if p.SessionID == "" {
 			return out, false
 		}
-		out.Runtime = ptr(wire.RuntimeCLI)
+		out.Runtime = ptr(agent.RuntimeCLI)
 	}
 	if cwd != "" {
 		out.Cwd = ptr(cwd)
@@ -198,18 +200,18 @@ func (m eventMap) identity(ev Event, p payload) (session.Patch, bool) {
 	return out, true
 }
 
-func (m eventMap) tool(out *session.Patch, p payload) {
+func (m eventMap) tool(out *session.Patch, p Payload) {
 	out.Tool = ptr(p.ToolName)
-	out.ToolInput = ptr(toolInputText(p.ToolInput))
+	out.ToolInput = ptr(ToolInputText(p.ToolInput))
 }
 
 // set gives the state and the reason. An empty reason clears it.
-func set(out *session.Patch, state wire.SessionPhase, reason wire.SessionReason) {
+func set(out *session.Patch, state session.SessionPhase, reason session.SessionReason) {
 	out.State, out.Reason = &state, &reason
 }
 
-// toolInputText gives a short text of a tool input: the command or the path when there is one, else the JSON.
-func toolInputText(raw json.RawMessage) string {
+// ToolInputText gives a short text of a tool input: the command or the path when there is one, else the JSON.
+func ToolInputText(raw json.RawMessage) string {
 	if len(raw) == 0 || string(raw) == "null" {
 		return ""
 	}
@@ -217,7 +219,7 @@ func toolInputText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &fields) == nil {
 		for _, k := range []string{"command", "file_path", "path", "url", "pattern"} {
 			if s, ok := fields[k].(string); ok && s != "" {
-				return clip(s)
+				return ClipText(s)
 			}
 		}
 	}
@@ -225,11 +227,11 @@ func toolInputText(raw json.RawMessage) string {
 	if json.Compact(&b, raw) != nil {
 		return ""
 	}
-	return clip(b.String())
+	return ClipText(b.String())
 }
 
-func clip(s string) string {
-	return wire.ClipWithEllipsis(strings.TrimSpace(s), maxToolInput)
+func ClipText(s string) string {
+	return app.ClipWithEllipsis(strings.TrimSpace(s), maxToolInput)
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -20,9 +20,9 @@ import (
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session/hooks"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"

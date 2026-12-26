@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 //go:embed plugins/omp.ts
@@ -35,8 +34,8 @@ func (OMP) Install(cfg []byte, exe string) ([]byte, error) { return ompPlugin.in
 
 func (OMP) Remove(cfg []byte) ([]byte, error) { return ompPlugin.remove(cfg) }
 
-func (o OMP) Status(cfg, _ []byte) wire.HarnessHooks {
-	return wire.HarnessHooks{Name: o.Name(), Hooks: ompPlugin.state(cfg)}
+func (o OMP) Status(cfg, _ []byte) session.HarnessHooks {
+	return session.HarnessHooks{Name: o.Name(), Hooks: ompPlugin.state(cfg)}
 }
 
 func (OMP) Exes(cfg []byte) []string {

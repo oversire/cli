@@ -1,17 +1,38 @@
+// Package hooks knows the agent CLI harnesses: their hook configs, plugins and payloads. It installs the hooks that
+// call `oversire hook <harness>`. It holds no OverSire UI text, so that it can move to agent-wire later.
 package hooks
 
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
+
+// Event is one hook call of a harness.
+type Event struct {
+	Harness string
+	Name    string // hook_event_name
+	Payload json.RawMessage
+	Env     session.HookEnv
+	At      time.Time
+	Session string // the session book id that Map gave
+	// Redirected is true when the hook refused this PreToolUse call.
+	Redirected bool
+	// Redirect names the gate that refused. "ci" when only Redirected is set.
+	Redirect string
+	// Approval is the check of a PermissionRequest in the hook command. nil: no check.
+	Approval *session.HookApproval
+	// Own is true for a UserPromptSubmit that the daemon typed itself (Keep going).
+	Own bool
+}
 
 // Harness knows the hook config and the payloads of one agent CLI. The names are the agent-wire harness names.
 type Harness interface {
@@ -19,7 +40,7 @@ type Harness interface {
 	ConfigPath(home string) string
 	Install(cfg []byte, exe string) ([]byte, error) // idempotent
 	Remove(cfg []byte) ([]byte, error)
-	Status(cfg []byte, codexTrust []byte) wire.HarnessHooks
+	Status(cfg []byte, codexTrust []byte) session.HarnessHooks
 	Exes(cfg []byte) []string // the binaries that our hooks call
 	Map(ev Event) (session.Patch, bool)
 }
@@ -37,7 +58,7 @@ type Optional interface {
 // Feeding is a harness whose hook can give a text to the agent. confirms: the harness reports FeedbackSettled.
 type Feeding interface {
 	Feeds(event string) (feeds, confirms bool)
-	Feed(event string, it FeedItem, harnessSession string) wire.HookAnswer
+	Feed(event string, it FeedItem, harnessSession string) session.HookAnswer
 }
 
 // FeedItem is a text that a hook gives to the agent.
@@ -104,13 +125,21 @@ func (c Claude) Install(cfg []byte, exe string) ([]byte, error) {
 
 func (Claude) Remove(cfg []byte) ([]byte, error) { return claudeTable.remove(cfg) }
 
-func (c Claude) Status(cfg, _ []byte) wire.HarnessHooks {
-	return wire.HarnessHooks{Name: c.Name(), Hooks: tableState(claudeTable, cfg, nil)}
+func (c Claude) Status(cfg, _ []byte) session.HarnessHooks {
+	return session.HarnessHooks{Name: c.Name(), Hooks: tableState(claudeTable, cfg, nil)}
 }
 
 func (Claude) Exes(cfg []byte) []string { return claudeTable.exes(cfg) }
 
 func (Claude) Map(ev Event) (session.Patch, bool) { return claudeMap.patch(ev) }
+
+func (Claude) Reply() []byte { return []byte("{}\n") }
+
+func (Claude) Allow() []byte {
+	return []byte(`{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` + "\n")
+}
+
+func (Claude) Deny(reason string) []byte { return denyReply(reason) }
 
 // Asks tells that the call needs the answer of the daemon: a Stop can go on with a text, a prompt gets one as context.
 func (Claude) Asks(event string) bool { return event == "Stop" || event == "UserPromptSubmit" }
@@ -118,11 +147,11 @@ func (Claude) Asks(event string) bool { return event == "Stop" || event == "User
 func (Claude) Feeds(event string) (bool, bool) { return Claude{}.Asks(event), false }
 
 // Feed gives the Stop block or the prompt context, in the formats of the Claude Code hook docs.
-func (Claude) Feed(event string, it FeedItem, _ string) wire.HookAnswer {
+func (Claude) Feed(event string, it FeedItem, _ string) session.HookAnswer {
 	if event == "Stop" {
-		return wire.HookAnswer{Decision: "block", Reason: it.Text}
+		return session.HookAnswer{Decision: "block", Reason: it.Text}
 	}
-	return wire.HookAnswer{HookSpecificOutput: &wire.HookOutput{HookEventName: event, AdditionalContext: it.Text}}
+	return session.HookAnswer{HookSpecificOutput: &session.HookOutput{HookEventName: event, AdditionalContext: it.Text}}
 }
 
 // Codex hooks ~/.codex/hooks.json. Codex runs a new hook only after the user trusts it in Codex.
@@ -152,8 +181,8 @@ func (c Codex) Install(cfg []byte, exe string) ([]byte, error) {
 func (Codex) Remove(cfg []byte) ([]byte, error) { return codexTable.remove(cfg) }
 
 // Status reads [hooks.state."<path>:<event>:<group>:<handler>"] trusted_hash in config.toml.
-func (c Codex) Status(cfg, trust []byte) wire.HarnessHooks {
-	return wire.HarnessHooks{Name: c.Name(), Hooks: tableState(codexTable, cfg, func(p map[string]place) bool {
+func (c Codex) Status(cfg, trust []byte) session.HarnessHooks {
+	return session.HarnessHooks{Name: c.Name(), Hooks: tableState(codexTable, cfg, func(p map[string]place) bool {
 		trusted := codexTrusted(trust)
 		for name, pl := range p {
 			if !trusted[fmt.Sprintf("hooks.json:%s:%d:%d", snake(name), pl.group, pl.handler)] {
@@ -168,21 +197,30 @@ func (Codex) Exes(cfg []byte) []string { return codexTable.exes(cfg) }
 
 func (Codex) Map(ev Event) (session.Patch, bool) { return codexMap.patch(ev) }
 
-func tableState(t table, cfg []byte, trusted func(map[string]place) bool) wire.HookState {
+// Deny uses the Claude format. The Codex deny format is not checked against a live Codex run.
+func (Codex) Deny(reason string) []byte { return denyReply(reason) }
+
+func denyReply(reason string) []byte {
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
+	return append(b, '\n')
+}
+
+func tableState(t table, cfg []byte, trusted func(map[string]place) bool) session.HookState {
 	p, err := t.places(cfg)
 	if err != nil {
-		return wire.HooksOutdated
+		return session.HooksOutdated
 	}
 	installed, outdated := t.state(p)
 	switch {
 	case !installed:
-		return wire.HooksMissing
+		return session.HooksMissing
 	case outdated:
-		return wire.HooksOutdated
+		return session.HooksOutdated
 	case trusted != nil && !trusted(p):
-		return wire.HooksUntrusted
+		return session.HooksUntrusted
 	}
-	return wire.HooksInstalled
+	return session.HooksInstalled
 }
 
 // codexTrusted gives the keys of config.toml hooks.state tables with a trusted_hash and not enabled = false.

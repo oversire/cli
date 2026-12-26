@@ -4,7 +4,8 @@ import (
 	"slices"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+
+	"github.com/oversire/cli/internal/session"
 )
 
 // Settings reads and writes the hook switches in config.json of this machine.
@@ -12,20 +13,20 @@ type Settings struct{ paths config.Paths }
 
 func NewSettings(p config.Paths) *Settings { return &Settings{paths: p} }
 
-func (s *Settings) Get() (wire.HookSettings, error) {
+func (s *Settings) Get() (session.HookSettings, error) {
 	cfg, _, err := s.paths.LoadConfig()
 	if err != nil {
-		return wire.HookSettings{}, err
+		return session.HookSettings{}, err
 	}
 	v := cfg.VerifyRedirect()
-	return wire.HookSettings{CIRedirect: cfg.CIRedirect(), VerifyRedirect: &v}, nil
+	return session.HookSettings{CIRedirect: cfg.CIRedirect(), VerifyRedirect: &v}, nil
 }
 
 // Set writes the switches and gives the new value.
-func (s *Settings) Set(v wire.HookSettings) (wire.HookSettings, error) {
+func (s *Settings) Set(v session.HookSettings) (session.HookSettings, error) {
 	cfg, _, err := s.paths.LoadConfig()
 	if err != nil {
-		return wire.HookSettings{}, err
+		return session.HookSettings{}, err
 	}
 	if cfg.Hooks == nil {
 		cfg.Hooks = &config.HooksConfig{}
@@ -35,10 +36,10 @@ func (s *Settings) Set(v wire.HookSettings) (wire.HookSettings, error) {
 		cfg.Hooks.VerifyRedirect = v.VerifyRedirect
 	}
 	if err := s.paths.SaveConfig(cfg); err != nil {
-		return wire.HookSettings{}, err
+		return session.HookSettings{}, err
 	}
 	on := cfg.VerifyRedirect()
-	return wire.HookSettings{CIRedirect: v.CIRedirect, VerifyRedirect: &on}, nil
+	return session.HookSettings{CIRedirect: v.CIRedirect, VerifyRedirect: &on}, nil
 }
 
 // Removed gives the harnesses whose hooks the user removed.

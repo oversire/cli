@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
@@ -345,7 +346,7 @@ type limitCall struct {
 }
 
 // OnHook parks a session at once at its Stop, and writes pace.woke when the plugin resumed a parked session.
-func (w *Waker) OnHook(ev hooks.Event) {
+func (w *Waker) OnHook(ev sessionhooks.Event) {
 	ctx := w.ctx
 	if ctx == nil {
 		ctx = context.Background()

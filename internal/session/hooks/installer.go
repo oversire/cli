@@ -14,7 +14,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 // FS reads and writes the config files of the harnesses, and finds the binary that the hooks call.
@@ -71,6 +72,11 @@ type RemovedStore interface {
 	SetRemoved(harness string, removed bool) error
 }
 
+// EventAdder takes the event rows of the hooks (capture.Writer).
+type EventAdder interface {
+	AddSession(ctx context.Context, session string, d event.Draft)
+}
+
 // Installer adds and removes our entries in the hook configs of the harnesses. It never writes the Codex trust.
 type Installer struct {
 	home, exe string
@@ -122,7 +128,7 @@ func (i *Installer) WithFS(f FS) *Installer {
 
 // Install adds or updates our entries. No names means all harnesses, but an Optional harness only when its agent is here.
 // It gives the status after the change.
-func (i *Installer) Install(names ...string) ([]wire.HarnessHooks, error) {
+func (i *Installer) Install(names ...string) ([]session.HarnessHooks, error) {
 	i.warnings = nil
 	if err := i.install(names); err != nil {
 		return nil, err
@@ -192,13 +198,13 @@ func (i *Installer) removedSet() map[string]bool {
 }
 
 // consented tells that the user uses the OverSire hooks: a harness that is not Optional has them.
-func (i *Installer) consented(st []wire.HarnessHooks) bool {
+func (i *Installer) consented(st []session.HarnessHooks) bool {
 	for _, s := range st {
 		h, ok := i.byName(s.Name)
 		if _, optional := h.(Optional); !ok || optional {
 			continue
 		}
-		if s.Hooks == wire.HooksInstalled || s.Hooks == wire.HooksOutdated || s.Hooks == wire.HooksUntrusted {
+		if s.Hooks == session.HooksInstalled || s.Hooks == session.HooksOutdated || s.Hooks == session.HooksUntrusted {
 			return true
 		}
 	}
@@ -223,7 +229,7 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 	var done []Repair
 	status := i.status()
 	for _, st := range status {
-		if st.Hooks != wire.HooksOutdated {
+		if st.Hooks != session.HooksOutdated {
 			continue
 		}
 		for _, h := range i.harnesses {
@@ -234,8 +240,8 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 				return done, err
 			}
 			r := Repair{Harness: h.Name(), Reason: "outdated"}
-			if st.Problem == wire.HookExeMissing {
-				r.Reason, r.Exe = string(wire.HookExeMissing), st.Exe
+			if st.Problem == session.HookExeMissing {
+				r.Reason, r.Exe = string(session.HookExeMissing), st.Exe
 			}
 			done = append(done, r)
 			i.record(r)
@@ -248,7 +254,7 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 	for _, st := range status {
 		h, ok := i.byName(st.Name)
 		o, optional := h.(Optional)
-		if !ok || !optional || st.Hooks != wire.HooksMissing || removed[st.Name] || !i.fs.IsDir(o.AgentDir(i.home)) {
+		if !ok || !optional || st.Hooks != session.HooksMissing || removed[st.Name] || !i.fs.IsDir(o.AgentDir(i.home)) {
 			continue
 		}
 		if err := i.install([]string{st.Name}); errors.Is(err, ErrForeignFile) {
@@ -290,15 +296,15 @@ func (i *Installer) record(r Repair) {
 	}
 	summary := "Installed the " + r.Harness + " hooks again: the hook table was old"
 	switch r.Reason {
-	case string(wire.HookExeMissing):
+	case string(session.HookExeMissing):
 		summary = "Installed the " + r.Harness + " hooks again: the binary was missing"
 	case "added":
 		summary = "Installed the " + r.Harness + " hooks: the agent is on this machine and you use the OverSire hooks"
 	}
 	pl, _ := json.Marshal(map[string]string{"harness": r.Harness, "reason": r.Reason, "exe": i.exe})
 	now := time.Now()
-	i.events.AddSession(context.Background(), "", wire.EventDraft{ID: "hooks:repaired:" + r.Harness + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
-		Kind: wire.KindHooksRepaired, Via: "daemon", ActorType: wire.ActorSystem,
+	i.events.AddSession(context.Background(), "", event.Draft{ID: "hooks:repaired:" + r.Harness + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		Kind: session.KindHooksRepaired, Via: "daemon", ActorType: event.ActorSystem,
 		Summary: summary, Payload: pl})
 }
 
@@ -339,18 +345,18 @@ func (i *Installer) Remove(names ...string) error {
 
 // Status gives the hook state of each harness. An Optional harness is left out when its agent and its file are missing.
 // A missing harness that the user removed has the problem "removed".
-func (i *Installer) Status() []wire.HarnessHooks {
+func (i *Installer) Status() []session.HarnessHooks {
 	i.warnings = nil
 	return i.status()
 }
 
-func (i *Installer) status() []wire.HarnessHooks {
-	out := make([]wire.HarnessHooks, 0, len(i.harnesses))
+func (i *Installer) status() []session.HarnessHooks {
+	out := make([]session.HarnessHooks, 0, len(i.harnesses))
 	removed := i.removedSet()
 	for _, h := range i.harnesses {
 		cfg, err := i.fs.ReadFile(h.ConfigPath(i.home))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			out = append(out, wire.HarnessHooks{Name: h.Name(), Hooks: wire.HooksMissing})
+			out = append(out, session.HarnessHooks{Name: h.Name(), Hooks: session.HooksMissing})
 			continue
 		}
 		if o, ok := h.(Optional); ok && err != nil && !i.fs.IsDir(o.AgentDir(i.home)) {
@@ -361,17 +367,17 @@ func (i *Installer) status() []wire.HarnessHooks {
 			trust, _ = i.fs.ReadFile(t.TrustPath(i.home))
 		}
 		st := h.Status(cfg, trust)
-		if st.Hooks != wire.HooksMissing {
+		if st.Hooks != session.HooksMissing {
 			for _, exe := range h.Exes(cfg) {
 				if !i.fs.Executable(exe) {
-					st.Hooks, st.Problem, st.Exe = wire.HooksOutdated, wire.HookExeMissing, exe
+					st.Hooks, st.Problem, st.Exe = session.HooksOutdated, session.HookExeMissing, exe
 					break
 				}
 			}
 		} else if removed[h.Name()] {
-			st.Problem = wire.HookRemoved
+			st.Problem = session.HookRemoved
 		}
-		if st.Hooks == wire.HooksInstalled {
+		if st.Hooks == session.HooksInstalled {
 			if c, ok := h.(Companion); ok {
 				for _, f := range c.Companions(i.home) {
 					cur, err := i.fs.ReadFile(f.Path)
@@ -385,7 +391,7 @@ func (i *Installer) status() []wire.HarnessHooks {
 						continue
 					}
 					if !ready {
-						st.Hooks = wire.HooksOutdated
+						st.Hooks = session.HooksOutdated
 						break
 					}
 				}

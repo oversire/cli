@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -107,9 +108,9 @@ func TestTurnEndQuestionHasAtTurnEnd(t *testing.T) {
 	r := &rows{}
 	rec := newRecorder(r)
 	at := time.Unix(2000, 0)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "UserPromptSubmit", At: at}, payload{Prompt: "go"}, "s1", "")
-	rec.record(context.Background(), Event{Harness: "claude", Name: "Stop", At: at.Add(time.Minute)}, payload{}, "s1", wire.ReasonQuestion)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PreToolUse", At: at.Add(2 * time.Minute)}, payload{ToolName: "ExitPlanMode"}, "s2", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "UserPromptSubmit", At: at}, sessionhooks.Payload{Prompt: "go"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "Stop", At: at.Add(time.Minute)}, sessionhooks.Payload{}, "s1", wire.ReasonQuestion)
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PreToolUse", At: at.Add(2 * time.Minute)}, sessionhooks.Payload{ToolName: "ExitPlanMode"}, "s2", "")
 	var flags []any
 	for _, d := range r.got {
 		if d.Kind == wire.KindWaitStarted {
@@ -127,18 +128,18 @@ func TestWaitEndedHasACause(t *testing.T) {
 	r := &rows{}
 	rec := newRecorder(r)
 	at := time.Unix(3000, 0)
-	step := func(name string, p payload, reason wire.SessionReason) {
+	step := func(name string, p sessionhooks.Payload, reason wire.SessionReason) {
 		at = at.Add(time.Minute)
-		rec.record(context.Background(), Event{Harness: "claude", Name: name, At: at}, p, "s1", reason)
+		rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: name, At: at}, p, "s1", reason)
 	}
-	step("Notification", payload{NotificationType: "permission_prompt"}, "")
-	step("UserPromptSubmit", payload{Prompt: "go"}, "")
-	step("Notification", payload{NotificationType: "permission_prompt"}, "")
-	step("PostToolUse", payload{ToolName: "Bash"}, "")
-	step("Notification", payload{NotificationType: "permission_prompt"}, "")
-	step("Stop", payload{}, "")
-	step("Notification", payload{NotificationType: "permission_prompt"}, "")
-	step("SessionEnd", payload{}, "")
+	step("Notification", sessionhooks.Payload{NotificationType: "permission_prompt"}, "")
+	step("UserPromptSubmit", sessionhooks.Payload{Prompt: "go"}, "")
+	step("Notification", sessionhooks.Payload{NotificationType: "permission_prompt"}, "")
+	step("PostToolUse", sessionhooks.Payload{ToolName: "Bash"}, "")
+	step("Notification", sessionhooks.Payload{NotificationType: "permission_prompt"}, "")
+	step("Stop", sessionhooks.Payload{}, "")
+	step("Notification", sessionhooks.Payload{NotificationType: "permission_prompt"}, "")
+	step("SessionEnd", sessionhooks.Payload{}, "")
 	cat, err := wire.LoadEventCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -237,10 +238,10 @@ func TestKeepGoingPromptEndsWaitAsSystem(t *testing.T) {
 	r := &rows{}
 	rec := newRecorder(r)
 	at := time.Unix(4000, 0)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "UserPromptSubmit", At: at}, payload{Prompt: "go"}, "s1", "")
-	rec.record(context.Background(), Event{Harness: "claude", Name: "Stop", At: at.Add(time.Minute)}, payload{}, "s1", wire.ReasonQuestion)
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "UserPromptSubmit", At: at}, sessionhooks.Payload{Prompt: "go"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "Stop", At: at.Add(time.Minute)}, sessionhooks.Payload{}, "s1", wire.ReasonQuestion)
 	r.got = nil
-	rec.record(context.Background(), Event{Harness: "claude", Name: "UserPromptSubmit", At: at.Add(3 * time.Minute), Own: true}, payload{Prompt: "Yes, continue."}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "UserPromptSubmit", At: at.Add(3 * time.Minute), Own: true}, sessionhooks.Payload{Prompt: "Yes, continue."}, "s1", "")
 	var kinds []string
 	for _, d := range r.got {
 		kinds = append(kinds, d.Kind)
@@ -279,9 +280,9 @@ func TestIngestMarksTheOwnPrompt(t *testing.T) {
 	}
 }
 
-type recordSink struct{ got []Event }
+type recordSink struct{ got []sessionhooks.Event }
 
-func (s *recordSink) OnHook(ev Event) { s.got = append(s.got, ev) }
+func (s *recordSink) OnHook(ev sessionhooks.Event) { s.got = append(s.got, ev) }
 
 func TestSubagentStopRowHasAgentID(t *testing.T) {
 	now := time.Unix(1000, 0)
@@ -331,9 +332,9 @@ var held = &wire.HookApproval{Verdict: wire.VerdictHeld, Rule: wire.RuleWorktree
 func TestRecorderApprovalSpan(t *testing.T) {
 	rec, r, s := spanRec()
 	t0 := time.Date(2026, 12, 14, 20, 50, 30, 167e6, time.UTC)
-	bash := payload{SessionID: "h1", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"git push origin x"}`)}
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PermissionRequest", At: t0, Approval: held}, bash, "s1", "")
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(15 * time.Second)}, bash, "s1", "")
+	bash := sessionhooks.Payload{SessionID: "h1", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"git push origin x"}`)}
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PermissionRequest", At: t0, Approval: held}, bash, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(15 * time.Second)}, bash, "s1", "")
 	if got := kindsOf(r.got); got != "approval.held wait.started wait.ended" {
 		t.Fatalf("rows %s", got)
 	}
@@ -351,8 +352,8 @@ func TestRecorderAllowedApprovalNoSpan(t *testing.T) {
 	rec, _, s := spanRec()
 	t0 := time.Unix(5000, 0)
 	allowed := &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash}
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PermissionRequest", At: t0, Approval: allowed}, payload{ToolName: "Bash"}, "s1", "")
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(time.Second)}, payload{ToolName: "Bash"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PermissionRequest", At: t0, Approval: allowed}, sessionhooks.Payload{ToolName: "Bash"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(time.Second)}, sessionhooks.Payload{ToolName: "Bash"}, "s1", "")
 	if len(s.got) != 0 {
 		t.Fatalf("spans %+v", s.got)
 	}
@@ -361,9 +362,9 @@ func TestRecorderAllowedApprovalNoSpan(t *testing.T) {
 func TestRecorderDecidedIsExact(t *testing.T) {
 	rec, _, s := spanRec()
 	t0 := time.Unix(6000, 0)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PermissionRequest", At: t0, Approval: held}, payload{ToolName: "Edit"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PermissionRequest", At: t0, Approval: held}, sessionhooks.Payload{ToolName: "Edit"}, "s1", "")
 	s.got = append(s.got, rec.decided("s1", t0.Add(4*time.Second))...)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(9 * time.Second)}, payload{ToolName: "Edit"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(9 * time.Second)}, sessionhooks.Payload{ToolName: "Edit"}, "s1", "")
 	if len(s.got) != 1 || s.got[0].Approx || s.got[0].End.Sub(s.got[0].Start) != 4*time.Second || s.got[0].Name != "Edit" {
 		t.Fatalf("spans %+v", s.got)
 	}
@@ -372,16 +373,16 @@ func TestRecorderDecidedIsExact(t *testing.T) {
 func TestRecorderSubagentApprovalSpan(t *testing.T) {
 	rec, r, s := spanRec()
 	t0 := time.Unix(7000, 0)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "UserPromptSubmit", At: t0}, payload{Prompt: "go"}, "s1", "")
-	p := readPayload(read(t, "payloads/claude/PermissionRequest-subagent.json"))
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PermissionRequest", At: t0.Add(time.Second), Approval: held}, p, "s1", "")
-	pre := readPayload(read(t, "payloads/claude/PreToolUse-subagent.json"))
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PreToolUse", At: t0.Add(3 * time.Second)}, pre, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "UserPromptSubmit", At: t0}, sessionhooks.Payload{Prompt: "go"}, "s1", "")
+	p := sessionhooks.ReadPayload(read(t, "payloads/claude/PermissionRequest-subagent.json"))
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PermissionRequest", At: t0.Add(time.Second), Approval: held}, p, "s1", "")
+	pre := sessionhooks.ReadPayload(read(t, "payloads/claude/PreToolUse-subagent.json"))
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PreToolUse", At: t0.Add(3 * time.Second)}, pre, "s1", "")
 	if len(s.got) != 1 || s.got[0].Subagent != "a1" || s.got[0].SubagentType != "Explore" || s.got[0].Name != "ls" ||
 		s.got[0].Session != "5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11" || !strings.Contains(s.got[0].ID, ":a1:") {
 		t.Fatalf("spans %+v", s.got)
 	}
-	rec.record(context.Background(), Event{Harness: "claude", Name: "Stop", At: t0.Add(5 * time.Second)}, payload{}, "s1", wire.ReasonTurnEnd)
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "Stop", At: t0.Add(5 * time.Second)}, sessionhooks.Payload{}, "s1", wire.ReasonTurnEnd)
 	var pl map[string]any
 	_ = json.Unmarshal(r.got[len(r.got)-1].Payload, &pl)
 	if pl["tools"] != 0.0 {
@@ -392,17 +393,17 @@ func TestRecorderSubagentApprovalSpan(t *testing.T) {
 func TestRecorderTurnEndQuestionSpan(t *testing.T) {
 	rec, _, s := spanRec()
 	t0 := time.Unix(8000, 0)
-	stop := readPayload(read(t, "payloads/claude/Stop-question.json"))
-	rec.record(context.Background(), Event{Harness: "claude", Name: "Stop", At: t0}, stop, "s1", wire.ReasonQuestion)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "UserPromptSubmit", At: t0.Add(time.Minute)}, payload{Prompt: "yes"}, "s1", "")
+	stop := sessionhooks.ReadPayload(read(t, "payloads/claude/Stop-question.json"))
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "Stop", At: t0}, stop, "s1", wire.ReasonQuestion)
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "UserPromptSubmit", At: t0.Add(time.Minute)}, sessionhooks.Payload{Prompt: "yes"}, "s1", "")
 	if len(s.got) != 1 || s.got[0].Sub != "question" || s.got[0].Approx || !s.got[0].Start.Equal(t0) || !s.got[0].End.Equal(t0.Add(time.Minute)) ||
 		!strings.HasSuffix(s.got[0].ID, ":main:"+strconv.FormatInt(t0.UnixMilli(), 10)+":question") {
 		t.Fatalf("spans %+v", s.got)
 	}
 	s.got = nil
-	rec.record(context.Background(), Event{Harness: "claude", Name: "Stop", At: t0.Add(2 * time.Minute)}, payload{}, "s1", wire.ReasonTurnEnd)
-	rec.record(context.Background(), Event{Harness: "claude", Name: "Notification", At: t0.Add(3 * time.Minute)}, payload{NotificationType: "idle_prompt"}, "s1", "")
-	rec.record(context.Background(), Event{Harness: "claude", Name: "UserPromptSubmit", At: t0.Add(9 * time.Minute)}, payload{Prompt: "go"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "Stop", At: t0.Add(2 * time.Minute)}, sessionhooks.Payload{}, "s1", wire.ReasonTurnEnd)
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "Notification", At: t0.Add(3 * time.Minute)}, sessionhooks.Payload{NotificationType: "idle_prompt"}, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "UserPromptSubmit", At: t0.Add(9 * time.Minute)}, sessionhooks.Payload{Prompt: "go"}, "s1", "")
 	if len(s.got) != 0 {
 		t.Fatalf("an idle wait gives no span: %+v", s.got)
 	}
@@ -411,9 +412,9 @@ func TestRecorderTurnEndQuestionSpan(t *testing.T) {
 func TestRecorderPlanWaitNoSpan(t *testing.T) {
 	rec, r, s := spanRec()
 	t0 := time.Unix(9000, 0)
-	p := readPayload(read(t, "payloads/claude/PreToolUse-ExitPlanMode.json"))
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PreToolUse", At: t0}, p, "s1", "")
-	rec.record(context.Background(), Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(time.Minute)}, p, "s1", "")
+	p := sessionhooks.ReadPayload(read(t, "payloads/claude/PreToolUse-ExitPlanMode.json"))
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PreToolUse", At: t0}, p, "s1", "")
+	rec.record(context.Background(), sessionhooks.Event{Harness: "claude", Name: "PostToolUse", At: t0.Add(time.Minute)}, p, "s1", "")
 	if got := kindsOf(r.got); got != "wait.started wait.ended" || len(s.got) != 0 {
 		t.Fatalf("rows %s spans %+v", got, s.got)
 	}
@@ -426,7 +427,7 @@ func TestIngestSpansStayAfterWithEvents(t *testing.T) {
 	if _, err := g.Ingest(context.Background(), "claude", permissionCall(t, held)); err != nil {
 		t.Fatal(err)
 	}
-	g.Decided(BookID(wire.HookEnv{}, "5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11"), time.Unix(1010, 0))
+	g.Decided(sessionhooks.BookID(wire.HookEnv{}, "5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11"), time.Unix(1010, 0))
 	if len(s.got) != 1 || s.got[0].Approx || s.got[0].Name != "rm" {
 		t.Fatalf("spans %+v", s.got)
 	}

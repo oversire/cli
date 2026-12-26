@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+
+	"github.com/oversire/cli/internal/agent"
 )
 
-var orcaEnv = wire.HookEnv{PaneKey: "tab1:leaf1", TabID: "tab1", WorktreeID: "repo::/Users/ada/Projects/app", TerminalHandle: "term_1", WorktreePath: "/Users/ada/Projects/app"}
+var orcaEnv = session.HookEnv{PaneKey: "tab1:leaf1", TabID: "tab1", WorktreeID: "repo::/Users/ada/Projects/app", TerminalHandle: "term_1", WorktreePath: "/Users/ada/Projects/app"}
 
 // view is a patch with the pointers read, for compact expectations.
 type view struct {
@@ -35,10 +36,10 @@ func viewOf(p session.Patch) view {
 	return v
 }
 
-func event(t *testing.T, harness, file string, env wire.HookEnv) Event {
+func recorded(t *testing.T, harness, file string, env session.HookEnv) Event {
 	t.Helper()
 	raw := read(t, filepath.Join("payloads", harness, file+".json"))
-	return Event{Harness: harness, Name: readPayload(raw).HookEventName, Payload: json.RawMessage(raw), Env: env, At: time.Unix(100, 0)}
+	return Event{Harness: harness, Name: ReadPayload(raw).HookEventName, Payload: json.RawMessage(raw), Env: env, At: time.Unix(100, 0)}
 }
 
 const (
@@ -73,7 +74,7 @@ func TestClaudeMap(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
-			p, ok := Claude{}.Map(event(t, "claude", c.file, wire.HookEnv{}))
+			p, ok := Claude{}.Map(recorded(t, "claude", c.file, session.HookEnv{}))
 			if ok != c.ok {
 				t.Fatalf("ok = %v", ok)
 			}
@@ -107,8 +108,8 @@ func fill(v *view, cwd, terminal string) {
 }
 
 func TestClaudeMapOrcaPane(t *testing.T) {
-	p, ok := Claude{}.Map(event(t, "claude", "UserPromptSubmit", orcaEnv))
-	if !ok || p.ID != "tab1:leaf1" || *p.Runtime != wire.RuntimeOrca || *p.Workspace != orcaEnv.WorktreeID || *p.Terminal != "term_1" || *p.Cwd != appPath {
+	p, ok := Claude{}.Map(recorded(t, "claude", "UserPromptSubmit", orcaEnv))
+	if !ok || p.ID != "tab1:leaf1" || *p.Runtime != agent.RuntimeOrca || *p.Workspace != orcaEnv.WorktreeID || *p.Terminal != "term_1" || *p.Cwd != appPath {
 		t.Fatalf("%+v", viewOf(p))
 	}
 }
@@ -128,7 +129,7 @@ func TestCodexMap(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
-			p, ok := Codex{}.Map(event(t, "codex", c.file, wire.HookEnv{}))
+			p, ok := Codex{}.Map(recorded(t, "codex", c.file, session.HookEnv{}))
 			if !ok {
 				t.Fatal("not mapped")
 			}
@@ -146,10 +147,10 @@ func TestToolInputText(t *testing.T) {
 		long = append(long, 'a')
 	}
 	raw, _ := json.Marshal(map[string]string{"command": string(long)})
-	if got := []rune(toolInputText(raw)); len(got) != maxToolInput || got[len(got)-1] != '…' {
+	if got := []rune(ToolInputText(raw)); len(got) != maxToolInput || got[len(got)-1] != '…' {
 		t.Fatalf("clip: %d", len(got))
 	}
-	if toolInputText(nil) != "" || toolInputText(json.RawMessage("null")) != "" {
+	if ToolInputText(nil) != "" || ToolInputText(json.RawMessage("null")) != "" {
 		t.Fatal("empty input")
 	}
 }
@@ -176,7 +177,7 @@ func TestOpenCodeMap(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
-			p, ok := OpenCode{}.Map(event(t, "opencode", c.file, wire.HookEnv{}))
+			p, ok := OpenCode{}.Map(recorded(t, "opencode", c.file, session.HookEnv{}))
 			if ok != c.ok {
 				t.Fatalf("ok = %v", ok)
 			}
@@ -192,7 +193,7 @@ func TestOpenCodeMap(t *testing.T) {
 			}
 		})
 	}
-	p, _ := OpenCode{Agent: "opencode2"}.Map(event(t, "opencode", "Stop", wire.HookEnv{}))
+	p, _ := OpenCode{Agent: "opencode2"}.Map(recorded(t, "opencode", "Stop", session.HookEnv{}))
 	if *p.Harness != "opencode2" {
 		t.Fatalf("alias: %s", *p.Harness)
 	}

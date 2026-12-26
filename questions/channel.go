@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/wire"
 )
 

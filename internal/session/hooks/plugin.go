@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // pluginMarker starts line 1 of each plugin file that we write. It finds our file next to the files of the user.
@@ -64,14 +64,14 @@ func (p plugin) remove(cfg []byte) ([]byte, error) {
 }
 
 // state gives missing, installed or outdated. A file that differs from the template is outdated.
-func (p plugin) state(cfg []byte) wire.HookState {
+func (p plugin) state(cfg []byte) session.HookState {
 	if !ours(cfg) {
-		return wire.HooksMissing
+		return session.HooksMissing
 	}
 	if exe, ok := pluginExe(cfg); ok && bytes.Equal(cfg, p.render(exe, pluginTimeout, pluginTick)) {
-		return wire.HooksInstalled
+		return session.HooksInstalled
 	}
-	return wire.HooksOutdated
+	return session.HooksOutdated
 }
 
 // pluginExe reads the binary path from the exe line of a plugin file.

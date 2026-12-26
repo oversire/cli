@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
@@ -52,7 +53,7 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
 	accounts := session.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
-	watch := hooks.NewWatch(time.Now)
+	watch := sessionhooks.NewWatch(time.Now)
 	sessionRows := session.NewSessionRows(capt)
 	userHome, _ := os.UserHomeDir()
 	p.rows, p.hints, p.book, p.places, p.capt, p.accounts = rows, hints, book, places, capt, accounts
@@ -134,7 +135,7 @@ func (a askRuntimes) Do(ctx context.Context, name, id string, p session.Payload)
 func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 	data, models, reg, updates, book, installer := p.data, p.models, p.reg, p.updates, p.book, p.installer
 	ciFwd, store, srv := p.ciFwd, p.store, p.srv
-	srv.Handle(installer.Routes(hooks.NewSettings(c.paths))...)
+	srv.Handle(webserver.HookRoutes(installer, sessionhooks.NewSettings(c.paths))...)
 	srv.Handle(updates.Routes(ciFwd.Wrap)...)
 	runtimeAPI := runtime.NewAPI(reg, filepath.Join(data, "files"), time.Now)
 	runtimeAPI.Log = c.log
@@ -153,7 +154,7 @@ func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 
 // keepHooks installs the hooks again at the start and then each hour, when a hook table is old or a hook binary is missing.
 // A daemon with a home override (a test or a second daemon) does not edit the hooks of the user, so it gets no task.
-func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
+func (c *cli) keepHooks(i *sessionhooks.Installer) func(context.Context) error {
 	if c.home == "" || config.Home() != "" {
 		return nil
 	}

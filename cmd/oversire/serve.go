@@ -35,6 +35,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -114,7 +115,7 @@ type parts struct {
 	places      *events.Resolver
 	capt        *capture.Writer
 	accounts    *session.Accounts
-	watch       *hooks.Watch
+	watch       *sessionhooks.Watch
 	sessionRows *session.SessionRows
 	userHome    string
 
@@ -136,7 +137,7 @@ type parts struct {
 	kg        *keepgoing.Driver
 	res       *keepgoing.Resumer
 	ingest    *hooks.Ingest
-	installer *hooks.Installer
+	installer *sessionhooks.Installer
 	spool     string
 
 	// buildFleet

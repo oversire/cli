@@ -1,14 +1,12 @@
 package hooks
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestSettingsVerifyRedirectDefaultsOn(t *testing.T) {
@@ -21,10 +19,10 @@ func TestSettingsVerifyRedirectDefaultsOn(t *testing.T) {
 func TestSettingsSetKeepsVerifyRedirect(t *testing.T) {
 	s := NewSettings(config.Paths{Dir: t.TempDir()})
 	off := false
-	if _, err := s.Set(wire.HookSettings{CIRedirect: true, VerifyRedirect: &off}); err != nil {
+	if _, err := s.Set(session.HookSettings{CIRedirect: true, VerifyRedirect: &off}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := s.Set(wire.HookSettings{CIRedirect: false})
+	v, err := s.Set(session.HookSettings{CIRedirect: false})
 	if err != nil || v.VerifyRedirect == nil || *v.VerifyRedirect || v.CIRedirect {
 		t.Fatalf("%+v %v", v, err)
 	}
@@ -33,32 +31,10 @@ func TestSettingsSetKeepsVerifyRedirect(t *testing.T) {
 	}
 }
 
-func TestPutHookSettingsVerifyRedirect(t *testing.T) {
-	dir := t.TempDir()
-	var put func(http.ResponseWriter, *http.Request)
-	for _, r := range NewInstaller("/h", testExe).WithFS(memFS{}).Routes(NewSettings(config.Paths{Dir: dir})) {
-		if r.Pattern == "PUT /v1/hooks/settings" {
-			put = r.Handle
-		}
-	}
-	w := httptest.NewRecorder()
-	put(w, httptest.NewRequest("PUT", "/v1/hooks/settings", strings.NewReader(`{"ciRedirect":false,"verifyRedirect":false}`)))
-	cfg, _, _ := config.Paths{Dir: dir}.LoadConfig()
-	if w.Code != http.StatusOK || cfg.CIRedirect() || cfg.VerifyRedirect() {
-		t.Fatalf("%d %s %+v", w.Code, w.Body, cfg)
-	}
-	w = httptest.NewRecorder()
-	put(w, httptest.NewRequest("PUT", "/v1/hooks/settings", strings.NewReader(`{"ciRedirect":true}`)))
-	cfg, _, _ = config.Paths{Dir: dir}.LoadConfig()
-	if !cfg.CIRedirect() || cfg.VerifyRedirect() {
-		t.Fatalf("a missing verifyRedirect must keep the value: %+v", cfg)
-	}
-}
-
 func TestSettingsRemoved(t *testing.T) {
 	dir := t.TempDir()
 	s := NewSettings(config.Paths{Dir: dir})
-	if _, err := s.Set(wire.HookSettings{CIRedirect: false}); err != nil {
+	if _, err := s.Set(session.HookSettings{CIRedirect: false}); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
@@ -83,7 +59,7 @@ func TestSettingsRemoved(t *testing.T) {
 	if cfg.CIRedirect() || !slices.Equal(cfg.HooksRemoved(), []string{"omp"}) {
 		t.Fatalf("config %+v", cfg.Hooks)
 	}
-	if _, err := s.Set(wire.HookSettings{CIRedirect: true}); err != nil {
+	if _, err := s.Set(session.HookSettings{CIRedirect: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Removed(); !slices.Equal(got, []string{"omp"}) {

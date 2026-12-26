@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
@@ -30,8 +31,8 @@ const hooksUsage = `Usage:
   NAMES: claude, codex, opencode, omp (comma-separated)
 `
 
-func (c *cli) installer() *hooks.Installer {
-	return hooks.NewInstaller(c.home, c.exe).WithRemoved(hooks.NewSettings(c.paths))
+func (c *cli) installer() *sessionhooks.Installer {
+	return sessionhooks.NewInstaller(c.home, c.exe).WithRemoved(sessionhooks.NewSettings(c.paths))
 }
 
 // hooks runs `oversire hooks <install|remove|status|ci-redirect|verify-redirect>`.
@@ -93,8 +94,8 @@ func newPlugin(before, after []wire.HarnessHooks) bool {
 		was[h.Name] = h.Hooks
 	}
 	for _, h := range after {
-		hs, ok := hooks.Lookup(h.Name)
-		if _, optional := hs.(hooks.Optional); ok && optional && h.Hooks == wire.HooksInstalled && was[h.Name] != wire.HooksInstalled {
+		hs, ok := sessionhooks.Lookup(h.Name)
+		if _, optional := hs.(sessionhooks.Optional); ok && optional && h.Hooks == wire.HooksInstalled && was[h.Name] != wire.HooksInstalled {
 			return true
 		}
 	}
@@ -103,7 +104,7 @@ func newPlugin(before, after []wire.HarnessHooks) bool {
 
 // hookSettings reads the hook switches. A config that does not load gives the defaults.
 func (c *cli) hookSettings() wire.HookSettings {
-	v, err := hooks.NewSettings(c.paths).Get()
+	v, err := sessionhooks.NewSettings(c.paths).Get()
 	if err != nil {
 		on := true
 		return wire.HookSettings{CIRedirect: true, VerifyRedirect: &on}
@@ -120,7 +121,7 @@ func onOff(on bool) string {
 
 // ciRedirect shows or sets the refusal of CI polls.
 func (c *cli) ciRedirect(args []string) error {
-	s := hooks.NewSettings(c.paths)
+	s := sessionhooks.NewSettings(c.paths)
 	switch {
 	case len(args) == 0:
 		fmt.Fprintf(c.out, "CI redirect: %s\n", onOff(c.hookSettings().CIRedirect))
@@ -138,7 +139,7 @@ func (c *cli) ciRedirect(args []string) error {
 
 // verifyRedirect shows or sets the refusal of test and build commands.
 func (c *cli) verifyRedirect(args []string) error {
-	s := hooks.NewSettings(c.paths)
+	s := sessionhooks.NewSettings(c.paths)
 	switch {
 	case len(args) == 0:
 		fmt.Fprintf(c.out, "Verify redirect: %s\n", onOff(c.verifySetting()))
@@ -165,7 +166,7 @@ func (c *cli) verifySetting() bool {
 }
 
 // hookStatus asks the local daemon, which also knows the hook calls. Without a daemon, it reads the files.
-func (c *cli) hookStatus(ctx context.Context, i *hooks.Installer) []wire.HarnessHooks {
+func (c *cli) hookStatus(ctx context.Context, i *sessionhooks.Installer) []wire.HarnessHooks {
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil || !cfg.Has(config.RoleServe) {
 		return i.Status()

@@ -2,15 +2,20 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 var update = flag.Bool("update", false, "write the golden files")
@@ -56,7 +61,7 @@ func TestCommand(t *testing.T) {
 func TestClaudeInstallRemove(t *testing.T) {
 	orig := read(t, "claude/settings.json")
 	c := Claude{}
-	if s := c.Status(orig, nil); s.Hooks != wire.HooksMissing {
+	if s := c.Status(orig, nil); s.Hooks != session.HooksMissing {
 		t.Fatalf("status before: %s", s.Hooks)
 	}
 	got, err := c.Install(orig, testExe)
@@ -68,7 +73,7 @@ func TestClaudeInstallRemove(t *testing.T) {
 	if err != nil || !bytes.Equal(again, got) {
 		t.Fatalf("second install changed the file: %v", err)
 	}
-	if s := c.Status(got, nil); s.Hooks != wire.HooksInstalled {
+	if s := c.Status(got, nil); s.Hooks != session.HooksInstalled {
 		t.Fatalf("status: %s", s.Hooks)
 	}
 	back, err := c.Remove(got)
@@ -114,7 +119,7 @@ func TestTableStateOutdatedOnMatcher(t *testing.T) {
 	if bytes.Equal(old, installed) {
 		t.Fatal("the fixture changed: the matcher was not added back")
 	}
-	if s := (Claude{}).Status(old, nil); s.Hooks != wire.HooksOutdated {
+	if s := (Claude{}).Status(old, nil); s.Hooks != session.HooksOutdated {
 		t.Fatalf("the old matcher: %s", s.Hooks)
 	}
 	if got, err := (Claude{}).Install(old, testExe); err != nil || !bytes.Equal(got, installed) {
@@ -128,7 +133,7 @@ func TestTableStateOutdatedOnMatcher(t *testing.T) {
 	if installed, outdated := codexTable.state(p); !installed || outdated || p["PreToolUse"].version != 2 || p["PreToolUse"].matcher != "request_user_input|Bash" {
 		t.Fatalf("codex %v %v %+v", installed, outdated, p["PreToolUse"])
 	}
-	if s := (Codex{}).Status(codex, read(t, "codex/config.trusted.toml")); s.Hooks != wire.HooksInstalled {
+	if s := (Codex{}).Status(codex, read(t, "codex/config.trusted.toml")); s.Hooks != session.HooksInstalled {
 		t.Fatalf("codex is still installed and trusted: %s", s.Hooks)
 	}
 }
@@ -137,7 +142,7 @@ func TestClaudeOutdated(t *testing.T) {
 	installed := read(t, "claude/settings.installed.json")
 	old := bytes.ReplaceAll(installed, []byte("oversire-hook=2;"), []byte("oversire-hook=1;"))
 	old = bytes.ReplaceAll(old, []byte("/usr/local/bin/oversire"), []byte("/opt/old/oversire"))
-	if s := (Claude{}).Status(old, nil); s.Hooks != wire.HooksOutdated {
+	if s := (Claude{}).Status(old, nil); s.Hooks != session.HooksOutdated {
 		t.Fatalf("status: %s", s.Hooks)
 	}
 	got, err := Claude{}.Install(old, testExe)
@@ -154,7 +159,7 @@ func TestClaudeEmptyConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := (Claude{}).Status(got, nil); s.Hooks != wire.HooksInstalled {
+	if s := (Claude{}).Status(got, nil); s.Hooks != session.HooksInstalled {
 		t.Fatalf("status: %s", s.Hooks)
 	}
 	back, err := Claude{}.Remove(got)
@@ -179,16 +184,16 @@ func TestCodexInstallRemove(t *testing.T) {
 		t.Fatalf("remove: %v\n%s", err, back)
 	}
 
-	if s := c.Status(got, nil); s.Hooks != wire.HooksUntrusted {
+	if s := c.Status(got, nil); s.Hooks != session.HooksUntrusted {
 		t.Fatalf("no trust: %s", s.Hooks)
 	}
-	if s := c.Status(got, read(t, "codex/config.untrusted.toml")); s.Hooks != wire.HooksUntrusted {
+	if s := c.Status(got, read(t, "codex/config.untrusted.toml")); s.Hooks != session.HooksUntrusted {
 		t.Fatalf("partial trust: %s", s.Hooks)
 	}
-	if s := c.Status(got, read(t, "codex/config.trusted.toml")); s.Hooks != wire.HooksInstalled {
+	if s := c.Status(got, read(t, "codex/config.trusted.toml")); s.Hooks != session.HooksInstalled {
 		t.Fatalf("trusted: %s", s.Hooks)
 	}
-	if s := c.Status(orig, read(t, "codex/config.trusted.toml")); s.Hooks != wire.HooksMissing {
+	if s := c.Status(orig, read(t, "codex/config.trusted.toml")); s.Hooks != session.HooksMissing {
 		t.Fatalf("not installed: %s", s.Hooks)
 	}
 }
@@ -250,12 +255,12 @@ func TestStatusExeMissing(t *testing.T) {
 	path := filepath.Join("/h", ".claude", "settings.json")
 	fs := memFS{path: bytes.ReplaceAll(read(t, "claude/settings.installed.json"), []byte(testExe), []byte("/gone/oversire"))}
 	i := NewInstaller("/h", testExe).WithFS(fs)
-	want := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}
+	want := session.HarnessHooks{Name: "claude", Hooks: session.HooksOutdated, Problem: session.HookExeMissing, Exe: "/gone/oversire"}
 	if st := i.Status(); st[0] != want {
 		t.Fatalf("status %+v", st[0])
 	}
 	fs[path] = read(t, "claude/settings.installed.json")
-	if st := i.Status(); st[0] != (wire.HarnessHooks{Name: "claude", Hooks: wire.HooksInstalled}) {
+	if st := i.Status(); st[0] != (session.HarnessHooks{Name: "claude", Hooks: session.HooksInstalled}) {
 		t.Fatalf("installed %+v", st[0])
 	}
 }
@@ -264,14 +269,14 @@ func TestInstaller(t *testing.T) {
 	fs := memFS{filepath.Join("/h", ".claude", "settings.json"): read(t, "claude/settings.json")}
 	i := NewInstaller("/h", testExe).WithFS(fs)
 	st := i.Status()
-	if len(st) != 2 || st[0] != (wire.HarnessHooks{Name: "claude", Hooks: wire.HooksMissing}) || st[1].Hooks != wire.HooksMissing {
+	if len(st) != 2 || st[0] != (session.HarnessHooks{Name: "claude", Hooks: session.HooksMissing}) || st[1].Hooks != session.HooksMissing {
 		t.Fatalf("status: %+v", st)
 	}
 	st, err := i.Install("claude")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st[0].Hooks != wire.HooksInstalled || st[1].Hooks != wire.HooksMissing {
+	if st[0].Hooks != session.HooksInstalled || st[1].Hooks != session.HooksMissing {
 		t.Fatalf("after install: %+v", st)
 	}
 	if _, ok := fs[filepath.Join("/h", ".codex", "hooks.json")]; ok {
@@ -283,7 +288,7 @@ func TestInstaller(t *testing.T) {
 	if _, err := i.Install(); err != nil {
 		t.Fatal(err)
 	}
-	if i.Status()[1].Hooks != wire.HooksUntrusted {
+	if i.Status()[1].Hooks != session.HooksUntrusted {
 		t.Fatalf("codex: %+v", i.Status())
 	}
 	if _, ok := fs[filepath.Join("/h", ".codex", "config.toml")]; ok {
@@ -308,7 +313,7 @@ func TestRefreshOutdated(t *testing.T) {
 	// The installed fixtures use /usr/local/bin/oversire.
 	fs := memFS{claudePath: old(read(t, "claude/settings.installed.json")), codexPath: old(read(t, "codex/hooks.installed.json"))}
 	i := NewInstaller("/h", testExe).WithFS(fs)
-	if st := i.Status(); st[0].Hooks != wire.HooksOutdated || st[1].Hooks != wire.HooksOutdated {
+	if st := i.Status(); st[0].Hooks != session.HooksOutdated || st[1].Hooks != session.HooksOutdated {
 		t.Fatalf("before: %+v", st)
 	}
 	r := &rows{}
@@ -335,18 +340,11 @@ func TestRefreshOutdated(t *testing.T) {
 	if !bytes.Equal(fs[claudePath], read(t, "claude/settings.installed.json")) {
 		t.Fatal("claude does not call the binary again")
 	}
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if len(r.got) != 2 {
 		t.Fatalf("rows %+v", r.got)
 	}
 	for _, d := range r.got {
-		d.Actor = "oversire" // the capture writer sets it
-		if d.Kind != wire.KindHooksRepaired || len(cat.Problems(d)) > 0 {
-			t.Errorf("%+v: %v", d, cat.Problems(d))
-		}
+		checkRepaired(t, d)
 	}
 	if !strings.Contains(r.got[1].Summary, "the binary was missing") || !strings.Contains(string(r.got[1].Payload), `"reason":"exe-missing"`) {
 		t.Errorf("row %+v %s", r.got[1], r.got[1].Payload)
@@ -401,4 +399,92 @@ func TestOSFSExecutable(t *testing.T) {
 	if fs.Executable(dir) || fs.Executable(filepath.Join(dir, "gone")) {
 		t.Error("a folder or a missing path must not be executable")
 	}
+}
+
+// feeder is a harness that asks and feeds. Claude and OpenCode implement it.
+type feeder interface {
+	Asks(event string) bool
+	Feeds(event string) (feeds, confirms bool)
+	Feed(event string, it FeedItem, harnessSession string) session.HookAnswer
+}
+
+func TestFeed(t *testing.T) {
+	it := FeedItem{Batch: "b7", Text: "Feedback b7"}
+	for _, tc := range []struct {
+		name, event           string
+		h                     feeder
+		asks, feeds, confirms bool
+		want                  session.HookAnswer
+	}{
+		{"claude stop", "Stop", Claude{}, true, true, false, session.HookAnswer{Decision: "block", Reason: "Feedback b7"}},
+		{"claude prompt", "UserPromptSubmit", Claude{}, true, true, false,
+			session.HookAnswer{HookSpecificOutput: &session.HookOutput{HookEventName: "UserPromptSubmit", AdditionalContext: "Feedback b7"}}},
+		{"claude other", "Notification", Claude{}, false, false, false, session.HookAnswer{}},
+		{"opencode pending", FeedbackPending, OpenCode{}, true, true, true,
+			session.HookAnswer{Feedback: &session.FeedbackOrder{Batch: "b7", SessionID: "ses_1", Text: "Feedback b7"}}},
+		{"opencode stop", "Stop", OpenCode{}, false, false, false, session.HookAnswer{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.h.Asks(tc.event); got != tc.asks {
+				t.Errorf("Asks: %v", got)
+			}
+			feeds, confirms := tc.h.Feeds(tc.event)
+			if feeds != tc.feeds || confirms != tc.confirms {
+				t.Errorf("Feeds: %v %v", feeds, confirms)
+			}
+			if tc.feeds {
+				if got := tc.h.Feed(tc.event, it, "ses_1"); !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("Feed: %+v", got)
+				}
+			}
+		})
+	}
+}
+
+type rows struct{ got []event.Draft }
+
+func (r *rows) AddSession(_ context.Context, _ string, d event.Draft) { r.got = append(r.got, d) }
+
+// checkRepaired checks a repair row with the entry of its kind in the event catalog.
+func checkRepaired(t *testing.T, d event.Draft) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "schema", "event-kinds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cat struct {
+		Kinds []struct {
+			Kind       string            `json:"kind"`
+			Private    bool              `json:"private"`
+			ActorTypes []event.ActorType `json:"actorTypes"`
+			Payload    struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"payload"`
+		} `json:"kinds"`
+	}
+	var got map[string]any
+	if err := errors.Join(json.Unmarshal(data, &cat), json.Unmarshal(d.Payload, &got)); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range cat.Kinds {
+		if k.Kind != session.KindHooksRepaired || d.Kind != k.Kind {
+			continue
+		}
+		if !slices.Contains(k.ActorTypes, d.ActorType) || k.Private != d.Private {
+			t.Errorf("actor type %s, private %v", d.ActorType, d.Private)
+		}
+		for name := range got {
+			if _, ok := k.Payload.Properties[name]; !ok {
+				t.Errorf("payload field %q is not in the schema", name)
+			}
+		}
+		for _, name := range k.Payload.Required {
+			if _, ok := got[name]; !ok {
+				t.Errorf("payload needs %s", name)
+			}
+		}
+		return
+	}
+	t.Errorf("kind %s is not the repair kind of the catalog", d.Kind)
 }

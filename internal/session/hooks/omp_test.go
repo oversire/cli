@@ -2,19 +2,13 @@ package hooks
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/verify"
-	"github.com/oversire/cli/wire"
 )
 
 var ompFile = filepath.Join("/h", ".omp", "agent", "extensions", "oversire-hook.ts")
@@ -26,10 +20,10 @@ func TestOMPInstallRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "omp/oversire-hook.ts", got)
-	if s := o.Status(got, nil); s.Name != "omp" || s.Hooks != wire.HooksInstalled {
+	if s := o.Status(got, nil); s.Name != "omp" || s.Hooks != session.HooksInstalled {
 		t.Fatalf("status %+v", s)
 	}
-	if s := o.Status(nil, nil); s.Hooks != wire.HooksMissing {
+	if s := o.Status(nil, nil); s.Hooks != session.HooksMissing {
 		t.Fatalf("status of no file: %+v", s)
 	}
 	if exes := o.Exes(got); !slices.Equal(exes, []string{testExe}) {
@@ -59,7 +53,7 @@ func TestOMPForeignFile(t *testing.T) {
 	if err != nil || !bytes.Equal(back, foreign) {
 		t.Fatalf("remove: %q %v", back, err)
 	}
-	if s := (OMP{}).Status(foreign, nil); s.Hooks != wire.HooksMissing {
+	if s := (OMP{}).Status(foreign, nil); s.Hooks != session.HooksMissing {
 		t.Fatalf("status %+v", s)
 	}
 }
@@ -108,52 +102,5 @@ func TestOMPNormalize(t *testing.T) {
 	}
 	if got := string(OMP{}.Normalize([]byte(`{"tool_name":"read","tool_input":{}}`))); !strings.Contains(got, `"read"`) {
 		t.Fatalf("read: %s", got)
-	}
-}
-
-func TestHookOMPDeniesTests(t *testing.T) {
-	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
-	var out bytes.Buffer
-	h.Run(context.Background(), "omp", bytes.NewReader(openCodePayload("PreToolUse", "bash", "go test ./...")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
-		t.Fatalf("reason %q", r)
-	}
-	if got.Redirect != "verify" || !got.Redirected || readPayload(got.Payload).ToolName != "Bash" {
-		t.Fatalf("post %+v", got)
-	}
-}
-
-func TestHookOMPAllows(t *testing.T) {
-	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
-	var out bytes.Buffer
-	h.Run(context.Background(), "omp", bytes.NewReader(openCodePayload("PreToolUse", "bash", "ls")), &out)
-	if out.String() != "{}\n" || got.Redirected {
-		t.Fatalf("stdout %q post %+v", out.String(), got)
-	}
-}
-
-func TestIngestOMPChangesNoSession(t *testing.T) {
-	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
-	r := &rows{}
-	w := NewWatch(func() time.Time { return now }, OMP{})
-	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(func() time.Time { return now })
-	for _, name := range []string{"PreToolUse", "UserPromptSubmit"} {
-		call := server.HookCall{
-			Env:     wire.HookEnv{PaneKey: "tab1:leaf1", TerminalHandle: "term_1"},
-			Payload: openCodePayload(name, "bash", "ls"),
-		}
-		if _, err := g.Ingest(context.Background(), "omp", call); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(book.All()) != 0 || len(r.got) != 0 {
-		t.Fatalf("sessions %v rows %v", book.All(), r.got)
-	}
-	st := w.Annotate([]wire.HarnessHooks{{Name: "omp", Hooks: wire.HooksInstalled}})
-	if st[0].LastCall == nil || !st[0].LastCall.Equal(now) {
-		t.Fatalf("status %+v", st[0])
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestScreenConfigAddRemove(t *testing.T) {
@@ -161,13 +161,13 @@ func TestInstallerOpenCodeCompanions(t *testing.T) {
 		t.Fatalf("warnings %v", i.Warnings())
 	}
 	for _, s := range i.Status() {
-		if s.Name == "opencode" && s.Hooks != wire.HooksInstalled {
+		if s.Name == "opencode" && s.Hooks != session.HooksInstalled {
 			t.Fatalf("status %+v", s)
 		}
 	}
 	delete(fs, tuiPath)
 	for _, s := range i.Status() {
-		if s.Name == "opencode" && s.Hooks != wire.HooksOutdated {
+		if s.Name == "opencode" && s.Hooks != session.HooksOutdated {
 			t.Fatalf("missing companion status %+v", s)
 		}
 	}
@@ -212,7 +212,7 @@ func TestInstallerOpenCodeCompanions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range k.Status() {
-		if s.Name == "opencode" && s.Hooks != wire.HooksInstalled {
+		if s.Name == "opencode" && s.Hooks != session.HooksInstalled {
 			t.Fatalf("state error changed the status: %+v", s)
 		}
 	}

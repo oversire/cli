@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/internal/session"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
@@ -57,7 +58,7 @@ func TestHookDeniesCIPoll(t *testing.T) {
 	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait 9") {
 		t.Fatalf("reason %q", r)
 	}
-	if !got.Redirected || readPayload(got.Payload).ToolName != "Bash" {
+	if !got.Redirected || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
 		t.Fatalf("post %+v", got)
 	}
 	// Other commands, and other events, keep the normal reply.
@@ -185,7 +186,7 @@ func TestHookPostsPaceRefusalOfOversireSession(t *testing.T) {
 	// A visor session with no pane posts the pace refusal also without a visor.
 	*got, h.Visor = server.HookCall{}, nil
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "ls")), &out)
-	if got.Redirect != "pace" || readPayload(got.Payload).ToolName != "Bash" {
+	if got.Redirect != "pace" || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
 		t.Fatalf("post %+v", got)
 	}
 	// A refusal of another gate changes nothing: the visor gets the call, the book does not.
@@ -511,7 +512,7 @@ func TestHookOpenCodeDeniesTests(t *testing.T) {
 	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
 		t.Fatalf("reason %q", r)
 	}
-	if got.Redirect != "verify" || !got.Redirected || readPayload(got.Payload).ToolName != "Bash" {
+	if got.Redirect != "verify" || !got.Redirected || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
 		t.Fatalf("post %+v", got)
 	}
 }
@@ -616,5 +617,28 @@ func TestTurnEndedCountsWrapperRedirect(t *testing.T) {
 	}
 	if pl["verifyRedirects"] != 1.0 || pl["tools"] != 1.0 {
 		t.Fatalf("payload %v", pl)
+	}
+}
+
+func TestHookOMPDeniesTests(t *testing.T) {
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "omp", bytes.NewReader(openCodePayload("PreToolUse", "bash", "go test ./...")), &out)
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
+		t.Fatalf("reason %q", r)
+	}
+	if got.Redirect != "verify" || !got.Redirected || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
+		t.Fatalf("post %+v", got)
+	}
+}
+
+func TestHookOMPAllows(t *testing.T) {
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "omp", bytes.NewReader(openCodePayload("PreToolUse", "bash", "ls")), &out)
+	if out.String() != "{}\n" || got.Redirected {
+		t.Fatalf("stdout %q post %+v", out.String(), got)
 	}
 }

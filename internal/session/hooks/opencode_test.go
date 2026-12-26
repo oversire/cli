@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 var (
@@ -23,10 +23,10 @@ func TestOpenCodeInstallRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "opencode/oversire-hook.js", got)
-	if s := o.Status(got, nil); s.Name != "opencode" || s.Hooks != wire.HooksInstalled {
+	if s := o.Status(got, nil); s.Name != "opencode" || s.Hooks != session.HooksInstalled {
 		t.Fatalf("status %+v", s)
 	}
-	if s := o.Status(nil, nil); s.Hooks != wire.HooksMissing {
+	if s := o.Status(nil, nil); s.Hooks != session.HooksMissing {
 		t.Fatalf("status of no file: %+v", s)
 	}
 	if exes := o.Exes(got); !slices.Equal(exes, []string{testExe}) {
@@ -53,7 +53,7 @@ func TestOpenCodeForeignFile(t *testing.T) {
 	if err != nil || !bytes.Equal(back, foreign) {
 		t.Fatalf("remove: %q %v", back, err)
 	}
-	if s := (OpenCode{}).Status(foreign, nil); s.Hooks != wire.HooksMissing {
+	if s := (OpenCode{}).Status(foreign, nil); s.Hooks != session.HooksMissing {
 		t.Fatalf("status %+v", s)
 	}
 	fs := memFS{openCodeFile: foreign}
@@ -83,7 +83,7 @@ func TestPluginExeQuotes(t *testing.T) {
 func TestOpenCodeOutdated(t *testing.T) {
 	cur, _ := OpenCode{}.Install(nil, testExe)
 	old := append(slices.Clone(cur), "// edited\n"...)
-	if s := (OpenCode{}).Status(old, nil); s.Hooks != wire.HooksOutdated {
+	if s := (OpenCode{}).Status(old, nil); s.Hooks != session.HooksOutdated {
 		t.Fatalf("status %+v", s)
 	}
 	fs := memFS{openCodeFile: old, claudeFile: read(t, "claude/settings.installed.json")}
@@ -101,13 +101,13 @@ func TestOpenCodeExeMissing(t *testing.T) {
 	gone, _ := OpenCode{}.Install(nil, "/gone/oversire")
 	fs := memFS{openCodeFile: gone}
 	i := NewInstaller("/h", testExe).WithFS(fs)
-	var st wire.HarnessHooks
+	var st session.HarnessHooks
 	for _, s := range i.Status() {
 		if s.Name == "opencode" {
 			st = s
 		}
 	}
-	if want := (wire.HarnessHooks{Name: "opencode", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}); st != want {
+	if want := (session.HarnessHooks{Name: "opencode", Hooks: session.HooksOutdated, Problem: session.HookExeMissing, Exe: "/gone/oversire"}); st != want {
 		t.Fatalf("status %+v", st)
 	}
 	done, err := i.RefreshOutdated()
@@ -131,18 +131,13 @@ func TestRefreshAddsOpenCode(t *testing.T) {
 	if !bytes.Equal(fs[openCodeFile], want) {
 		t.Fatal("the plugin was not written")
 	}
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if len(r.got) != 1 {
 		t.Fatalf("rows %+v", r.got)
 	}
 	d := r.got[0]
-	d.Actor = "oversire"
-	if d.Kind != wire.KindHooksRepaired || len(cat.Problems(d)) > 0 || !strings.Contains(string(d.Payload), `"reason":"added"`) ||
-		!strings.Contains(d.Summary, "Installed the opencode hooks:") {
-		t.Fatalf("%+v: %v", d, cat.Problems(d))
+	checkRepaired(t, d)
+	if !strings.Contains(string(d.Payload), `"reason":"added"`) || !strings.Contains(d.Summary, "Installed the opencode hooks:") {
+		t.Fatalf("%+v", d)
 	}
 	if done, err := i.RefreshOutdated(); err != nil || len(done) != 0 {
 		t.Fatalf("second run %v %v", done, err)
@@ -212,13 +207,13 @@ func TestRemovedHarnessStaysRemoved(t *testing.T) {
 	if done, err := i.RefreshOutdated(); err != nil || len(done) != 0 {
 		t.Fatalf("refresh %v %v", done, err)
 	}
-	var st wire.HarnessHooks
+	var st session.HarnessHooks
 	for _, s := range i.Status() {
 		if s.Name == "opencode" {
 			st = s
 		}
 	}
-	if want := (wire.HarnessHooks{Name: "opencode", Hooks: wire.HooksMissing, Problem: wire.HookRemoved}); st != want {
+	if want := (session.HarnessHooks{Name: "opencode", Hooks: session.HooksMissing, Problem: session.HookRemoved}); st != want {
 		t.Fatalf("status %+v", st)
 	}
 	if _, err := i.Install("opencode"); err != nil {
@@ -235,11 +230,11 @@ func TestOpenCodeNormalize(t *testing.T) {
 		t.Fatalf("shell: %s", got)
 	}
 	got := norm(`{"tool_name":"edit","tool_input":{"path":"/a/b.go","oldString":"x"}}`)
-	p := readPayload([]byte(got))
+	p := ReadPayload([]byte(got))
 	if p.ToolName != "Edit" || !strings.Contains(string(p.ToolInput), `"file_path":"/a/b.go"`) || !strings.Contains(string(p.ToolInput), `"path":"/a/b.go"`) {
 		t.Fatalf("edit: %s", got)
 	}
-	if p := readPayload([]byte(norm(`{"tool_name":"write","tool_input":{"file_path":"/c","path":"/d"}}`))); p.ToolName != "Write" || !strings.Contains(string(p.ToolInput), `"file_path":"/c"`) {
+	if p := ReadPayload([]byte(norm(`{"tool_name":"write","tool_input":{"file_path":"/c","path":"/d"}}`))); p.ToolName != "Write" || !strings.Contains(string(p.ToolInput), `"file_path":"/c"`) {
 		t.Fatalf("write: %+v", p)
 	}
 	if got := norm(`{"tool_name":"question","tool_input":{}}`); !strings.Contains(got, `"question"`) {

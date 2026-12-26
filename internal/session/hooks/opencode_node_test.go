@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -242,6 +243,75 @@ console.log(JSON.stringify(out));
 `, &out, "FAKE_PARK=1", "OVERSIRE_SESSION=s1")
 	if len(out.Aborts) != 0 {
 		t.Fatalf("aborts %v", out.Aborts)
+	}
+}
+
+// feedbackDriver holds the tick of the plugin and starts each pass by hand, so that each pull has one cause.
+const feedbackDriver = driverHead + waitForScript + `
+const timers = [];
+globalThis.setInterval = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
+globalThis.clearInterval = (t) => { t.cleared = true; };
+const chan = channel();
+const ctx = fake(chan, []);
+const prompts = [];
+ctx.session.prompt = async (args) => {
+  if (process.env.FAIL_PROMPT) throw new Error("boom");
+  prompts.push(args);
+};
+const dispose = await plugin.setup(ctx);
+chan.push({ type: "session.created", data: { sessionID: "R" } });
+chan.push({ type: "session.idle", data: { sessionID: "R" } });
+await waitFor("FeedbackSettled");
+const named = (name) => allLines().filter((l) => l.hook_event_name === name);
+const afterIdle = named("FeedbackPending").length;
+const tick = timers.find((t) => t.ms < 1000);
+tick.fn();
+tick.fn();
+await waitFor("FeedbackPending", 2);
+await sleep(200);
+const afterPass = named("FeedbackPending").length;
+chan.push({ type: "session.deleted", data: { sessionID: "R" } });
+await sleep(50);
+await dispose();
+console.log(JSON.stringify({ prompts, settled: named("FeedbackSettled"), afterIdle, afterPass, tickMs: tick.ms, cleared: tick.cleared }));
+`
+
+func TestOpenCodePluginFeedback(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			var out struct {
+				Prompts              []map[string]any
+				Settled              []map[string]any
+				AfterIdle, AfterPass int
+				TickMs               int
+				Cleared              bool
+			}
+			env := []string{"FAKE_FEEDBACK=1"}
+			if fail {
+				env = append(env, "FAIL_PROMPT=1")
+			}
+			runPluginEnv(t, openCodePlugin, "", feedbackDriver, &out, env...)
+			// The idle pull came before any tick, two passes gave one pass, and the timer stops with the last session.
+			if out.AfterIdle != 1 || out.AfterPass != 2 || out.TickMs != 20 || !out.Cleared {
+				t.Fatalf("pulls: %+v", out)
+			}
+			want := map[string]any{"hook_event_name": "FeedbackSettled", "session_id": "R", "batch": "b7", "ok": !fail}
+			if fail {
+				want["error"] = "boom"
+			}
+			if len(out.Settled) != 1 || !reflect.DeepEqual(out.Settled[0], want) {
+				t.Fatalf("settled %v, want %v", out.Settled, want)
+			}
+			if fail {
+				if len(out.Prompts) != 0 {
+					t.Fatalf("a failed prompt was recorded: %v", out.Prompts)
+				}
+				return
+			}
+			if want := map[string]any{"sessionID": "R", "text": "Feedback b7", "delivery": "queue"}; len(out.Prompts) != 1 || !reflect.DeepEqual(out.Prompts[0], want) {
+				t.Fatalf("prompts %v, want %v", out.Prompts, want)
+			}
+		})
 	}
 }
 
