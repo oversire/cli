@@ -1207,7 +1207,7 @@ The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 
 ### Prices
 
-Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `wire/prices.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
+Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `internal/usage/price_types.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
 
 | Route | Access | Meaning |
 | --- | --- | --- |
@@ -2126,6 +2126,7 @@ The layout:
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
+| `internal/usage` | The usage, span and price types, the time math and the tie math of the agent spans. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
