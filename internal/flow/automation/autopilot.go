@@ -665,7 +665,8 @@ func (p *Pilot) done(ctx context.Context, key string) error {
 	return p.d.Board.SetStatus(ctx, autopilotActor, it, to, true)
 }
 
-var stopLabels = map[string]string{stopDecision: "a decision", //nolint:gochecknoglobals // a fixed table stopBlocked: "a failed test", stopReviewGaps: "review gaps",
+var stopLabels = map[string]string{ //nolint:gochecknoglobals // a fixed table
+	stopDecision: "a decision", stopBlocked: "a failed test", stopReviewGaps: "review gaps",
 	stopStepEnded: "a step with no verdict", stopMergeConflict: "a merge conflict", stopAccountLimit: "an account limit",
 	stopStartFailed: "a failed start", stopPlanReview: "a plan review"}
 

@@ -223,8 +223,9 @@ func (w *WriteBack) want(cfg settings.WriteBackSettings, it work.Item, st WorkSt
 	if text := blockText(key, st, bound, w.web()); cfg.Block && waited && text != last.Block {
 		out.block = text
 	}
+	category := w.d.Board.Category(it)
 	if cfg.MoveToReview && waited && len(st.PRs) > 0 {
-		out.review = w.reviewStatus(it)
+		out.review = w.reviewStatus(it, category)
 	}
 	return out
 }
@@ -238,9 +239,9 @@ func (w *WriteBack) folderBlock(key string, st WorkState, bound *binding.Worktre
 	return ""
 }
 
-// reviewStatus gives the review status of an item that is not started or in progress, else nil.
-func (w *WriteBack) reviewStatus(it work.Item) *source.StatusOption {
-	if c := w.d.Board.Category(it); c == source.StatusTodo || c == source.StatusProgress {
+// reviewStatus gives the review status for an item of the category todo or progress, else nil.
+func (w *WriteBack) reviewStatus(it work.Item, c source.StatusCategory) *source.StatusOption {
+	if c == source.StatusTodo || c == source.StatusProgress {
 		if to, ok := w.d.Board.Named(it, string(source.StatusReview)); ok {
 			return &to
 		}
