@@ -17,8 +17,8 @@ import (
 
 // Limits of the hook command.
 const (
-	MaxPayload     = 1 << 20
-	ConnectTimeout = 300 * time.Millisecond
+	maxPayload     = 1 << 20
+	connectTimeout = 300 * time.Millisecond
 	TotalTimeout   = time.Second
 )
 
@@ -74,7 +74,7 @@ type Hook struct {
 
 // NewHook uses the env of this process and the timeouts of the hook.
 func NewHook(url, spool string) *Hook {
-	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: ConnectTimeout}).DialContext, DisableKeepAlives: true}
+	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: connectTimeout}).DialContext, DisableKeepAlives: true}
 	return &Hook{URL: url, Spool: spool, Getenv: os.Getenv, PPID: os.Getppid(), Client: &http.Client{Timeout: TotalTimeout, Transport: tr}, Clock: time.Now}
 }
 
@@ -91,13 +91,13 @@ func (h *Hook) Env() session.HookEnv {
 // Run reads the payload, prints the reply of the harness and sends the call. It spools the call when the daemon does not take it.
 // When the harness is Asking and asks for the event, it posts first and prints the answer of the daemon.
 func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Writer) {
-	data, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
+	data, _ := io.ReadAll(io.LimitReader(in, maxPayload+1))
 	_, _ = io.Copy(io.Discard, in)
 	// A short AI job is no session, and no hook approves a tool call of it.
 	if h.Getenv("OVERSIRE_SESSION") == ai.AIJobSession {
 		return
 	}
-	valid := len(data) <= MaxPayload && json.Valid(data)
+	valid := len(data) <= maxPayload && json.Valid(data)
 	hs, known := sessionhooks.Lookup(harness)
 	if known && valid {
 		if n, ok := hs.(normalizing); ok {

@@ -240,7 +240,7 @@ func TestHookBadPayloadKeepsReply(t *testing.T) {
 	h, _ := postSpy(t)
 	h.Gates = []NamedGate{{"ci", ciGate}}
 	var out bytes.Buffer
-	big := append(bashPayload("PreToolUse", "gh run watch 9"), bytes.Repeat([]byte(" "), MaxPayload)...)
+	big := append(bashPayload("PreToolUse", "gh run watch 9"), bytes.Repeat([]byte(" "), maxPayload)...)
 	h.Run(context.Background(), "claude", bytes.NewReader(big), &out)
 	if out.String() != "{}\n" {
 		t.Fatalf("stdout %q", out.String())
