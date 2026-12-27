@@ -73,7 +73,7 @@ func (c *cli) buildReviews(ctx context.Context, p *parts) error {
 		}
 		return roots
 	}
-	gitRows := gitwatch.NewWatcher(proc.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
+	gitRows := gitwatch.NewWatcher(ctx, proc.NewGit(c.cmds), book, capt, places, roots, p.dbs.core, c.log)
 	scanner := binding.NewScanner(gitRows, proc.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
 	p.reviews, p.roots, p.gitRows, p.scanner = reviews, roots, gitRows, scanner
 	return nil

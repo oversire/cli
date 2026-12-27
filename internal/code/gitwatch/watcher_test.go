@@ -18,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -122,6 +123,22 @@ func checked(t *testing.T, d event.Draft) {
 	t.Errorf("%s: %s is not in the catalog", d.ID, d.Kind)
 }
 
+func newDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func watcher(t *testing.T, root string, sessions Sessions, out Adder, db *store.DB) *Watcher {
+	t.Helper()
+	return NewWatcher(t.Context(), proc.NewGit(proc.Local{}), sessions, out, places{},
+		func(context.Context) []string { return []string{root} }, db, nil)
+}
+
 func setup(t *testing.T, sessions Sessions) (string, *rows, func() *Watcher) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -130,12 +147,8 @@ func setup(t *testing.T, sessions Sessions) (string, *rows, func() *Watcher) {
 	}
 	script(t, root, "base")
 	out := &rows{}
-	cursors := filepath.Join(t.TempDir(), "gitwatch.json")
-	mk := func() *Watcher {
-		return NewWatcher(proc.NewGit(proc.Local{}), sessions, out, places{},
-			func(context.Context) []string { return []string{root} }, cursors, nil)
-	}
-	return root, out, mk
+	db := newDB(t)
+	return root, out, func() *Watcher { return watcher(t, root, sessions, out, db) }
 }
 
 func git(t *testing.T, dir string, args ...string) {
@@ -228,6 +241,113 @@ func TestReflogRows(t *testing.T) {
 	w.Scan(ctx)
 	if got := out.take(); len(got) != 1 || got[0].Kind != KindWorktreeRemoved || got[0].Item != "APP-7" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A cursor that is lost reads the reflog from its start. Each row that came before has the same id, so the event log
+// keeps one.
+func TestLostOffsetKeepsTheRowIDs(t *testing.T) {
+	t.Parallel()
+	root, _, _ := setup(t, nil)
+	out, db, ctx := &rows{}, newDB(t), context.Background()
+	w := watcher(t, root, nil, out, db)
+	w.Scan(ctx)
+	script(t, root, "work")
+	w.Scan(ctx)
+	first := out.take()
+	docs := db.Docs(stateKind)
+	list, err := docs.All(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	var st repoState
+	if err := json.Unmarshal(list[0].Body, &st); err != nil {
+		t.Fatal(err)
+	}
+	clear(st.Offsets)
+	if err := docs.Put(ctx, list[0].ID, st); err != nil {
+		t.Fatal(err)
+	}
+	watcher(t, root, nil, out, db).Scan(ctx)
+	again := map[string]bool{}
+	for _, d := range out.take() {
+		again[d.ID] = true
+	}
+	for _, d := range first {
+		if strings.HasPrefix(d.Kind, "git.") && !again[d.ID] {
+			t.Errorf("%s came again with another id", d.ID)
+		}
+	}
+}
+
+// oldFile gives gitwatch.json as the old daemon wrote it after it read each reflog of the repository to its end.
+func oldFile(t *testing.T, gitdir string) []byte {
+	t.Helper()
+	r, ok := openRepo(filepath.Dir(gitdir))
+	if !ok {
+		t.Fatal("no repository")
+	}
+	offsets := map[string]int64{}
+	for _, file := range r.logs() {
+		fi, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offsets[file] = fi.Size()
+	}
+	body, err := json.Marshal(map[string]any{"offsets": offsets, "repos": map[string]any{gitdir: r.worktrees}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func TestMoveState(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		file func(t *testing.T, gitdir string) []byte // nil: no old file
+		rows int                                      // the rows of the one commit after the old daemon stopped
+	}{
+		{"the old file", oldFile, 1},
+		{"no old file", nil, 0},
+		{"a damaged file", func(*testing.T, string) []byte { return []byte("{") }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, out, _ := setup(t, nil)
+			app, data, db, ctx := filepath.Join(root, "app"), t.TempDir(), newDB(t), context.Background()
+			old := filepath.Join(data, "gitwatch.json")
+			write := func(body []byte) {
+				if err := os.WriteFile(old, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := func() []event.Draft {
+				if err := MoveState(ctx, data, db); err != nil {
+					t.Fatal(err)
+				}
+				watcher(t, root, nil, out, db).Scan(ctx)
+				return out.take()
+			}
+			script(t, root, "work")
+			if tc.file != nil {
+				write(tc.file(t, filepath.Join(app, ".git")))
+			}
+			git(t, app, "commit", "--allow-empty", "-qm", "While the daemon was off")
+			got := start()
+			if len(got) != tc.rows || (tc.rows == 1 && got[0].Summary != "While the daemon was off") {
+				t.Fatalf("%+v", got)
+			}
+			// A second start copies nothing: a change of the old file has no effect.
+			if tc.file == nil {
+				return
+			}
+			write([]byte(`{"offsets":{},"repos":{"` + filepath.ToSlash(filepath.Join(app, ".git")) + `":[]}}`))
+			if got := start(); len(got) != 0 {
+				t.Fatalf("second start: %+v", got)
+			}
+		})
 	}
 }
 

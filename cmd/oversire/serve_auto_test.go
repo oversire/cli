@@ -86,13 +86,13 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	defer oplog.Close()
-	table := eventstest.Open(t, time.Now)
+	table, db := eventstest.OpenCore(t, time.Now)
 	writer := session.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 
-	watch := gitwatch.NewWatcher(review.NewGit(proc.Local{}), nil, writer, events.NewResolver(nil, nil),
-		func(context.Context) []string { return []string{main} }, filepath.Join(dir, "gitwatch.json"), quiet)
+	watch := gitwatch.NewWatcher(ctx, review.NewGit(proc.Local{}), nil, writer, events.NewResolver(nil, nil),
+		func(context.Context) []string { return []string{main} }, db, quiet)
 	watch.Refresh(ctx)
 	watch.Scan(ctx)
 	git("worktree", "add", "-q", "-b", "fake-1", worktree)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -117,8 +118,9 @@ func newSweepRig(t *testing.T) *sweepRig {
 	git("init", "-q", "-b", "main")
 	git("commit", "-q", "--allow-empty", "-m", "start")
 
-	r.watch = gitwatch.NewWatcher(review.NewGit(proc.Local{}), nil, r.got, events.NewResolver(nil, nil),
-		func(context.Context) []string { return []string{main} }, filepath.Join(root, "gitwatch.json"), nil)
+	_, db := eventstest.OpenCore(t, nil)
+	r.watch = gitwatch.NewWatcher(t.Context(), review.NewGit(proc.Local{}), nil, r.got, events.NewResolver(nil, nil),
+		func(context.Context) []string { return []string{main} }, db, nil)
 	r.watch.Refresh(t.Context())
 	r.watch.Scan(t.Context())
 	git("worktree", "add", "-q", "-b", "fake-2/door", worktree)

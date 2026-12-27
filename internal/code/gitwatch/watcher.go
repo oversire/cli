@@ -7,7 +7,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -66,10 +68,44 @@ type notifier interface {
 	Run(ctx context.Context)
 }
 
-// state is kept in <data>/gitwatch.json.
-type state struct {
-	Offsets map[string]int64      `json:"offsets"` // reflog file → the bytes read
-	Repos   map[string][]worktree `json:"repos"`   // common git folder → its worktrees
+// stateKind is the documents in core.db: one for each repository. The id is its common git folder.
+const stateKind = "code.gitwatch"
+
+type repoState struct {
+	Offsets   map[string]int64 `json:"offsets"` // reflog file → the bytes read
+	Worktrees []worktree       `json:"worktrees"`
+}
+
+// MoveState copies <data>/gitwatch.json into core.db, one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	docs := db.Docs(stateKind)
+	err := db.CopyOnce(ctx, data, "gitwatch.json", func(tx *store.Tx, body []byte) error {
+		var old struct {
+			Offsets map[string]int64      `json:"offsets"`
+			Repos   map[string][]worktree `json:"repos"`
+		}
+		if err := json.Unmarshal(body, &old); err != nil {
+			slog.WarnContext(ctx, "gitwatch: read the cursors", "err", err)
+		}
+		for gitdir, worktrees := range old.Repos {
+			st := repoState{Offsets: map[string]int64{}, Worktrees: worktrees}
+			logs := filepath.Join(gitdir, "logs") + string(filepath.Separator)
+			for file, off := range old.Offsets {
+				if strings.HasPrefix(file, logs) {
+					st.Offsets[file] = off
+				}
+			}
+			if err := docs.PutTx(tx, gitdir, st); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	// A file that does not read is an empty state. It does not stop the start.
+	if _, unread := errors.AsType[*fs.PathError](err); unread {
+		return nil
+	}
+	return err
 }
 
 type Watcher struct {
@@ -78,7 +114,7 @@ type Watcher struct {
 	out      Adder
 	items    Items
 	roots    func(ctx context.Context) []string
-	path     string
+	db       *store.DB
 	log      *slog.Logger
 	clock    func() time.Time
 	notify   notifier
@@ -86,9 +122,10 @@ type Watcher struct {
 	onPush []func(ctx context.Context, p Push)
 
 	mu    sync.Mutex
-	state state
-	paths []string // the checkouts of the last read of the roots
-	last  []string // the common git folders of the last scan
+	repos map[string]*repoState // by common git folder
+	dirty map[string]bool       // the repositories with a change that is not saved
+	paths []string              // the checkouts of the last read of the roots
+	last  []string              // the common git folders of the last scan
 
 	expectMu sync.Mutex // apart from mu: a scan holds mu when it writes a row
 	expects  map[string]expected
@@ -132,12 +169,12 @@ func (w *Watcher) Worktrees() []Worktree {
 	var out []Worktree
 	for _, gitdir := range w.last {
 		main, base := filepath.Dir(gitdir), ""
-		for _, wt := range w.state.Repos[gitdir] {
+		for _, wt := range w.repos[gitdir].Worktrees {
 			if filepath.Base(gitdir) == ".git" && wt.Path == main {
 				base = wt.Branch
 			}
 		}
-		for _, wt := range w.state.Repos[gitdir] {
+		for _, wt := range w.repos[gitdir].Worktrees {
 			if wt.Path != main {
 				out = append(out, Worktree{Path: wt.Path, Branch: wt.Branch, Repo: main, Base: base})
 			}
@@ -146,23 +183,28 @@ func (w *Watcher) Worktrees() []Worktree {
 	return out
 }
 
-// NewWatcher reads the cursors in path. roots gives the checkouts and the folders that hold checkouts.
-func NewWatcher(git Git, sessions Sessions, out Adder, items Items, roots func(context.Context) []string, path string, log *slog.Logger) *Watcher {
+// NewWatcher reads the cursors of db. roots gives the checkouts and the folders that hold checkouts.
+func NewWatcher(ctx context.Context, git Git, sessions Sessions, out Adder, items Items, roots func(context.Context) []string,
+	db *store.DB, log *slog.Logger) *Watcher {
 	if log == nil {
 		log = slog.Default()
 	}
-	w := &Watcher{git: git, sessions: sessions, out: out, items: items, roots: roots, path: path, log: log, clock: time.Now,
-		state: state{Offsets: map[string]int64{}, Repos: map[string][]worktree{}}, expects: map[string]expected{}}
-	if b, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(b, &w.state); err != nil {
-			log.Warn("gitwatch: read the cursors", "err", err)
+	w := &Watcher{git: git, sessions: sessions, out: out, items: items, roots: roots, db: db, log: log, clock: time.Now,
+		repos: map[string]*repoState{}, dirty: map[string]bool{}, expects: map[string]expected{}}
+	docs, err := db.Docs(stateKind).All(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "gitwatch: read the cursors", "err", err)
+	}
+	for _, d := range docs {
+		st := &repoState{Offsets: map[string]int64{}}
+		if err := json.Unmarshal(d.Body, st); err != nil {
+			log.WarnContext(ctx, "gitwatch: read the cursors", "repo", d.ID, "err", err)
+			continue
 		}
-	}
-	if w.state.Offsets == nil {
-		w.state.Offsets = map[string]int64{}
-	}
-	if w.state.Repos == nil {
-		w.state.Repos = map[string][]worktree{}
+		if st.Offsets == nil {
+			st.Offsets = map[string]int64{}
+		}
+		w.repos[d.ID] = st
 	}
 	return w
 }
@@ -237,7 +279,7 @@ func (w *Watcher) Refresh(ctx context.Context) {
 func (w *Watcher) Scan(ctx context.Context) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	rows, changed := 0, false
+	rows := 0
 	var dirs []string
 	seen := map[string]bool{}
 	if w.paths == nil {
@@ -250,18 +292,23 @@ func (w *Watcher) Scan(ctx context.Context) int {
 		}
 		seen[r.gitdir] = true
 		dirs = append(dirs, r.dirs()...)
-		old, known := w.state.Repos[r.gitdir]
+		st, known := w.repos[r.gitdir]
 		if known {
-			rows += w.worktreeRows(ctx, old, r.worktrees)
+			rows += w.worktreeRows(ctx, st.Worktrees, r.worktrees)
+		} else {
+			st = &repoState{Offsets: map[string]int64{}}
+			w.repos[r.gitdir] = st
 		}
-		if !known || !sameWorktrees(old, r.worktrees) {
-			w.state.Repos[r.gitdir] = append([]worktree(nil), r.worktrees...)
-			changed = true
+		if !known || !sameWorktrees(st.Worktrees, r.worktrees) {
+			st.Worktrees = append([]worktree(nil), r.worktrees...)
+			w.dirty[r.gitdir] = true
 		}
 		for ref, file := range r.logs() {
-			n, moved := w.readLog(ctx, r, ref, file, known)
+			n, moved := w.readLog(ctx, r, st.Offsets, ref, file, known)
 			rows += n
-			changed = changed || moved
+			if moved {
+				w.dirty[r.gitdir] = true
+			}
 		}
 	}
 	w.last = w.last[:0]
@@ -269,18 +316,18 @@ func (w *Watcher) Scan(ctx context.Context) int {
 		w.last = append(w.last, gitdir)
 	}
 	slices.Sort(w.last)
-	for file := range w.state.Offsets {
-		if _, err := os.Stat(file); err != nil {
-			delete(w.state.Offsets, file)
-			changed = true
+	for gitdir, st := range w.repos {
+		for file := range st.Offsets {
+			if _, err := os.Stat(file); err != nil {
+				delete(st.Offsets, file)
+				w.dirty[gitdir] = true
+			}
 		}
 	}
 	if w.notify != nil {
 		w.notify.Watch(dirs)
 	}
-	if changed {
-		w.save()
-	}
+	w.save(ctx)
 	return rows
 }
 
@@ -306,14 +353,14 @@ func (w *Watcher) checkouts(ctx context.Context) []string {
 }
 
 // readLog writes a row for each new line of one reflog. A new file of a known repository is read from the start.
-func (w *Watcher) readLog(ctx context.Context, r repo, ref, file string, known bool) (int, bool) {
+func (w *Watcher) readLog(ctx context.Context, r repo, offsets map[string]int64, ref, file string, known bool) (int, bool) {
 	fi, err := os.Stat(file)
 	if err != nil {
 		return 0, false
 	}
-	off, has := w.state.Offsets[file]
+	off, has := offsets[file]
 	if !has && !known {
-		w.state.Offsets[file] = fi.Size()
+		offsets[file] = fi.Size()
 		return 0, true
 	}
 	if fi.Size() < off {
@@ -321,7 +368,7 @@ func (w *Watcher) readLog(ctx context.Context, r repo, ref, file string, known b
 	}
 	if fi.Size() == off {
 		if !has {
-			w.state.Offsets[file] = off
+			offsets[file] = off
 			return 0, true
 		}
 		return 0, false
@@ -345,7 +392,7 @@ func (w *Watcher) readLog(ctx context.Context, r repo, ref, file string, known b
 			rows++
 		}
 	}
-	w.state.Offsets[file] = off + int64(end) + 1
+	offsets[file] = off + int64(end) + 1
 	return rows, true
 }
 
@@ -510,14 +557,26 @@ func (w *Watcher) worktreeRow(ctx context.Context, t worktree, kind string, at t
 	w.out.AddSession(ctx, "", d)
 }
 
-func (w *Watcher) save() {
-	b, err := json.Marshal(w.state)
-	if err != nil {
+// save writes the changed repositories, also when the caller stops: their rows are out. A failed write stays for the
+// next scan.
+func (w *Watcher) save(ctx context.Context) {
+	if len(w.dirty) == 0 {
 		return
 	}
-	if err := config.WriteFile(w.path, b, 0o600); err != nil {
-		w.log.Warn("gitwatch: save the cursors", "err", err)
+	docs := w.db.Docs(stateKind)
+	err := w.db.Tx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		for gitdir := range w.dirty {
+			if err := docs.PutTx(tx, gitdir, w.repos[gitdir]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		w.log.WarnContext(ctx, "gitwatch: save the cursors", "err", err)
+		return
 	}
+	clear(w.dirty)
 }
 
 func sameWorktrees(a, b []worktree) bool {
