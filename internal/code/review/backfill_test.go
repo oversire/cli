@@ -211,8 +211,8 @@ func TestBackfillRecordForRowWithNoReview(t *testing.T) {
 		m[0].MergedAt == nil || !m[0].MergedAt.Equal(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)) {
 		t.Fatalf("%+v", m)
 	}
-	// The record is on disk.
-	if recs, err := NewStore(c.r.Store).load(); err != nil || len(recs) != 1 || recs[0].Key != "APP-1" {
+	// The record is in the database.
+	if recs, err := NewStore(c.r.DB).load(); err != nil || len(recs) != 1 || recs[0].Key != "APP-1" {
 		t.Fatal(err, recs)
 	}
 }

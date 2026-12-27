@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 )
@@ -362,8 +363,8 @@ type Fakes struct {
 	Sender *Sender
 	Launch *Launcher
 	Clock  *Clock
-	Store  string // the folder of the store
-	Self   string // the name of the machine
+	DB     *store.DB // the database of the store
+	Self   string    // the name of the machine
 	Runner proc.Runner
 	// Bindings are the worktree bindings. Set them before the test makes the engine.
 	Bindings Bindings
@@ -376,8 +377,13 @@ type Fakes struct {
 // NewFakes gives the fakes of the machine mbp with an empty store.
 func NewFakes(t *testing.T) *Fakes {
 	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 	return &Fakes{Book: &Book{ch: make(chan string, 16)}, Sender: &Sender{}, Launch: &Launcher{},
-		Clock: &Clock{at: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}, Store: t.TempDir(), Self: "mbp", Runner: proc.Local{}}
+		Clock: &Clock{at: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}, DB: db, Self: "mbp", Runner: proc.Local{}}
 }
 
 // AddSession takes the event rows of the engine.

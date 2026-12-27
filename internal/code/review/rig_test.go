@@ -30,7 +30,7 @@ func newRig(t *testing.T, roots ...string) *rig {
 
 // engine makes an engine on the store and the fakes of r, as a daemon restart does.
 func (r *rig) engine(roots ...string) *Engine {
-	e := NewEngine(Deps{Store: NewStore(r.Store), Git: NewGit(r.Runner), Repos: reviewtest.Repos{Roots: roots}, Sessions: r.Book,
+	e := NewEngine(Deps{Store: NewStore(r.DB), Git: NewGit(r.Runner), Repos: reviewtest.Repos{Roots: roots}, Sessions: r.Book,
 		Sender: r.Sender, Launcher: r.Launch, Picker: reviewtest.Picker{}, Machine: r.Self, Order: Order{"oversire", "cli"},
 		Notify: func(ev ReviewEvent) { r.mu.Lock(); r.events = append(r.events, ev); r.mu.Unlock() }, Clock: r.Clock.Now, Events: r,
 		Bindings: r.Bindings, MergeRows: r.mergeRows})

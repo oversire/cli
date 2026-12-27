@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review"
@@ -190,7 +191,8 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		m := &sessionsMachine{}
 		m.engine = runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), m, m, sessionBook{}, member.Machine,
 			func(context.Context, wire.RunbookRun) {}, clock)
-		m.reviews = review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(dir, "reviews")), Git: review.NewGit(proc.Local{}),
+		_, db := eventstest.OpenCore(t, nil)
+		m.reviews = review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 			Repos: folderRepos(root), Sessions: noSessions{}, Machine: member.Machine, Clock: clock, Bindings: index})
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {

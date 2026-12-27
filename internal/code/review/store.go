@@ -1,14 +1,17 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -66,42 +69,62 @@ type agentMemo struct {
 	Launch  session.AgentLaunch `json:"launch"`
 }
 
-// Store keeps one JSON file for each key and kind in its folder: <dir>/<kind>-<key>.json,
-// and the roots that a hand-off named in <dir>/roots.json.
-type Store struct{ dir string }
+// The documents in core.db: one for each key and kind, with the id <kind>-<key>, and the roots. The ids are the
+// names of the old files.
+const reviewsKind, rootsID = "code.reviews", "roots"
 
-func NewStore(dir string) *Store { return &Store{dir: dir} }
-
-func (s *Store) Save(r *record) error {
-	return s.write(string(r.Kind)+"-"+r.Key+".json", r)
+// MoveState copies the old files of <data>/reviews into core.db, one time for each file. A file that does not read
+// is not copied: the daemon did not load it before, and the start must go on.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	files, err := os.ReadDir(filepath.Join(data, "reviews"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.WarnContext(ctx, "review load", "err", err)
+	}
+	docs := db.Docs(reviewsKind)
+	for _, f := range files {
+		id, ok := strings.CutSuffix(f.Name(), ".json")
+		if f.IsDir() || !ok || id != rootsID && !strings.HasPrefix(id, "code-") && !strings.HasPrefix(id, "plan-") {
+			continue
+		}
+		err := docs.Copy(ctx, data, "reviews/"+f.Name(), nil)
+		if _, unread := errors.AsType[*fs.PathError](err); unread {
+			slog.WarnContext(ctx, "review load", "err", err)
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// load reads each record file. A bad file is in the error, and the other records load.
+// Store keeps the review records and the roots that a hand-off named in core.db.
+type Store struct{ docs *store.Docs }
+
+func NewStore(db *store.DB) *Store { return &Store{docs: db.Docs(reviewsKind)} }
+
+// Save has no context of a caller: the change is in memory, so the write must end also when a request stops.
+func (s *Store) Save(r *record) error {
+	return s.docs.Put(context.Background(), string(r.Kind)+"-"+r.Key, r)
+}
+
+// load reads each record. A bad document is in the error, and the other records load.
 func (s *Store) load() ([]*record, error) {
-	entries, err := os.ReadDir(s.dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	list, err := s.docs.All(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	var out []*record
 	var errs []error
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".json") || !strings.HasPrefix(name, "code-") && !strings.HasPrefix(name, "plan-") {
+	for _, d := range list {
+		if d.ID == rootsID {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		r := &record{}
-		if err == nil {
-			err = json.Unmarshal(data, r)
-		}
+		err := json.Unmarshal(d.Body, r)
 		if err == nil && (r.Key == "" || r.Kind == "") {
 			err = errors.New("no key or kind")
 		}
 		if err != nil {
-			errs = append(errs, errors.New(name+": "+err.Error()))
+			errs = append(errs, errors.New(d.ID+": "+err.Error()))
 			continue
 		}
 		out = append(out, r)
@@ -109,25 +132,11 @@ func (s *Store) load() ([]*record, error) {
 	return out, errors.Join(errs...)
 }
 
-func (s *Store) Roots() ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(s.dir, "roots.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var roots []string
-	return roots, json.Unmarshal(data, &roots)
+func (s *Store) Roots() (roots []string, err error) {
+	_, err = s.docs.Get(context.Background(), rootsID, &roots)
+	return roots, err
 }
 
-func (s *Store) SaveRoots(roots []string) error { return s.write("roots.json", roots) }
-
-// write writes v as JSON to the file name.
-func (s *Store) write(name string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return config.WriteFile(filepath.Join(s.dir, name), data, 0o600)
+func (s *Store) SaveRoots(roots []string) error {
+	return s.docs.Put(context.Background(), rootsID, roots)
 }

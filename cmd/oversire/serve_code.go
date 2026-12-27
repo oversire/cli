@@ -54,7 +54,7 @@ func (c *cli) buildReviews(ctx context.Context, p *parts) error {
 	if cfg.Review != nil {
 		order = cfg.Review.Order
 	}
-	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
+	reviewStore := review.NewStore(p.dbs.core)
 	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
 		Notify: func(ev review.ReviewEvent) {

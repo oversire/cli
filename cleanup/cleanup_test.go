@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -593,7 +594,8 @@ func newRig(t *testing.T) *rig {
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Bindings: r.index, Group: machines,
 		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
 	runs := runbook.NewRuns(machines, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board}), nil)
-	reviews := review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(root, "state", "reviews")), Git: review.NewGit(proc.Local{}),
+	_, db := eventstest.OpenCore(t, nil)
+	reviews := review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
 	watch := gitwatch.NewWatcher(nil, nil, nil, nil, nil, filepath.Join(root, "state", "gitwatch.json"), nil)
 	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
