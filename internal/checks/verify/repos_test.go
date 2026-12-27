@@ -30,11 +30,11 @@ func settings(jobs ...checks.VerifyJobCover) checks.VerifyRepoSettings {
 }
 
 func TestRepoSettingsDefaultWarn(t *testing.T) {
-	b, err := testmap.Open(t.TempDir()+"/maps.db", nil)
-	if err != nil {
+	db := testDB(t, t.TempDir())
+	if err := testmap.MoveState(t.Context(), t.TempDir(), db); err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
+	b := testmap.NewBook(db, nil)
 	s, err := b.Settings("o/r")
 	if err != nil || s.PushCheck != checks.PushCheckWarn || len(s.Jobs) != 0 {
 		t.Fatalf("%+v %v", s, err)

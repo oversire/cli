@@ -13,6 +13,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // The largest page and placement that TakeHome reads.
@@ -35,20 +36,20 @@ func rank(s checks.VerifyRunState) int {
 }
 
 // queueRun adds the queued run of a claim.
-func queueRun(ctx context.Context, tx *sql.Tx, c checks.VerifyClaim, now time.Time) (checks.VerifyRun, error) {
+func queueRun(ctx context.Context, tx *store.Tx, c checks.VerifyClaim, now time.Time) (checks.VerifyRun, error) {
 	run := checks.VerifyRun{ID: newID("vr_"), Key: c.Key, Repo: c.Repo, Tree: c.Tree, Full: c.Full, Machine: c.Machine, Requester: c.Machine,
 		State: checks.VerifyQueued, QueuedAt: now}
 	body, err := json.Marshal(run)
 	if err != nil {
 		return run, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO verify_runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
 		run.ID, run.Key, run.Repo, string(run.State), now.UnixMilli(), string(body), now.UnixMilli(), c.Machine)
 	return run, err
 }
 
 // first gives the run of the first row of query. nil: there is no row.
-func (l *Ledger) first(ctx context.Context, tx *sql.Tx, query string, args ...any) (*checks.VerifyRun, error) {
+func (l *Ledger) first(ctx context.Context, tx *store.Tx, query string, args ...any) (*checks.VerifyRun, error) {
 	var body string
 	err := tx.QueryRowContext(ctx, query, args...).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -64,13 +65,30 @@ func (l *Ledger) first(ctx context.Context, tx *sql.Tx, query string, args ...an
 // Claim answers a request for a key. It runs in one transaction on the home ledger.
 // A passed run gives cached, a live run gives running, else it adds a queued run for c.Machine.
 func (l *Ledger) Claim(ctx context.Context, c checks.VerifyClaim, now time.Time) (checks.VerifyClaimAnswer, error) {
-	tx, err := l.db.BeginTx(ctx, nil)
-	if err != nil {
+	var out checks.VerifyClaimAnswer
+	if err := l.db.Tx(ctx, func(tx *store.Tx) (err error) {
+		out, err = l.claim(ctx, tx, c, now)
+		return err
+	}); err != nil {
 		return checks.VerifyClaimAnswer{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	if out.State != checks.VerifyClaimClaimed {
+		return out, nil
+	}
+	l.poke()
+	l.report(ctx, "", *out.Run)
+	pl, err := l.Placement(ctx)
+	if err != nil {
+		pl = DefaultPlacement()
+	}
+	out.Placement = &pl
+	return out, nil
+}
+
+// claim is Claim in its transaction.
+func (l *Ledger) claim(ctx context.Context, tx *store.Tx, c checks.VerifyClaim, now time.Time) (checks.VerifyClaimAnswer, error) {
 	answer := func(run, kind string) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO answers (run, answer, at, machine) VALUES (?, ?, ?, ?)`, run, kind, now.UnixMilli(), c.Machine)
+		_, err := tx.ExecContext(ctx, `INSERT INTO verify_answers (run, answer, at, machine) VALUES (?, ?, ?, ?)`, run, kind, now.UnixMilli(), c.Machine)
 		return err
 	}
 	// reuse records kind for the run that query finds, and gives that run. nil: there is none.
@@ -82,24 +100,24 @@ func (l *Ledger) Claim(ctx context.Context, c checks.VerifyClaim, now time.Time)
 		if err := answer(r.ID, string(kind)); err != nil {
 			return nil, err
 		}
-		return l.first(ctx, tx, `SELECT body FROM runs WHERE id = ?`, r.ID)
+		return l.first(ctx, tx, `SELECT body FROM verify_runs WHERE id = ?`, r.ID)
 	}
 	if !c.Fresh {
-		r, err := reuse(checks.VerifyCached, `SELECT body FROM runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`, c.Key, string(checks.VerifyPassed))
+		r, err := reuse(checks.VerifyCached, `SELECT body FROM verify_runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`, c.Key, string(checks.VerifyPassed))
 		if err != nil {
 			return checks.VerifyClaimAnswer{}, err
 		}
 		if r != nil {
-			return checks.VerifyClaimAnswer{State: checks.VerifyClaimCached, Run: r}, tx.Commit()
+			return checks.VerifyClaimAnswer{State: checks.VerifyClaimCached, Run: r}, nil
 		}
 	}
-	r, err := reuse(checks.VerifyShared, `SELECT body FROM runs WHERE key = ? AND state IN (?, ?) AND heartbeat >= ? ORDER BY queued DESC, id DESC LIMIT 1`,
+	r, err := reuse(checks.VerifyShared, `SELECT body FROM verify_runs WHERE key = ? AND state IN (?, ?) AND heartbeat >= ? ORDER BY queued DESC, id DESC LIMIT 1`,
 		c.Key, string(checks.VerifyQueued), string(checks.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
 	if err != nil {
 		return checks.VerifyClaimAnswer{}, err
 	}
 	if r != nil {
-		return checks.VerifyClaimAnswer{State: checks.VerifyClaimRunning, Run: r}, tx.Commit()
+		return checks.VerifyClaimAnswer{State: checks.VerifyClaimRunning, Run: r}, nil
 	}
 	run, err := queueRun(ctx, tx, c, now)
 	if err != nil {
@@ -109,17 +127,7 @@ func (l *Ledger) Claim(ctx context.Context, c checks.VerifyClaim, now time.Time)
 		return checks.VerifyClaimAnswer{}, err
 	}
 	run.Answers = &checks.VerifyAnswers{Ran: 1}
-	if err := tx.Commit(); err != nil {
-		return checks.VerifyClaimAnswer{}, err
-	}
-	l.poke()
-	l.report(ctx, "", run)
-	// The read waits for the commit: the pool has one connection.
-	pl, err := l.Placement(ctx)
-	if err != nil {
-		pl = DefaultPlacement()
-	}
-	return checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &run, Placement: &pl}, nil
+	return checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &run}, nil
 }
 
 // Merge adds a run or updates it by id. A later state wins: queued, running, then a done state. A done run never changes.
@@ -129,37 +137,34 @@ func (l *Ledger) Merge(ctx context.Context, r checks.VerifyRun) error {
 	if err != nil {
 		return err
 	}
-	tx, err := l.db.BeginTx(ctx, nil)
-	if err != nil {
+	var was string
+	written, changes := false, true
+	err = l.db.Tx(ctx, func(tx *store.Tx) error {
+		var old string
+		err := tx.QueryRowContext(ctx, `SELECT state, body FROM verify_runs WHERE id = ?`, r.ID).Scan(&old, &was)
+		var had struct{ Machine, EnvFault string }
+		_ = json.Unmarshal([]byte(was), &had) // no row: the zero value
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			_, err = tx.ExecContext(ctx, `INSERT INTO verify_runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+				r.ID, r.Key, r.Repo, string(r.State), r.QueuedAt.UnixMilli(), ms(r.EndedAt), string(body), l.beat(r), r.Requester)
+		case err != nil:
+			return err
+		case checks.VerifyRunState(old).Done():
+			return nil
+		case rank(r.State) < rank(checks.VerifyRunState(old)),
+			// The requester can send the start of a run after the target gave it back.
+			r.State == checks.VerifyRunning && had.EnvFault != "" && r.Machine == had.Machine:
+			changes = false
+			_, err = tx.ExecContext(ctx, `UPDATE verify_runs SET heartbeat = ? WHERE id = ?`, l.beat(r), r.ID)
+		default:
+			_, err = tx.ExecContext(ctx, `UPDATE verify_runs SET state = ?, ended = ?, body = ?, synced = 1, heartbeat = ? WHERE id = ?`,
+				string(r.State), ms(r.EndedAt), string(body), l.beat(r), r.ID)
+		}
+		written = err == nil
 		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	changes := true
-	var old, was string
-	err = tx.QueryRowContext(ctx, `SELECT state, body FROM runs WHERE id = ?`, r.ID).Scan(&old, &was)
-	var had struct{ Machine, EnvFault string }
-	_ = json.Unmarshal([]byte(was), &had) // no row: the zero value
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			r.ID, r.Key, r.Repo, string(r.State), r.QueuedAt.UnixMilli(), ms(r.EndedAt), string(body), l.beat(r), r.Requester)
-	case err != nil:
-		return err
-	case checks.VerifyRunState(old).Done():
-		return nil
-	case rank(r.State) < rank(checks.VerifyRunState(old)),
-		// The requester can send the start of a run after the target gave it back.
-		r.State == checks.VerifyRunning && had.EnvFault != "" && r.Machine == had.Machine:
-		changes = false
-		_, err = tx.ExecContext(ctx, `UPDATE runs SET heartbeat = ? WHERE id = ?`, l.beat(r), r.ID)
-	default:
-		_, err = tx.ExecContext(ctx, `UPDATE runs SET state = ?, ended = ?, body = ?, synced = 1, heartbeat = ? WHERE id = ?`,
-			string(r.State), ms(r.EndedAt), string(body), l.beat(r), r.ID)
-	}
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	})
+	if err != nil || !written {
 		return err
 	}
 	l.poke()
@@ -172,7 +177,7 @@ func (l *Ledger) Merge(ctx context.Context, r checks.VerifyRun) error {
 // Owners gives the machine of a run and the machine that claimed it. found is false for an unknown run.
 func (l *Ledger) Owners(ctx context.Context, id string) (machine, claimed string, found bool, err error) {
 	var body string
-	err = l.db.QueryRowContext(ctx, `SELECT body, claimed FROM runs WHERE id = ?`, id).Scan(&body, &claimed)
+	err = l.db.Read(ctx).QueryRowContext(ctx, `SELECT body, claimed FROM verify_runs WHERE id = ?`, id).Scan(&body, &claimed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -190,14 +195,14 @@ func (l *Ledger) Owners(ctx context.Context, id string) (machine, claimed string
 
 // Beat refreshes the heartbeat of a run that is not over.
 func (l *Ledger) Beat(ctx context.Context, id string) error {
-	_, err := l.db.ExecContext(ctx, `UPDATE runs SET heartbeat = ? WHERE id = ? AND state IN (?, ?)`,
+	_, err := l.db.ExecContext(ctx, `UPDATE verify_runs SET heartbeat = ? WHERE id = ? AND state IN (?, ?)`,
 		l.now().UnixMilli(), id, string(checks.VerifyQueued), string(checks.VerifyRunning))
 	return err
 }
 
 // Expire sets each queued or running run with no heartbeat for two minutes to error. It gives the number of runs.
 func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE state IN (?, ?) AND heartbeat < ?`,
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT body FROM verify_runs WHERE state IN (?, ?) AND heartbeat < ?`,
 		string(checks.VerifyQueued), string(checks.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
 	if err != nil {
 		return 0, err
@@ -222,7 +227,7 @@ func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if _, err := l.db.ExecContext(ctx, `UPDATE runs SET state = ?, ended = ?, body = ?, heartbeat = 0 WHERE id = ?`,
+		if _, err := l.db.ExecContext(ctx, `UPDATE verify_runs SET state = ?, ended = ?, body = ?, heartbeat = 0 WHERE id = ?`,
 			string(r.State), now.UnixMilli(), string(body), r.ID); err != nil {
 			return 0, err
 		}
@@ -236,7 +241,7 @@ func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
 
 // Pending gives the runs that the home does not have yet, oldest first.
 func (l *Ledger) Pending(ctx context.Context, limit int) ([]checks.VerifyRun, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE synced = 0 ORDER BY queued, id LIMIT ?`, limit)
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT body FROM verify_runs WHERE synced = 0 ORDER BY queued, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +257,7 @@ func (l *Ledger) Pending(ctx context.Context, limit int) ([]checks.VerifyRun, er
 	rows.Close()
 	out := make([]checks.VerifyRun, 0, len(bodies))
 	for _, b := range bodies {
-		r, err := l.decode(ctx, l.db, b)
+		r, err := l.decode(ctx, l.db.Read(ctx), b)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +269,7 @@ func (l *Ledger) Pending(ctx context.Context, limit int) ([]checks.VerifyRun, er
 // MarkSynced marks runs as known to the home. A run that changed its state since the send stays pending.
 func (l *Ledger) MarkSynced(ctx context.Context, runs ...checks.VerifyRun) error {
 	for _, r := range runs {
-		if _, err := l.db.ExecContext(ctx, `UPDATE runs SET synced = 1 WHERE id = ? AND state = ?`, r.ID, string(r.State)); err != nil {
+		if _, err := l.db.ExecContext(ctx, `UPDATE verify_runs SET synced = 1 WHERE id = ? AND state = ?`, r.ID, string(r.State)); err != nil {
 			return err
 		}
 	}
@@ -278,7 +283,7 @@ func (l *Ledger) PassDurations(ctx context.Context, repo, tool string, limit int
 
 // passDurations reads the durations of the passed runs of a repo that match one body field.
 func (l *Ledger) passDurations(ctx context.Context, field, repo, value string, limit int) ([]int64, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT json_extract(body, '$.durationMs') FROM runs
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT json_extract(body, '$.durationMs') FROM verify_runs
 		WHERE repo = ? AND state = ? AND `+field+` ORDER BY ended DESC, id DESC LIMIT ?`,
 		repo, string(checks.VerifyPassed), value, limit)
 	if err != nil {

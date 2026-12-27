@@ -264,9 +264,9 @@ func TestCloudStatus(t *testing.T) {
 func testAccount(t *testing.T, hubURL string, client *http.Client) *vendors.Cloud {
 	t.Helper()
 	dir := t.TempDir()
-	rows := eventstest.Open(t, time.Now)
-	account, err := vendors.NewCloud(vendors.CloudOptions{
-		Path:  filepath.Join(dir, "cloud.json"),
+	rows, db := eventstest.OpenCore(t, time.Now)
+	account, err := vendors.NewCloud(t.Context(), vendors.CloudOptions{
+		DB:    db,
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
 		Hub:   hub.Caller{HTTP: client}, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() vendors.CloudLive { return vendors.CloudLive{State: "live"} },

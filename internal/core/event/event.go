@@ -262,6 +262,34 @@ func EmitNew(tx *store.Tx, k Kind, s Subject) (seq int64, err error) {
 	return seq, nil
 }
 
+// EmitDraft writes a draft of Normalize in tx, with its actor, cause and trace. It gives the seq of the new row, or 0
+// when the id exists. copied marks a row of another daemon.
+func EmitDraft(tx *store.Tx, d Draft, copied bool) (seq int64, err error) {
+	actor := Actor{Type: d.ActorType, Name: d.Actor, OnBehalf: d.OnBehalf, Via: d.Via}
+	ctx := WithCause(WithActor(tx.Context(), actor), d.Cause, 0)
+	if d.Trace != "" {
+		ctx = obs.WithTrace(ctx, d.Trace)
+	}
+	return EmitNew(tx.With(ctx), draftKind{d.Kind, d.Payload}, Subject{ID: d.ID, At: d.At, Item: d.Item, Parent: d.ParentItem,
+		Project: d.Project, Repo: d.Repo, Machine: d.Machine, Provider: d.Provider, Session: d.Session, Corr: d.Corr,
+		Summary: d.Summary, Private: d.Private, Copied: copied})
+}
+
+// draftKind gives the kind and the payload of a draft to EmitNew.
+type draftKind struct {
+	kind    string
+	payload json.RawMessage
+}
+
+func (k draftKind) Kind() string { return k.kind }
+
+func (k draftKind) MarshalJSON() ([]byte, error) {
+	if len(k.payload) == 0 {
+		return []byte("null"), nil
+	}
+	return k.payload, nil
+}
+
 // newRow checks the subject and the context, and fits them to the limits.
 func newRow(ctx context.Context, k Kind, s Subject) (Row, error) {
 	now := time.Now()

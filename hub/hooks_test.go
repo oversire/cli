@@ -20,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
@@ -187,19 +188,22 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 	}
 	dir := t.TempDir()
 	vault := secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
-	path := filepath.Join(dir, "cloud.json")
+	_, db := eventstest.OpenCore(t, time.Now)
 	if file != "" {
-		if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "cloud.json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := vault.Set(context.Background(), "A", "token-a"); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := vendors.MoveState(t.Context(), dir, db); err != nil {
+		t.Fatal(err)
+	}
 	quiet := slog.New(slog.DiscardHandler)
 	var err error
-	r.account, err = vendors.NewCloud(vendors.CloudOptions{
-		Path: path, Vault: vault, Name: "mbp", Human: "me@example.com", Rows: &r.rows, Now: time.Now, Log: quiet,
+	r.account, err = vendors.NewCloud(t.Context(), vendors.CloudOptions{
+		DB: db, Vault: vault, Name: "mbp", Human: "me@example.com", Rows: &r.rows, Now: time.Now, Log: quiet,
 		Hub: hub.Caller{HTTP: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 			if req.Body == nil {
 				req.Body = http.NoBody

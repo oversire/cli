@@ -5,14 +5,12 @@ package events
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
@@ -70,21 +68,6 @@ func (s *Store) Write(ctx context.Context, d wire.EventDraft) error {
 	return err
 }
 
-// draftKind gives the kind and the payload of a draft to event.EmitNew.
-type draftKind struct {
-	kind    string
-	payload json.RawMessage
-}
-
-func (k draftKind) Kind() string { return k.kind }
-
-func (k draftKind) MarshalJSON() ([]byte, error) {
-	if len(k.payload) == 0 {
-		return []byte("null"), nil
-	}
-	return k.payload, nil
-}
-
 // add is Append. copied marks rows of another daemon: they do not go to the home again.
 func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, copied bool) ([]wire.Event, error) {
 	checked := make([]wire.EventDraft, len(drafts))
@@ -97,14 +80,7 @@ func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, copied bool) 
 	var seqs []int64
 	err := s.core.Tx(ctx, func(tx *store.Tx) error {
 		for _, d := range checked {
-			actor := event.Actor{Type: d.ActorType, Name: d.Actor, OnBehalf: d.OnBehalf, Via: d.Via}
-			row := event.WithCause(event.WithActor(tx.Context(), actor), d.Cause, 0)
-			if d.Trace != "" {
-				row = obs.WithTrace(row, d.Trace)
-			}
-			seq, err := event.EmitNew(tx.With(row), draftKind{d.Kind, d.Payload}, event.Subject{ID: d.ID, At: d.At, Item: d.Item,
-				Parent: d.ParentItem, Project: d.Project, Repo: d.Repo, Machine: d.Machine, Provider: d.Provider, Session: d.Session,
-				Corr: d.Corr, Summary: d.Summary, Private: d.Private, Copied: copied})
+			seq, err := event.EmitDraft(tx, d, copied)
 			if err != nil {
 				return err
 			}

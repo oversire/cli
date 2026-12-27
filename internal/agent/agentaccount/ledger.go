@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -26,7 +27,7 @@ type Rows interface {
 }
 
 type LedgerOptions struct {
-	Path    string          // <data>/agent-accounts.json
+	DB      *store.DB       // core.db
 	Machine func() string   // this machine
 	Members func() []string // the machines of the group; nil without a group
 	Events  Rows
@@ -43,7 +44,7 @@ type DefinedSource interface {
 
 // Ledger is the list of the agent accounts on home: the merged rows, the levels, the acks and the use history.
 type Ledger struct {
-	path    string
+	docs    stateDocs
 	machine func() string
 	members func() []string
 	events  Rows
@@ -58,10 +59,10 @@ type Ledger struct {
 	accounts []agent.AgentAccount // merged, sorted by level rank, harness and id
 }
 
-// OpenLedger reads the file at o.Path. Only a write error of a new file is an error.
-func OpenLedger(o LedgerOptions) (*Ledger, error) {
+// OpenLedger reads the ledger of o.DB. A bad ledger is not an error; it starts empty.
+func OpenLedger(ctx context.Context, o LedgerOptions) (*Ledger, error) {
 	l := &Ledger{
-		path:    o.Path,
+		docs:    stateDocs{db: o.DB},
 		machine: o.Machine,
 		members: o.Members,
 		events:  o.Events,
@@ -81,11 +82,14 @@ func OpenLedger(o LedgerOptions) (*Ledger, error) {
 	if l.log == nil {
 		l.log = slog.Default()
 	}
-	st, found := loadState(l.path, l.log)
+	st, found, err := l.docs.load(ctx, l.log)
+	if err != nil {
+		return nil, err
+	}
 	l.st = st
 	l.rebuild(l.clock())
 	if !found {
-		if err := l.saveLocked(); err != nil {
+		if err := l.saveLocked(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -99,7 +103,7 @@ func (l *Ledger) Merge(ctx context.Context, r agent.AgentAccountReport) (agent.A
 	now := l.clock()
 	l.st.Machines[r.Machine] = snapshot{Report: r, SeenAt: now}
 	l.dropMachines(now)
-	rows, err := l.apply(now)
+	rows, err := l.apply(ctx, now)
 	page := l.pageLocked()
 	l.mu.Unlock()
 	l.emit(ctx, rows)
@@ -110,7 +114,7 @@ func (l *Ledger) Merge(ctx context.Context, r agent.AgentAccountReport) (agent.A
 func (l *Ledger) SetSecrets(ctx context.Context, rows []agent.AgentAccount) {
 	l.mu.Lock()
 	l.st.Secrets = append([]agent.AgentAccount{}, rows...)
-	events, err := l.apply(l.clock())
+	events, err := l.apply(ctx, l.clock())
 	l.mu.Unlock()
 	l.emit(ctx, events)
 	if err != nil {
@@ -201,14 +205,15 @@ func (l *Ledger) dropMachines(now time.Time) {
 }
 
 // apply merges the rows again, finds the crossings and saves. It gives the rows to emit after the unlock.
-func (l *Ledger) apply(now time.Time) ([]event.Draft, error) {
+func (l *Ledger) apply(ctx context.Context, now time.Time) ([]event.Draft, error) {
 	l.rebuild(now)
 	rows := l.crossings(now)
-	return rows, l.saveLocked()
+	return rows, l.saveLocked(ctx)
 }
 
-func (l *Ledger) saveLocked() error {
-	if err := l.st.save(l.path); err != nil {
+// saveLocked ends also when the caller stops the wait: the list in memory has the change.
+func (l *Ledger) saveLocked(ctx context.Context) error {
+	if err := l.docs.save(context.WithoutCancel(ctx), l.st); err != nil {
 		return fmt.Errorf("agentaccount: cannot save the ledger: %w", err)
 	}
 	return nil

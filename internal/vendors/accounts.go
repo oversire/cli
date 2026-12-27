@@ -10,15 +10,14 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -30,7 +29,7 @@ const maxListBody = 1 << 20
 // Origin tells who added an account.
 type Origin string
 
-// An index of an older version also has accounts of an app.
+// A list of an older version also has accounts of an app.
 const FromDaemon Origin = "daemon"
 
 // Record is one account with no token.
@@ -50,12 +49,12 @@ var ErrNoToken = errors.New("The account has no token.") //nolint:staticcheck //
 // Peers is necessary only for TakeHome.
 type Options struct {
 	Vault secret.Vault
-	Path  string      // the index file
+	DB    *store.DB   // core.db: it keeps the account list
 	Home  func() bool // this machine is home
 	Plan  func() Plan
 	Peers settings.Peers // reads the old home
 	Log   *slog.Logger
-	// Builtin are the accounts that always exist. They have no record in the index and no token.
+	// Builtin are the accounts that always exist. They have no record in the list and no token.
 	Builtin []AccountID
 	// OnChange gets the accounts whose record or token changed, after each good Save, Remove and TakeHome.
 	OnChange func(changed []AccountID)
@@ -67,7 +66,7 @@ type Plan struct {
 	Owners map[string][]string // GitHub owner → repos; an owner with no repo too
 }
 
-// row is one account of the index file.
+// row is one account of the stored list.
 type row struct {
 	Record
 	// Stale: an older version changed the values and got no token, so the stored token is not for them.
@@ -80,27 +79,21 @@ type index struct {
 
 // Accounts is the store of the vendor accounts of this machine and of their tokens (OVERSIRE-1236, OVERSIRE-1283).
 // The home daemon owns them: Desk adds and removes them. A token goes only to the secret store of the machine: no log
-// line, error or index file holds one.
+// line, error or database row holds one.
 type Accounts struct {
-	o Options
+	o    Options
+	docs *store.Docs
 
 	mu     sync.Mutex
 	idx    index
 	tokens map[string]string
 }
 
-// NewAccounts reads the index file when it exists.
-func NewAccounts(o Options) (*Accounts, error) {
-	a := &Accounts{o: o, tokens: map[string]string{}}
-	data, err := os.ReadFile(o.Path)
-	if errors.Is(err, os.ErrNotExist) {
-		return a, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(data, &a.idx); err != nil {
-		return nil, fmt.Errorf("vendors: read %s: %w", o.Path, err)
+// NewAccounts reads the account list when there is one.
+func NewAccounts(ctx context.Context, o Options) (*Accounts, error) {
+	a := &Accounts{o: o, docs: o.DB.Docs(accountsKind), tokens: map[string]string{}}
+	if _, err := a.docs.Get(ctx, accountsID, &a.idx); err != nil {
+		return nil, fmt.Errorf("vendors: read the account list: %w", err)
 	}
 	return a, nil
 }
@@ -129,7 +122,7 @@ func (a *Accounts) TakeHome(ctx context.Context, base, token string) (records in
 	if err := json.NewDecoder(io.LimitReader(bytes.NewReader(raw), maxListBody)).Decode(&in); err != nil {
 		return 0, false, badList(err)
 	}
-	records, err = a.take(in)
+	records, err = a.take(ctx, in)
 	return records, false, err
 }
 
@@ -145,7 +138,7 @@ func cause(err error) error {
 }
 
 // take adds the records of the old home that are new or have other values.
-func (a *Accounts) take(in []Record) (records int, err error) {
+func (a *Accounts) take(ctx context.Context, in []Record) (records int, err error) {
 	var changed []AccountID
 	defer func() {
 		if err == nil {
@@ -164,7 +157,7 @@ func (a *Accounts) take(in []Record) (records int, err error) {
 		changed = append(changed, rec.Account)
 	}
 	if len(changed) > 0 {
-		if err := a.writeLocked(next); err != nil {
+		if err := a.writeLocked(ctx, next); err != nil {
 			return 0, err
 		}
 	}
@@ -188,7 +181,7 @@ func (a *Accounts) Save(ctx context.Context, id AccountID, values map[string]str
 	}
 	next := a.cloneLocked()
 	next.Accounts[name] = row{Record: rec}
-	return a.writeLocked(next)
+	return a.writeLocked(ctx, next)
 }
 
 // Remove deletes the record, its token and the value in memory. false: there is no record.
@@ -207,7 +200,7 @@ func (a *Accounts) Remove(ctx context.Context, id AccountID) (removed bool, err 
 	next := a.cloneLocked()
 	delete(next.Accounts, name)
 	// The record goes first: Vault.Delete gives no error.
-	if err := a.writeLocked(next); err != nil {
+	if err := a.writeLocked(ctx, next); err != nil {
 		return false, err
 	}
 	a.o.Vault.Delete(ctx, name)
@@ -221,9 +214,10 @@ func (a *Accounts) cloneLocked() index {
 	return next
 }
 
-func (a *Accounts) writeLocked(next index) error {
-	if err := config.WriteJSON(a.o.Path, next); err != nil {
-		a.o.Log.Error("vendors: save the account list", "err", err)
+// writeLocked saves the list, also when the caller stops: the vault has the token of it.
+func (a *Accounts) writeLocked(ctx context.Context, next index) error {
+	if err := a.docs.Put(context.WithoutCancel(ctx), accountsID, next); err != nil {
+		a.o.Log.ErrorContext(ctx, "vendors: save the account list", "err", err)
 		return errors.New("The daemon did not save the account list.") //nolint:staticcheck // a person reads the text
 	}
 	a.idx = next
@@ -280,7 +274,7 @@ func (a *Accounts) List() []Record {
 	return out
 }
 
-// Stored gives the tracker accounts of the index file, for a new home. It skips the GitHub accounts of an old list.
+// Stored gives the tracker accounts of the stored list, for a new home. It skips the GitHub accounts of an old list.
 func (a *Accounts) Stored() []Record {
 	a.mu.Lock()
 	defer a.mu.Unlock()

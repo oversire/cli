@@ -9,19 +9,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
 	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/vendors"
@@ -76,7 +77,7 @@ func (h *oldHome) Do(_ context.Context, _, _, _ string, _, out any) error {
 // env is one home daemon.
 type env struct {
 	t        *testing.T
-	path     string
+	db       *store.DB
 	vault    *fakeVault
 	plan     vendors.Plan
 	log      bytes.Buffer
@@ -88,16 +89,17 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, path: filepath.Join(t.TempDir(), "vendor-accounts.json"), vault: &fakeVault{values: map[string]string{}}}
+	_, db := eventstest.OpenCore(t, time.Now)
+	e := &env{t: t, db: db, vault: &fakeVault{values: map[string]string{}}}
 	e.open()
 	return e
 }
 
-// open makes the store again from its index file, as a daemon start does.
+// open makes the store again from core.db, as a daemon start does.
 func (e *env) open() {
 	e.t.Helper()
-	a, err := vendors.NewAccounts(vendors.Options{
-		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: &e.old, Builtin: e.builtin,
+	a, err := vendors.NewAccounts(e.t.Context(), vendors.Options{
+		Vault: e.vault, DB: e.db, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: &e.old, Builtin: e.builtin,
 		Home: func() bool { return true }, Plan: func() vendors.Plan { return e.plan },
 		OnChange: func(ids []wire.AccountID) {
 			if e.onChange != nil {
@@ -466,8 +468,8 @@ func TestAddHidesTheToken(t *testing.T) {
 			res := w.take(tc.call)
 			answer, _ := json.Marshal(res)
 			rows, _ := json.Marshal(w.rows.all())
-			index, _ := os.ReadFile(w.path)
-			for where, text := range map[string]string{"result": string(answer), "rows": string(rows), "index": string(index), "log": w.log.String()} {
+			index, _ := w.db.Docs("vendors.accounts").All(t.Context())
+			for where, text := range map[string]string{"result": string(answer), "rows": string(rows), "database": fmt.Sprintf("%s", index), "log": w.log.String()} {
 				if strings.Contains(text, marker) {
 					t.Errorf("the token is in the %s: %s", where, text)
 				}

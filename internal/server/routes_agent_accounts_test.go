@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -82,8 +81,8 @@ type accountLedger struct {
 func newAccountLedger(t *testing.T) *accountLedger {
 	t.Helper()
 	l := &accountLedger{t: t, members: []string{"mbp", "mini"}}
-	ledger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{
-		Path:    filepath.Join(t.TempDir(), "agent-accounts.json"),
+	ledger, err := agentaccount.OpenLedger(t.Context(), agentaccount.LedgerOptions{
+		DB:      openCore(t, t.TempDir()),
 		Machine: func() string { return self },
 		Members: func() []string { return l.members },
 		Events:  &l.events,

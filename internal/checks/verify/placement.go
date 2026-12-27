@@ -24,7 +24,7 @@ func DefaultPlacement() checks.VerifyPlacement {
 // Placement gives the stored placement, or the default when none is stored.
 func (l *Ledger) Placement(ctx context.Context) (checks.VerifyPlacement, error) {
 	var body string
-	err := l.db.QueryRowContext(ctx, `SELECT body FROM placement WHERE id = 1`).Scan(&body)
+	err := l.db.Read(ctx).QueryRowContext(ctx, `SELECT body FROM verify_placement WHERE id = 1`).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultPlacement(), nil
 	}
@@ -73,7 +73,7 @@ func (l *Ledger) SetPlacement(ctx context.Context, p checks.VerifyPlacement, by 
 	if err != nil {
 		return checks.VerifyPlacement{}, err
 	}
-	if _, err := l.db.ExecContext(ctx, `INSERT INTO placement (id, body) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body`, string(body)); err != nil {
+	if _, err := l.db.ExecContext(ctx, `INSERT INTO verify_placement (id, body) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body`, string(body)); err != nil {
 		return checks.VerifyPlacement{}, fmt.Errorf("verify: store the placement: %w", err)
 	}
 	return out, nil

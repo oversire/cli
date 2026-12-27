@@ -287,9 +287,14 @@ func TestSecretAndSessionJoin(t *testing.T) {
 		a.Limits == nil || a.Limits.Windows[0].UsedPercent != 55 {
 		t.Fatalf("account = %+v", a)
 	}
-	data, _ := os.ReadFile(tl.path)
-	if strings.Contains(string(data), srValue) {
-		t.Fatal("the ledger file holds the value")
+	docs, err := tl.db.Docs(ledgerKind).All(context.Background())
+	if err != nil || len(docs) == 0 || !strings.Contains(string(docs[0].Body), srID) {
+		t.Fatalf("the ledger has no account: %v", err)
+	}
+	for _, d := range docs {
+		if strings.Contains(string(d.Body), srValue) {
+			t.Fatalf("%s holds the value", d.ID)
+		}
 	}
 }
 

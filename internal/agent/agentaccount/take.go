@@ -50,7 +50,7 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 		l.st.Levels = page.Levels
 		records++
 	}
-	rows, err := l.apply(l.clock())
+	rows, err := l.apply(ctx, l.clock())
 	l.mu.Unlock()
 	l.emit(ctx, rows)
 	return records, false, err

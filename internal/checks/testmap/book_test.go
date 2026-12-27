@@ -11,16 +11,26 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 )
 
-func openBook(t *testing.T) *Book {
+// OpenDB gives a core.db with the tables of the test maps, after the copy of the old files of dir.
+func OpenDB(t *testing.T, dir string) *store.DB {
 	t.Helper()
-	b, err := Open(filepath.Join(t.TempDir(), "testmaps.db"), func() time.Time { return t0 })
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = b.Close() })
-	return b
+	t.Cleanup(func() { _ = db.Close() })
+	if err := MoveState(t.Context(), dir, db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func openBook(t *testing.T) *Book {
+	t.Helper()
+	return NewBook(OpenDB(t, t.TempDir()), func() time.Time { return t0 })
 }
 
 func goSuite(rules ...checks.TestMapRule) []checks.TestMapSuite {
@@ -156,7 +166,7 @@ func TestBookSettingsPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	var body string
-	if err := b.db.QueryRow(`SELECT body FROM settings WHERE repo = ?`, "o/m").Scan(&body); err != nil || strings.Contains(body, "pins") {
+	if err := b.read().QueryRowContext(t.Context(), `SELECT body FROM testmap_settings WHERE repo = ?`, "o/m").Scan(&body); err != nil || strings.Contains(body, "pins") {
 		t.Fatalf("%s %v", body, err)
 	}
 }

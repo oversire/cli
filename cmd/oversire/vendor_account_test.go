@@ -7,12 +7,12 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
@@ -273,9 +273,10 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
 		providertest.Answer{Status: http.StatusUnauthorized})
 	yes := func() bool { return true }
-	accounts, err := vendors.NewAccounts(vendors.Options{
+	_, db := eventstest.OpenCore(t, nil)
+	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{
 		Vault: secret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
-		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
+		DB:    db, Home: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
 	if err != nil {
 		t.Fatal(err)
 	}
