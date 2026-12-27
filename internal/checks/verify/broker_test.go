@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/session"
 )
@@ -164,10 +165,11 @@ func (e *endRows) OnToolInstalled(_ context.Context, r checks.VerifyRun, machine
 	e.mu.Unlock()
 }
 
-func (e *endRows) OnEnd(_ context.Context, r checks.VerifyRun, s session.DaemonSession) {
+func (e *endRows) EndRow(_ context.Context, r checks.VerifyRun, s session.DaemonSession) (event.Draft, bool) {
 	e.mu.Lock()
 	e.runs, e.sess = append(e.runs, r), append(e.sess, s)
 	e.mu.Unlock()
+	return event.Draft{}, false
 }
 
 type fakeSessions []session.DaemonSession
@@ -194,11 +196,7 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 		t.Fatal(err)
 	}
 	r := &rig{git: &fakeGit{tree: "tree1"}, runner: newFakeRunner(), clock: &clock{t: t0}, rows: &endRows{}, dir: dir}
-	r.ledger, err = OpenLedger(filepath.Join(dir, "verify.db"), r.clock.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { r.ledger.Close() })
+	r.ledger = NewLedger(testDB(t, dir), r.clock.Now)
 	r.logs = NewLogs(filepath.Join(t.TempDir(), "logs"), MaxLog)
 	o := Options{Machine: "mbp", Slots: 2, Background: true, Timeout: time.Hour, EnvNames: func() []string { return []string{"MODE"} }}
 	if mod != nil {
@@ -656,7 +654,7 @@ func TestEnvNotStored(t *testing.T) {
 	if !spec.Background || spec.Timeout != time.Hour || spec.Dir != r.dir {
 		t.Fatalf("spec %+v", spec)
 	}
-	rows, err := r.ledger.db.Query(`SELECT body FROM runs UNION ALL SELECT answer FROM answers`)
+	rows, err := r.ledger.db.Read(t.Context()).QueryContext(t.Context(), `SELECT body FROM verify_runs UNION ALL SELECT answer FROM verify_answers`)
 	if err != nil {
 		t.Fatal(err)
 	}

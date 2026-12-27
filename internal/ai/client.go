@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -10,16 +11,15 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 )
@@ -57,6 +57,19 @@ type notReady string
 func (e notReady) Error() string        { return string(e) }
 func (e notReady) Is(target error) bool { return target == ErrNotConfigured }
 
+// The state is one document in core.db, with the id of the old file.
+const stateKind, stateID = "ai.engine", "ai"
+
+// MoveState copies <data>/ai.json into core.db, one time. A file that does not read does not stop the start.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	err := db.Docs(stateKind).Copy(ctx, data, stateID+".json", nil)
+	if _, unread := errors.AsType[*fs.PathError](err); unread {
+		slog.WarnContext(ctx, "ai: cannot read the old state", "err", err)
+		return nil
+	}
+	return err
+}
+
 // UnavailableError tells why an engine cannot run a task now.
 type UnavailableError struct{ Why string }
 
@@ -91,7 +104,7 @@ type Usage interface {
 }
 
 type Options struct {
-	Path     string // <data>/ai.json: the passed Tests, the tested address, the count of the day
+	DB       *store.DB // core.db: the passed Tests, the tested address, the count of the day
 	Settings *settings.Book
 	Vault    secret.Vault // the key, in a service of its own
 	// Key gives the engine of the API key.
@@ -114,10 +127,13 @@ type Client struct {
 
 	testing sync.Mutex // one automatic Test at a time
 
-	mu     sync.Mutex
-	state  saved
-	key    string // the read key; "" reads the vault again
-	failed map[string]failedTest
+	docs *store.Docs
+
+	mu      sync.Mutex
+	state   saved
+	written []byte // the body of the state at the last save
+	key     string // the read key; "" reads the vault again
+	failed  map[string]failedTest
 }
 
 type saved struct {
@@ -165,16 +181,13 @@ type Day struct {
 	Output    int64 `json:"output"`
 }
 
-func New(o Options) *Client {
+// New reads the state of o.DB. A state that does not read is not an error.
+func New(ctx context.Context, o Options) *Client {
 	o.Log = cmp.Or(o.Log, slog.Default())
 	c := &Client{o: o, guard: &planGuard{limits: o.Limits}, auto: make(chan struct{}, autoAtOnce),
-		failed: map[string]failedTest{}}
-	data, err := os.ReadFile(o.Path)
-	if err == nil {
-		err = json.Unmarshal(data, &c.state)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		o.Log.Warn("ai: cannot read the state", "path", o.Path, "err", err)
+		docs: o.DB.Docs(stateKind), failed: map[string]failedTest{}}
+	if _, err := c.docs.Get(ctx, stateID, &c.state); err != nil {
+		o.Log.WarnContext(ctx, "ai: cannot read the state", "err", err)
 	}
 	return c
 }
@@ -222,14 +235,20 @@ func (c *Client) SetKey(ctx context.Context, k AIKeySet) error {
 		return nil
 	}
 	c.state.Address = &address{Format: k.Format, BaseURL: k.BaseURL}
-	return c.saveLocked()
+	return c.saveLocked(ctx)
 }
 
-func (c *Client) saveLocked() error {
-	if err := config.WriteJSON(c.o.Path, c.state); err != nil {
-		c.o.Log.Error("ai: cannot save the state", "path", c.o.Path, "err", err)
+// saveLocked writes the state when its bytes changed. The write ends also when the caller stops the wait.
+func (c *Client) saveLocked(ctx context.Context) error {
+	body, err := json.Marshal(c.state)
+	if err == nil && !bytes.Equal(body, c.written) {
+		err = c.docs.Put(context.WithoutCancel(ctx), stateID, json.RawMessage(body))
+	}
+	if err != nil {
+		c.o.Log.ErrorContext(ctx, "ai: cannot save the state", "err", err)
 		return errors.New("The daemon did not save the state of the AI.") //nolint:staticcheck // a person reads the text
 	}
+	c.written = body
 	return nil
 }
 
@@ -331,7 +350,7 @@ func (c *Client) ping(ctx context.Context, id string, cfg settings.EngineSetting
 	if person && id == EngineKey {
 		c.state.Address = &address{Format: cfg.Format, BaseURL: cfg.BaseURL}
 	}
-	return c.saveLocked()
+	return c.saveLocked(ctx)
 }
 
 // Test is the Test of a person. An empty engine is the first one of the settings.
@@ -397,7 +416,7 @@ func (c *Client) todayLocked() Day {
 
 // count keeps a task before its call starts. An automatic task over the limit of the day, or with a count that
 // is not saved, does not start.
-func (c *Client) count(kind string, auto bool) error {
+func (c *Client) count(ctx context.Context, kind string, auto bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := c.todayLocked()
@@ -412,7 +431,7 @@ func (c *Client) count(kind string, auto bool) error {
 	if status {
 		c.state.Status++
 	}
-	if err := c.saveLocked(); err != nil && auto {
+	if err := c.saveLocked(ctx); err != nil && auto {
 		return UnavailableError{err.Error()}
 	}
 	return nil
@@ -449,7 +468,7 @@ func (c *Client) run(ctx context.Context, t AITask, auto bool) (AIResult, error)
 			return AIResult{}, ctx.Err()
 		}
 	}
-	if err := c.count(t.Kind, auto); err != nil {
+	if err := c.count(ctx, t.Kind, auto); err != nil {
 		return AIResult{}, err
 	}
 	res, err := c.attempt(ctx, t, p, cfg)
@@ -460,7 +479,7 @@ func (c *Client) run(ctx context.Context, t AITask, auto bool) (AIResult, error)
 	if serr := c.o.Sleep(ctx, retryDelay); serr != nil {
 		return res, err
 	}
-	if err := c.count(t.Kind, auto); err != nil {
+	if err := c.count(ctx, t.Kind, auto); err != nil {
 		return AIResult{}, err
 	}
 	return c.attempt(ctx, t, p, cfg)
@@ -524,7 +543,7 @@ func (c *Client) call(ctx context.Context, t AITask, p Prompt, id string, e Engi
 	c.todayLocked()
 	c.state.Today.Input += r.Usage.Input
 	c.state.Today.Output += r.Usage.Output
-	_ = c.saveLocked()
+	_ = c.saveLocked(ctx)
 	c.mu.Unlock()
 	if id == EngineKey {
 		c.record(ctx, t, r)

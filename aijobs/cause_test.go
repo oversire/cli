@@ -99,13 +99,14 @@ func TestExplainRun(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			client := ai.New(ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: book,
+			db := fleettest.DB(t, dir)
+			client := ai.New(t.Context(), ai.Options{DB: db, Settings: book,
 				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: service.key,
 				Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: time.Now})
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
 			}
-			oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
+			oplog := fleet.NewRecords(db, webserver.RecordShapes(), time.Now)
 			out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 			cause := owned{aijobs.NewCause(client, out, repo{}, repo{}, repo{})}
 			explainer := ci.NewExplainer(repo{}, oplog, nil, cause, ci.NewLimiter(time.Minute, time.Now), nil)

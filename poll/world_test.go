@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -71,9 +71,10 @@ type world struct {
 }
 
 func newWorld(t *testing.T) *world {
+	_, db := eventstest.OpenCore(t, nil)
 	return &world{
 		remotes: map[string]*remote{}, projects: map[string]poll.TrackerRead{}, runs: map[string][]wire.CIRun{},
-		prs: map[string][]provider.ChangeRequest{}, cursors: poll.OpenCursors(filepath.Join(t.TempDir(), "c.json")),
+		prs: map[string][]provider.ChangeRequest{}, cursors: poll.OpenCursors(t.Context(), db),
 		plan: poll.Plan{TrackerEvery: 5 * time.Minute},
 	}
 }
@@ -92,8 +93,8 @@ func (w *world) known(path string) {
 	owner, _, _ := strings.Cut(path, "/")
 	_ = owner
 	w.runs[path], w.prs[path] = slices.Clone(r.runs), slices.Clone(r.prs)
-	_ = w.cursors.Set("github-actions/"+path, provider.Cursor(strconv.Itoa(r.version)))
-	_ = w.cursors.Set("github/"+path, provider.Cursor(strconv.Itoa(r.prVersion)))
+	_ = w.cursors.Set(context.Background(), "github-actions/"+path, provider.Cursor(strconv.Itoa(r.version)))
+	_ = w.cursors.Set(context.Background(), "github/"+path, provider.Cursor(strconv.Itoa(r.prVersion)))
 }
 
 func (w *world) record(ctx context.Context, name, repo string) (*remote, error) {

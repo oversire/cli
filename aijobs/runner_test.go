@@ -65,25 +65,24 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	h.Settings = book
 	h.edit(settings.Engine, map[string]any{"enabled": true, "baseURL": "http://ai.test", "model": "m"})
 	h.edit(settings.AIJobs, map[string]any{"ciExplain": true, "digest": true, "digestHour": json.Number("8")})
-	state := filepath.Join(dir, "ai.json")
+	db := fleettest.DB(t, dir)
 	if used > 0 {
 		b, _ := json.Marshal(map[string]any{"date": at.Format(time.DateOnly), "today": map[string]any{"automatic": used}, "status": used})
-		if err := os.WriteFile(state, b, 0o600); err != nil {
+		if err := errors.Join(os.WriteFile(filepath.Join(dir, "ai.json"), b, 0o600), ai.MoveState(t.Context(), dir, db)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	client := ai.New(ai.Options{Path: state, Settings: book,
+	client := ai.New(t.Context(), ai.Options{DB: db, Settings: book,
 		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: engine(h.serve).key,
 		Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: now, Log: slog.New(slog.DiscardHandler)})
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
-	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), now)
-	h.found, err = finding.OpenStore(filepath.Join(dir, "findings.db"), now)
-	if err != nil {
+	if err := finding.MoveState(t.Context(), dir, db); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.found.Close() })
+	oplog := fleet.NewRecords(db, webserver.RecordShapes(), now)
+	h.found = finding.NewStore(db, now)
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
 	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -26,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -140,6 +142,17 @@ const openAIReply = `{"id":"r1","model":"m-1","choices":[{"message":{"content":"
 const anthropicReply = `{"id":"r2","model":"m-2","content":[{"type":"text","text":"from the API"}],
 	"usage":{"input_tokens":6,"output_tokens":3,"cache_read_input_tokens":4}}`
 
+// openCore opens the core.db of the folder dir.
+func openCore(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 // newEnv sets engine over the values of a set up key engine, as a person does, and keeps a key.
 func newEnv(t *testing.T, engine map[string]any) *env {
 	t.Helper()
@@ -163,12 +176,12 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 	maps.Copy(values, engine)
 	e.set(person, values)
 	e.spend = &spends{}
-	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
+	e.o = ai.Options{DB: openCore(t, dir), Settings: e.book, Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
 		Key: aiapi.New(hs.Client()), Start: e.cli, Limits: &limits{}, Usage: e.spend, Machine: func() string { return "mbp" },
 		Now:   func() time.Time { return e.clock },
 		Sleep: func(_ context.Context, d time.Duration) error { e.slept = append(e.slept, d); return nil },
 		Log:   slog.New(slog.NewTextHandler(e.log, nil))}
-	e.c = ai.New(e.o)
+	e.c = ai.New(t.Context(), e.o)
 	if err := e.c.SetKey(context.Background(), ai.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +262,7 @@ func TestRun(t *testing.T) {
 			err: "codex cannot run with its tools off. Choose claude, or set an API key."},
 		{name: "plan window at the limit", engine: with(cliFirst, "fallback", "wait"), set: func(e *env) {
 			e.o.Limits = full
-			e.c = ai.New(e.o)
+			e.c = ai.New(t.Context(), e.o)
 		}, err: "plan window is at 95%. Jobs pause above 90%.", waits: 1},
 		{name: "AI off", engine: map[string]any{"enabled": false}, err: "Set up AI in Settings → AI."},
 		{name: "no model", engine: map[string]any{"model": ""}, err: "The AI service needs an address and a model."},
@@ -415,7 +428,7 @@ func TestDayLimit(t *testing.T) {
 	if n := auto("tidy", 100); n != 0 {
 		t.Fatalf("tidy: %d refused", n)
 	}
-	e.c = ai.New(e.o) // the count survives a restart
+	e.c = ai.New(t.Context(), e.o) // the count survives a restart
 	if n := auto("tidy", 1); n != 1 {
 		t.Fatal("call 301 ran")
 	}
@@ -430,18 +443,65 @@ func TestDayLimit(t *testing.T) {
 		t.Fatal("the next day has no room")
 	}
 	// A count that is not saved gives no automatic call.
-	e.o.Path = filepath.Join(e.o.Path, "no", "ai.json")
-	e.c = ai.New(e.o)
+	if err := e.o.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.c = ai.New(t.Context(), e.o)
 	before := len(e.requests())
 	if n := auto("tidy", 1); n != 1 || len(e.requests()) != before {
 		t.Fatal("a call ran with no saved count")
 	}
 }
 
+func TestMoveStateCopiesTheOldFileOneTime(t *testing.T) {
+	e := newEnv(t, nil)
+	data := t.TempDir()
+	file := filepath.Join(data, "ai.json")
+	e.o.DB = openCore(t, data)
+	start := func(body string) ai.Day {
+		t.Helper()
+		if body != "" {
+			if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := ai.MoveState(t.Context(), data, e.o.DB); err != nil {
+			t.Fatal(err)
+		}
+		return ai.New(t.Context(), e.o).State(t.Context()).Today
+	}
+	if d := start(""); d.Calls != 0 {
+		t.Fatalf("no file: %+v", d)
+	}
+	old := func(calls int) string {
+		return fmt.Sprintf(`{"date":%q,"today":{"calls":%d,"input":40}}`, e.clock.Format(time.DateOnly), calls)
+	}
+	if d := start(old(7)); d.Calls != 7 || d.Input != 40 {
+		t.Fatalf("copy: %+v", d)
+	}
+	if d := start(old(9)); d.Calls != 7 {
+		t.Fatalf("second start: %+v", d)
+	}
+	// A bad file and a file that does not read do not stop the start.
+	data = t.TempDir()
+	file = filepath.Join(data, "ai.json")
+	e.o.DB = openCore(t, data)
+	if d := start("{not json"); d.Calls != 0 || !strings.Contains(e.log.String(), "cannot read the state") {
+		t.Fatalf("bad file: %+v", d)
+	}
+	data = t.TempDir()
+	if err := os.Mkdir(filepath.Join(data, "ai.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if d := start(""); d.Calls != 0 {
+		t.Fatalf("unreadable file: %+v", d)
+	}
+}
+
 func TestRunHidesSecrets(t *testing.T) {
 	e := newEnv(t, nil)
 	e.o.Secrets = func() []string { return []string{"vendor-value-42", "short"} }
-	e.c = ai.New(e.o)
+	e.c = ai.New(t.Context(), e.o)
 	shaped := "ghp_abcdefghij0123456789"
 	_, err := e.c.Run(context.Background(), task("tidy:1", "key test-key-0001 and vendor-value-42 and "+shaped+" and password: hunter22 and a short line"))
 	if err != nil {

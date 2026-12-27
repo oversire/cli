@@ -3,17 +3,46 @@
 package binding
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 )
+
+// pushedKind is the documents of the pushed bindings in core.db: one for each binding. The id is the item key.
+const pushedKind = "code.bindings"
+
+// MoveState copies <data>/worktree-bindings.json into core.db, one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	docs := db.Docs(pushedKind)
+	err := db.CopyOnce(ctx, data, "worktree-bindings.json", func(tx *store.Tx, body []byte) error {
+		var page WorktreeBindingsPage
+		if err := json.Unmarshal(body, &page); err != nil {
+			slog.WarnContext(ctx, "worktree bindings file", "err", err)
+			return nil // a bad file has no binding
+		}
+		for _, b := range page.Bindings {
+			if err := docs.PutTx(tx, strings.ToUpper(b.Key), b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	// A file that does not read has no binding too. It does not stop the start.
+	if _, unread := errors.AsType[*fs.PathError](err); unread {
+		return nil
+	}
+	return err
+}
 
 // Records reads all records of one collection (store.OpLog).
 type Records interface {
@@ -26,7 +55,10 @@ type Records interface {
 type Index struct {
 	log     *slog.Logger
 	machine string
-	path    string // the file of pushed; "" keeps it in memory
+
+	saveMu sync.Mutex        // one save at a time; apart from mu, so a reader does not wait for the disk
+	db     *store.DB         // keeps pushed; nil keeps it in memory
+	saved  map[string]string // the documents of db: id → body
 
 	mu     sync.RWMutex
 	byKey  map[string]WorktreeBinding
@@ -45,42 +77,79 @@ func NewIndex(machine string, log *slog.Logger) *Index {
 	return &Index{log: log, machine: machine, byKey: map[string]WorktreeBinding{}, pushed: map[string]WorktreeBinding{}}
 }
 
-// Keep loads the pushed bindings from path, and writes them there on each PUT.
-func (x *Index) Keep(path string) {
-	x.path = path
-	data, err := os.ReadFile(path)
+// Keep loads the pushed bindings from db, and writes their changes there on each PUT. Call it before the first use.
+func (x *Index) Keep(ctx context.Context, db *store.DB) {
+	docs, err := db.Docs(pushedKind).All(ctx)
 	if err != nil {
-		return
+		x.log.WarnContext(ctx, "worktree bindings", "err", err)
 	}
-	var page WorktreeBindingsPage
-	if err := json.Unmarshal(data, &page); err != nil {
-		x.log.Warn("worktree bindings file", "path", path, "err", err)
-		return
+	pushed, saved := map[string]WorktreeBinding{}, map[string]string{}
+	for _, d := range docs {
+		saved[d.ID] = string(d.Body)
+		if b, ok := x.decode(d.ID, d.Body); ok {
+			pushed[b.Key] = b
+		}
 	}
+	x.db, x.saved = db, saved
 	x.mu.Lock()
-	x.pushed, x.sorted = x.valid(page.Bindings), nil
+	x.pushed, x.sorted = pushed, nil
 	x.mu.Unlock()
 }
 
 // Put replaces the pushed bindings.
-func (x *Index) Put(bs []WorktreeBinding) error {
+func (x *Index) Put(ctx context.Context, bs []WorktreeBinding) error {
 	next := x.valid(bs)
+	x.saveMu.Lock()
+	defer x.saveMu.Unlock()
 	x.mu.Lock()
 	x.pushed, x.sorted = next, nil
 	x.mu.Unlock()
-	if x.path == "" {
+	if x.db == nil {
 		return nil
 	}
-	page := WorktreeBindingsPage{Bindings: sortByKey(slices.Collect(maps.Values(next)))}
-	data, err := json.Marshal(page)
-	if err != nil {
-		return err
+	return x.save(ctx, next)
+}
+
+// save writes only the documents that next changes, also when the caller stops. The caller holds saveMu.
+func (x *Index) save(ctx context.Context, next map[string]WorktreeBinding) error {
+	bodies := make(map[string]string, len(next))
+	var changed, gone []string
+	for key, b := range next {
+		body, err := json.Marshal(b)
+		if err != nil {
+			return err
+		}
+		bodies[key] = string(body)
+		if x.saved[key] != bodies[key] {
+			changed = append(changed, key)
+		}
 	}
-	tmp := x.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
+	for id := range x.saved {
+		if _, ok := bodies[id]; !ok {
+			gone = append(gone, id)
+		}
 	}
-	return os.Rename(tmp, x.path)
+	if len(changed)+len(gone) == 0 {
+		return nil
+	}
+	docs := x.db.Docs(pushedKind)
+	err := x.db.Tx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		for _, key := range changed {
+			if err := docs.PutTx(tx, key, json.RawMessage(bodies[key])); err != nil {
+				return err
+			}
+		}
+		for _, id := range gone {
+			if err := docs.DeleteTx(tx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		x.saved = bodies
+	}
+	return err
 }
 
 func (x *Index) valid(bs []WorktreeBinding) map[string]WorktreeBinding {

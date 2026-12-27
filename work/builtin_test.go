@@ -84,7 +84,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	t.Cleanup(func() { telemetry.Close() })
 	rows, err := events.New(ctx, db, telemetry, time.Now)
 	must(err)
-	accounts, err := vendorbook.NewAccounts(vendorbook.Options{Path: filepath.Join(dir, "accounts.json"), Builtin: registry.Builtin(),
+	accounts, err := vendorbook.NewAccounts(ctx, vendorbook.Options{DB: db, Builtin: registry.Builtin(),
 		Plan: func() vendorbook.Plan { return vendorbook.Plan{} }})
 	must(err)
 	desk := vendorbook.NewDesk(vendorbook.DeskOptions{Accounts: accounts, Providers: registry})
@@ -110,7 +110,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	for _, p := range projects {
 		plan.Projects, refs = append(plan.Projects, poll.Project{Project: p}), append(refs, p.Ref)
 	}
-	cursors := poll.OpenCursors(filepath.Join(dir, "cursors.json"))
+	cursors := poll.OpenCursors(ctx, db)
 	poller := poll.New(poll.Config{Registry: registry, Accounts: accounts.List, Desk: desk, Plan: func() poll.Plan { return plan },
 		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
 	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {

@@ -2,12 +2,10 @@ package poll_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -21,30 +19,22 @@ func same[T comparable](t *testing.T, name string, got []T, want ...T) {
 }
 
 func TestCursors(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "poll-cursors.json")
-	c := poll.OpenCursors(path)
+	_, db := eventstest.OpenCore(t, nil)
+	open := func() *poll.Cursors { return poll.OpenCursors(t.Context(), db) }
+	c := open()
 	for _, k := range []string{"github/a/b", "bigtimer/x"} {
-		if err := c.Set(k, "7"); err != nil {
+		if err := c.Set(t.Context(), k, "7"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		t.Fatal(info, err)
-	}
-	if got := poll.OpenCursors(path).Get("github/a/b"); got != "7" {
+	if got := open().Get("github/a/b"); got != "7" {
 		t.Error("after a reopen", got)
 	}
 	if err := c.Keep([]string{"bigtimer/x"}); err != nil {
 		t.Fatal(err)
 	}
-	if again := poll.OpenCursors(path); again.Get("github/a/b") != "" || again.Get("bigtimer/x") != "7" {
+	if again := open(); again.Get("github/a/b") != "" || again.Get("bigtimer/x") != "7" {
 		t.Error("Keep")
-	}
-	if err := os.WriteFile(path, []byte("{bad"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := poll.OpenCursors(path).Get("bigtimer/x"); got != "" {
-		t.Error("a bad file", got)
 	}
 }
 

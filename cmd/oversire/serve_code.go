@@ -26,10 +26,10 @@ import (
 
 // buildBindings builds the worktree bindings and the subscriber of the store ops.
 func (c *cli) buildBindings(ctx context.Context, p *parts) error {
-	cfg, data, pageSignals, oplog, store, syncer := p.cfg, p.data, p.pageSignals, p.oplog, p.store, p.syncer
+	cfg, pageSignals, oplog, store, syncer := p.cfg, p.pageSignals, p.oplog, p.store, p.syncer
 	secretHome, pricesBook := p.secretHome, p.pricesBook
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
-	bindings.Keep(filepath.Join(data, "worktree-bindings.json"))
+	bindings.Keep(ctx, p.dbs.core)
 	if err := bindings.Load(oplog); err != nil {
 		c.log.Warn("worktree bindings", "err", err)
 	}
@@ -48,7 +48,7 @@ func (c *cli) buildBindings(ctx context.Context, p *parts) error {
 
 // buildReviews builds the review engine, the git watcher and the binding scanner.
 func (c *cli) buildReviews(ctx context.Context, p *parts) error {
-	cfg, data, pageSignals, reg, runner, book := p.cfg, p.data, p.pageSignals, p.reg, p.runner, p.book
+	cfg, pageSignals, reg, runner, book := p.cfg, p.pageSignals, p.reg, p.runner, p.book
 	capt, places, rows, bindings, asker := p.capt, p.places, p.rows, p.bindings, p.asker
 	var order review.Order
 	if cfg.Review != nil {
@@ -73,7 +73,7 @@ func (c *cli) buildReviews(ctx context.Context, p *parts) error {
 		}
 		return roots
 	}
-	gitRows := gitwatch.NewWatcher(proc.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
+	gitRows := gitwatch.NewWatcher(ctx, proc.NewGit(c.cmds), book, capt, places, roots, p.dbs.core, c.log)
 	scanner := binding.NewScanner(gitRows, proc.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
 	p.reviews, p.roots, p.gitRows, p.scanner = reviews, roots, gitRows, scanner
 	return nil

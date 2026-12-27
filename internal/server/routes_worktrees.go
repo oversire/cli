@@ -29,7 +29,7 @@ func (rt BindingRoutes) put(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxBindingsBody, "", &page) {
 		return
 	}
-	if err := rt.index.Put(page.Bindings); err != nil {
+	if err := rt.index.Put(r.Context(), page.Bindings); err != nil {
 		WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

@@ -148,6 +148,35 @@ func (db *DB) ImportOnce(ctx context.Context, data, name string, fn func(tx *Tx)
 	})
 }
 
+// CopyTable adds the rows of the table old.from to the table to, in the transaction of ImportOnce. A column that
+// old.from does not have gets the default of to. A table that the old file does not have gives no rows.
+func (tx *Tx) CopyTable(to, from string) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("store: copy the table %s: %w", from, err)
+		}
+	}()
+	rows, err := tx.QueryContext(tx.Context(), "SELECT name FROM pragma_table_info(?, 'old')", from)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var columns []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		columns = append(columns, `"`+name+`"`)
+	}
+	if err := rows.Err(); err != nil || len(columns) == 0 {
+		return err
+	}
+	list := strings.Join(columns, ", ")
+	_, err = tx.ExecContext(tx.Context(), "INSERT INTO "+to+" ("+list+") SELECT "+list+" FROM old."+from)
+	return err
+}
+
 func (db *DB) once(ctx context.Context, data, name string, run func(file string) error) error {
 	file := filepath.Join(data, filepath.FromSlash(name))
 	_, err := os.Stat(file)
