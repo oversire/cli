@@ -27,31 +27,25 @@ import (
 	"github.com/oversire/cli/internal/flow/queue"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 )
 
-// buildMirror builds the mirror.
-func (c *cli) buildMirror(ctx context.Context, p *parts) error {
-	data := p.data
-	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
-	if err != nil {
-		return err
-	}
-	mirrors.Log = c.log
-	p.mirrors = mirrors
+// buildDocs builds the docs of the reads of the vendors. Later builds set the parts that it calls.
+func (c *cli) buildDocs(ctx context.Context, p *parts) error {
+	p.feed = docs.New(docs.Config{DB: p.dbs.telemetry, Changed: func() { p.feedChanged() },
+		Planned: func() poll.Plan { return p.plan() }, Log: c.log})
 	return nil
 }
 
-// buildVendors builds the docs, the vendor accounts and the vendor desk.
+// buildVendors builds the vendor accounts and the vendor desk.
 func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	cfg, data, dbs, pageSignals, capt, goos := p.cfg, p.data, p.dbs, p.pageSignals, p.capt, p.goos
-	isHome, mirrors, prefs, ciIndex, web, srv := p.isHome, p.mirrors, p.prefs, p.ciIndex, p.web, p.srv
+	isHome, prefs, ciIndex, web, srv, feed := p.isHome, p.prefs, p.ciIndex, p.web, p.srv, p.feed
 	queued := newQueueJob(func() *queue.Queue { return p.works }, isHome, c.log)
 	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
-	feedChanged := func() {
+	p.feedChanged = func() {
 		p.board.Changed()
 		pageSignals.Changed(webserver.SignalFeed)
 		ciIndex.Wake()
@@ -62,7 +56,6 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		default:
 		}
 	}
-	feed := docs.New(docs.Config{Store: mirrors, Changed: feedChanged, Log: c.log})
 	// Not proc.Logged: the args of a vendor command do not go to the log.
 	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
 	// to another host.
@@ -84,7 +77,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 			p.poller.AccountsChanged(ids)
 			p.cat.AccountsChanged(ids)
 			p.handover.Wake()
-			prefs.write(ctx)
+			prefs.changed()
 		},
 	})
 	if err != nil {
@@ -109,10 +102,10 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		OnCheck: func(id vendors.AccountID) {
 			p.poller.AccountsChanged([]vendors.AccountID{id})
 			p.handover.Wake()
-			prefs.write(ctx)
+			prefs.changed()
 		},
 		Live: func(id vendors.AccountID) string { return p.poller.Live(id) }})
-	p.queued, p.polled, p.feed, p.registry, p.vendorAccounts, p.vendorInstaller = queued, polled, feed, registry, vendorAccounts, vendorInstaller
+	p.queued, p.polled, p.registry, p.vendorAccounts, p.vendorInstaller = queued, polled, registry, vendorAccounts, vendorInstaller
 	p.providerEnv, p.desk = providerEnv, desk
 	return nil
 }
@@ -152,8 +145,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 			failed := slices.Clone(runs)
 			go p.jobs.Failed(repo, failed, func(r checks.CIRun) bool { return p.watched(repo, r) })
 		},
-		Ended: landing.Ended,
-		Tried: feed.MarkReady})
+		Ended: landing.Ended})
 	keepers = ci.NewKeepers(ci.KeeperConfig{Docs: feed, Source: p.poller, Polls: feed.Polls,
 		Capabilities: provider.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: c.log})
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
@@ -172,10 +164,10 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 // buildHandover builds the handover of the poll.
 func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 	noHome, store, leases, prefs, desk, feed := p.noHome, p.store, p.leases, p.prefs, p.desk, p.feed
-	registry, vendorAccounts, hasDocs, keepers, plan := p.registry, p.vendorAccounts, p.hasDocs, p.keepers, p.plan
+	vendorAccounts, hasDocs, keepers, plan := p.vendorAccounts, p.hasDocs, p.keepers, p.plan
 	planChanged := make(chan struct{}, 1)
 	p.handover = vendors.NewHandover(vendors.HandoverConfig{
-		Lease:   func() (fleet.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
+		Lease:   func() (fleet.Lease, bool) { return leases.Last(fleet.LeaseAutomations) },
 		IsHome:  func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
 		HasDocs: hasDocs,
 		Current: vendorAccounts.Current,
@@ -216,7 +208,7 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 			}
 		},
 	})
-	prefs.feed, prefs.desk, prefs.accounts, prefs.registry = feed, desk, vendorAccounts, registry
+	prefs.feedChanged, prefs.desk = p.feedChanged, desk
 	planMoved := func() {
 		p.poller.PlanChanged()
 		p.webhooks.Changed()
@@ -230,9 +222,9 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// buildReader builds the CI reader, the poll and mirror routes and the vendor actions.
+// buildReader builds the CI reader, the poll routes and the vendor actions.
 func (c *cli) buildReader(ctx context.Context, p *parts) error {
-	cfg, capt, ciFwd, store, mirrors, keeper := p.cfg, p.capt, p.ciFwd, p.store, p.mirrors, p.keeper
+	cfg, capt, ciFwd := p.cfg, p.capt, p.ciFwd
 	ciIndex, srv, acts, desk, registry, vendorAccounts := p.ciIndex, p.srv, p.acts, p.desk, p.registry, p.vendorAccounts
 	vendorInstaller, keepers := p.vendorInstaller, p.keepers
 	p.ciRead = ci.NewVendorReader(keepers, p.handover,
@@ -242,9 +234,6 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 		}, p.poller.Watch)
 	ciIndex.DaemonReads = p.ciRead.Active
 	srv.Handle(poll.NewRoutes(p.poller, p.handover, ciFwd).Routes()...)
-	srv.Handle(mirror.NewRoutes(mirrors, store, store.Self, func(src mirror.Source) bool {
-		return srv.HasCaller(src.Match)
-	}, keeper.Owns).Routes()...)
 	acts.Add(webserver.VendorAccountActions(desk)...)
 	acts.Add(webserver.VendorCLIActions(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry,
 		Run: proc.Local{}, Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
@@ -254,21 +243,3 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 
 // trebiCatalogKey signs the index of the Trebi catalog, where plane-cli comes from.
 const trebiCatalogKey = "Av6bL0fDX2i7hUF5ioVDsznuNX6OJE8hzMc82/wj7oM="
-
-// pruneMirror drops old tombstones from the mirror at the start and then each hour.
-func (c *cli) pruneMirror(s *mirror.Store) func(context.Context) error {
-	return func(ctx context.Context) error {
-		t := time.NewTicker(time.Hour)
-		defer t.Stop()
-		for {
-			if err := s.Prune(time.Now()); err != nil {
-				c.log.Warn("mirror prune", "err", err)
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-t.C:
-			}
-		}
-	}
-}

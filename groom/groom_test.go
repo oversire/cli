@@ -19,12 +19,12 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -207,7 +207,7 @@ func newRig(t *testing.T) *rig {
 		r.must(err)
 		r.keep(ref)
 	}
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
@@ -218,7 +218,7 @@ func newRig(t *testing.T) *rig {
 	r.must(err)
 	r.settings = set
 	clock := func() time.Time { return r.now }
-	r.docs = docs.New(docs.Config{Store: m})
+	r.docs = docs.New(docs.Config{DB: m})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: set, Rows: r.writer, Store: oplog, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
@@ -685,7 +685,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	note, entry, err := b.(provider.IntakeCreator).CreateIntake(ctx, p.Ref, provider.ItemDraft{Title: "Note"})
 	r.must(err)
 
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
@@ -693,7 +693,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
-	book := docs.New(docs.Config{Store: m})
+	book := docs.New(docs.Config{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Vendors: vendors{b}, Settings: set, Store: oplog, Machine: device, Now: time.Now,
 		Rows: session.NewWriter(&rows{}, nil, nil, "mbp", "fritz", nil),
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {

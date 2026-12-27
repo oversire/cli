@@ -1,22 +1,15 @@
-// Package docs makes the mirror docs from the reads of the daemon (OVERSIRE-1244).
-// The keys and the doc ids are those of mirror_docs.swift and MirrorCodec in the app.
+// Package docs keeps the documents that the daemon makes from its reads of the vendors (OVERSIRE-1244).
 package docs
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"time"
 
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
-
-// version is MirrorCodec.version.
-const version = 1
 
 // The body of a project doc is in internal/tracker/source.
 type (
@@ -30,31 +23,29 @@ type PRs struct {
 	Ended []provider.ChangeRequest `json:"ended,omitempty"`
 }
 
-// Make gives the doc of a body: sorted keys, dates in UTC cut to milliseconds, SHA-256 hash.
-func Make(kind wire.MirrorKind, id string, body any) (wire.MirrorDoc, error) {
+// encode gives the body of a doc: sorted keys, dates in UTC cut to milliseconds. An equal value gives equal bytes.
+func encode(body any) (json.RawMessage, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return wire.MirrorDoc{}, err
+		return nil, err
 	}
 	// A map has sorted keys. A number stays as it is.
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return wire.MirrorDoc{}, err
+		return nil, err
 	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(cutDates(v)); err != nil {
-		return wire.MirrorDoc{}, err
+		return nil, err
 	}
-	b := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
-	sum := sha256.Sum256(b)
-	return wire.MirrorDoc{Kind: kind, ID: id, V: version, Hash: hex.EncodeToString(sum[:]), At: time.Now().UTC(), Body: b}, nil
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
-// longDate is a time that Go writes and the app can fail to read: over three decimals, or an offset.
+// longDate is a time with over three decimals or with an offset.
 var longDate = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{4,}(Z|[+-]\d\d:\d\d)|(\.\d+)?[+-]\d\d:\d\d)$`)
 
 func cutDates(v any) any {
@@ -77,7 +68,7 @@ func cutDates(v any) any {
 	return v
 }
 
-// list gives [] for nil: the app does not make these lists optional.
+// list gives [] for nil: the readers do not make these lists optional.
 func list[T any](s []T) []T {
 	if s == nil {
 		return []T{}

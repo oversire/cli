@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/snap"
@@ -34,7 +35,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -150,10 +150,10 @@ func newRig(t *testing.T) *rig {
 		tracker: &tracker{FakeTracker: providertest.NewFakeTracker(), fail: map[string]bool{}}}
 	clock := func() time.Time { return r.now }
 
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{Store: m, Now: clock})
+	d := docs.New(docs.Config{DB: m, Now: clock})
 	r.docs = d
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))

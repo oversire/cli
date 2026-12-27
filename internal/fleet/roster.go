@@ -282,7 +282,7 @@ func (s *Roster) HomeEndpoint() (base, token string, self bool) {
 	return s.MirrorHome()
 }
 
-// MirrorHome is HomeEndpoint for the mirror and the CI routes. The mirror home is g.Home also when the group has a cloud.
+// MirrorHome is HomeEndpoint for the CI routes. The mirror home is g.Home also when the group has a cloud.
 // self is true when this machine is home, has no group, or has no route to home.
 func (s *Roster) MirrorHome() (base, token string, self bool) {
 	g, ok := s.Snapshot()

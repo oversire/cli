@@ -8,10 +8,9 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
-// homeID is the id of the settings, catalog and ciState docs.
+// homeID is the id of the catalog doc.
 const homeID = "home"
 
 // Catalog holds the fields of the catalog doc that the plan needs.
@@ -29,7 +28,7 @@ type Catalog struct {
 }
 
 func (b *Book) Catalog() (Catalog, bool) {
-	return keepDoc[Catalog](b, wire.MirrorCatalog, homeID)
+	return keepDoc[Catalog](b, kindCatalog, homeID)
 }
 
 // CodeUser gives the login of the user on the code host.

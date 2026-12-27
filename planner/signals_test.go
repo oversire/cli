@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/planner"
 	webserver "github.com/oversire/cli/internal/server"
@@ -23,7 +24,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -85,7 +85,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 		}
 	}
 	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	log, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
@@ -99,7 +99,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 		return nil
 	})
 	must(err)
-	feed := docs.New(docs.Config{Store: m, Now: time.Now, Log: quiet})
+	feed := docs.New(docs.Config{DB: m, Now: time.Now, Log: quiet})
 	must(feed.PutProject(t.Context(), poll.TrackerRead{Summary: provider.Project{Ref: p, Identifier: "FAKE"},
 		Items: []provider.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
 	book := session.NewBook("mbp", "", vendors.NewHints(10), nil)

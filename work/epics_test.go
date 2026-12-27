@@ -13,10 +13,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	corestore "github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -83,7 +83,7 @@ type planRig struct {
 func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.Signals, files ...string) *planRig {
 	t.Helper()
 	dir := t.TempDir()
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	}
 	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
 		path: filepath.Join(dir, "relations.json")}
-	r.docs = docs.New(docs.Config{Store: m, Now: now, Changed: func() {
+	r.docs = docs.New(docs.Config{DB: m, Now: now, Changed: func() {
 		if r.board != nil {
 			r.board.Changed()
 		}

@@ -23,7 +23,6 @@ import (
 const (
 	browserProtocol = "the protocol of the browser"
 	groupProtocol   = "handshake and upkeep of the group members"
-	mirrorProtocol  = "the mirror of a client app"
 	testMapProtocol = "the results of a refresh and the move of a test map to a new home"
 	conductProtocol = "the start of a worker of a run and the git copies between the daemons"
 	verifyProtocol  = "the protocol of the Verify broker, the ledger and the remote runs"
@@ -387,9 +386,6 @@ var internalRoutes = map[string]string{
 	"POST /v1/leases/{name}":                       "the automation lease of the app on the home machine",
 	"DELETE /v1/leases/{name}":                     "the automation lease of the app on the home machine",
 	"POST /v1/member-calls":                        "an app from before the shim gets the text that tells to update it",
-	"GET /v1/mirror":                               mirrorProtocol,
-	"GET /v1/mirror/docs":                          mirrorProtocol,
-	"GET /v1/mirror/index":                         mirrorProtocol,
 	"POST /v1/orders":                              "the work orders of the app (`oversire ticket stop` uses them)",
 	"GET /v1/orders/{id}":                          "the work orders of the app (`oversire ticket stop` uses them)",
 	"PUT /v1/reviews/{key}/viewed":                 "the UI state of the diff page",

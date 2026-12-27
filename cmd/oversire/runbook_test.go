@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks/finding"
 	coreapp "github.com/oversire/cli/internal/core/app"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -22,7 +23,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 )
 
@@ -200,13 +200,13 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := mirror.Open(filepath.Join(t.TempDir(), "mirror.db"), time.Now)
+	m, err := corestore.Open(context.Background(), filepath.Join(t.TempDir(), "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	book := docs.New(docs.Config{Store: m})
+	book := docs.New(docs.Config{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Log: c.log})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})

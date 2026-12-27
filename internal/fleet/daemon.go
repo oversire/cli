@@ -7,9 +7,7 @@ const DaemonContract = 4
 const (
 	FeatureLaunchEnv        = "launch-env"         // LaunchRequest.Env reaches the agent process
 	FeatureAgentSecrets     = "agent-secrets"      // the /v1/agent-secrets routes and LaunchRequest.EnvSecrets
-	FeatureMirror           = "mirror"             // the /v1/mirror routes: the mirror feed for the client apps
-	FeatureMirrorCI         = "mirror-ci"          // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
-	FeatureCIHistory        = "ci-history"         // the mirror kind ciHistory: 35 days of runs with jobs
+	FeatureCIHistory        = "ci-history"         // 35 days of CI runs with jobs
 	FeatureVerifyFindings   = "verify-findings"    // the /v1/verify/findings routes and the frame verifyFinding
 	FeatureVerifyFindingsAI = "verify-findings-ai" // POST /v1/verify/findings/ai and GET /v1/verify/note
 	FeatureCI               = "ci"                 // the /v1/ci routes: CI reads and wait

@@ -42,7 +42,7 @@ func newWatches(t *testing.T) (*env, *Watches, *lists) {
 	t.Helper()
 	a := newEnv(t)
 	a.put(checkstest.StateDoc("o/r"), checkstest.RunsDoc("o/r", checkstest.Run("9001", "test", "in_progress", "", sha1, "main")),
-		checkstest.Doc("prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{{Number: 212, HeadRefName: "feat", HeadSha: sha1}}}))
+		checkstest.Doc("code.prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{{Number: 212, HeadRefName: "feat", HeadSha: sha1}}}))
 	f := &lists{}
 	w := NewWatches(a.x, a.clk.now)
 	w.Reader = f

@@ -62,7 +62,6 @@ import (
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -169,8 +168,9 @@ type parts struct {
 	// buildBindings
 	bindings *binding.Index
 
-	// buildMirror
-	mirrors *mirror.Store
+	// buildDocs; buildVendors sets feedChanged
+	feed        *docs.Book
+	feedChanged func() // the docs changed: the parts that show them read them again
 
 	// buildKeeper
 	leases     *fleet.LeaseBook
@@ -217,7 +217,6 @@ type parts struct {
 	// buildVendors
 	queued          *queueJob
 	polled          chan struct{}
-	feed            *docs.Book
 	registry        *vendors.Registry
 	vendorAccounts  *vendors.Accounts
 	vendorInstaller *vendors.Installer
@@ -381,7 +380,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	for _, build := range []func(context.Context, *parts) error{
 		c.buildSessionBook, c.buildLogins, c.buildUsageCapture, c.buildSession,
 		c.buildFleet, c.buildAgents, c.buildPrices, c.buildBindings,
-		c.buildMirror, c.buildKeeper, c.buildSettings, c.buildTickets,
+		c.buildDocs, c.buildKeeper, c.buildSettings, c.buildTickets,
 		c.buildBackup, c.buildCI, c.buildOutbox, c.buildWebBase,
 		c.buildAlerts, c.buildServer, c.buildRoutes, c.buildActions,
 		c.buildVendors, c.buildWork, c.buildStarts, c.buildPoller,
@@ -407,11 +406,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 
 	// The keeper is first: an old home without the state stops a move.
 	takers := []named[fleet.HomeTaker]{{"keeper", p.keeper}, {"store records", p.storeTaker}, {"events", p.eventRoutes},
-		{"account ledger", p.accLedger}, {"mirrors", p.mirrors}, {"settings", p.prefs.book}, {"vendor accounts", p.vendorAccounts},
+		{"account ledger", p.accLedger}, {"docs", p.feed}, {"settings", p.prefs.book}, {"vendor accounts", p.vendorAccounts},
 		{"automation memory", p.memory}, {"verify ledger", p.vledger}, {"test maps", p.testMaps}, {"icons", p.icons}}
 	required := named[fleet.RequiredTaker]{"tickets", p.tickets}
 	// After the docs: the jobs do not read old state.
-	keeperSteps := []named[func(context.Context)]{{"settings doc", p.prefs.write}, {"cloud catch up", p.stateSync.CatchUp},
+	keeperSteps := []named[func(context.Context)]{{"settings signal", func(context.Context) { p.prefs.changed() }}, {"cloud catch up", p.stateSync.CatchUp},
 		{"runbook seed", func(ctx context.Context) {
 			if err := p.runbookBooks.Seed(ctx); err != nil {
 				c.log.Warn("runbooks: seed the defaults", "err", err)
@@ -449,7 +448,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"keep going", p.kg.Run},
 		{"spool drain", drain},
 		{"store prune", c.pruneStore(p.oplog)},
-		{"mirror prune", c.pruneMirror(p.mirrors)},
 		{"ci index", p.ciIndex.Run},
 		{"ci watches", p.ciWatches.Run},
 		{"ci notify", p.ciNotify.Resume},

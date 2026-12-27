@@ -69,8 +69,15 @@ func groupDaemon(t *testing.T, c *cli, extra ...webserver.Route) (*fleet.Roster,
 	leases := fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
 	routes := append(webserver.JoinRoutes(joins, store.Self),
 		webserver.GroupRoutes(store, fleet.NewSyncer(store, peer.New(http.DefaultClient), nil, nil), nil)...)
+	// An app ran here before and quit, so the daemon does not have its state.
+	if _, err := leases.Acquire("automations", fleet.LeaseRequest{Holder: "app-old", HolderName: "mbp", TTLSeconds: 90}); err != nil {
+		t.Fatal(err)
+	}
+	if err := leases.Release("automations", "app-old"); err != nil {
+		t.Fatal(err)
+	}
 	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
-		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json"), Fresh: func() bool { return false }})
+		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json")})
 	routes = append(append(routes, webserver.StateOwnerRoutes(keeper, "mbp", store)...), extra...)
 	for _, r := range append(routes, webserver.LeaseRoutes(leases, store)...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {

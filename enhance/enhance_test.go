@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -25,7 +26,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/enhance"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -139,7 +139,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, f: providertest.NewFakeTracker(), run: &launches{}, root: filepath.Join(dir, "work"), path: filepath.Join(dir, "enhance.json"),
 		now: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), owns: true, made: map[string]time.Time{}, intake: true}
 	clock := func() time.Time { return r.now }
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
 	r.store, err = fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
@@ -152,7 +152,7 @@ func newRig(t *testing.T) *rig {
 	r.p = projects[0]
 	r.sessions = session.NewBook("mbp", filepath.Join(dir, "sessions.json"), nil, clock)
 	r.run.runs = func(key string) { r.session("new-"+key, key, wire.PhaseWorking) }
-	r.docs = docs.New(docs.Config{Store: m, Now: clock})
+	r.docs = docs.New(docs.Config{DB: m, Now: clock})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{desk{r.f, &r.edits}}, Settings: r.settings, Store: r.store, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil

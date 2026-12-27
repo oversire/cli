@@ -323,38 +323,6 @@ func TestPollerObserve(t *testing.T) {
 	})
 }
 
-func TestPollerTried(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t)
-		w.repo("a/x")
-		w.repo("b/y").err = errors.New("down")
-		tracker := providertest.NewFakeTracker()
-		place := w.addProject(t, tracker)
-		w.plan.TrackerEvery = 30 * time.Minute
-		w.projects[place] = poll.TrackerRead{FetchedAt: time.Now()}
-		w.start(t)
-		wait(25 * time.Second)
-		if w.tried != 1 || w.putsOf("project", place) != 0 {
-			t.Fatal("tried", w.tried)
-		}
-		w.stop()
-		w.triedErr = errors.New("not yet")
-		w.run(t)
-		wait(25 * time.Second)
-		if w.tried < 2 {
-			t.Fatal("no call in the second Run", w.tried)
-		}
-		before := w.tried
-		w.mu.Lock()
-		w.triedErr = nil
-		w.mu.Unlock()
-		wait(10 * time.Minute)
-		if w.tried != before+1 {
-			t.Error("after an error", before, w.tried)
-		}
-	})
-}
-
 func TestPollerTrackerDue(t *testing.T) {
 	for _, c := range []struct {
 		name    string

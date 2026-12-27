@@ -56,7 +56,7 @@ Go: `go test ./wire`. TypeScript: `npm test` in `cloud`. The shim: `swift test` 
 
 ## Version rule
 
-Each schema file has `"x-oversire-schema"`. It is 1 for most files. `app-call.json` and `daemon.json` are 4. `artifact.json` is 3. `actions.json`, `ci.json`, `jobs.json`, `link.json`, `mirror.json`, `store.json` and `suggestion.json` are 2. The messages that cross the network
+Each schema file has `"x-oversire-schema"`. It is 1 for most files. `app-call.json` and `daemon.json` are 4. `artifact.json` is 3. `actions.json`, `ci.json`, `jobs.json`, `link.json`, `store.json` and `suggestion.json` are 2. The messages that cross the network
 (`ProviderEvent`, `AITask`, `AIResult`) carry the same number in their `schema` field.
 
 - A new optional field is compatible. Keep the number.

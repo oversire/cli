@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -159,7 +158,7 @@ func (c *ciRig) quota(remaining int, window time.Duration) {
 }
 
 func (c *ciRig) jobsDoc(id string) wire.CIJobsDoc {
-	d, _ := body[wire.CIJobsDoc](c.rig, wire.MirrorCIJobs, "o/r/"+id)
+	d, _ := body[wire.CIJobsDoc](c.rig, ci.KindJobs, "o/r/"+id)
 	return d
 }
 
@@ -184,13 +183,13 @@ func TestCIObserve(t *testing.T) {
 		c.host.checks["abc"] = wire.CICheckSuccess
 		c.start(t)
 		c.observe([]wire.CIRun{run("1", "completed", "success", time.Now())}, ci.Head{Number: 7, SHA: "abc"})
-		if len(c.ids(wire.MirrorCIJobs)) != 0 {
+		if len(c.ids(ci.KindJobs)) != 0 {
 			t.Fatal("a doc before the read ended")
 		}
 		close(c.ci.block)
 		synctest.Wait()
-		checks, _ := body[wire.CIChecksDoc](c.rig, wire.MirrorCIChecks, "o/r/abc")
-		state, _ := body[wire.CIStateDoc](c.rig, wire.MirrorCIState, "home")
+		checks, _ := body[wire.CIChecksDoc](c.rig, ci.KindChecks, "o/r/abc")
+		state, _ := body[wire.CIStateDoc](c.rig, ci.KindState, "home")
 		if !c.jobsDoc("1/1").Final || !slices.Equal(checks.PRs, []int{7}) || len(state.Repos) != 1 {
 			t.Fatalf("jobs %+v, checks %+v, state %+v", c.jobsDoc("1/1"), checks, state)
 		}
@@ -247,7 +246,7 @@ func TestCIJobs(t *testing.T) {
 			again := failed(time.Now())
 			again[0].Attempt = 2
 			c.observe(again)
-			if ids := c.ids(wire.MirrorCIJobs); !slices.Equal(ids, []string{"o/r/1/1", "o/r/1/2"}) {
+			if ids := c.ids(ci.KindJobs); !slices.Equal(ids, []string{"o/r/1/1", "o/r/1/2"}) {
 				t.Fatal(ids)
 			}
 		}},
@@ -266,7 +265,7 @@ func TestCIJobs(t *testing.T) {
 		{"a block during a job read gives no doc", func(t *testing.T, c *ciRig) {
 			c.ci.jobsErr = provider.RateLimited(time.Minute)
 			c.observe(failed(time.Now()))
-			if ids := c.ids(wire.MirrorCIJobs); len(ids) != 0 {
+			if ids := c.ids(ci.KindJobs); len(ids) != 0 {
 				t.Fatal(ids)
 			}
 		}},
@@ -332,12 +331,12 @@ func TestCIJobs(t *testing.T) {
 			c.observe(runs[:5])
 			c.offset.Store(int64(time.Second))
 			c.observe(runs[5:])
-			if n := len(c.ids(wire.MirrorCIJobs)); n != 50 || c.jobsDoc("2/1").Run != "" {
+			if n := len(c.ids(ci.KindJobs)); n != 50 || c.jobsDoc("2/1").Run != "" {
 				t.Fatal(n)
 			}
 			c.offset.Store(int64(8 * 24 * time.Hour))
 			c.observe(nil)
-			if ids := c.ids(wire.MirrorCIJobs); len(ids) != 0 {
+			if ids := c.ids(ci.KindJobs); len(ids) != 0 {
 				t.Fatal(ids)
 			}
 		}},
@@ -376,14 +375,14 @@ func TestCIChecks(t *testing.T) {
 			c.observe(nil, pr(7, "a"))
 			c.host.checks["a"] = wire.CICheckSuccess
 			c.observe(nil, pr(7, "a"))
-			if d, _ := body[wire.CIChecksDoc](c.rig, wire.MirrorCIChecks, "o/r/a"); !d.Final || c.host.calls != 2 {
+			if d, _ := body[wire.CIChecksDoc](c.rig, ci.KindChecks, "o/r/a"); !d.Final || c.host.calls != 2 {
 				t.Fatalf("%+v %d", d, c.host.calls)
 			}
 		}},
 		{"commits of runs that are active or recent", func(t *testing.T, c *ciRig) {
 			old := time.Now().Add(-4 * time.Hour)
 			c.observe([]wire.CIRun{run("1", "in_progress", "", old), run("2", "completed", "success", time.Now()), run("3", "completed", "success", old)})
-			if ids := c.ids(wire.MirrorCIChecks); !slices.Equal(ids, []string{"o/r/sha1", "o/r/sha2"}) {
+			if ids := c.ids(ci.KindChecks); !slices.Equal(ids, []string{"o/r/sha1", "o/r/sha2"}) {
 				t.Fatal(ids)
 			}
 		}},
@@ -400,14 +399,14 @@ func TestCIChecks(t *testing.T) {
 				open = append(open, pr(i, fmt.Sprintf("s%02d", i)))
 			}
 			c.observe(nil, open...)
-			if n := len(c.ids(wire.MirrorCIChecks)); n != 20 {
+			if n := len(c.ids(ci.KindChecks)); n != 20 {
 				t.Fatal(n)
 			}
 			for _, h := range []struct{ hours, want int }{{23, 20}, {25, 0}} {
 				c.offset.Store(int64(time.Duration(h.hours) * time.Hour))
 				time.Sleep(2 * time.Minute)
 				synctest.Wait()
-				if n := len(c.ids(wire.MirrorCIChecks)); n != h.want {
+				if n := len(c.ids(ci.KindChecks)); n != h.want {
 					t.Fatal(h.hours, n)
 				}
 			}
@@ -428,7 +427,7 @@ func TestCIState(t *testing.T) {
 		c := newCIRig(t)
 		c.start(t)
 		state := func() wire.CIStateDoc {
-			d, _ := body[wire.CIStateDoc](c.rig, wire.MirrorCIState, "home")
+			d, _ := body[wire.CIStateDoc](c.rig, ci.KindState, "home")
 			return d
 		}
 		first := time.Now().UTC()
@@ -464,7 +463,7 @@ func TestCIHistory(t *testing.T) {
 	ago := func(days int) time.Time { return time.Now().Add(-time.Duration(days) * 24 * time.Hour) }
 	key := func(t time.Time) string { return "o/r/" + t.UTC().Format(time.DateOnly) }
 	day := func(c *ciRig, at time.Time) wire.CIHistoryDoc {
-		d, _ := body[wire.CIHistoryDoc](c.rig, wire.MirrorCIHistory, key(at))
+		d, _ := body[wire.CIHistoryDoc](c.rig, ci.KindHistory, key(at))
 		return d
 	}
 	hour := func() {
@@ -484,7 +483,7 @@ func TestCIHistory(t *testing.T) {
 			if c.ci.count("runs") != 1 || since(0) != ago(30).UTC().Format(time.DateOnly) || c.ci.count("allJobs") != 1 {
 				t.Fatal(c.ci.calls)
 			}
-			if d := day(c, ago(1)); len(d.Runs) != 1 || len(d.Runs[0].Jobs) != 1 || len(c.ids(wire.MirrorCIHistory)) != 31 {
+			if d := day(c, ago(1)); len(d.Runs) != 1 || len(d.Runs[0].Jobs) != 1 || len(c.ids(ci.KindHistory)) != 31 {
 				t.Fatalf("%+v", d)
 			}
 			if !day(c, ago(10)).Final || day(c, ago(20)).Final || day(c, ago(0)).Final {
@@ -531,7 +530,7 @@ func TestCIHistory(t *testing.T) {
 			c.ci.set(func() { c.ci.runs = nil })
 			c.offset.Store(int64(7 * 24 * time.Hour))
 			hour()
-			ids := c.ids(wire.MirrorCIHistory)
+			ids := c.ids(ci.KindHistory)
 			if slices.Contains(ids, first) || len(ids) != 36 {
 				t.Fatal(len(ids), ids[0])
 			}
@@ -546,9 +545,9 @@ func TestCIHistory(t *testing.T) {
 			c.observe(nil)
 			hour() // the second 40 job reads
 			total := 0
-			list, _ := c.store.Docs(wire.MirrorCIHistory, key(ago(1)))
+			list, _ := c.store.Docs(ci.KindHistory).Prefix(t.Context(), key(ago(1)))
 			for _, d := range list {
-				h, _ := body[wire.CIHistoryDoc](c.rig, wire.MirrorCIHistory, d.ID)
+				h, _ := body[wire.CIHistoryDoc](c.rig, ci.KindHistory, d.ID)
 				total += len(h.Runs)
 				for _, e := range h.Runs {
 					if len(e.Jobs) == 2 && (e.Jobs[0].Steps != nil || e.Jobs[1].Steps == nil) {
@@ -583,21 +582,17 @@ func TestCIHistory(t *testing.T) {
 	}
 }
 
-func TestHistoryStartsFromTheMirror(t *testing.T) {
+func TestHistoryStartsFromTheDocs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newCIRig(t)
-		var list []wire.MirrorDoc
+		var list []ci.Doc
 		for i := range 31 {
 			day := time.Now().Add(-time.Duration(i) * 24 * time.Hour).UTC().Format(time.DateOnly)
-			d, err := docs.Make(wire.MirrorCIHistory, "o/r/"+day, wire.CIHistoryDoc{Repo: "o/r", Day: day, Final: i > 1, Runs: []wire.CIHistoryEntry{
+			list = append(list, ci.Doc{Kind: ci.KindHistory, ID: "o/r/" + day, Body: wire.CIHistoryDoc{Repo: "o/r", Day: day, Final: i > 1, Runs: []wire.CIHistoryEntry{
 				{Run: run(day, "completed", "success", time.Now().Add(-time.Duration(i)*24*time.Hour)), Jobs: []wire.CIJob{job(day, "success")}},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			list = append(list, d)
+			}}})
 		}
-		if _, err := c.store.PutDaemon(list, false); err != nil {
+		if err := c.book.Write(t.Context(), list); err != nil {
 			t.Fatal(err)
 		}
 		c.start(t)
@@ -606,7 +601,7 @@ func TestHistoryStartsFromTheMirror(t *testing.T) {
 		if c.ci.count("runs") != 1 || !c.ci.queries[0].Since.Equal(today.Add(-24*time.Hour)) || c.ci.count("allJobs") != 0 {
 			t.Fatal(c.ci.calls, c.ci.queries)
 		}
-		if ids := c.ids(wire.MirrorCIHistory); len(ids) != 31 {
+		if ids := c.ids(ci.KindHistory); len(ids) != 31 {
 			t.Fatal(len(ids))
 		}
 	})

@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/orders"
@@ -32,7 +33,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/internal/tracker/work"
 	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -247,10 +247,10 @@ func newRig(t *testing.T) *rig {
 		mini: serve(t, "mini", webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}), gone: &daemon{},
 		tracker: providertest.NewFakeTracker(), files: filepath.Join(dir, "files")}
 
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{Store: m, Now: clock})
+	d := docs.New(docs.Config{DB: m, Now: clock})
 	item := func(n, title, epic, parent string) provider.Item {
 		return provider.Item{ID: "i" + n, Key: "FAKE-" + n, Title: title, EpicID: epic, ParentID: parent, URL: "https://x/FAKE-" + n}
 	}

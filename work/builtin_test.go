@@ -28,7 +28,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -87,9 +86,6 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		Plan: func() vendorbook.Plan { return vendorbook.Plan{} }})
 	must(err)
 	desk := vendorbook.NewDesk(vendorbook.DeskOptions{Accounts: accounts, Providers: registry})
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
-	must(err)
-	t.Cleanup(func() { m.Close() })
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
@@ -100,7 +96,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	saved := &receipts{Store: tracker.New(db, log, dir, time.Now)}
 	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked, receipts: saved}, tracker: adapter, events: rows,
 		saved: saved, linked: &stepped{FakeTracker: linked}}
-	r.docs = docs.New(docs.Config{Store: m, Changed: func() {
+	r.docs = docs.New(docs.Config{DB: telemetry, Changed: func() {
 		r.board.Changed()
 		r.frames.Add(1)
 	}})

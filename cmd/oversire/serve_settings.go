@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -28,36 +27,28 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
-// homeSettings keeps the settings book of this machine and its doc in the mirror (OVERSIRE-1253).
+// homeSettings keeps the settings book of this machine (OVERSIRE-1253).
 type homeSettings struct {
-	c       *cli
-	book    *settings.Book
-	mirrors *mirror.Store
-	keeper  *fleet.Keeper
-	// The doc needs these parts. serve sets them before the first write.
-	feed     *docs.Book
-	desk     *vendors.Desk
-	accounts *vendors.Accounts
-	registry *vendors.Registry
+	c      *cli
+	book   *settings.Book
+	keeper *fleet.Keeper
+	// serve sets these parts before the daemon runs.
+	feedChanged func()
+	desk        *vendors.Desk
 }
 
 // openSettings opens the book. A new book takes the values that the app has on this machine.
-func (c *cli) openSettings(machine string, rows settings.Rows, mirrors *mirror.Store, keeper *fleet.Keeper) *homeSettings {
+func (c *cli) openSettings(machine string, rows settings.Rows, keeper *fleet.Keeper) *homeSettings {
 	book, err := settings.Open(settings.Options{Path: c.paths.Settings(), Machine: machine, Rows: rows,
 		Peers: peer.New(http.DefaultClient), Log: c.log})
 	if err != nil {
 		c.log.Warn("settings: the daemon keeps the file and refuses each change", "err", err)
 	}
-	h := &homeSettings{c: c, book: book, mirrors: mirrors, keeper: keeper}
-	if !book.Usable() {
-		h.importDoc()
-	}
+	h := &homeSettings{c: c, book: book, keeper: keeper}
 	// A daemon with a home override (a test or a second daemon) does not read the config of the app.
 	app := ""
 	if config.Home() == "" {
@@ -72,38 +63,16 @@ func (c *cli) openSettings(machine string, rows settings.Rows, mirrors *mirror.S
 	return h
 }
 
-// importDoc takes the settings doc that an app put in the mirror.
-func (h *homeSettings) importDoc() {
-	d, ok := h.mirrors.Doc(wire.MirrorSettings, "home")
-	if !ok || d.Deleted {
-		return
-	}
-	if _, err := h.book.Import(d.Body); err != nil {
-		h.c.log.Warn("settings: import the doc of the app", "err", err)
-	}
-}
-
-// openCatalog makes the catalog book. A book with no cache takes the lists of the last catalog doc.
+// openCatalog makes the catalog book.
 func (h *homeSettings) openCatalog(path string, put func(context.Context, json.RawMessage) error) *catalog.Book {
-	book := catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book,
+	return catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book,
 		Capabilities: provider.Capabilities, Put: put, Log: h.c.log})
-	if d, ok := h.mirrors.Doc(wire.MirrorCatalog, "home"); ok && !d.Deleted {
-		book.Import(d.Body)
-	}
-	return book
 }
 
-// write puts the settings doc in the mirror, while the daemon owns.
-func (h *homeSettings) write(ctx context.Context) {
-	if h.feed == nil || !h.keeper.Owns() {
-		return
-	}
-	body := h.book.Doc(h.summaries(ctx))
-	if body == nil {
-		return
-	}
-	if err := h.feed.PutSettings(ctx, body); err != nil {
-		h.c.log.Warn("settings: write the doc", "err", err)
+// changed tells the readers of the docs that the home has other settings or accounts, while the daemon owns.
+func (h *homeSettings) changed() {
+	if h.feedChanged != nil && h.keeper.Owns() {
+		h.feedChanged()
 	}
 }
 
@@ -141,39 +110,6 @@ func accountPlan(s settings.Settings, c docs.Catalog) vendors.Plan {
 	for _, org := range s.Repos.Orgs {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(out.Owners)), func(o string) bool { return strings.EqualFold(o, org) }) {
 			out.Owners[org] = nil
-		}
-	}
-	return out
-}
-
-// summaries gives one entry for each vendor with an account, as AccountSummary.list of the app.
-func (h *homeSettings) summaries(ctx context.Context) []settings.AccountSummary {
-	records := h.accounts.List()
-	var out []settings.AccountSummary
-	for _, layer := range []vendors.Layer{vendors.LayerTracker, vendors.LayerCodeHost, vendors.LayerCI} {
-		for _, d := range h.registry.Descriptors(layer) {
-			var ids, problems []string
-			caps := []string{}
-			for _, r := range records {
-				if r.Account.Provider != d.ID {
-					continue
-				}
-				ids = append(ids, r.Account.ID)
-				if state, _, problem := h.desk.State(r.Account); state == "failed" {
-					problems = append(problems, r.Account.ID+": "+problem)
-				}
-				if p, err := h.desk.Provider(ctx, r.Account); err == nil {
-					for _, c := range provider.Capabilities(p) {
-						caps = append(caps, string(c))
-					}
-				}
-			}
-			if len(ids) == 0 {
-				continue
-			}
-			slices.Sort(caps)
-			out = append(out, settings.AccountSummary{Kind: string(layer), Provider: d.ID, DisplayName: d.Name,
-				Detail: strings.Join(ids, ", "), Status: cmp.Or(strings.Join(problems, " · "), "ok"), Features: slices.Compact(caps)})
 		}
 	}
 	return out
@@ -303,8 +239,8 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *fleet.Syncer)
 
 // buildSettings builds the settings of the home.
 func (c *cli) buildSettings(ctx context.Context, p *parts) error {
-	cfg, capt, mirrors, keeper := p.cfg, p.capt, p.mirrors, p.keeper
-	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
+	cfg, capt, keeper := p.cfg, p.capt, p.keeper
+	prefs := c.openSettings(cfg.Machine(), capt, keeper)
 	p.prefs = prefs
 	return nil
 }
@@ -328,7 +264,7 @@ func (c *cli) buildCatalog(ctx context.Context, p *parts) error {
 func (c *cli) watchSettings(ctx context.Context, p *parts) error {
 	prefs, planMoved := p.prefs, p.planMoved
 	prefs.book.Watch(func(s []settings.Section) {
-		prefs.write(ctx)
+		prefs.changed()
 		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
 			p.cat.Publish(ctx)
 		}

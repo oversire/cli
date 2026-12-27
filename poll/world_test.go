@@ -63,8 +63,6 @@ type world struct {
 	rows       []wire.EventDraft
 	observed   []string
 	ended      []string
-	tried      int
-	triedErr   error
 	cursors    *poll.Cursors
 	poller     *poll.Poller
 	stop       func()
@@ -394,7 +392,6 @@ func (w *world) build() *poll.Poller {
 				w.ended = append(w.ended, repo+"#"+strconv.Itoa(c.Number)+" "+c.State)
 			}
 		},
-		Tried: func() error { w.mu.Lock(); defer w.mu.Unlock(); w.tried++; return w.triedErr },
 	})
 	return w.poller
 }

@@ -121,34 +121,6 @@ func New(o Options) *Book {
 	return b
 }
 
-// Import takes the lists of a catalog doc, while the cache has no list.
-func (b *Book) Import(body json.RawMessage) {
-	var d doc
-	if err := json.Unmarshal(body, &d); err != nil {
-		b.o.Log.Warn("catalog: import the doc", "err", err)
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.cache.Workspaces) > 0 || len(b.cache.Owners) > 0 {
-		return
-	}
-	for _, w := range d.Workspaces {
-		for _, p := range w.Projects {
-			k := key(p.Ref.Account)
-			list := b.cache.Workspaces[k]
-			list.Projects, list.FetchedAt = append(list.Projects, p), w.FetchedAt
-			b.cache.Workspaces[k] = list
-		}
-	}
-	b.cache.User, b.cache.Owners = d.Repos.User, d.Repos.Owners
-	for _, o := range d.Repos.Owners {
-		if o.FetchedAt.After(b.cache.OwnersAt) {
-			b.cache.OwnersAt = o.FetchedAt
-		}
-	}
-}
-
 func key(id vendors.AccountID) string { return id.Provider + ":" + id.ID }
 
 // Run reads each list that is older than one day, and again after a change of the accounts. At the start it also reads

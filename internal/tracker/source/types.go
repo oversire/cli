@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// The JSON keys are those of the mirror bodies.
+// The JSON keys are those of the document bodies.
 
 // The logo of a project at its tracker.
 //

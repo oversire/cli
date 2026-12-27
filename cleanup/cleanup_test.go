@@ -28,6 +28,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -35,7 +36,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -548,10 +548,10 @@ func newRig(t *testing.T) *rig {
 	}
 	r.mbp, r.mini = mbp, mini
 
-	m, err := mirror.Open(filepath.Join(root, "state", "mirror.db"), time.Now)
+	m, err := corestore.Open(context.Background(), filepath.Join(root, "state", "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{Store: m})
+	d := docs.New(docs.Config{DB: m})
 	project := provider.Project{Identifier: "FAKE", Title: "Fake project",
 		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
 	read := poll.TrackerRead{Summary: project, FetchedAt: time.Now(), StatusOptions: []provider.StatusOption{

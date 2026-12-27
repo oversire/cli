@@ -124,8 +124,6 @@ type Config struct {
 	Observe func(repo string, runs []wire.CIRun, open []provider.ChangeRequest)
 	// Ended gets the pull requests that left the open list, after each good PutChanges. It returns at once. nil: no call.
 	Ended func(repo string, ended []provider.ChangeRequest)
-	// Tried is called in each Run when each feed of the plan was tried. After an error it is called again after the next read.
-	Tried func() error
 	Sleep func(context.Context, time.Duration) error // nil: a timer
 }
 
@@ -203,7 +201,7 @@ func New(c Config) *Poller {
 	}
 	p := &Poller{c: c, feeds: map[string]*feed{}}
 	p.engine = engine.NewPoller(engine.PollerOptions{Sources: []engine.Source{p}, Desk: c.Desk, Gates: c.Env.Gates,
-		Cursors: c.Cursors, Online: c.Online, Tried: c.Tried, Now: c.Env.Now, Log: c.Env.Log, Sleep: c.Sleep})
+		Cursors: c.Cursors, Online: c.Online, Now: c.Env.Now, Log: c.Env.Log, Sleep: c.Sleep})
 	return p
 }
 

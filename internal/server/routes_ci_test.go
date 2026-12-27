@@ -121,7 +121,7 @@ func TestRunsLimit(t *testing.T) {
 
 func TestRunsFilters(t *testing.T) {
 	a := newCIAPI(t)
-	a.put(checkstest.StateDoc("o/r"), checkstest.Doc("prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{{Number: 5, HeadRefName: "feat", HeadSha: "ffff", URL: "u"}}}),
+	a.put(checkstest.StateDoc("o/r"), checkstest.Doc("code.prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{{Number: 5, HeadRefName: "feat", HeadSha: "ffff", URL: "u"}}}),
 		checkstest.RunsDoc("o/r", checkstest.Run("1", "test", "completed", "success", checkstest.SHA1, "main"), checkstest.Run("2", "lint", "completed", "failure", checkstest.SHA1, "main"),
 			checkstest.Run("3", "test", "in_progress", "", "ffff", "feat")))
 	count := func(path string) int {
@@ -152,7 +152,7 @@ func TestRunMissCallsJobs(t *testing.T) {
 	if got := a.calls.actions(); len(got) != 1 || got[0] != "ci.jobs" || len(ans.Run.Jobs) != 1 || ans.Run.Jobs[0].ID != "70001" {
 		t.Fatalf("%v %+v", got, ans)
 	}
-	// The app puts the doc in the mirror. The next read needs no call.
+	// A keeper puts the doc. The next read needs no call.
 	a.put(checkstest.JobsDoc("o/r", "9001", 1, false, checks.CIJob{ID: "70001", Name: "go test"}))
 	a.getJSON("/v1/ci/runs/9001?repo=o/r", 200, &ans)
 	if len(a.calls.actions()) != 1 || len(ans.Run.Jobs) != 1 {
@@ -202,7 +202,7 @@ func TestFailuresRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	body.Failures = []checks.CIFailureView{{Job: "go test", JobID: "69950", Step: "go test ./...", Messages: []string{"exit 1"}, LogTail: []string{"FAIL"}}}
-	a.put(checkstest.StateDoc("o/r"), checkstest.RunsDoc("o/r", r), checkstest.Doc("ciJobs", "o/r/8980/2", body))
+	a.put(checkstest.StateDoc("o/r"), checkstest.RunsDoc("o/r", r), checkstest.Doc("checks.jobs", "o/r/8980/2", body))
 	var ans checks.CIFailuresAnswer
 	a.getJSON("/v1/ci/runs/8980/failures?repo=o/r", 200, &ans)
 	if ans.Attempt != 2 || len(ans.Failures) != 1 || ans.Failures[0].LogTail[0] != "FAIL" || len(a.calls.actions()) != 0 {

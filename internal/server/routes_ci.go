@@ -101,8 +101,6 @@ func (c *CI) write(name string, fill func(in *checks.CIActionRequest, id string)
 	}
 }
 
-func (c *CI) fail(w http.ResponseWriter, err error) { ciFail(w, err, c.desk.SourceMachine()) }
-
 // reply writes v, or the error of the call.
 func (c *CI) reply(w http.ResponseWriter, v any, err error) {
 	if err != nil {
@@ -112,8 +110,10 @@ func (c *CI) reply(w http.ResponseWriter, v any, err error) {
 	WriteJSON(w, http.StatusOK, v)
 }
 
-// ciFail writes the status of an error of a CI read or write. source is the machine of the source app.
-func ciFail(w http.ResponseWriter, err error, source string) {
+func (c *CI) fail(w http.ResponseWriter, err error) { ciFail(w, err) }
+
+// ciFail writes the status of an error of a CI read or write.
+func ciFail(w http.ResponseWriter, err error) {
 	var soon *ci.TooSoonError
 	var refused *ci.RefusedCall
 	var call *ci.CallError
@@ -135,7 +135,7 @@ func ciFail(w http.ResponseWriter, err error, source string) {
 		w.Header().Set("Retry-After", strconv.Itoa(soon.Wait()))
 		WriteError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
-		WriteError(w, http.StatusGatewayTimeout, "The daemon on "+source+" did not answer in time. Try again.")
+		WriteError(w, http.StatusGatewayTimeout, "The daemon on the source machine did not answer in time. Try again.")
 	case errors.As(err, &refused) && refused.NotAllowed:
 		WriteError(w, http.StatusUnprocessableEntity, refused.Summary)
 	case errors.As(err, &refused):

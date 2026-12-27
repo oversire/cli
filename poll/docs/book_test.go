@@ -3,7 +3,10 @@ package docs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -12,8 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -22,45 +26,44 @@ import (
 
 type rig struct {
 	t      *testing.T
-	store  *mirror.Store
+	store  *store.DB
 	book   *docs.Book
 	frames int        // the changes that the book told
+	seen   func()     // runs at each of them
 	mu     sync.Mutex // the keepers write at the same time
 }
 
-// newRig gives a Book on a new mirror. A nil now is the wall clock.
+// newRig gives a Book on a new store. A nil now is the wall clock.
 func newRig(t *testing.T, now func() time.Time) *rig {
 	t.Helper()
-	s, err := mirror.Open(filepath.Join(t.TempDir(), "mirror.db"), now)
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
-	r := &rig{t: t, store: s}
-	r.book = docs.New(docs.Config{Store: s, Now: now, Changed: func() {
+	t.Cleanup(func() { db.Close() })
+	r := &rig{t: t, store: db, seen: func() {}}
+	r.book = docs.New(docs.Config{DB: db, Now: now, Changed: func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.frames++
+		r.seen()
 	}})
 	return r
 }
 
-// body decodes a live doc.
-func body[T any](r *rig, kind wire.MirrorKind, id string) (T, bool) {
+// body decodes a doc.
+func body[T any](r *rig, kind, id string) (T, bool) {
 	r.t.Helper()
 	var out T
-	d, ok := r.store.Doc(kind, id)
-	if !ok || d.Deleted {
-		return out, false
-	}
-	if err := json.Unmarshal(d.Body, &out); err != nil {
+	found, err := r.store.Docs(kind).Get(context.Background(), id, &out)
+	if err != nil {
 		r.t.Fatal(err)
 	}
-	return out, true
+	return out, found
 }
 
-func (r *rig) ids(kind wire.MirrorKind) []string {
-	list, err := r.store.Docs(kind, "")
+func (r *rig) ids(kind string) []string {
+	list, err := r.store.Docs(kind).All(context.Background())
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -71,21 +74,6 @@ func (r *rig) ids(kind wire.MirrorKind) []string {
 	return out
 }
 
-// feed gives all docs in the order of their sequence.
-func (r *rig) feed() []wire.MirrorDoc {
-	var out []wire.MirrorDoc
-	for after, epoch := int64(0), r.store.Head().Epoch; ; {
-		p, err := r.store.Page(after, 0, epoch, mirror.Filter{WithCI: true})
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		out, after = append(out, p.Docs...), p.Next
-		if !p.More {
-			return out
-		}
-	}
-}
-
 func items(ids ...string) []provider.Item {
 	out := []provider.Item{}
 	for _, id := range ids {
@@ -94,18 +82,6 @@ func items(ids ...string) []provider.Item {
 		out = append(out, i)
 	}
 	return out
-}
-
-func TestMarkReady(t *testing.T) {
-	r := newRig(t, nil)
-	for range 2 {
-		if err := r.book.MarkReady(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !r.store.Head().Ready || r.frames != 1 {
-		t.Fatalf("ready %v frames %d", r.store.Head().Ready, r.frames)
-	}
 }
 
 func TestPutProjectOrder(t *testing.T) {
@@ -122,17 +98,26 @@ func TestPutProjectOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	last := func() wire.MirrorDoc { f := r.feed(); return f[len(f)-1] }
-	put()
-	if d := last(); d.Kind != wire.MirrorProject || r.frames != 3 || len(r.ids(wire.MirrorItem)) != 1200 {
-		t.Fatalf("last %s, %d frames", d.Kind, r.frames)
+	// state tells if a reader sees the project of the last read, and how many items.
+	type state struct {
+		project bool
+		items   int
 	}
-	seq := last().Seq
-	read.FetchedAt, read.Me = at.Add(time.Minute), wire.PersonRef{}
+	var states []state
+	r.seen = func() {
+		s, ok := body[docs.ProjectSnapshot](r, "tracker.project", ref.StoreKey())
+		states = append(states, state{ok && s.FetchedAt.Equal(read.FetchedAt), len(r.ids("tracker.item"))})
+	}
 	put()
-	s, _ := body[docs.ProjectSnapshot](r, wire.MirrorProject, ref.StoreKey())
-	if d := last(); d.Kind != wire.MirrorProject || d.Seq != seq+1 {
-		t.Fatalf("a read with no change: %s %d", d.Kind, d.Seq)
+	if want := []state{{false, 201}, {false, 701}, {true, 1200}}; !slices.Equal(states, want) {
+		t.Fatalf("first read: %v", states)
+	}
+	read.FetchedAt, read.Me = at.Add(time.Minute), wire.PersonRef{}
+	states = nil
+	put()
+	s, _ := body[docs.ProjectSnapshot](r, "tracker.project", ref.StoreKey())
+	if !slices.Equal(states, []state{{true, 1200}}) {
+		t.Fatalf("a read with no change: %v", states)
 	}
 	if s.Me != "ann" || s.MeID != "u1" || len(s.Items) != 0 || len(s.Fields) != 2 || len(s.Fields[1].Options) != 4 {
 		t.Fatalf("snapshot %+v", s)
@@ -141,33 +126,30 @@ func TestPutProjectOrder(t *testing.T) {
 		t.Fatalf("joined %d %v", len(got.Items), ok)
 	}
 
-	// 600 items go and one comes: more than one batch.
+	// 600 items go and one comes: more than one batch. The items that go and the project doc come last, together.
 	read.Items, read.FetchedAt = append(read.Items[:600], items("new")...), at.Add(2*time.Minute)
-	head := r.store.Head().Head
+	states = nil
 	put()
-	var tail []string
-	for _, d := range r.feed() {
-		if d.Seq > head {
-			kind := string(d.Kind)
-			if d.Deleted {
-				kind = "gone"
-			}
-			tail = append(tail, kind)
+	if len(states) != 2 || states[0].project || states[1] != (state{true, 601}) {
+		t.Fatalf("a read with fewer items: %v", states)
+	}
+	r.seen = func() {}
+
+	// An equal body writes nothing and gives no signal.
+	for range 2 {
+		if err := r.book.PutRuns(ctx, "o/r", nil); err != nil {
+			t.Fatal(err)
 		}
 	}
-	want := append([]string{"item"}, slices.Repeat([]string{"gone"}, 600)...)
-	if !slices.Equal(tail, append(want, "project")) {
-		t.Fatalf("%d docs, last %v", len(tail), tail[max(0, len(tail)-3):])
+	if r.frames != 7 {
+		t.Fatalf("%d frames", r.frames)
 	}
 
 	// A project that left the plan.
-	if err := r.book.PutRuns(ctx, "o/r", nil); err != nil {
-		t.Fatal(err)
-	}
 	if err := r.book.Keep(ctx, poll.Plan{Repos: []poll.Repo{{Path: "O/R"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.book.Project(ref); ok || len(r.ids(wire.MirrorItem)) != 0 || len(r.ids(wire.MirrorRuns)) != 1 {
+	if _, ok := r.book.Project(ref); ok || len(r.ids("tracker.item")) != 0 || len(r.ids(ci.KindRuns)) != 1 {
 		t.Fatal("the docs of the project stay")
 	}
 }
@@ -193,7 +175,7 @@ func TestReadsFollowTheWrites(t *testing.T) {
 		{"a run", func() error { return r.book.PutRuns(ctx, "o/r", []wire.CIRun{{ID: "1"}}) }, "2 1 1 1 "},
 		{"a catalog", func() error { return r.book.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"ann"}}`)) }, "2 1 1 1 ann"},
 		{"no pull request", func() error { return r.book.PutChanges(ctx, "o/r", nil, nil) }, "2 1 0 1 ann"},
-		{"a new feed", r.store.Reset, "0 0 0 0 "},
+		{"a change of the home", func() error { _, _, err := r.book.TakeHome(ctx, "", ""); return err }, "0 0 0 0 "},
 	}
 	for _, s := range steps {
 		if err := s.write(); err != nil {
@@ -213,6 +195,96 @@ func TestReadsFollowTheWrites(t *testing.T) {
 			clear(activity)
 			clear(prs)
 		}
+	}
+}
+
+// A read that ends after its project or repo left the plan writes nothing.
+func TestPlanDecidesTheWrite(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, nil)
+	plan := poll.Plan{Projects: []poll.Project{{Project: proj}}, Repos: []poll.Repo{{Path: "O/R"}}}
+	r.book = docs.New(docs.Config{DB: r.store, Planned: func() poll.Plan { return plan }})
+	read := func() {
+		t.Helper()
+		if err := errors.Join(
+			r.book.PutProject(ctx, poll.TrackerRead{Summary: proj, FetchedAt: at, Items: items("a")}, nil),
+			r.book.PutRuns(ctx, "o/r", []wire.CIRun{{ID: "1"}}),
+			r.book.PutChanges(ctx, "o/r", []provider.ChangeRequest{{Number: 1}}, nil),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int {
+		return len(r.ids("tracker.project")) + len(r.ids("tracker.item")) + len(r.ids(ci.KindRuns)) + len(r.ids(ci.KindPRs))
+	}
+	read()
+	if n := count(); n != 4 {
+		t.Fatal(n, "docs")
+	}
+	plan = poll.Plan{}
+	if err := r.book.Keep(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	if n := count(); n != 0 {
+		t.Fatal(n, "docs came back")
+	}
+}
+
+// The reader of the CI index misses no change, also when a write comes during its first read.
+func TestUnreadDuringWrites(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, nil)
+	write := func(n int) {
+		repo := fmt.Sprintf("o/r%d", n%7)
+		var err error
+		if n%5 == 4 {
+			err = r.book.Write(ctx, []ci.Doc{{Kind: ci.KindRuns, ID: repo}})
+		} else {
+			err = r.book.PutRuns(ctx, repo, []wire.CIRun{{ID: fmt.Sprint(n)}})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	for n := range 50 {
+		write(n)
+	}
+	seen := map[string]string{}
+	read := func() {
+		list, err := r.book.Unread()
+		if err != nil {
+			t.Error(err)
+		}
+		for _, d := range list {
+			if d.Body == nil {
+				delete(seen, d.ID)
+			} else {
+				seen[d.ID] = string(d.Body)
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for n := range 200 {
+			write(50 + n)
+		}
+	})
+	for range 20 {
+		read()
+	}
+	wg.Wait()
+	read()
+	list, err := r.store.Docs(ci.KindRuns).All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for _, d := range list {
+		want[d.ID] = string(d.Body)
+	}
+	if !maps.Equal(seen, want) {
+		t.Fatalf("seen %v\nwant %v", seen, want)
 	}
 }
 
@@ -247,7 +319,7 @@ func TestPutChangesEnded(t *testing.T) {
 			if err := r.book.PutChanges(ctx, "o/r", c.open, nil); err != nil {
 				t.Fatal(err)
 			}
-			d, _ := body[docs.PRs](r, wire.MirrorPRs, "o/r")
+			d, _ := body[docs.PRs](r, ci.KindPRs, "o/r")
 			got := []int{}
 			for _, e := range d.Ended {
 				got = append(got, e.Number)
@@ -257,7 +329,7 @@ func TestPutChangesEnded(t *testing.T) {
 				t.Fatalf("ended %v, open %d", got, len(open))
 			}
 			// cli/ci reads a part of the fields.
-			if _, ok := body[wire.CIPRsDoc](r, wire.MirrorPRs, "o/r"); !ok {
+			if _, ok := body[wire.CIPRsDoc](r, ci.KindPRs, "o/r"); !ok {
 				t.Fatal("no doc")
 			}
 		})
@@ -312,7 +384,7 @@ func TestActivity(t *testing.T) {
 		if err := r.book.PutProject(context.Background(), read, nil); err != nil {
 			t.Fatal(err)
 		}
-		if got := len(r.ids(wire.MirrorActivity)); got != c.want {
+		if got := len(r.ids("tracker.activity")); got != c.want {
 			t.Errorf("after %v: %d entries", c.after, got)
 		}
 	}
@@ -320,13 +392,10 @@ func TestActivity(t *testing.T) {
 
 func TestPlanOf(t *testing.T) {
 	r := newRig(t, nil)
-	set := func(kind wire.MirrorKind, b string) {
-		if _, err := r.store.PutDaemon([]wire.MirrorDoc{{Kind: kind, ID: "home", V: 1, Body: json.RawMessage(b)}}, false); err != nil {
-			t.Fatal(err)
-		}
+	if err := r.book.PutCatalog(context.Background(), json.RawMessage(`{"projects":[{"summary":{"ref":{"account":{"provider":"plane","id":"ws"},"id":"p1"},"identifier":"ENG"},"capabilities":[]}],
+		"repos":{"owners":[{"login":"Acme","repos":["acme/app","Acme/Web"]},{"login":"other","repos":["other/x"]}]}}`)); err != nil {
+		t.Fatal(err)
 	}
-	set(wire.MirrorCatalog, `{"projects":[{"summary":{"ref":{"account":{"provider":"plane","id":"ws"},"id":"p1"},"identifier":"ENG"},"capabilities":[]}],
-		"repos":{"owners":[{"login":"Acme","repos":["acme/app","Acme/Web"]},{"login":"other","repos":["other/x"]}]}}`)
 	catalog, _ := r.book.Catalog()
 	worktrees := []poll.Worktree{{Repo: "acme/app", Branch: "eng-1", Item: "ENG-1"}}
 	all := poll.LinkRules{Card: true, Folder: true, Head: true, Branch: true, Prefix: true, PR: true, Trailer: true}
@@ -340,15 +409,17 @@ func TestPlanOf(t *testing.T) {
 		rules          poll.LinkRules
 		cats           poll.Categories
 	}{
-		{"picked repos and orgs, no repeats", `{"repos":["acme/web","o/r"],"orgs":["acme"],"newField":{"x":1}}`,
+		{"picked repos and orgs, no repeats", `{"repos":{"value":{"repos":["acme/web","o/r"],"orgs":["acme"],"newField":{"x":1}}}}`,
 			[]string{"acme/web", "o/r", "acme/app"}, 5 * time.Minute, 10, 10, all, nil},
-		{"each field", `{"repos":[],"runsPerRepo":25,"projects":{"pollMinutes":90,"itemsPerProject":50,"settings":{"ENG":{"categories":{"s1":"done"}}}},"linking":{"pr":false}}`,
+		{"each field", `{"repos":{"value":{"repos":[]}},"ci":{"value":{"runsPerRepo":25}},"linking":{"value":{"pr":false}},
+			"projects":{"value":{"pollMinutes":90,"itemsPerProject":50,"settings":{"ENG":{"categories":{"s1":"done"}}}}}}`,
 			nil, 30 * time.Minute, 50, 25, noPR, poll.Categories{"s1": provider.StatusDone}},
 	} {
-		book, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json")})
-		if err == nil {
-			_, err = book.Import(json.RawMessage(c.settings))
+		path := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(path, []byte(`{"v":1,"sections":`+c.settings+`}`), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		book, err := settings.Open(settings.Options{Path: path})
 		if err != nil {
 			t.Fatal(err)
 		}

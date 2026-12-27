@@ -34,7 +34,7 @@ async function read(section: Section, signal: AbortSignal): Promise<Shown> {
 
 // One section of the shared settings.
 export function useSettings(section: Section) {
-  // A write of the book changes the settings doc of the feed: that is "state/feed".
+  // A write of the book gives the signal "state/feed".
   const book = useResource(`settings:${section}`, (signal) => read(section, signal), [
     'state/store',
     'state/group',

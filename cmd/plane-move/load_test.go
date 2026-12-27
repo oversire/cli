@@ -1120,8 +1120,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	}
 	// The daemon of the copy has the state, so it answers each read.
 	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: fleet.NewLeaseBook(filepath.Join(to, "data", "leases.json"), time.Now),
-		Path: filepath.Join(to, "data", "owner.json"), Self: "mbp", IsHome: func() bool { return true },
-		Fresh: func() bool { return false }})
+		Path: filepath.Join(to, "data", "owner.json"), Self: "mbp", IsHome: func() bool { return true }})
 	if !keeper.Owns() {
 		t.Error("the daemon of the copy does not have the state")
 	}

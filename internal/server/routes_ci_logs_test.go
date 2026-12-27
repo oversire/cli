@@ -109,7 +109,7 @@ func TestLogLines(t *testing.T) {
 
 func TestLogNoCapability(t *testing.T) {
 	a := newCIAPI(t)
-	a.put(checkstest.Doc("ciState", "home", checks.CIStateDoc{AsOf: ciT0, Source: checks.CISourcePoll,
+	a.put(checkstest.Doc("checks.state", "home", checks.CIStateDoc{AsOf: ciT0, Source: checks.CISourcePoll,
 		Repos: []checks.CIRepoState{{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{"rerun"}}}}))
 	if e := a.errText("/v1/ci/jobs/1/log?repo=o/r", 422); e != "GitHub Actions has no logs." {
 		t.Fatal(e)

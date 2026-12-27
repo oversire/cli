@@ -17,12 +17,12 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/binding"
 	coreapp "github.com/oversire/cli/internal/core/app"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/wire"
 )
@@ -632,12 +632,12 @@ func TestSessionRefresh(t *testing.T) {
 // With no app, the daemon takes a start and a plan.
 func TestSessionStartOfTheDaemon(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	m, err := mirror.Open(filepath.Join(t.TempDir(), "mirror.db"), time.Now)
+	m, err := corestore.Open(context.Background(), filepath.Join(t.TempDir(), "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
-	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Log: c.log})
+	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{DB: m}), Log: c.log})
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Board: board}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)

@@ -55,11 +55,8 @@ func (s Section) Title() string {
 		Notices: "Notification", Backup: "Backup"}[s]
 }
 
-// ofDaemon tells that only the daemon has the section: it is not in the settings doc of the app.
+// ofDaemon tells that only the daemon has the section.
 func (s Section) ofDaemon() bool { return s == Engine || s == Snap || s == Notices || s == Backup }
-
-// flat tells that the doc holds the keys of the section at its top level.
-func (s Section) flat() bool { return s == Repos || s == CI || s == Sessions }
 
 // defaultsJSON holds the value of each section of an app with no settings.
 //
@@ -72,16 +69,6 @@ var (
 	errRunbook  = app.Refuse(app.Invalid, "An agent cannot delete a runbook. Ask the user to run oversire runbook rm.")
 	errBackup   = app.Refuse(app.Invalid, "An agent cannot change the backup settings. Ask the user to run oversire backup folder.")
 )
-
-// AccountSummary is one service of the home in the settings doc, with no secret.
-type AccountSummary struct {
-	Kind        string   `json:"kind"`
-	Provider    string   `json:"provider"`
-	DisplayName string   `json:"displayName"`
-	Detail      string   `json:"detail"`
-	Status      string   `json:"status"`
-	Features    []string `json:"features"`
-}
 
 // Rows writes the event rows.
 type Rows interface {
@@ -109,8 +96,6 @@ type address struct {
 
 type entry struct {
 	Value json.RawMessage `json:"value"`
-	// From is the hash of the last value that an app sent.
-	From string `json:"from,omitempty"`
 	// Address is the engine address that a person set.
 	Address *address `json:"address,omitempty"`
 }
@@ -344,32 +329,24 @@ func changedKeys(a, b map[string]any) []string {
 // Patch replaces the value of a section, when baseHash is the hash of the value now. A key that the value does not
 // have gets its default.
 func (b *Book) Patch(ctx context.Context, who event.Actor, s Section, value json.RawMessage, baseHash string) ([]string, error) {
-	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, string, error) {
+	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, error) {
 		if baseHash == "" || baseHash != hash(old) {
-			return nil, "", ErrConflict
+			return nil, ErrConflict
 		}
 		given, err := DecodeObject(value)
 		if err != nil {
-			return nil, "", ErrInvalid
+			return nil, ErrInvalid
 		}
 		next := withDefaults(s, given)
-		if err := keepRunbooks(who, s, old, next); err != nil {
-			return nil, "", err
-		}
-		// An app that sends this value again in its settings doc changes nothing.
-		from := ""
-		if who.Type == event.ActorHuman && strings.HasPrefix(who.Via, "app") {
-			from = hash(next)
-		}
-		return next, from, nil
+		return next, keepRunbooks(who, s, old, next)
 	})
 }
 
 // Edit reads, changes and writes a section under one lock.
 func (b *Book) Edit(ctx context.Context, who event.Actor, s Section, change func(map[string]any) error) ([]string, error) {
-	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, string, error) {
+	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, error) {
 		next, _ := DecodeObject(canon(old))
-		return next, "", change(next)
+		return next, change(next)
 	})
 }
 
@@ -492,7 +469,7 @@ func (b *Book) RenewPrompts(ctx context.Context, who event.Actor) error {
 }
 
 // change writes the value that next gives, and the row and the watchers when a key changed.
-func (b *Book) change(ctx context.Context, who event.Actor, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
+func (b *Book) change(ctx context.Context, who event.Actor, s Section, next func(map[string]any) (map[string]any, error)) ([]string, error) {
 	keys, watch, err := b.commit(who, s, next)
 	if err != nil || len(keys) == 0 {
 		return keys, err
@@ -504,7 +481,7 @@ func (b *Book) change(ctx context.Context, who event.Actor, s Section, next func
 	return keys, nil
 }
 
-func (b *Book) commit(who event.Actor, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, []func([]Section), error) {
+func (b *Book) commit(who event.Actor, s Section, next func(map[string]any) (map[string]any, error)) ([]string, []func([]Section), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.bad != nil {
@@ -514,7 +491,7 @@ func (b *Book) commit(who event.Actor, s Section, next func(map[string]any) (map
 		return nil, nil, errBackup
 	}
 	old := b.value(s)
-	v, from, err := next(old)
+	v, err := next(old)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -528,14 +505,11 @@ func (b *Book) commit(who event.Actor, s Section, next func(map[string]any) (map
 	if len(keys) > 0 || !stored {
 		e.Value = canon(v)
 	}
-	if from != "" {
-		e.From = from
-	}
 	if s == Engine && who.Type == event.ActorHuman {
 		e.Address = personAddress(e.Address, old, v)
 	}
-	// Nothing to write: no new value, no new hash of an app and no new address.
-	if len(keys) == 0 && e.From == before.From && e.Address == before.Address {
+	// Nothing to write: no new value and no new address.
+	if len(keys) == 0 && e.Address == before.Address {
 		return nil, nil, nil
 	}
 	if err := b.save(map[Section]entry{s: e}); err != nil {
@@ -591,116 +565,6 @@ func (b *Book) EngineAddress() (format, baseURL string, ok bool) {
 		return "", "", false
 	}
 	return a.Format, a.BaseURL, true
-}
-
-// Import takes each section of a settings doc of an app that the app changed since its last value here. It gives the
-// sections with another value.
-func (b *Book) Import(doc json.RawMessage) ([]Section, error) {
-	in, err := DecodeObject(doc)
-	if err != nil {
-		return nil, fmt.Errorf("settings doc: %w", err)
-	}
-	changed, watch, err := b.take(in)
-	if len(changed) > 0 {
-		for _, fn := range watch {
-			fn(changed)
-		}
-	}
-	return changed, err
-}
-
-func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.bad != nil {
-		return nil, nil, b.bad
-	}
-	// The doc of a daemon has no hash for a section with no value.
-	given, hashed := in["hashes"].(map[string]any)
-	entries := map[Section]entry{}
-	var changed []Section
-	var errs []error
-	for _, s := range Sections() {
-		if s.ofDaemon() || hashed && given[string(s)] == nil {
-			continue
-		}
-		v := docSection(in, s)
-		if len(v) == 0 && s != Sessions {
-			continue
-		}
-		v = withDefaults(s, v)
-		e := b.file.Sections[s]
-		h := hash(v)
-		if e.From == h {
-			continue
-		}
-		if !valid(s, v) {
-			errs = append(errs, fmt.Errorf("settings doc: the value of %s is not valid", s))
-			continue
-		}
-		if h != hash(b.value(s)) {
-			changed = append(changed, s)
-		}
-		e.Value, e.From = canon(v), h
-		entries[s] = e
-	}
-	if len(entries) > 0 {
-		if err := b.save(entries); err != nil {
-			return nil, nil, err
-		}
-	}
-	return changed, slices.Clone(b.watch), errors.Join(errs...)
-}
-
-// docSection gives the value of a section in a settings doc of an app, or nil.
-func docSection(doc map[string]any, s Section) map[string]any {
-	if !s.flat() {
-		v, _ := doc[string(s)].(map[string]any)
-		return v
-	}
-	v := map[string]any{}
-	for k := range defaultOf(s) {
-		if e, ok := doc[k]; ok {
-			v[k] = e
-		}
-	}
-	// The doc of an app has no sessions key when the home runs the sessions.
-	if e, ok := doc[string(Sessions)]; ok && s == Sessions {
-		v[string(Sessions)] = e
-	}
-	return v
-}
-
-// Doc gives the body of the settings doc (HomeSettings v1). The sections of the daemon are not in it.
-// A section with no value in the file has no hash: the app of the home then sends its own. A bad file gives no doc.
-func (b *Book) Doc(accounts []AccountSummary) json.RawMessage {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.bad != nil {
-		return nil
-	}
-	if accounts == nil {
-		accounts = []AccountSummary{}
-	}
-	hashes := map[string]string{}
-	doc := map[string]any{"v": 1, "accounts": accounts, "hashes": hashes}
-	for _, s := range Sections() {
-		if s.ofDaemon() {
-			continue
-		}
-		v := b.value(s)
-		if _, ok := b.file.Sections[s]; ok {
-			hashes[string(s)] = hash(v)
-		}
-		if s.flat() {
-			maps.Copy(doc, v)
-		} else {
-			doc[string(s)] = v
-		}
-	}
-	// The app writes the keys of an account summary in sorted order too.
-	plain, _ := DecodeObject(canon(doc))
-	return canon(plain)
 }
 
 // Stored is the file as GET /v1/settings gives it: each entry with the hash of its value.

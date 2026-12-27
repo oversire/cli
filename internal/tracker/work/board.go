@@ -84,7 +84,7 @@ type Board struct {
 
 	mu      sync.Mutex
 	gen     int
-	cache   map[string]source.ProjectSnapshot // by store key, until the mirror changes
+	cache   map[string]source.ProjectSnapshot // by store key, until the documents change
 	numbers map[string]map[string]int         // intake numbers by store key, then by work item id: a number never changes
 	unread  map[string][]unread               // by store key, the writes that the docs do not have yet
 	flights map[string]*flight                // by the once of Finish
@@ -107,7 +107,7 @@ func NewBoard(o Options) *Board {
 		unread: map[string][]unread{}, flights: map[string]*flight{}}
 }
 
-// Changed drops the cached projects: the mirror has new docs.
+// Changed drops the cached projects: there are new documents.
 func (b *Board) Changed() {
 	b.mu.Lock()
 	defer b.mu.Unlock()

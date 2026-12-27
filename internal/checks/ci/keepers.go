@@ -1,5 +1,5 @@
-// Package ci holds the CI data. It reads the vendors for the CI documents of the mirror. It answers the CI reads of the
-// agents (OVERSIRE-544) from the feed of the mirror: a miss goes to the source app as one member call.
+// Package ci holds the CI data. It reads the vendors for the CI documents and answers the CI reads of the agents
+// (OVERSIRE-544) from them.
 package ci
 
 import (
@@ -20,17 +20,17 @@ import (
 // keeperTick is the longest time between two passes of the keepers.
 const keeperTick = time.Minute
 
-// The kinds of the CI documents. The values are those of mirror.Kind.
+// The kinds of the documents that the CI index reads.
 const (
-	kindRuns    = "runs"
-	kindPRs     = "prs"
-	kindJobs    = "ciJobs"
-	kindChecks  = "ciChecks"
-	kindState   = "ciState"
-	kindHistory = "ciHistory"
+	KindRuns    = "checks.runs"
+	KindPRs     = "code.prs"
+	KindJobs    = "checks.jobs"
+	KindChecks  = "checks.commits"
+	KindState   = "checks.state"
+	KindHistory = "checks.history"
 )
 
-// Docs are the CI documents in the mirror. *docs.Book implements it.
+// Docs are the stored CI documents. *docs.Book implements it.
 type Docs interface {
 	// Read decodes the live document kind/id into out.
 	Read(kind, id string, out any) bool
@@ -143,19 +143,19 @@ func every(ctx context.Context, wake <-chan struct{}, f func(context.Context)) {
 	}
 }
 
-// load reads the docs that are in the mirror.
+// load reads the stored docs.
 func (c *Keepers) load() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	clear(c.jobs)
 	clear(c.checks)
 	clear(c.history)
-	err := each(c, kindJobs, "", func(id string, d checks.CIJobsDoc) { c.jobs[id] = heldJobs{doc: d} })
+	err := each(c, KindJobs, "", func(id string, d checks.CIJobsDoc) { c.jobs[id] = heldJobs{doc: d} })
 	if err != nil {
 		return err
 	}
 	now := c.c.Now()
-	err = each(c, kindChecks, "", func(id string, d checks.CIChecksDoc) {
+	err = each(c, KindChecks, "", func(id string, d checks.CIChecksDoc) {
 		c.checks[id] = heldChecks{doc: d, interestedAt: now}
 	})
 	if err != nil {
@@ -192,7 +192,7 @@ func each[T any](c *Keepers, kind, prefix string, f func(id string, body T)) err
 	})
 }
 
-// put writes documents of the keepers. It tells if they are in the mirror.
+// put writes documents of the keepers. It tells if they are stored.
 func (c *Keepers) put(ctx context.Context, docs []Doc) bool {
 	err := c.c.Docs.Write(ctx, docs)
 	if err != nil && ctx.Err() == nil {

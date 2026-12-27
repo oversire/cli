@@ -38,7 +38,7 @@ func TestParseRef(t *testing.T) {
 func TestResolvePR(t *testing.T) {
 	e := newEnv(t)
 	e.put(checkstest.StateDoc("o/r"),
-		checkstest.Doc("prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{
+		checkstest.Doc("code.prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{
 			{Number: 12, HeadRefName: "feat", HeadSha: "abc", URL: "u"},
 			{Number: 13, HeadRefName: "other", URL: "u"}}}),
 		checkstest.RunsDoc("o/r", checkstest.Run("5", "test", "completed", "success", "def", "other")))
@@ -219,16 +219,16 @@ func TestIndexLoadsFromMirror(t *testing.T) {
 	}
 }
 
-func TestIndexResetOnEpoch(t *testing.T) {
+func TestIndexForgetsDroppedDocs(t *testing.T) {
 	e := newEnv(t)
 	e.put(checkstest.StateDoc("o/r"), checkstest.RunsDoc("o/r", checkstest.Run("1", "test", "completed", "success", sha1, "main")))
 	if _, err := e.x.Repo("o/r"); err != nil {
 		t.Fatal(err)
 	}
-	e.feed.Reset()
+	e.feed.Drop()
 	e.x.sync()
 	if _, err := e.x.Repo("o/r"); !errors.Is(err, ErrNoCIData) {
-		t.Fatalf("after the reset: %v", err)
+		t.Fatalf("after the drop: %v", err)
 	}
 	e.put(checkstest.StateDoc("o/new"))
 	if _, err := e.x.Repo("o/new"); err != nil {
@@ -258,7 +258,7 @@ func TestIndexUntracked(t *testing.T) {
 func TestFreshnessStale(t *testing.T) {
 	e := newEnv(t)
 	polled := t0.Add(-6 * time.Minute)
-	e.put(checkstest.Doc("ciState", "home", checks.CIStateDoc{AsOf: t0, Source: checks.CISourcePoll, Repos: []checks.CIRepoState{
+	e.put(checkstest.Doc("checks.state", "home", checks.CIStateDoc{AsOf: t0, Source: checks.CISourcePoll, Repos: []checks.CIRepoState{
 		{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &polled},
 		{Repo: "o/q", CI: "GitHub Actions", Capabilities: []string{}}}}))
 	if f := e.x.Freshness("o/r"); !f.Stale || !f.AsOf.Equal(polled) || f.Source != checks.CISourcePoll {
@@ -276,7 +276,7 @@ func TestFreshnessStale(t *testing.T) {
 func TestFreshnessWebhookLimit(t *testing.T) {
 	e := newEnv(t)
 	young, old := t0.Add(-6*time.Minute), t0.Add(-16*time.Minute)
-	e.put(checkstest.Doc("ciState", "home", checks.CIStateDoc{AsOf: t0, Source: checks.CISourceWebhook, Repos: []checks.CIRepoState{
+	e.put(checkstest.Doc("checks.state", "home", checks.CIStateDoc{AsOf: t0, Source: checks.CISourceWebhook, Repos: []checks.CIRepoState{
 		{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &young},
 		{Repo: "o/q", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &old}}}))
 	if f := e.x.Freshness("o/r"); f.Stale {
@@ -300,7 +300,7 @@ func TestIndexFreshWithNoApp(t *testing.T) {
 			e := newEnv(t)
 			e.x.DaemonReads = func() bool { return c.daemon }
 			polled := t0.Add(-9 * time.Minute)
-			e.put(checkstest.Doc("ciState", "home", checks.CIStateDoc{AsOf: t0, Source: checks.CISourcePoll,
+			e.put(checkstest.Doc("checks.state", "home", checks.CIStateDoc{AsOf: t0, Source: checks.CISourcePoll,
 				Repos: []checks.CIRepoState{{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &polled}}}))
 			if f := e.x.Freshness("o/r"); f.Stale != c.want {
 				t.Fatalf("%+v", f)
@@ -389,7 +389,7 @@ func TestRollupFromIndex(t *testing.T) {
 	e.put(checkstest.StateDoc("o/r"),
 		checkstest.RunsDoc("o/r", checkstest.Run("1", "test", "completed", "success", sha1, "main"), checkstest.Run("2", "lint", "in_progress", "", sha1, "main"),
 			checkstest.Run("3", "test", "completed", "failure", "other", "main")),
-		checkstest.Doc("ciChecks", "o/r/"+sha1, checks.CIChecksDoc{Repo: "o/r", Sha: sha1, PRs: []int{}, Final: false, FetchedAt: t0,
+		checkstest.Doc("checks.commits", "o/r/"+sha1, checks.CIChecksDoc{Repo: "o/r", Sha: sha1, PRs: []int{}, Final: false, FetchedAt: t0,
 			Checks: []checks.CICheck{{Name: "Vercel", Kind: checks.CICheckStatus, State: checks.CICheckPending}}}))
 	r, err := e.x.Rollup("o/r", Target{SHA: sha1}, nil)
 	if err != nil || r.State != checks.CIRunning || r.Done || len(r.Runs) != 2 || len(r.Checks) != 1 || len(r.Rev) != 12 {

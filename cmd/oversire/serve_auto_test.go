@@ -35,11 +35,11 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
@@ -80,7 +80,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	git("init", "-q", "-b", "main")
 	git("commit", "-q", "--allow-empty", "-m", "start")
 
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	defer m.Close()
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
@@ -139,7 +139,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do
 	projects, err := f.Projects(ctx)
 	must(err)
-	book := docs.New(docs.Config{Store: m})
+	book := docs.New(docs.Config{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Vendors: oneTracker{f}, Settings: set, Store: oplog, Rows: writer, Machine: device})
 	items, err := f.Items(ctx, projects[0].Ref, time.Time{}, 100)
 	must(err)

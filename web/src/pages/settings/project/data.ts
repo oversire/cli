@@ -13,7 +13,7 @@ export async function readAction<T>(id: string, args: object, signal?: AbortSign
   return r.data as T
 }
 
-// The answer of an action of one project. A write of the daemon gives a "mirror" or a "store" frame.
+// The answer of an action of one project. A write of the daemon gives a "feed" or a "store" frame.
 export function useProjectRead<T>(id: string, project: string): Resource<T> {
   return useResource(`pset:${id}:${project}`, (signal) => readAction<T>(id, { project }, signal), [
     'state/feed',

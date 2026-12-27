@@ -287,14 +287,14 @@ func NormalLink(s string) (string, bool) {
 func (b *Book) EditProject(ctx context.Context, who event.Actor, identifier string, change func(project, roots map[string]any) ([]string, error)) error {
 	key := strings.ToUpper(identifier)
 	var fields []string
-	_, watch, err := b.commit(who, Projects, func(old map[string]any) (map[string]any, string, error) {
+	_, watch, err := b.commit(who, Projects, func(old map[string]any) (map[string]any, error) {
 		next, _ := DecodeObject(canon(old))
 		all := Object(next, "settings")
 		var err error
 		if fields, err = change(Object(all, key), Object(Object(next, "orca"), "roots")); len(fields) == 0 {
-			return old, "", err
+			return old, err
 		}
-		return next, "", err
+		return next, err
 	})
 	if err != nil || len(fields) == 0 {
 		return err

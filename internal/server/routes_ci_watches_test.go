@@ -26,7 +26,7 @@ import (
 func newCIWatches(t *testing.T) (*ciAPI, *ci.Watches) {
 	t.Helper()
 	a := ciSeeded(t)
-	a.put(checkstest.Doc("prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{{Number: 212, HeadRefName: "feat", HeadSha: checkstest.SHA1}}}))
+	a.put(checkstest.Doc("code.prs", "o/r", checks.CIPRsDoc{PRs: []checks.CIPullRef{{Number: 212, HeadRefName: "feat", HeadSha: checkstest.SHA1}}}))
 	w := ci.NewWatches(a.x, a.clk.now)
 	w.Reader = &ciReader{}
 	return a, w

@@ -96,10 +96,9 @@ package contract
 //
 //contract:file billing 1 OverSire billing
 
-// The CI data for the agents (OVERSIRE-542). The home daemon writes the `ciJobs`, `ciChecks`, `ciState` and
-// `ciHistory` docs and the `runs` doc into the mirror feed (mirror.json). It reads these bodies and answers GET
-// /v1/ci with the answer types below. The daemon advertises the features mirror-ci and ci in DaemonInfo.features.
-// Times are ISO 8601 text. The types marked P2 and P3 belong to later phases of the CI ops epic.
+// The CI data for the agents (OVERSIRE-542). The home daemon keeps the jobs, commit, state, history and run
+// documents of the CI, and answers GET /v1/ci with the answer types below. The daemon advertises the feature ci in
+// DaemonInfo.features. Times are ISO 8601 text. The types marked P2 and P3 belong to later phases of the CI ops epic.
 //
 //contract:file ci 2 OverSire CI ops
 
@@ -163,18 +162,6 @@ package contract
 // first.
 //
 //contract:file memory 1 OverSire memory
-
-// The mirror feed of the home daemon (OVERSIRE-525). The home daemon writes the provider data in the feed. Each
-// client reads it with a cursor. The daemon reads only the bodies named in MirrorDoc.body. Routes: GET /v1/mirror
-// (MirrorHead), GET /v1/mirror/docs (MirrorPage), GET /v1/mirror/index (MirrorIndex, apps only). All routes are on
-// the home daemon, also when the group has a cloud. A daemon that is not home answers 409 with error and home. The
-// daemon advertises the feature mirror in DaemonInfo.features. Without `with=ci`, the answer of the page and index
-// routes leaves out the docs of the kinds `ciJobs`, `ciChecks`, `ciState` and `ciHistory`. An app that does not
-// know these kinds thus works. The head `seq` values stay the same, so a page can have gaps in `seq`. The daemon
-// advertises the feature mirror-ci for these kinds (ci.json). It advertises the feature ci-history for
-// `ciHistory`.
-//
-//contract:file mirror 2 OverSire mirror feed
 
 // The notices of the home daemon (OVERSIRE-1323). The shim on GET /v1/connect and a page on GET /v1/stream send
 // ClientState at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before

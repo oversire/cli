@@ -33,9 +33,7 @@ type KeeperOptions struct {
 	Path   string        // the file of the mark
 	// NoHome is why this machine runs nothing as home, also when the group names it (Windows). Empty: it can.
 	NoHome string
-	// Fresh tells that no app used this home before: it has no mirror source.
-	Fresh func() bool
-	Log   *slog.Logger
+	Log    *slog.Logger
 }
 
 // mark says that the state of the app is here. The daemon takes the lease only with it, because an old app gives the
@@ -59,8 +57,8 @@ type Keeper struct {
 	warned time.Time
 }
 
-// NewKeeper reads the mark. A last lease of an app clears it: an old app ran in between. A home that never had an
-// app, for example on Linux, gets the mark at once.
+// NewKeeper reads the mark. A last lease of an app clears it: an old app ran in between. Else a home gets the mark
+// at once.
 func NewKeeper(o KeeperOptions) *Keeper {
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -72,7 +70,7 @@ func NewKeeper(o KeeperOptions) *Keeper {
 	switch {
 	case ok && last.Holder != HolderDaemon:
 		k.unmarkLocked()
-	case !k.marked && o.IsHome() && o.Fresh():
+	case !k.marked && o.IsHome():
 		if err := k.markLocked("start"); err != nil {
 			o.Log.Warn("automations: set the mark", "err", err)
 		}

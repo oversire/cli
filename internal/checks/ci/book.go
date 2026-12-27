@@ -25,8 +25,8 @@ const (
 	workflowsKeep = 24 * time.Hour
 )
 
-// Book keeps what the mirror does not keep: the runs history with the jobs, the logs and the workflows (<data>/ci.db).
-// The mirror holds only the last runs of each repo.
+// Book keeps what the documents do not keep: the runs history with the jobs, the logs and the workflows (<data>/ci.db).
+// The documents hold only the last runs of each repo.
 type Book struct {
 	db  *sql.DB
 	now func() time.Time

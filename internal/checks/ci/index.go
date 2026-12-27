@@ -19,12 +19,13 @@ import (
 const (
 	// StaleAfter is the age of the last poll or hint of a repo after which the data counts as stale.
 	StaleAfter = 5 * time.Minute
-	// StaleAfterWebhook is the limit when the source app gets webhooks. It covers the safety poll of 10 min.
+	// StaleAfterWebhook is the limit when webhooks give the changes. It covers the safety poll of 10 min.
 	StaleAfterWebhook = 15 * time.Minute
 	tick              = 30 * time.Second
-	// expectHold is how long a rerun shows as queued while the mirror has no new attempt.
+	// expectHold is how long a rerun shows as queued while the index has no new attempt.
 	expectHold = 2 * time.Minute
-	docV       = 1
+	// applyDocs is the most documents that one apply takes, so the readers do not wait for all of them.
+	applyDocs = 500
 )
 
 var (
@@ -50,12 +51,10 @@ type textError struct {
 func (e textError) Error() string        { return e.text }
 func (e textError) Is(target error) bool { return target == e.is }
 
-// Feed is the mirror of the daemon.
+// Feed gives the CI documents to the index. *docs.Book implements it.
 type Feed interface {
-	// Page gives the documents of kinds after the cursor after of epoch.
-	Page(after int64, epoch string, kinds []string) (checks.FeedPage, error)
-	// SourceMachine gives the machine of the source app, or "".
-	SourceMachine() string
+	// Unread gives all documents at the first call, then each one that changed or was dropped after the last call.
+	Unread() ([]checks.FeedDoc, error)
 }
 
 // Target is the commit that a ref names.
@@ -72,13 +71,13 @@ type JobInfo struct {
 	Completed bool
 }
 
-// expected is a run attempt that a rerun asked for and that the mirror does not have yet.
+// expected is a run attempt that a rerun asked for and that the index does not have yet.
 type expected struct {
 	attempt int
 	until   time.Time
 }
 
-// Index is the CI view of the mirror feed in memory. It also writes the runs to the Book.
+// Index is the CI view of the documents in memory. It also writes the runs to the Book.
 type Index struct {
 	Log *slog.Logger
 	// DaemonReads tells that this daemon reads the vendors. It can be nil.
@@ -93,8 +92,6 @@ type Index struct {
 	wake   chan struct{}
 
 	mu      sync.RWMutex
-	epoch   string
-	after   int64
 	prs     map[string][]checks.CIPullRef // by repo
 	jobs    map[string]checks.CIJobsDoc   // by doc id
 	checks  map[string]checks.CIChecksDoc // by doc id
@@ -112,13 +109,9 @@ func NewIndex(feed Feed, book *Book, online func() bool, now func() time.Time) *
 		now = time.Now
 	}
 	x := &Index{Log: slog.Default(), feed: feed, book: book, online: online, now: now, wake: make(chan struct{}, 1), changed: make(chan struct{}),
-		expect: map[string]expected{}}
-	x.clear()
+		expect: map[string]expected{}, prs: map[string][]checks.CIPullRef{}, jobs: map[string]checks.CIJobsDoc{},
+		checks: map[string]checks.CIChecksDoc{}}
 	return x
-}
-
-func (x *Index) clear() {
-	x.prs, x.jobs, x.checks, x.state = map[string][]checks.CIPullRef{}, map[string]checks.CIJobsDoc{}, map[string]checks.CIChecksDoc{}, nil
 }
 
 // Wake tells the index to read the feed. It does not block.
@@ -151,35 +144,16 @@ func (x *Index) Run(ctx context.Context) error {
 	}
 }
 
-// sync reads all pages after the last cursor.
+// sync reads what the feed has for the index.
 func (x *Index) sync() {
-	resets := 0
-	for {
-		p, err := x.feed.Page(x.after, x.epoch, []string{kindRuns, kindPRs, kindJobs, kindChecks, kindState, kindHistory})
-		if err != nil {
-			x.Log.Error("ci: read the mirror", "err", err)
-			return
-		}
-		if p.Reset {
-			x.drop(p.Epoch)
-			if resets++; resets > 3 {
-				return
-			}
-			continue
-		}
-		x.apply(p)
-		if !p.More {
-			return
-		}
+	docs, err := x.feed.Unread()
+	if err != nil {
+		x.Log.Error("ci: read the documents", "err", err)
+		return
 	}
-}
-
-func (x *Index) drop(epoch string) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	x.clear()
-	x.epoch, x.after = epoch, 0
-	x.signal()
+	for page := range slices.Chunk(docs, applyDocs) {
+		x.apply(page)
+	}
 }
 
 // signal wakes the waiters. The caller holds mu.
@@ -188,49 +162,43 @@ func (x *Index) signal() {
 	x.changed = make(chan struct{})
 }
 
-func (x *Index) apply(p checks.FeedPage) {
+func (x *Index) apply(docs []checks.FeedDoc) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.epoch, x.after = p.Epoch, p.Next
-	for _, d := range p.Docs {
-		if d.V > docV {
-			continue
-		}
+	for _, d := range docs {
 		if err := x.applyDoc(d); err != nil {
 			x.Log.Warn("ci: skip a doc", "kind", d.Kind, "id", d.ID, "err", err)
 		}
 	}
-	if len(p.Docs) > 0 {
-		x.signal()
-	}
+	x.signal()
 }
 
 func (x *Index) applyDoc(d checks.FeedDoc) error {
-	if d.Deleted {
+	if d.Body == nil {
 		x.dropDoc(d)
 		return nil
 	}
 	switch d.Kind {
-	case kindRuns:
+	case KindRuns:
 		return decoded(d.Body, func(b checks.CIRunsDoc) error { return x.book.PutRuns(d.ID, b.Runs) })
-	case kindPRs:
+	case KindPRs:
 		return decoded(d.Body, func(b checks.CIPRsDoc) error {
 			x.prs[d.ID] = b.PRs
 			return nil
 		})
-	case kindJobs:
+	case KindJobs:
 		return decoded(d.Body, func(b checks.CIJobsDoc) error {
 			x.jobs[d.ID] = b
 			return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
 		})
-	case kindHistory:
+	case KindHistory:
 		return decoded(d.Body, func(b checks.CIHistoryDoc) error { return x.putHistory(b, d.ID) })
-	case kindChecks:
+	case KindChecks:
 		return decoded(d.Body, func(b checks.CIChecksDoc) error {
 			x.checks[d.ID] = b
 			return nil
 		})
-	case kindState:
+	case KindState:
 		return decoded(d.Body, func(b checks.CIStateDoc) error {
 			x.state = &b
 			return nil
@@ -239,16 +207,16 @@ func (x *Index) applyDoc(d checks.FeedDoc) error {
 	return nil
 }
 
-// dropDoc forgets a deleted doc. The book keeps the runs and the history.
+// dropDoc forgets a dropped doc. The book keeps the runs and the history.
 func (x *Index) dropDoc(d checks.FeedDoc) {
 	switch d.Kind {
-	case kindPRs:
+	case KindPRs:
 		delete(x.prs, d.ID)
-	case kindJobs:
+	case KindJobs:
 		delete(x.jobs, d.ID)
-	case kindChecks:
+	case KindChecks:
 		delete(x.checks, d.ID)
-	case kindState:
+	case KindState:
 		x.state = nil
 	}
 }
@@ -260,14 +228,6 @@ func decoded[T any](body []byte, use func(T) error) error {
 		return err
 	}
 	return use(b)
-}
-
-// SourceMachine gives the machine of the source app, for the texts.
-func (x *Index) SourceMachine() string {
-	if m := x.feed.SourceMachine(); m != "" {
-		return m
-	}
-	return "the source machine"
 }
 
 // Repo gives the CI state of a tracked repo. The name may differ in case. The answer holds the name of the app.
@@ -487,7 +447,7 @@ func (x *Index) withJobs(repo string, v checks.CIRunView) checks.CIRunView {
 	return v
 }
 
-// ExpectAttempt tells that a rerun of the run starts this attempt. Until the mirror has it, or for 2 min, Rollup gives the
+// ExpectAttempt tells that a rerun of the run starts this attempt. Until the index has it, or for 2 min, Rollup gives the
 // run as queued, so a wait does not end on the old attempt.
 func (x *Index) ExpectAttempt(repo, run string, attempt int) {
 	x.mu.Lock()

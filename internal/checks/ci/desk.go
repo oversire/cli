@@ -47,9 +47,6 @@ func NewDesk(x *Index, calls Calls, read Reader, lim *Limiter, self func() fleet
 	return &Desk{appCalls: appCalls{calls: calls, self: self}, x: x, read: read, lim: lim, findings: findings, FreshWait: freshWait}
 }
 
-// SourceMachine gives the machine of the source app, for the texts.
-func (d *Desk) SourceMachine() string { return d.x.SourceMachine() }
-
 // Self names this machine.
 func (d *Desk) Self() string { return d.self().Machine }
 
@@ -225,7 +222,7 @@ func (d *Desk) Workflows(ctx context.Context, repo string, fresh bool) (checks.C
 	return wf, nil
 }
 
-// Write runs one ci.* write for who and gives its data. A rerun shows as queued until the mirror has the new attempt.
+// Write runs one ci.* write for who and gives its data. A rerun shows as queued until the index has the new attempt.
 func (d *Desk) Write(ctx context.Context, who event.Actor, id string, in checks.CIActionRequest) (checks.CIActionResult, error) {
 	var none checks.CIActionResult
 	st, err := d.x.Repo(in.Repo)

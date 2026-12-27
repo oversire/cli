@@ -73,15 +73,15 @@ func TestServeOrder(t *testing.T) {
 		name      string
 		got, want []string
 	}{
-		{"takers", got.Takers, []string{"keeper", "store records", "events", "account ledger", "mirrors", "settings",
+		{"takers", got.Takers, []string{"keeper", "store records", "events", "account ledger", "docs", "settings",
 			"vendor accounts", "automation memory", "verify ledger", "test maps", "icons"}},
-		{"start steps", got.Starts, []string{"settings doc", "cloud catch up", "runbook seed"}},
+		{"start steps", got.Starts, []string{"settings signal", "cloud catch up", "runbook seed"}},
 		// A test daemon gets no https, usage capture and hook upkeep.
 		{"tasks", got.Tasks, []string{
 			"account book", "account linker", "account logins", "account outbox", "account secrets", "alerts", "approval follow",
 			"arbor", "artifact crops", "artifact feedback", "backup", "capture", "ci index", "ci notify", "ci prune",
 			"ci watches", "cloud hints", "data files", "event hints", "event outbox", "event retie", "findings", "git watch",
-			"group sync", "hook ingest", "icons", "keep going", "keeper", "mirror prune", "notices", "orca watcher",
+			"group sync", "hook ingest", "icons", "keep going", "keeper", "notices", "orca watcher",
 			"pace book", "pace gate", "pace wake", "poll handover", "problems", "push hooks", "questions", "queue",
 			"relations", "reviews", "runbooks", "server", "session book", "spool drain", "store prune", "verify attest",
 			"verify broker", "verify outbox", "verify wrappers", "web base", "webhooks", "workers"}},

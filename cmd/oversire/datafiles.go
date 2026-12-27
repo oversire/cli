@@ -14,6 +14,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/poll/docs"
 )
 
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
@@ -39,6 +40,10 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	}
 	if f.telemetry, err = corestore.Open(ctx, filepath.Join(data, "telemetry.db")); err != nil {
 		return nil, err
+	}
+	// The docs are a copy of vendor data: the daemon reads them again, so it starts also when the copy fails.
+	if err := docs.MoveState(ctx, data, f.telemetry); err != nil {
+		log.Warn("docs: copy of the old feed", "err", err)
 	}
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err

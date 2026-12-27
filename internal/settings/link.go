@@ -2,7 +2,7 @@ package settings
 
 import "encoding/json"
 
-// LinkRules tells which rules link a run to an item: `linking` of the settings doc.
+// LinkRules tells which rules link a run to an item: `linking` of the settings.
 type LinkRules struct {
 	Card    bool `json:"card"`
 	Folder  bool `json:"folder"`

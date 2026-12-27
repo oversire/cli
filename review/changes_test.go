@@ -16,12 +16,12 @@ import (
 
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -148,7 +148,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 		"OPS":{"github":["fake"],"review":%s}}}}}}`, or(rights), or(s.fake), or(s.ops)), 0o600))
 	set, err := settings.Open(settings.Options{Path: path, Machine: "mbp"})
 	must(err)
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
@@ -156,7 +156,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 	t.Cleanup(func() { oplog.Close() })
 
 	p := &pulls{t: t, tracker: providertest.NewFakeTracker(), host: &codeHost{FakeCodeHost: providertest.NewFakeCodeHost()}, rows: &written{}}
-	p.docs = docs.New(docs.Config{Store: m, Now: time.Now})
+	p.docs = docs.New(docs.Config{DB: m, Now: time.Now})
 	p.loadItems()
 	must(p.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"me","owners":[]}}`)))
 	p.load()

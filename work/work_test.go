@@ -13,13 +13,13 @@ import (
 
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/views"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -92,7 +92,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 		}
 	}
 	dir, clock := t.TempDir(), func() time.Time { return now }
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	r := &rig{t: t, rows: &rows{}, at: now}
@@ -144,7 +144,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	// FAKE-1 has no creation time.
 	at("i1").CreatedAt, at("i1").UpdatedBy, at("i3").UpdatedBy = time.Time{}, "Ann", "Ann"
 
-	d := docs.New(docs.Config{Store: m, Now: clock})
+	d := docs.New(docs.Config{DB: m, Now: clock})
 	for n, diff := range []poll.ItemDiff{
 		{ItemID: "i1", Change: provider.ItemChange{Kind: "closed"}},
 		{ItemID: "i2", Change: provider.ItemChange{Kind: "added"}},

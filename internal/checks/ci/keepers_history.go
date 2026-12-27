@@ -22,7 +22,7 @@ const (
 	historyPages    = 10
 	jobReadsPerStep = 40
 	maxJobFailures  = 3
-	// historyDocBytes is below the limit of the mirror, with a margin.
+	// historyDocBytes splits the runs of a large day into parts.
 	historyDocBytes = 900_000
 	day             = 24 * time.Hour
 )
@@ -40,12 +40,12 @@ func dayStart(t time.Time) time.Time { return t.UTC().Truncate(day) }
 
 func dayKey(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 
-// loadHistory continues from the docs in the mirror: a new backfill costs thousands of calls.
+// loadHistory continues from the stored docs: a new backfill costs thousands of calls.
 func (c *Keepers) loadHistory(repo string) (*repoHistory, error) {
 	h := &repoHistory{since: dayStart(c.c.Now().Add(-backfillDays * day)), days: map[string][]checks.CIHistoryEntry{},
 		fetched: map[string]int{}, failures: map[string]int{}}
 	var first, newest string
-	err := each(c, kindHistory, repo+"/", func(_ string, d checks.CIHistoryDoc) {
+	err := each(c, KindHistory, repo+"/", func(_ string, d checks.CIHistoryDoc) {
 		first, newest = min(cmp.Or(first, d.Day), d.Day), max(newest, d.Day)
 		h.days[d.Day] = append(h.days[d.Day], d.Runs...)
 		for _, e := range d.Runs {
@@ -215,12 +215,12 @@ func (c *Keepers) writeHistory(ctx context.Context, repo string, h *repoHistory)
 				id += "/" + strconv.Itoa(part)
 			}
 			made[id] = true
-			w = append(w, Doc{kindHistory, id, doc})
+			w = append(w, Doc{KindHistory, id, doc})
 		}
 	}
-	err := c.c.Docs.Each(kindHistory, repo+"/", func(id string, _ []byte) error {
+	err := c.c.Docs.Each(KindHistory, repo+"/", func(id string, _ []byte) error {
 		if !made[id] {
-			w = append(w, Doc{Kind: kindHistory, ID: id})
+			w = append(w, Doc{Kind: KindHistory, ID: id})
 		}
 		return nil
 	})

@@ -122,7 +122,7 @@ func TestServeFeatures(t *testing.T) {
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{fleet.FeatureMirrorCI, fleet.FeatureCI, fleet.FeatureLinks, fleet.FeatureCIHistory, fleet.FeatureVerifyFindings, fleet.FeatureVerifyFindingsAI, fleet.FeatureTestMaps, fleet.FeatureCIStats, fleet.FeatureAgentAccounts, fleet.FeatureAgentTime, fleet.FeatureAgentTimeTie, fleet.FeatureArtifacts, fleet.FeatureLaunchTabs, fleet.FeatureActions, fleet.FeatureTickets} {
+	for _, f := range []string{fleet.FeatureCI, fleet.FeatureLinks, fleet.FeatureCIHistory, fleet.FeatureVerifyFindings, fleet.FeatureVerifyFindingsAI, fleet.FeatureTestMaps, fleet.FeatureCIStats, fleet.FeatureAgentAccounts, fleet.FeatureAgentTime, fleet.FeatureAgentTimeTie, fleet.FeatureArtifacts, fleet.FeatureLaunchTabs, fleet.FeatureActions, fleet.FeatureTickets} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}

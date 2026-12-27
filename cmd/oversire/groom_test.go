@@ -19,12 +19,12 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
@@ -63,7 +63,7 @@ func TestGroomCommands(t *testing.T) {
 	}
 	f := providertest.NewFakeTracker()
 	now := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC) // the time of the first changes of the fake
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
@@ -71,7 +71,7 @@ func TestGroomCommands(t *testing.T) {
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
-	book := docs.New(docs.Config{Store: m})
+	book := docs.New(docs.Config{DB: m})
 	must(set.EditProject(ctx, event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = dir
 		return []string{"orcaRoot"}, nil

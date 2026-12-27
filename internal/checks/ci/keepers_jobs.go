@@ -86,7 +86,7 @@ func runRef(adapter checks.CIProvider, repo, run string, attempt int) checks.Run
 }
 
 // Jobs reads the jobs of a run now. attempt 0 is the newest one. The vendor gives the jobs of the newest attempt
-// only, so an older attempt comes from the mirror.
+// only, so an older attempt comes from its document.
 func (c *Keepers) Jobs(ctx context.Context, repo, run string, attempt int) (checks.CIJobsDoc, error) {
 	adapter, ok := c.c.Source.CI(repo)
 	if !ok {
@@ -98,7 +98,7 @@ func (c *Keepers) Jobs(ctx context.Context, repo, run string, attempt int) (chec
 	}
 	if attempt > 0 && attempt != max(r.Attempt, 1) {
 		var doc checks.CIJobsDoc
-		if !c.c.Docs.Read(kindJobs, jobsID(repo, run, attempt), &doc) {
+		if !c.c.Docs.Read(KindJobs, jobsID(repo, run, attempt), &doc) {
 			return doc, &vendors.Error{Kind: vendors.ErrNotFound}
 		}
 		return doc, nil
@@ -136,7 +136,7 @@ func (c *Keepers) fetch(ctx context.Context, adapter checks.CIProvider, repo str
 	if err := ctx.Err(); err != nil {
 		return checks.CIJobsDoc{}, err
 	}
-	if c.put(ctx, []Doc{{kindJobs, id, h.doc}}) {
+	if c.put(ctx, []Doc{{KindJobs, id, h.doc}}) {
 		c.mu.Lock()
 		c.jobs[id] = h
 		c.mu.Unlock()
@@ -208,13 +208,13 @@ func (c *Keepers) prune(ctx context.Context) {
 		d := c.jobs[id].doc
 		if count[d.Repo]++; count[d.Repo] > attemptsCap || now.Sub(d.FetchedAt) > jobsKeep {
 			jobs = append(jobs, id)
-			w = append(w, Doc{Kind: kindJobs, ID: id})
+			w = append(w, Doc{Kind: KindJobs, ID: id})
 		}
 	}
 	for id, h := range c.checks {
 		if now.Sub(h.interestedAt) > checksKeep {
 			commits = append(commits, id)
-			w = append(w, Doc{Kind: kindChecks, ID: id})
+			w = append(w, Doc{Kind: KindChecks, ID: id})
 		}
 	}
 	c.mu.Unlock()

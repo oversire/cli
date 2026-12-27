@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
@@ -22,7 +23,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -206,7 +206,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, rows: &rows{}, app: filepath.Join(dir, "app"), data: filepath.Join(dir, "data"), owns: true,
 		now: time.Date(2026, 10, 1, 11, 0, 0, 0, time.UTC), since: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)}
 	clock := func() time.Time { return r.now }
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
+	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
 	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
@@ -224,7 +224,7 @@ func newRig(t *testing.T) *rig {
 	r.status("i1", "doing")
 	_, err = r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "A part", Status: "todo", Parent: "i1"})
 	r.must(err)
-	r.docs = docs.New(docs.Config{Store: m, Now: clock})
+	r.docs = docs.New(docs.Config{DB: m, Now: clock})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.vendor = &vendors{r.f}
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,

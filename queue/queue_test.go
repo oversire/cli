@@ -30,12 +30,12 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/orders"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -233,10 +233,10 @@ func newRig(t *testing.T) *rig {
 	}
 	r := &rig{t: t, dir: t.TempDir(), self: serve(t), rows: &rows{}, at: now, passed: map[string]bool{}}
 
-	m, err := mirror.Open(filepath.Join(r.dir, "mirror.db"), clock)
+	m, err := corestore.Open(context.Background(), filepath.Join(r.dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{Store: m, Now: clock})
+	d := docs.New(docs.Config{DB: m, Now: clock})
 	item := func(key, status, epic, days, priority string) provider.Item {
 		return provider.Item{ID: strings.ToLower(key), Key: key, Title: "Item " + key, EpicID: epic, StatusOptionID: status,
 			URL: "https://x/" + key, Fields: map[string]string{provider.FieldEstimate: days, provider.FieldPriority: priority}}

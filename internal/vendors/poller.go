@@ -27,7 +27,7 @@ type Feed struct {
 	Cursor  string     // the key in Cursors that stays while the feed is there. "": none
 	Gate    string     // a budget that more accounts share. "": the gate of the account
 	Policy  PollPolicy // zero: the first read gives it
-	Doc     bool       // States and Tried count this feed
+	Doc     bool       // States counts this feed
 	Stagger bool       // spread the first interval
 	// Every is the least time between the reads of a feed that a live feed also reports.
 	Every  time.Duration
@@ -76,12 +76,10 @@ type PollerOptions struct {
 	Desk    Adapters
 	Gates   *Gates // nil: no budget
 	Cursors *Cursors
-	Online  func() bool // nil: always
-	// Tried is called in each Run when each feed with Doc was tried. After an error it is called again after the next read.
-	Tried func() error
-	Now   func() time.Time // nil: time.Now
-	Log   *slog.Logger
-	Sleep func(context.Context, time.Duration) error // nil: a timer
+	Online  func() bool      // nil: always
+	Now     func() time.Time // nil: time.Now
+	Log     *slog.Logger
+	Sleep   func(context.Context, time.Duration) error // nil: a timer
 }
 
 // feedJob is the schedule of one feed.
@@ -156,9 +154,6 @@ type Poller struct {
 	streams   map[AccountID]*feedJob // the change feed of each account, also before its live feed is up
 	accounts  map[AccountID]*accountState
 	live      map[AccountID]*liveFeed
-	reads     int // the reads that ended
-	triedAt   int // reads at the last call of Tried; -1: not called
-	triedDone bool
 }
 
 func NewPoller(o PollerOptions) *Poller {
@@ -191,7 +186,7 @@ func (p *Poller) now() time.Time { return p.o.Now().Round(0) }
 func (p *Poller) Run(ctx context.Context) error {
 	p.mu.Lock()
 	p.base = func() context.Context { return ctx }
-	p.dirty, p.started, p.triedAt, p.triedDone = true, false, -1, false
+	p.dirty, p.started = true, false
 	p.jobs, p.live = map[string]*feedJob{}, map[AccountID]*liveFeed{}
 	p.mu.Unlock()
 	defer func() {
@@ -209,7 +204,6 @@ func (p *Poller) Run(ctx context.Context) error {
 		sleep, cancel := context.WithCancel(ctx)
 		p.interrupt = cancel
 		p.mu.Unlock()
-		p.checkTried()
 		_ = p.o.Sleep(sleep, wait) // an error is a wake or the end of ctx
 		cancel()
 	}
@@ -276,7 +270,7 @@ func (p *Poller) end(ctx context.Context, r read, res Result, err error) {
 	j := r.job
 	j.running = false
 	j.resync = j.resync || r.call.Resync && err != nil
-	j.tried, p.reads = true, p.reads+1
+	j.tried = true
 	if j.pace.policy == (PollPolicy{}) {
 		j.pace.policy = res.Policy
 	}
@@ -470,25 +464,6 @@ func (p *Poller) keepCursors(keys []string) {
 	}
 	if err := p.o.Cursors.Keep(keys); err != nil {
 		p.o.Log.Warn("poll: cursors", "err", err)
-	}
-}
-
-func (p *Poller) checkTried() {
-	p.mu.Lock()
-	call := p.o.Tried != nil && !p.triedDone && p.triedAt != p.reads
-	for _, j := range p.jobs {
-		if j.feed.Doc && !j.tried && !p.account(j.feed.Account).stopped {
-			call = false
-		}
-	}
-	if call {
-		p.triedAt = p.reads
-	}
-	p.mu.Unlock()
-	if call && p.o.Tried() == nil {
-		p.mu.Lock()
-		p.triedDone = true
-		p.mu.Unlock()
 	}
 }
 

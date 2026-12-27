@@ -3,7 +3,6 @@ package checkstest
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -19,61 +18,44 @@ func T0() time.Time { return time.Date(2026, 11, 21, 14, 0, 0, 0, time.UTC) }
 // TS is the time d after T0, as a vendor writes it.
 func TS(d time.Duration) string { return T0().Add(d).Format(time.RFC3339) }
 
-// Feed is a fake of the mirror that the CI index reads. It has no source machine.
+// Feed is a fake of the documents that the CI index reads.
 type Feed struct {
-	mu    sync.Mutex
-	epoch int
-	seq   int64
-	docs  map[string]seqDoc // by kind and id
-}
-
-type seqDoc struct {
-	seq int64
-	doc checks.FeedDoc
+	mu     sync.Mutex
+	live   map[[2]string]bool // by kind and id
+	unread []checks.FeedDoc
 }
 
 // NewFeed makes an empty Feed.
-func NewFeed() *Feed { return &Feed{epoch: 1, docs: map[string]seqDoc{}} }
+func NewFeed() *Feed { return &Feed{live: map[[2]string]bool{}} }
 
-// Put writes docs. A doc with the kind and the id of an older one replaces it.
+// Put writes docs.
 func (f *Feed) Put(docs ...checks.FeedDoc) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, d := range docs {
-		f.seq++
-		f.docs[d.Kind+" "+d.ID] = seqDoc{f.seq, d}
+		f.live[[2]string{d.Kind, d.ID}] = true
+		f.unread = append(f.unread, d)
 	}
 }
 
-// Reset drops the docs and starts a new epoch.
-func (f *Feed) Reset() {
+// Drop drops all docs.
+func (f *Feed) Drop() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.epoch++
-	clear(f.docs)
+	for k := range f.live {
+		f.unread = append(f.unread, checks.FeedDoc{Kind: k[0], ID: k[1]})
+	}
+	clear(f.live)
 }
 
-// Page gives the docs of kinds after the cursor, in the order of the writes.
-func (f *Feed) Page(after int64, epoch string, kinds []string) (checks.FeedPage, error) {
+// Unread gives the docs that were written or dropped after the last call.
+func (f *Feed) Unread() ([]checks.FeedDoc, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	now := fmt.Sprint(f.epoch)
-	page := checks.FeedPage{Epoch: now, Next: f.seq, Reset: epoch != "" && epoch != now}
-	var found []seqDoc
-	for _, d := range f.docs {
-		if d.seq > after && slices.Contains(kinds, d.doc.Kind) {
-			found = append(found, d)
-		}
-	}
-	slices.SortFunc(found, func(a, b seqDoc) int { return int(a.seq - b.seq) })
-	for _, d := range found {
-		page.Docs = append(page.Docs, d.doc)
-	}
-	return page, nil
+	out := f.unread
+	f.unread = nil
+	return out, nil
 }
-
-// SourceMachine is "".
-func (*Feed) SourceMachine() string { return "" }
 
 // Doc is one document of the feed.
 func Doc(kind, id string, body any) checks.FeedDoc {
@@ -81,16 +63,16 @@ func Doc(kind, id string, body any) checks.FeedDoc {
 	if err != nil {
 		panic(err)
 	}
-	return checks.FeedDoc{Kind: kind, ID: id, V: 1, Body: b}
+	return checks.FeedDoc{Kind: kind, ID: id, Body: b}
 }
 
-// StateDoc is the ciState document of the tracked repos.
+// StateDoc is the state document of the tracked repos.
 func StateDoc(repos ...string) checks.FeedDoc {
 	var rs []checks.CIRepoState
 	for _, r := range repos {
 		rs = append(rs, checks.CIRepoState{Repo: r, CI: "GitHub Actions", Capabilities: []string{"logs"}})
 	}
-	return Doc("ciState", "home", checks.CIStateDoc{AsOf: T0(), Source: checks.CISourcePoll, Repos: rs})
+	return Doc("checks.state", "home", checks.CIStateDoc{AsOf: T0(), Source: checks.CISourcePoll, Repos: rs})
 }
 
 // Run is a run of a push that started one minute before T0.
@@ -102,11 +84,11 @@ func Run(id, workflow, status, conclusion, sha, branch string) checks.CIRun {
 
 // RunsDoc is the runs document of a repo.
 func RunsDoc(repo string, runs ...checks.CIRun) checks.FeedDoc {
-	return Doc("runs", repo, checks.CIRunsDoc{Runs: runs})
+	return Doc("checks.runs", repo, checks.CIRunsDoc{Runs: runs})
 }
 
-// JobsDoc is the ciJobs document of a run attempt.
+// JobsDoc is the jobs document of a run attempt.
 func JobsDoc(repo, runID string, attempt int, final bool, jobs ...checks.CIJob) checks.FeedDoc {
-	return Doc("ciJobs", fmt.Sprintf("%s/%s/%d", repo, runID, attempt), checks.CIJobsDoc{Repo: repo, Run: runID, Attempt: attempt,
+	return Doc("checks.jobs", fmt.Sprintf("%s/%s/%d", repo, runID, attempt), checks.CIJobsDoc{Repo: repo, Run: runID, Attempt: attempt,
 		Status: "completed", HeadSha: SHA1, HeadBranch: "main", Event: "push", URL: "u", Jobs: jobs, Failures: []checks.CIFailureView{}, Final: final, FetchedAt: T0()})
 }

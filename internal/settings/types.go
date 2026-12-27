@@ -149,7 +149,7 @@ type SessionsSettings struct {
 	Sessions string `json:"sessions"` // empty: the home runs the sessions
 }
 
-// EngineSettings is the AI engine. The clients do not get it in the settings doc.
+// EngineSettings is the AI engine.
 type EngineSettings struct {
 	Engine        string `json:"engine"`
 	CLIHarness    string `json:"cliHarness"`

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -386,31 +384,5 @@ func TestCreateProject(t *testing.T) {
 		if c.want == "archived" && strings.Contains(string(list), `"key":"NEW"`) {
 			t.Errorf("an archived project stays in the list: %s", list)
 		}
-	}
-}
-
-// The fixture is a catalog doc that the app wrote, with fake data.
-func TestDocMatchesApp(t *testing.T) {
-	recorded, err := os.ReadFile("testdata/app_catalog_doc.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := newVendors()
-	v.add(wire.AccountID{Provider: "fake-tracker", ID: "fake"}, providertest.NewFakeTracker())
-	v.add(wire.AccountID{Provider: "fake-ci", ID: "fake"}, providertest.NewFakeCI())
-	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v,
-		Capabilities: provider.Capabilities,
-		Settings:     newSettings(t, settings.Projects, map[string]any{"picked": []any{"fake/p1"}})})
-	book.Import(recorded)
-	var want, got any
-	// Go writes a whole second with no fraction.
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(recorded), ".000Z", "Z")), &want); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(book.Doc(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("doc:\n %s", book.Doc())
 	}
 }

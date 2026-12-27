@@ -29,9 +29,8 @@ type DaemonInfo struct {
 	Device string              `json:"device,omitempty"`
 	Update *fleet.UpdateStatus `json:"update,omitempty"`
 	// The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets
-	// (the /v1/agent-secrets routes and LaunchRequest.envSecrets), mirror (the /v1/mirror routes, mirror.json),
-	// mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci
-	// routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the
+	// (the /v1/agent-secrets routes and LaunchRequest.envSecrets), ci (the /v1/ci routes,
+	// ci.json), ci-history (35 days of CI runs with jobs, ci.json), verify-findings (the
 	// /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST
 	// /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun,
 	// ci.rerunJob, ci.cancel, ci.dispatch and ci.approve actions), ci-redirect (the /v1/hooks/settings routes,

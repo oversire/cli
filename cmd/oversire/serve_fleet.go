@@ -94,13 +94,11 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 // buildKeeper builds the lease book, the keeper and the routes of the store records.
 func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 	cfg, data, inHome, noHome, oplog, store := p.cfg, p.data, p.inHome, p.noHome, p.oplog, p.store
-	mirrors := p.mirrors
 	leases := fleet.NewLeaseBook(filepath.Join(data, "leases.json"), time.Now)
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
-		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient),
-		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
+		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient), Log: c.log})
 	storeTaker := fleet.NewRecordTaker(oplog, peer.New(http.DefaultClient), c.log)
 	p.leases, p.keeper, p.storeTaker = leases, keeper, storeTaker
 	return nil

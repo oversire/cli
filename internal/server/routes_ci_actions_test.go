@@ -106,7 +106,7 @@ func newOpsRig(t *testing.T) *opsRig {
 	repo := func(name string) checks.CIRepoState {
 		return checks.CIRepoState{Repo: name, CI: "GitHub Actions", Capabilities: []string{"logs"}}
 	}
-	r.put(checkstest.Doc("ciState", "home", checks.CIStateDoc{AsOf: ciT0, Source: checks.CISourcePoll,
+	r.put(checkstest.Doc("checks.state", "home", checks.CIStateDoc{AsOf: ciT0, Source: checks.CISourcePoll,
 		Repos: []checks.CIRepoState{repo("fake/app"), repo("other/app")}}), checkstest.RunsDoc("fake/app", runs...))
 	oplog := ciStore(t, r.clk)
 	r.ignored = fleet.NewCollection[checks.IgnoredFailure](oplog, "ignored-failures", func() string { return "mbp" })

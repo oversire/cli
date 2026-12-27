@@ -11,7 +11,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// The CI data of the mirror feed and the answers of GET /v1/ci. Contract: ci.json.
+// The CI documents and the answers of GET /v1/ci. Contract: ci.json.
 
 //contract:refs
 type RunRef struct {
@@ -108,7 +108,7 @@ func (r CIRun) Linked() code.LinkedRun {
 	return code.LinkedRun{Branch: r.HeadBranch, HeadSHA: r.HeadSha, Title: r.DisplayTitle}
 }
 
-// The body of a `runs` mirror doc (Swift MirrorRuns). At most RUNS_PER_REPO runs for each repo. The default is 10.
+// The body of a `checks.runs` doc. At most RUNS_PER_REPO runs for each repo. The default is 10.
 // The setting runsPerRepo allows 1 to 100.
 //
 //contract:ci
@@ -126,7 +126,7 @@ type CIPullRef struct {
 	URL         string `json:"url"`
 }
 
-// The body of a `prs` mirror doc, as the daemon reads it. It has no fixture folder: a fixture with only these
+// The body of a `code.prs` doc, as the daemon reads it. It has no fixture folder: a fixture with only these
 // fields does not decode as Swift MirrorPRs.
 //
 //contract:ci open
@@ -181,7 +181,7 @@ type CIFailureView struct {
 	URL     string   `json:"url,omitempty"`
 }
 
-// The body of a `ciJobs` mirror doc. The id is <owner>/<repo>/<run>/<attempt>.
+// The body of a `checks.jobs` doc. The id is <owner>/<repo>/<run>/<attempt>.
 //
 //contract:ci
 type CIJobsDoc struct {
@@ -212,7 +212,7 @@ type CIHistoryEntry struct {
 	Jobs []CIJob `json:"jobs"`
 }
 
-// The body of a `ciHistory` mirror doc: the runs of one repo that were created on one UTC day. The id is
+// The body of a `checks.history` doc: the runs of one repo that were created on one UTC day. The id is
 // <owner>/<repo>/<yyyy-mm-dd>. A day that is too large for one doc drops the steps of the passed jobs, then splits
 // into the ids <owner>/<repo>/<yyyy-mm-dd>/<n> (n from 1). The daemon keeps 35 days.
 //
@@ -240,7 +240,7 @@ type CICheck struct {
 	CompletedAt string       `json:"completedAt,omitempty"`
 }
 
-// The body of a `ciChecks` mirror doc. The id is <owner>/<repo>/<sha>.
+// The body of a `checks.commits` doc. The id is <owner>/<repo>/<sha>.
 //
 //contract:ci
 type CIChecksDoc struct {
@@ -272,7 +272,7 @@ type CIRepoState struct {
 // Has tells if the CI provider of the repo has the capability c.
 func (s CIRepoState) Has(c string) bool { return slices.Contains(s.Capabilities, c) }
 
-// The body of the one `ciState` mirror doc. The id is home.
+// The body of the one `checks.state` doc. The id is home.
 //
 //contract:ci
 type CIStateDoc struct {
@@ -570,19 +570,8 @@ type CIWatchAnswer struct {
 	Notify string    `json:"notify,omitempty" contract:"enum=queued|done type=string"`
 }
 
-// FeedPage is a page of the CI documents of the mirror, in the order of the cursor Next. Reset: the reader drops its
-// documents and reads from 0.
-type FeedPage struct {
-	Epoch       string
-	Next        int64
-	More, Reset bool
-	Docs        []FeedDoc
-}
-
-// FeedDoc is one document of a FeedPage. Kind is a kind of the mirror feed.
+// FeedDoc is one CI document that changed. A nil Body: the document is gone.
 type FeedDoc struct {
 	Kind, ID string
-	V        int
-	Deleted  bool
 	Body     json.RawMessage
 }

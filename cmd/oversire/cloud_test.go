@@ -27,6 +27,7 @@ import (
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/internal/core/event"
@@ -566,12 +567,22 @@ func TestCloudStateSync(t *testing.T) {
 		_, text := call("GET", "/v1/store/ops", "")
 		return strings.Contains(text, `"id":"`+id+`"`)
 	}
+	var telemetry *corestore.DB // the daemon makes the file at its start
 	catalogDoc := func() bool {
-		_, text := call("GET", "/v1/mirror/docs?limit=1000", "")
-		return strings.Contains(text, `"kind":"catalog"`)
+		var doc json.RawMessage
+		ok, err := telemetry.Docs("code.catalog").Get(context.Background(), "home", &doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
 	}
 
 	until("daemon", func() bool { code, _ := call("GET", "/v1/whoami", ""); return code == http.StatusOK })
+	telemetry, err = corestore.Open(context.Background(), filepath.Join(data, "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = telemetry.Close() })
 	until("socket of the hints", func() bool { mu.Lock(); defer mu.Unlock(); return sock != nil })
 	time.Sleep(cloudSoonAndMore)
 	if got := storeCalls(); len(got) != 0 {

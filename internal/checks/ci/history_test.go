@@ -187,7 +187,7 @@ func TestIndexAppliesCIHistoryDoc(t *testing.T) {
 		{Run: r2, Jobs: []checks.CIJob{{ID: "j2", Name: "test", Conclusion: "failure", Attempt: 1}, {ID: "j3", Name: "test", Conclusion: "success", Attempt: 2}}},
 		{Run: histRun("3", "ci", sha1, "t1", -2*day+2*time.Hour)},
 	}}
-	e.put(checkstest.StateDoc("o/r"), checkstest.Doc("ciHistory", "o/r/"+body.Day, body))
+	e.put(checkstest.StateDoc("o/r"), checkstest.Doc("checks.history", "o/r/"+body.Day, body))
 	hist, err := e.book.History(HistoryQuery{Repos: []string{"o/r"}, WithJobs: true})
 	if err != nil || len(hist) != 3 {
 		t.Fatalf("%v %d", err, len(hist))

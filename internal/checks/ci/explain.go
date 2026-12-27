@@ -24,7 +24,6 @@ type RunFinder interface {
 	Repo(repo string) (checks.CIRepoState, error)
 	RunAnswer(repo, id string, attempt int) (checks.CIRunAnswer, error)
 	Stored(repo, id string) (checks.CIRun, bool, error)
-	SourceMachine() string
 }
 
 // OutputReader reads the shared AI results of the home store (the op log of the fleet).
@@ -74,9 +73,6 @@ func NewExplainer(runs RunFinder, outputs OutputReader, calls Calls, cause Cause
 	return &Explainer{appCalls: appCalls{calls: calls, self: self}, runs: runs, outputs: outputs, cause: cause, lim: lim,
 		flights: map[string]*explainFlight{}}
 }
-
-// SourceMachine gives the machine of the source app, for the texts.
-func (e *Explainer) SourceMachine() string { return e.runs.SourceMachine() }
 
 // Saved gives the explanation that the home store has. It starts no AI job. A run that did not fail has none.
 func (e *Explainer) Saved(runID string, req checks.CIExplainRequest) (checks.CIExplanation, bool, error) {

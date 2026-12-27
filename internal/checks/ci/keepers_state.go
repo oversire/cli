@@ -26,7 +26,7 @@ type stateKeeper struct {
 func (s *stateKeeper) load(docs Docs) {
 	*s = stateKeeper{polledAt: map[string]time.Time{}}
 	var d checks.CIStateDoc
-	if docs.Read(kindState, stateID, &d) {
+	if docs.Read(KindState, stateID, &d) {
 		for _, r := range d.Repos {
 			if r.PolledAt != nil {
 				s.polledAt[r.Repo] = *r.PolledAt
@@ -111,7 +111,7 @@ func (c *Keepers) writeState(ctx context.Context) {
 			d.Repos[i].PolledAt = &at
 		}
 	}
-	if c.put(ctx, []Doc{{kindState, stateID, d}}) {
+	if c.put(ctx, []Doc{{KindState, stateID, d}}) {
 		c.state.last, c.state.wrote = d, now
 	}
 }

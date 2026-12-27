@@ -24,7 +24,7 @@ type keeperRig struct {
 	dir            string
 	book           *fleet.LeaseBook
 	k              *fleet.Keeper
-	away, used     bool // not home; an app used this home before
+	away           bool // not home
 	noHome         string
 	started, ended atomic.Int32
 }
@@ -35,7 +35,7 @@ func newKeeperRig(t *testing.T) *keeperRig { return &keeperRig{dir: t.TempDir()}
 func (r *keeperRig) boot() *fleet.Keeper {
 	r.book = fleet.NewLeaseBook(filepath.Join(r.dir, "leases.json"), time.Now)
 	r.k = fleet.NewKeeper(fleet.KeeperOptions{Book: r.book, Self: "mbp", Remote: peer.New(http.DefaultClient), Path: filepath.Join(r.dir, "owner.json"), NoHome: r.noHome,
-		IsHome: func() bool { return !r.away }, Home: func() string { return "mbp" }, Fresh: func() bool { return !r.used },
+		IsHome: func() bool { return !r.away }, Home: func() string { return "mbp" },
 		Log: slog.New(slog.DiscardHandler),
 	}).WithStart(func(context.Context) { r.started.Add(1) }).WithRun(func(ctx context.Context) error {
 		<-ctx.Done()
@@ -44,6 +44,13 @@ func (r *keeperRig) boot() *fleet.Keeper {
 	})
 	r.book.OnChange = r.k.Changed
 	return r.k
+}
+
+// appRanBefore leaves the last lease of an old app in the home.
+func (r *keeperRig) appRanBefore(t *testing.T) {
+	r.book = fleet.NewLeaseBook(filepath.Join(r.dir, "leases.json"), time.Now)
+	r.appTakes(t)
+	r.appQuits(t)
 }
 
 // run runs the keeper until the end of the test.
@@ -117,7 +124,7 @@ func TestKeeper(t *testing.T) {
 			}
 		}},
 		{"an old app releases the lease at quit, and the daemon does not own", func(t *testing.T, r *keeperRig) {
-			r.used = true
+			r.appRanBefore(t)
 			r.boot()
 			r.run(t)
 			r.appTakes(t)
@@ -129,7 +136,7 @@ func TestKeeper(t *testing.T) {
 			}
 		}},
 		{"the hand-over, then it owns, also after a restart", func(t *testing.T, r *keeperRig) {
-			r.used = true
+			r.appRanBefore(t)
 			r.boot()
 			r.run(t)
 			if code, body := r.post(loopback, ""); code != 200 || !strings.Contains(body, `"owner":"daemon"`) {
@@ -176,7 +183,7 @@ func TestKeeper(t *testing.T) {
 			}
 		}},
 		{"refusals", func(t *testing.T, r *keeperRig) {
-			r.used = true
+			r.appRanBefore(t)
 			r.boot()
 			for _, tc := range []struct {
 				caller webserver.Caller
@@ -222,7 +229,9 @@ func TestKeeper(t *testing.T) {
 func TestKeeperTakeHome(t *testing.T) {
 	old := func(t *testing.T, used bool) string {
 		r := newKeeperRig(t)
-		r.used = used
+		if used {
+			r.appRanBefore(t)
+		}
 		r.boot()
 		mux := http.NewServeMux()
 		for _, rt := range webserver.StateOwnerRoutes(r.k, "mbp", &leaseGroup{g: fleet.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}) {
@@ -251,7 +260,8 @@ func TestKeeperTakeHome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// The new home is a member that had an app.
 			r := newKeeperRig(t)
-			r.used, r.away = true, true
+			r.appRanBefore(t)
+			r.away = true
 			r.boot()
 			_, offline, err := r.k.TakeHome(context.Background(), tc.base, "tok")
 			got := ""

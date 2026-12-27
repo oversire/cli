@@ -17,10 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeGH answers "gh api -i -X <method> <path>". The file "ended" ends the run.
@@ -42,7 +39,7 @@ graphql) ok '{"data":{"repository":{"pullRequests":{"nodes":[],"pageInfo":{"hasN
 esac
 `
 
-// The daemon reads with a real handler, mirror, keepers and CI index. Only gh is a fake.
+// The daemon reads with a real handler, store, keepers and CI index. Only gh is a fake.
 func TestVendorDataEndToEnd(t *testing.T) {
 	if testing.Short() || runtime.GOOS == "windows" {
 		t.Skip("builds and runs the daemon")
@@ -66,25 +63,13 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	for name, data := range map[string][]byte{
 		"config.json": fmt.Appendf(nil, `{"roles":["serve"],"serve":{"port":%d,"tailscale":false}}`, port),
 		"gh":          []byte(fakeGH),
-		"started":     now(),
+		// The home has settings, so it reads the vendors itself.
+		"settings.json": []byte(`{"v":1,"sections":{"repos":{"value":{"repos":["o/r"]}}}}`),
+		"started":       now(),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// The daemon takes its settings from the doc that the mirror holds.
-	seed, err := mirror.Open(filepath.Join(dir, "data", "mirror.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := func(kind wire.MirrorKind, body string) wire.MirrorDoc {
-		return wire.MirrorDoc{Kind: kind, ID: "home", V: 1, At: time.Now().UTC(), Body: json.RawMessage(body)}
-	}
-	if _, err := seed.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorSettings, `{"repos":["o/r"]}`), doc(wire.MirrorCatalog, `{}`)}, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := seed.Close(); err != nil {
-		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	logs := &bytes.Buffer{}
@@ -143,13 +128,8 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	}
 	until("daemon", func() bool { code, _ := call("GET", "/v1/whoami", nil, nil); return code == 200 })
 
-	must("POST", "/v1/leases/automations?reads=daemon", fleet.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
-	var head wire.MirrorHead
-
 	var state vendors.VendorDataState
 	until("poller", func() bool { must("GET", "/v1/vendor-data", nil, &state); return state.Polling })
-	docsNow := func() string { return must("GET", "/v1/mirror/docs?with=ci&limit=1000", nil, nil) }
-	until("ready feed", func() bool { must("GET", "/v1/mirror", nil, &head); return head.Ready })
 	until("run in ci status", func() bool {
 		_, text := call("GET", "/v1/ci/status?repo=o/r&ref=main", nil, nil)
 		return strings.Contains(text, `"running"`)
@@ -178,17 +158,8 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("ci wait did not end")
 	}
-	for _, kind := range []string{`"kind":"runs"`, `"kind":"ciState"`, `"kind":"ciJobs"`, `"kind":"ciChecks"`} {
-		until(kind, func() bool { return strings.Contains(docsNow(), kind) })
+	for path, want := range map[string]string{"/v1/ci/status?repo=o/r&ref=main": `"lint"`, "/v1/ci/runs/1?repo=o/r": `"go test"`} {
+		until(want, func() bool { _, text := call("GET", path, nil, nil); return strings.Contains(text, want) })
 	}
 	until("event row", func() bool { return strings.Contains(must("GET", "/v1/events/rows", nil, nil), "gha:1:1:completed") })
-
-	// The app quits and gives its state: the daemon writes the settings doc.
-	if code, text := call("DELETE", "/v1/leases/automations?holder=app-1", nil, nil); code != http.StatusNoContent {
-		t.Fatal(code, text)
-	}
-	must("POST", "/v1/state-owner", nil, nil)
-	until("settings doc of the daemon", func() bool {
-		return strings.Contains(docsNow(), `"hashes"`)
-	})
 }

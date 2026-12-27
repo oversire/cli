@@ -70,7 +70,7 @@ func (c *CIExplain) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, ci.ErrNotFailed) || errors.As(err, new(ci.NoEngine)):
 		WriteError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
-		ciFail(w, err, c.e.SourceMachine())
+		ciFail(w, err)
 	}
 }
 

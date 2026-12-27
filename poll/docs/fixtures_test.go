@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -86,17 +87,18 @@ func decoded(t *testing.T, b []byte) any {
 }
 
 func TestBodiesMatchFixtures(t *testing.T) {
-	for name, body := range bodies() {
-		d, err := docs.Make(wire.MirrorProject, name, body)
-		if err != nil {
+	r := newRig(t, nil)
+	for name, value := range bodies() {
+		if err := r.book.Write(t.Context(), []ci.Doc{{Kind: "tracker.project", ID: name, Body: value}}); err != nil {
 			t.Fatal(err)
 		}
+		got, _ := body[json.RawMessage](r, "tracker.project", name)
 		want, err := os.ReadFile(filepath.Join("..", "..", "contract", "fixtures", "mirror-body", name+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := decoded(t, d.Body); !reflect.DeepEqual(got, decoded(t, want)) {
-			t.Errorf("%s:\n got %s\nwant %s", name, d.Body, want)
+		if !reflect.DeepEqual(decoded(t, got), decoded(t, want)) {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
 		}
 	}
 }
