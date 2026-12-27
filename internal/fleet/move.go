@@ -38,8 +38,8 @@ func MoveState(ctx context.Context, data string, db *store.DB) error {
 	if err := db.Migrate(ctx, "fleet", []store.Step{{Name: "records", SQL: recordTables}}); err != nil {
 		return fmt.Errorf("fleet: %w", err)
 	}
-	for kind, name := range map[string]string{leaseKind: "leases.json", markKind: "owner.json", cloudKind: "cloud-sync.json"} {
-		if err := db.Docs(kind).Copy(ctx, data, name, nil); err != nil {
+	for _, old := range [][2]string{{leaseKind, "leases.json"}, {markKind, "owner.json"}, {cloudKind, "cloud-sync.json"}} {
+		if err := db.Docs(old[0]).Copy(ctx, data, old[1], nil); err != nil {
 			return fmt.Errorf("fleet: %w", err)
 		}
 	}
