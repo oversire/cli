@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -30,6 +31,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -165,14 +167,14 @@ func TestCleanerRunSafety(t *testing.T) {
 			r.git(r.main, "merge", "-q", "fake-1/door")
 		}, line: tree, want: "1 commit not in main."},
 		{name: "an open sub-item in the parent group", change: func(r *rig) {
-			r.must(r.index.Put([]wire.WorktreeBinding{{Key: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.wt, Branch: "b", Mode: wire.WorktreeOwn},
+			r.must(r.index.Put(context.Background(), []wire.WorktreeBinding{{Key: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.wt, Branch: "b", Mode: wire.WorktreeOwn},
 				{Key: "FAKE-4", Parent: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.wt, Branch: "b", Mode: wire.WorktreeParent}}))
 		}, line: tree, want: "FAKE-4 is not finished."},
 		{name: "the workspace is now a main checkout", change: func(r *rig) { r.mbp.spaces[0].Kind = wire.KindMain }, line: tree,
 			want: "It is a main checkout."},
 		{name: "nothing changed: worktree group", line: group},
 		{name: "an open sub-item of a worktree group", change: func(r *rig) {
-			r.must(r.index.Put([]wire.WorktreeBinding{
+			r.must(r.index.Put(context.Background(), []wire.WorktreeBinding{
 				{Key: "FAKE-4", Parent: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.group, Branch: "b", Mode: wire.WorktreeParent}}))
 		}, line: group, want: "FAKE-4 is not finished."},
 		{name: "force: a changed worktree group stays", change: func(r *rig) { r.write(filepath.Join(r.group, "fake"), "new.txt") }, line: group,
@@ -563,9 +565,7 @@ func newRig(t *testing.T) *rig {
 	read.Items[3].ParentID = "i3"
 	r.must(d.PutProject(t.Context(), read, nil))
 
-	oplog, err := fleet.Open(filepath.Join(root, "state", "store.db"), webserver.RecordShapes(), time.Now)
-	r.must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, filepath.Join(root, "state"), webserver.RecordShapes(), time.Now)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(root, "state", "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
 	r.edit(settings.Projects, func(v map[string]any) {
@@ -595,7 +595,8 @@ func newRig(t *testing.T) *rig {
 	runs := runbook.NewRuns(machines, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board}), nil)
 	reviews := review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(root, "state", "reviews")), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
-	watch := gitwatch.NewWatcher(nil, nil, nil, nil, nil, filepath.Join(root, "state", "gitwatch.json"), nil)
+	_, db := eventstest.OpenCore(t, nil)
+	watch := gitwatch.NewWatcher(t.Context(), nil, nil, nil, nil, nil, db, nil)
 	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
 		Reviews: reviews, Watch: watch,
 		Scanner: binding.NewScanner(worktrees{r}, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),

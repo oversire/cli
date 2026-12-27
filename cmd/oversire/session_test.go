@@ -19,6 +19,7 @@ import (
 	coreapp "github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/launch"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -652,11 +653,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 // With no app, the daemon lists the sessions of a machine.
 func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ops.Close() })
+	ops := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),

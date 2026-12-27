@@ -65,10 +65,10 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		Now: time.Now, Log: c.log,
 	}
 	registry := providers(providerEnv, dbs.tickets, web.Get)
-	vendorAccounts, err := vendors.NewAccounts(vendors.Options{
+	vendorAccounts, err := vendors.NewAccounts(ctx, vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Peers: peer.New(http.DefaultClient),
+		DB:      dbs.core, Log: c.log, Home: isHome, Peers: peer.New(http.DefaultClient),
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -112,7 +112,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 
 // buildPoller builds the poll of the vendors and the landing of the reviews.
 func (c *cli) buildPoller(ctx context.Context, p *parts) error {
-	cfg, data, rows, store, prefs, desk := p.cfg, p.data, p.rows, p.store, p.prefs, p.desk
+	cfg, rows, store, prefs, desk := p.cfg, p.rows, p.store, p.prefs, p.desk
 	feed, providerEnv, registry, vendorAccounts := p.feed, p.providerEnv, p.registry, p.vendorAccounts
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
@@ -134,7 +134,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 	landing := review.NewLanding(review.LandingOptions{Board: p.board, Docs: feed, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
 	var keepers *ci.Keepers
 	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
-		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
+		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(ctx, p.dbs.core), Machine: cfg.Machine,
 		Observe: func(repo string, runs []checks.CIRun, open []code.ChangeRequest) {
 			heads := make([]ci.Head, len(open))
 			for i, pr := range open {

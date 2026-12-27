@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -63,14 +63,14 @@ type homeFixture struct {
 	store  *Store
 	events *fakeEvents
 	log    *bytes.Buffer
-	index  string
+	db     *store.DB
 }
 
 func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 	t.Helper()
 	dir := t.TempDir()
-	index := filepath.Join(dir, "index.json")
-	st, err := NewStore(secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), index, nil)
+	db := openDB(t, dir)
+	st, err := NewStore(context.Background(), secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 	h := NewHome(st, g, agents, ev, func() time.Time { return time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC) })
 	var buf bytes.Buffer
 	h.Log = slog.New(slog.NewTextHandler(&buf, nil))
-	return &homeFixture{home: h, store: st, events: ev, log: &buf, index: index}
+	return &homeFixture{home: h, store: st, events: ev, log: &buf, db: db}
 }
 
 func (f *homeFixture) set(t *testing.T, scope, agent, key, value string) {
@@ -131,10 +131,7 @@ func TestSetKeepsTheTokenAccount(t *testing.T) {
 	if _, err := f.home.Set(context.Background(), k, agent.AgentSecretSet{Value: oauthToken}, event.Actor{}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(f.index)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := indexBody(t, f.db)
 	if strings.Contains(string(data), oauthToken) || strings.Contains(string(data), "SECRET") {
 		t.Fatalf("the index holds the value: %s", data)
 	}
@@ -167,7 +164,7 @@ func TestSetNoLoginKey(t *testing.T) {
 	if got := f.store.Accounts(); len(got) != 0 {
 		t.Fatalf("accounts = %+v", got)
 	}
-	data, _ := os.ReadFile(f.index)
+	data := indexBody(t, f.db)
 	if strings.Contains(string(data), "account") {
 		t.Fatalf("index = %s", data)
 	}

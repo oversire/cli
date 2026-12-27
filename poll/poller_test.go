@@ -94,7 +94,7 @@ func TestPollerNoDoc(t *testing.T) {
 			place := "o/r"
 			if doc == "project" {
 				place = w.addProject(t, providertest.NewFakeTracker())
-				_ = w.cursors.Set("fake-tracker/fake", "9")
+				_ = w.cursors.Set(t.Context(), "fake-tracker/fake", "9")
 			}
 			w.start(t)
 			wait(30 * time.Second)

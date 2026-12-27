@@ -27,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
@@ -83,16 +84,14 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	defer m.Close()
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
-	must(err)
-	defer oplog.Close()
-	table := eventstest.Open(t, time.Now)
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
+	table, db := eventstest.OpenCore(t, time.Now)
 	writer := session.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 
-	watch := gitwatch.NewWatcher(review.NewGit(proc.Local{}), nil, writer, events.NewResolver(nil, nil),
-		func(context.Context) []string { return []string{main} }, filepath.Join(dir, "gitwatch.json"), quiet)
+	watch := gitwatch.NewWatcher(ctx, review.NewGit(proc.Local{}), nil, writer, events.NewResolver(nil, nil),
+		func(context.Context) []string { return []string{main} }, db, quiet)
 	watch.Refresh(ctx)
 	watch.Scan(ctx)
 	git("worktree", "add", "-q", "-b", "fake-1", worktree)

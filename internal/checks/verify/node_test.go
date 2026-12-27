@@ -30,11 +30,7 @@ func newNode(t *testing.T, name string, srv *lateServer, g *fakeGroup, runner Ru
 		clock = time.Now
 	}
 	n := &node{name: name, srv: srv, group: g, rows: &endRows{}, dir: t.TempDir()}
-	var err error
-	if n.ledger, err = OpenLedger(filepath.Join(n.dir, "verify.db"), clock); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { n.ledger.Close() })
+	n.ledger = NewLedger(testDB(t, n.dir), clock)
 	home := testHome(g, srv.URL)
 	n.outbox = NewOutbox(n.ledger, home, quiet)
 	o := Options{Machine: name, Slots: 2, Timeout: time.Minute, Background: true, EnvNames: func() []string { return []string{"MODE"} },

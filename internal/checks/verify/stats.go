@@ -91,7 +91,7 @@ func add(c *checks.VerifyCounts, a statsAnswer) {
 
 // answers gives the requests from since to until, oldest first.
 func (l *Ledger) answers(ctx context.Context, since, until time.Time) ([]statsAnswer, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT a.answer, a.at, r.body FROM answers a JOIN runs r ON r.id = a.run
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT a.answer, a.at, r.body FROM verify_answers a JOIN verify_runs r ON r.id = a.run
 		WHERE a.at >= ? AND a.at < ? ORDER BY a.at`, since.UnixMilli(), until.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -115,7 +115,7 @@ func (l *Ledger) answers(ctx context.Context, since, until time.Time) ([]statsAn
 
 // queued gives the runs that entered the queue from since to until.
 func (l *Ledger) queued(ctx context.Context, since, until time.Time) ([]checks.VerifyRun, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE queued >= ? AND queued < ? ORDER BY queued`, since.UnixMilli(), until.UnixMilli())
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT body FROM verify_runs WHERE queued >= ? AND queued < ? ORDER BY queued`, since.UnixMilli(), until.UnixMilli())
 	if err != nil {
 		return nil, err
 	}

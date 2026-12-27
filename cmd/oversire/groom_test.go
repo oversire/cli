@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -66,9 +67,7 @@ func TestGroomCommands(t *testing.T) {
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
-	must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 	book := docs.New(docs.Config{DB: m})

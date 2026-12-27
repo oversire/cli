@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -28,12 +27,7 @@ var mapsAt = time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
 
 func openMaps(t *testing.T) *testmap.Book {
 	t.Helper()
-	b, err := testmap.Open(filepath.Join(t.TempDir(), "testmaps.db"), func() time.Time { return mapsAt })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = b.Close() })
-	return b
+	return testmap.NewBook(server.NewTestDB(t, testmap.MoveState), func() time.Time { return mapsAt })
 }
 
 func goSuites() []checks.TestMapSuite {

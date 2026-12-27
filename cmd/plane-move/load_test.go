@@ -629,16 +629,27 @@ func put(t *testing.T, home, collection, id string, record any) {
 
 func withRecords(t *testing.T, home string, fn func(*fleet.Records)) {
 	t.Helper()
-	log, err := fleet.Open(filepath.Join(home, "data", "store.db"), webserver.RecordShapes(), time.Now)
+	withState(t, filepath.Join(home, "data"), func(db *corestore.DB) {
+		fn(fleet.NewRecords(db, webserver.RecordShapes(), time.Now))
+	})
+}
+
+// withState opens core.db of the folder data for fn and closes it: a load needs a home that no one has open.
+func withState(t *testing.T, data string, fn func(*corestore.DB)) {
+	t.Helper()
+	db, err := corestore.Open(t.Context(), filepath.Join(data, "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := log.Close(); err != nil {
+		if err := db.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
-	fn(log)
+	if err := fleet.MoveState(t.Context(), data, db); err != nil {
+		t.Fatal(err)
+	}
+	fn(db)
 }
 
 // records gives all records of the collections, by collection/id.
@@ -1026,15 +1037,10 @@ func TestCopyIsQuiet(t *testing.T) {
 		writeFile(t, path, text)
 	}
 	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1", Project: "a"})
-	withLog := func(path string, fn func(*fleet.Records)) {
-		log, err := fleet.Open(path, webserver.RecordShapes(), time.Now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = log.Close() }()
-		fn(log)
+	withLog := func(data string, fn func(*fleet.Records)) {
+		withState(t, data, func(db *corestore.DB) { fn(fleet.NewRecords(db, webserver.RecordShapes(), time.Now)) })
 	}
-	withLog(filepath.Join(data, "store.db"), func(log *fleet.Records) {
+	withLog(data, func(log *fleet.Records) {
 		c := fleet.NewCollection[json.RawMessage](log, "read-marks", func() string { return "mbp" })
 		if err := c.Put("A-1", json.RawMessage(`{"id":"A-1"}`)); err != nil {
 			t.Fatal(err)
@@ -1046,7 +1052,7 @@ func TestCopyIsQuiet(t *testing.T) {
 			t.Fatal(collection, err)
 		}
 	}
-	withLog(filepath.Join(data, "store.db"), func(log *fleet.Records) {
+	withLog(data, func(log *fleet.Records) {
 		at := `"2026-01-02T10:00:00Z"`
 		put(log, "queue-lanes", "a", `{"project":"a","identifier":"A","pins":["A-1"],"entries":[{"key":"A-1","title":"x",`+
 			`"condition":"","added":`+at+`,"source":"you"}]}`)
@@ -1119,11 +1125,13 @@ func TestCopyIsQuiet(t *testing.T) {
 		}
 	}
 	// The daemon of the copy has the state, so it answers each read.
-	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: fleet.NewLeaseBook(filepath.Join(to, "data", "leases.json"), time.Now),
-		Path: filepath.Join(to, "data", "owner.json"), Self: "mbp", IsHome: func() bool { return true }})
-	if !keeper.Owns() {
-		t.Error("the daemon of the copy does not have the state")
-	}
+	withState(t, filepath.Join(to, "data"), func(db *corestore.DB) {
+		keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: fleet.NewLeaseBook(db, time.Now),
+			DB: db, Self: "mbp", IsHome: func() bool { return true }})
+		if !keeper.Owns() {
+			t.Error("the daemon of the copy does not have the state")
+		}
+	})
 	book, err := settings.Open(settings.Options{Path: filepath.Join(to, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	if err != nil {
 		t.Fatal(err)
@@ -1137,7 +1145,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	if on := set.Project("A").CloseDoneEpics; on == nil || *on {
 		t.Error("an epic of the copy closes on its own")
 	}
-	withLog(filepath.Join(to, "data", "store.db"), func(log *fleet.Records) {
+	withLog(filepath.Join(to, "data"), func(log *fleet.Records) {
 		if marks, err := log.Records("read-marks"); err != nil || marks["A-1"] == nil {
 			t.Errorf("read marks = %v, %v", marks, err)
 		}

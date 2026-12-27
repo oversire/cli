@@ -22,6 +22,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 
 	webserver "github.com/oversire/cli/internal/server"
 )
@@ -50,6 +51,20 @@ type node struct {
 	loop   *httptest.Server
 	net    *httptest.Server
 	netMux *http.ServeMux
+
+	secrets *fakeSecrets
+	down    atomic.Bool // no call over the network reaches it
+}
+
+// secret gives the current secret of n.
+func (n *node) secret(t *testing.T) string {
+	t.Helper()
+	v, err := n.secrets.Get(t.Context(), fleet.SecretAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, _, _ := strings.Cut(v, ",")
+	return cur
 }
 
 func newNode(t *testing.T, name string, clock *fakeClock) *node { return newNodeV(t, name, "", clock) }
@@ -57,15 +72,20 @@ func newNode(t *testing.T, name string, clock *fakeClock) *node { return newNode
 // newNodeV makes a node that runs daemon version.
 func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	t.Helper()
-	n := &node{name: name}
+	n := &node{name: name, secrets: newSecrets()}
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	n.netMux = netMux
 	n.loop = httptest.NewServer(loopMux)
-	n.net = httptest.NewServer(netMux)
+	n.net = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.down.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		netMux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() { n.loop.Close(); n.net.Close() })
 	port := n.net.Listener.Addr().(*net.TCPAddr).Port
 
-	n.store = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), newSecrets(), peer.New(http.DefaultClient), clock.Now)
+	n.store = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), n.secrets, peer.New(http.DefaultClient), clock.Now)
 	self := fleet.GroupMember{Machine: name, Host: "127.0.0.1", Addrs: []string{"127.0.0.1"}, Port: port, Roles: []string{"serve"}, Version: version}
 	if err := n.store.EnsureCreated(self); err != nil {
 		t.Fatal(err)
@@ -81,7 +101,7 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 		webserver.WriteJSON(w, http.StatusOK, daemonInfo{Machine: name, Group: id, Home: home, Features: []string{fleet.FeatureActions, featureTickets}})
 	}})
 	// The lease routes answer 409 on a daemon that is not the home.
-	leases := fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), clock.Now)
+	leases := fleet.NewLeaseBook(fleettest.DB(t, t.TempDir()), clock.Now)
 	routes = append(routes, webserver.LeaseRoutes(leases, n.store)...)
 	for _, r := range routes {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
@@ -756,4 +776,99 @@ func bareOrder(t *testing.T, n *node) int {
 	}
 	t.Fatal("no take-home route")
 	return 0
+}
+
+// Two machines rotate the secret within the grace time. Rivals, which did not take the secret of each other, end with
+// that of the lower name. A rotate on top of a taken secret wins. The first token of each member, which some calls use
+// alone, then works on each other member.
+func TestRotateOnTwoMachines(t *testing.T) {
+	type run struct {
+		a, b, c *node
+		round   func(nodes ...*node)
+		rotate  func(n *node) (secret string)
+	}
+	// rivals rotates a and b at once, and runs the first round in order.
+	rivals := func(order ...int) func(*testing.T, run) string {
+		return func(_ *testing.T, r run) string {
+			won := r.rotate(r.a)
+			r.rotate(r.b)
+			for _, i := range order {
+				r.round([]*node{r.a, r.b, r.c}[i])
+			}
+			return won
+		}
+	}
+	for name, row := range map[string]struct {
+		run     func(*testing.T, run) (secret string) // gives the secret that each member must have at the end
+		refused []string                              // "<from> <to>": to refuses the first token of from
+	}{
+		"rivals, and the winner pushes first": {run: rivals(0, 1, 2)},
+		"rivals, and the loser pushes first":  {run: rivals(1, 0, 2)},
+		"the higher name rotates after it took the secret": {run: func(_ *testing.T, r run) string {
+			r.rotate(r.a)
+			r.round(r.a)
+			won := r.rotate(r.b)
+			r.round(r.b)
+			return won
+		}},
+		// a cannot know that c has its secret, so it refuses b. b took the secret of a back, and it does not keep the
+		// one before its own rotate.
+		"the same, with the third node offline until later": {refused: []string{"a b", "c b"}, run: func(_ *testing.T, r run) string {
+			r.c.down.Store(true)
+			won := r.rotate(r.a)
+			r.round(r.a)
+			r.rotate(r.b)
+			r.round(r.b, r.a)
+			r.c.down.Store(false)
+			return won
+		}},
+		"a late push of a rival comes after the push of the winner": {run: func(t *testing.T, r run) string {
+			won := r.rotate(r.a)
+			r.rotate(r.b)
+			late, _ := r.b.store.Rekey()
+			token := r.b.store.Tokens()[0]
+			r.round(r.a)
+			if code, _ := peerDo(t.Context(), http.MethodPost, r.a.net.URL+"/v1/group/rekey", token, fleet.RekeyBody{Secret: late}, nil); code != http.StatusConflict {
+				t.Error("a takes the late push:", code)
+			}
+			return won
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := newClock()
+			r := run{a: newNode(t, "a", clock), b: newNode(t, "b", clock), c: newNode(t, "c", clock)}
+			nodes := []*node{r.a, r.b, r.c}
+			r.round = func(order ...*node) { rounds(t.Context(), 1, order...) }
+			r.rotate = func(n *node) string {
+				clock.Add(3 * time.Second)
+				n.local(t, http.MethodPost, "/v1/group/rotate", map[string]any{}, nil)
+				return n.secret(t)
+			}
+			join(t, r.a, r.b)
+			join(t, r.a, r.c)
+			rounds(t.Context(), 2, nodes...)
+
+			won := row.run(t, r)
+			rounds(t.Context(), 2, nodes...)
+
+			var refused []string
+			for _, from := range nodes {
+				if from.secret(t) != won {
+					t.Errorf("%s has another secret", from.name)
+				}
+				tokens := from.store.Tokens()
+				for _, to := range nodes {
+					if _, ok := to.store.Verify(tokens[len(tokens)-1]); !ok {
+						t.Errorf("%s refuses the current token of %s", to.name, from.name)
+					}
+					if _, ok := to.store.Verify(tokens[0]); !ok {
+						refused = append(refused, from.name+" "+to.name)
+					}
+				}
+			}
+			if !slices.Equal(refused, row.refused) {
+				t.Errorf("refused first tokens %v, want %v", refused, row.refused)
+			}
+		})
+	}
 }

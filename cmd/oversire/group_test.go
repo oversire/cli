@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/notify"
 
 	webserver "github.com/oversire/cli/internal/server"
@@ -66,7 +67,8 @@ func groupDaemon(t *testing.T, c *cli, extra ...webserver.Route) (*fleet.Roster,
 		t.Fatal(err)
 	}
 	joins := fleet.NewJoins(store, peer.New(http.DefaultClient), nil, nil, nil)
-	leases := fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
+	db := fleettest.DB(t, t.TempDir())
+	leases := fleet.NewLeaseBook(db, time.Now)
 	routes := append(webserver.JoinRoutes(joins, store.Self),
 		webserver.GroupRoutes(store, fleet.NewSyncer(store, peer.New(http.DefaultClient), nil, nil), nil)...)
 	// An app ran here before and quit, so the daemon does not have its state.
@@ -77,7 +79,7 @@ func groupDaemon(t *testing.T, c *cli, extra ...webserver.Route) (*fleet.Roster,
 		t.Fatal(err)
 	}
 	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
-		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json")})
+		Self: "mbp", DB: db})
 	routes = append(append(routes, webserver.StateOwnerRoutes(keeper, "mbp", store)...), extra...)
 	for _, r := range append(routes, webserver.LeaseRoutes(leases, store)...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {

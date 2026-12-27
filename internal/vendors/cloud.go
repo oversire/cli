@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,9 +15,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -54,7 +53,7 @@ type CloudLive struct {
 
 // CloudOptions configures Cloud. All fields are necessary.
 type CloudOptions struct {
-	Path   string // <data>/cloud.json
+	DB     *store.DB // core.db: it keeps the sign-in
 	Vault  secret.Vault
 	Hub    Hub
 	Home   func() (self bool, name string) // name is the home machine
@@ -67,8 +66,8 @@ type CloudOptions struct {
 	Log    *slog.Logger
 }
 
-// cloudFile is cloud.json. It never holds the token: the vault has it under the device id.
-type cloudFile struct {
+// signInDoc is the stored sign-in. It never holds the token: the vault has it under the device id.
+type signInDoc struct {
 	V         int    `json:"v"`
 	Hub       string `json:"hub,omitempty"`
 	Device    string `json:"device,omitempty"`
@@ -83,49 +82,43 @@ type cloudFile struct {
 // Cloud is the sign-in of the home machine to OverSire Cloud.
 type Cloud struct {
 	o      CloudOptions
+	docs   *store.Docs
 	change sync.Mutex // one change at a time
 	hooks  *Hooks     // nil: this daemon keeps no webhooks
 
 	mu    sync.Mutex
-	file  cloudFile
+	saved signInDoc
 	token string // the value of the vault; "" until it is read
 	watch []func()
 }
 
-// NewCloud reads the file of the sign-in when it exists.
-func NewCloud(o CloudOptions) (*Cloud, error) {
-	c := &Cloud{o: o}
-	data, err := os.ReadFile(o.Path)
-	if errors.Is(err, os.ErrNotExist) {
-		return c, nil
-	}
-	if err == nil {
-		err = json.Unmarshal(data, &c.file)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cloud: read %s: %w", o.Path, err)
+// NewCloud reads the sign-in when there is one.
+func NewCloud(ctx context.Context, o CloudOptions) (*Cloud, error) {
+	c := &Cloud{o: o, docs: o.DB.Docs(cloudKind)}
+	if _, err := c.docs.Get(ctx, cloudID, &c.saved); err != nil {
+		return nil, fmt.Errorf("cloud: read the sign-in: %w", err)
 	}
 	return c, nil
 }
 
 // signed gives the sign-in and its token. An empty token: there is no sign-in.
-func (c *Cloud) signed(ctx context.Context) (cloudFile, string) {
+func (c *Cloud) signed(ctx context.Context) (signInDoc, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.token == "" && c.file.Device != "" {
-		t, err := c.o.Vault.Get(ctx, c.file.Device)
+	if c.token == "" && c.saved.Device != "" {
+		t, err := c.o.Vault.Get(ctx, c.saved.Device)
 		if err != nil {
 			c.o.Log.WarnContext(ctx, "cloud: the secret store gave no token", "err", err)
 		}
 		c.token = t
 	}
-	return c.file, c.token
+	return c.saved, c.token
 }
 
-func (c *Cloud) current() cloudFile {
+func (c *Cloud) current() signInDoc {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.file
+	return c.saved
 }
 
 // Client gives the client credential of this machine. ok is false with no sign-in or with live updates off.
@@ -282,7 +275,7 @@ func (c *Cloud) login(ctx context.Context, rawURL, credential string, who event.
 	if reason != "" {
 		return res, false, s.fail(ctx, reason)
 	}
-	// The token is in the vault before the file names it.
+	// The token is in the vault before the sign-in names it.
 	ctx = context.WithoutCancel(ctx)
 	next, reason := s.save(ctx, old)
 	if reason != "" {
@@ -372,14 +365,14 @@ func (s *signIn) register(ctx context.Context) string {
 	return ""
 }
 
-// save keeps the token and then the file, and deletes the token of the device before.
-func (s *signIn) save(ctx context.Context, old cloudFile) (next cloudFile, reason string) {
+// save keeps the token and then the sign-in, and deletes the token of the device before.
+func (s *signIn) save(ctx context.Context, old signInDoc) (next signInDoc, reason string) {
 	c, device := s.c, s.me.DeviceID
 	if err := c.o.Vault.Set(ctx, device, s.token); err != nil {
 		// Not the cause: the text of a child process can hold the value.
 		return next, "The secret store did not keep the token"
 	}
-	next = cloudFile{V: 1, Hub: s.hub, Device: device, HookRoute: s.me.HookRoute, On: true, Hooked: old.Hooked,
+	next = signInDoc{V: 1, Hub: s.hub, Device: device, HookRoute: s.me.HookRoute, On: true, Hooked: old.Hooked,
 		Ended: slices.DeleteFunc(slices.Clone(old.Ended), func(d string) bool { return d == device })}
 	if old.Device != "" && old.Device != device {
 		next.Ended = append(next.Ended, old.Device)
@@ -388,7 +381,7 @@ func (s *signIn) save(ctx context.Context, old cloudFile) (next cloudFile, reaso
 	if otherCloud(old, next) {
 		next.Hooked = c.hooks.planNow()
 	}
-	if err := c.save(next, s.token); err != nil {
+	if err := c.save(ctx, next, s.token); err != nil {
 		c.o.Vault.Delete(ctx, device)
 		return next, "The daemon did not save the sign-in"
 	}
@@ -399,7 +392,7 @@ func (s *signIn) save(ctx context.Context, old cloudFile) (next cloudFile, reaso
 }
 
 // otherCloud tells if a sign-in is to a different hub or account than the one before.
-func otherCloud(old, next cloudFile) bool {
+func otherCloud(old, next signInDoc) bool {
 	return old.HookRoute != next.HookRoute || old.Hub != "" && old.Hub != next.Hub
 }
 
@@ -411,32 +404,37 @@ func answerCode(err error) int {
 	return 0
 }
 
-// save writes the file, then keeps the sign-in in memory.
-func (c *Cloud) save(f cloudFile, token string) error {
+// save writes the sign-in, then keeps it in memory.
+func (c *Cloud) save(ctx context.Context, f signInDoc, token string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := config.WriteJSON(c.o.Path, f); err != nil {
-		c.o.Log.Error("cloud: save the sign-in", "err", err)
+	if err := c.write(ctx, f); err != nil {
+		c.o.Log.ErrorContext(ctx, "cloud: save the sign-in", "err", err)
 		return err
 	}
-	c.file, c.token = f, token
+	c.saved, c.token = f, token
 	return nil
 }
 
-// keep changes a part of the file of the sign-in of device. A sign-in that ended keeps nothing.
-func (c *Cloud) keep(device string, change func(*cloudFile)) error {
+// keep changes a part of the sign-in of device. A sign-in that ended keeps nothing.
+func (c *Cloud) keep(ctx context.Context, device string, change func(*signInDoc)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.file.Device != device {
+	if c.saved.Device != device {
 		return nil
 	}
-	f := c.file
+	f := c.saved
 	change(&f)
-	if err := config.WriteJSON(c.o.Path, f); err != nil {
+	if err := c.write(ctx, f); err != nil {
 		return err
 	}
-	c.file = f
+	c.saved = f
 	return nil
+}
+
+// write saves f, also when the caller stops: the vault and the cloud have the change already.
+func (c *Cloud) write(ctx context.Context, f signInDoc) error {
+	return c.docs.Put(context.WithoutCancel(ctx), cloudID, f)
 }
 
 // Logout deletes the token of this machine. The hooks and the other machines stay.
@@ -454,7 +452,7 @@ func (c *Cloud) Logout(ctx context.Context, who event.Actor) error {
 		ended = append(ended, f.Device)
 	}
 	// The route and the plan stay, so that a login to the same account changes no hook.
-	if err := c.save(cloudFile{V: 1, Ended: ended, HookRoute: f.HookRoute, Hooked: f.Hooked}, ""); err != nil {
+	if err := c.save(ctx, signInDoc{V: 1, Ended: ended, HookRoute: f.HookRoute, Hooked: f.Hooked}, ""); err != nil {
 		return errors.New("The daemon did not save the sign-out.") //nolint:staticcheck // a person reads the text
 	}
 	c.o.Vault.Delete(ctx, f.Device)
@@ -478,7 +476,7 @@ func (c *Cloud) SetEnabled(on bool, who event.Actor) (changed bool, err error) {
 	case f.On == on:
 		return false, nil
 	}
-	if err := c.keep(f.Device, func(f *cloudFile) { f.On = on }); err != nil {
+	if err := c.keep(context.Background(), f.Device, func(f *signInDoc) { f.On = on }); err != nil {
 		return false, errors.New("The daemon did not save the setting.") //nolint:staticcheck // a person reads the text
 	}
 	c.notify()
@@ -516,7 +514,7 @@ func (c *Cloud) Take(ctx context.Context, h CloudHandover) (CloudHandoverAnswer,
 	if err := c.o.Vault.Set(ctx, h.Device, h.Token); err != nil {
 		return ans, errors.New("The secret store did not keep the token.") //nolint:staticcheck // a person reads the text
 	}
-	if err := c.save(cloudFile{V: 1, Hub: hub, Device: h.Device, On: h.On, Ended: f.Ended}, h.Token); err != nil {
+	if err := c.save(ctx, signInDoc{V: 1, Hub: hub, Device: h.Device, On: h.On, Ended: f.Ended}, h.Token); err != nil {
 		c.o.Vault.Delete(ctx, h.Device)
 		return ans, errors.New("The daemon did not save the sign-in.") //nolint:staticcheck // a person reads the text
 	}

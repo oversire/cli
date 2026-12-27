@@ -77,6 +77,7 @@ type Roster struct {
 	prev      []byte // the secret before the last rotate, valid until prevUntil
 	prevUntil time.Time
 	rekeying  bool      // this machine rotated and pushes the new secret to the members
+	pushed    string    // the last secret that a push gave to each other member
 	seenSaved time.Time // the last write of group.json by DeviceSeen
 
 	revoked chan string
@@ -718,8 +719,15 @@ func (s *Roster) Rekey() (secret string, ok bool) {
 	return base64.StdEncoding.EncodeToString(s.key), true
 }
 
-// TakeRekey takes the new secret that the member from pushed after its rotate.
-func (s *Roster) TakeRekey(from, secret string) error {
+// Pushed tells that a push of secret reached each other member.
+func (s *Roster) Pushed(secret string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pushed = secret
+}
+
+// TakeRekey takes the new secret that the member from pushed after its rotate. token is the credential of its call.
+func (s *Roster) TakeRekey(from, token, secret string) error {
 	key, err := base64.StdEncoding.DecodeString(secret)
 	if err != nil || len(key) != keySize {
 		return errors.New("group: the secret is not valid")
@@ -732,14 +740,22 @@ func (s *Roster) TakeRekey(from, secret string) error {
 	if hmac.Equal(key, s.key) {
 		return nil
 	}
-	if s.rekeying && from > s.self.Machine {
+	// While this machine rekeys, a rotate of a machine with a higher name is refused: the two ran at the same time.
+	// It is not when the caller signs with the current secret, so it rotated after it took that one, and each other
+	// member has that one too.
+	successor := signedBy(s.key, token) && s.pushed == base64.StdEncoding.EncodeToString(s.key)
+	if s.rekeying && from > s.self.Machine && !successor {
 		return ErrConflict
 	}
-	old := s.key
-	s.prev, s.key, s.rekeying = old, key, false
-	s.prevUntil = s.clock().Add(RotateGrace)
+	old, prev, until := s.key, s.prev, s.prevUntil
+	s.key, s.rekeying = key, false
+	// A sender signs with its previous secret first. When that is also the previous one here, the sender never had the
+	// current one: two machines rotated, and the current one lost. The secret before it stays.
+	if !s.clock().Before(s.prevUntil) || !signedBy(s.prev, token) {
+		s.prev, s.prevUntil = old, s.clock().Add(RotateGrace)
+	}
 	if err := s.saveKeysLocked(); err != nil {
-		s.key, s.prev = old, nil
+		s.key, s.prev, s.prevUntil = old, prev, until
 		return err
 	}
 	s.notifyLocked()
@@ -813,6 +829,12 @@ func (s *Roster) signedLocked(body string, sum []byte) bool {
 		good = hmac.Equal(sum, sign(s.prev, body)) || good
 	}
 	return good
+}
+
+// signedBy is true when key signed token. A nil key signed nothing.
+func signedBy(key []byte, token string) bool {
+	body, sum, _, ok := parseToken(token)
+	return ok && key != nil && hmac.Equal(sum, sign(key, body))
 }
 
 // payload is the JSON part of a credential.

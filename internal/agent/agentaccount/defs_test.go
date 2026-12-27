@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 )
 
 type fakeKeys []agent.AgentSecretKey
@@ -38,11 +39,7 @@ var person = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mini"}
 func newDefs(t *testing.T) *defsFixture {
 	t.Helper()
 	f := &defsFixture{t: t, now: t0, ledger: newTestLedger(t)}
-	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), nil, func() time.Time { return f.now })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
+	l := fleettest.Records(t, t.TempDir(), nil, func() time.Time { return f.now })
 	f.oplog = l
 	f.defs = NewDefs(l, &f.keys, f.ledger.Ledger, f.ledger.ev, func() string { return "dev-home" }, func() time.Time { return f.now })
 	f.defs.WithChecks(nil, nil, func() string { return self })
@@ -167,7 +164,7 @@ func TestDefsRemoveDropsSecrets(t *testing.T) {
 	f := newDefs(t)
 	dir := t.TempDir()
 	vault := secret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
-	secrets, err := agentsecret.NewStore(vault, filepath.Join(dir, "index.json"), nil)
+	secrets, err := agentsecret.NewStore(context.Background(), vault, openDB(t, dir), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

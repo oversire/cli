@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 const (
@@ -48,22 +49,22 @@ type testLedger struct {
 	t       *testing.T
 	ev      *fakeEvents
 	now     time.Time
-	path    string
+	db      *store.DB
 	members []string
 	logs    *strings.Builder
 }
 
 func newTestLedger(t *testing.T) *testLedger {
 	t.Helper()
-	tl := &testLedger{t: t, ev: &fakeEvents{}, now: t0, path: filepath.Join(t.TempDir(), "agent-accounts.json"), members: []string{"mbp", "mini"}, logs: &strings.Builder{}}
+	tl := &testLedger{t: t, ev: &fakeEvents{}, now: t0, db: openDB(t, t.TempDir()), members: []string{"mbp", "mini"}, logs: &strings.Builder{}}
 	tl.open()
 	return tl
 }
 
 func (tl *testLedger) open() {
 	tl.t.Helper()
-	l, err := OpenLedger(LedgerOptions{
-		Path:    tl.path,
+	l, err := OpenLedger(context.Background(), LedgerOptions{
+		DB:      tl.db,
 		Machine: func() string { return self },
 		Members: func() []string { return tl.members },
 		Events:  tl.ev,
@@ -74,6 +75,17 @@ func (tl *testLedger) open() {
 		tl.t.Fatal(err)
 	}
 	tl.Ledger = l
+}
+
+// openDB opens the core.db of the folder dir.
+func openDB(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
 }
 
 // merge sends one account of machine with the windows, read now.

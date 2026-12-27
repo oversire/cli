@@ -56,23 +56,16 @@ func (c *cli) buildCI(ctx context.Context, p *parts) error {
 	}
 	ciIndex := ci.NewIndex(p.feed, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
 	ciIndex.Log = c.log
-	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
-	if err != nil {
-		return err
-	}
-	p.ciBook, p.ciIndex, p.vledger = ciBook, ciIndex, vledger
+	p.ciBook, p.ciIndex, p.vledger = ciBook, ciIndex, verify.NewLedger(p.dbs.core, time.Now)
 	return nil
 }
 
 // buildCIRoutes builds the findings store, the CI logs and the CI routes.
 func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
-	data, ciFwd, store, ciBook, ciIndex, srv := p.data, p.ciFwd, p.store, p.ciBook, p.ciIndex, p.srv
+	ciFwd, store, ciBook, ciIndex, srv := p.ciFwd, p.store, p.ciBook, p.ciIndex, p.srv
 	acts := p.acts
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
-	findings, err := finding.OpenStore(filepath.Join(data, "findings.db"), time.Now)
-	if err != nil {
-		return err
-	}
+	findings := finding.NewStore(p.dbs.core, time.Now)
 	ciLogs := ci.NewLogs(ciBook, ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self)
 	desk := ci.NewDesk(ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self, findings.ActiveCount)
 	srv.Handle(webserver.NewCI(ciIndex, desk, ciLogs).Routes(ciFwd)...)
@@ -161,14 +154,10 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.NewVerifyLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
 	placed := func() { pageSignals.Changed(webserver.SignalVerify) }
 	srv.Handle(webserver.NewVerifyPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
-	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
-	if err != nil {
-		return err
-	}
-	testMaps.CachePath = filepath.Join(data, "testmaps-cache.json")
+	testMaps := testmap.NewBook(p.dbs.core, time.Now)
 	testMaps.Peers = peer.New(&http.Client{Timeout: 30 * time.Second}) // TakeHome reads the old home
 	mapGit := proc.NewGit(c.cmds)
-	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, verifyPeers, peer.NewForwarded(verifyClient))
+	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), p.dbs.core, verifyPeers, peer.NewForwarded(verifyClient))
 	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
 		testmap.NewGraphCache(filepath.Join(data, "testmaps", "graphs"), 10), cfg.Machine(), time.Now)
 	selector.Log = c.log

@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -51,11 +52,7 @@ func TestQuestionLs(t *testing.T) {
 // With no app, the daemon lists and hides the questions, and takes the action of a session result.
 func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ops.Close() })
+	ops := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
 	book := session.NewBook("mbp", "", nil, time.Now)
 	runtime, state, message := agent.RuntimeCLI, session.PhaseDone, "Added it.\n\nShall I go on?"
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Runtime: &runtime, State: &state, LastMessage: &message})

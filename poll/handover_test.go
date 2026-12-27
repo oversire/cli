@@ -3,7 +3,6 @@ package poll_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +10,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -57,7 +58,7 @@ type hand struct {
 }
 
 func newHand(t *testing.T) *hand {
-	return &hand{t: t, book: fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), time.Now),
+	return &hand{t: t, book: fleet.NewLeaseBook(fleettest.DB(t, t.TempDir()), time.Now),
 		bad: map[string]error{}, logins: map[string]*login{}}
 }
 
@@ -175,7 +176,8 @@ func TestHandover(t *testing.T) {
 	polls := func(h *hand) { h.renew(daemonReads); h.start(); h.want("daemon") }
 	for name, f := range map[string]func(t *testing.T, h *hand){
 		"home with no app list": func(t *testing.T, h *hand) {
-			accounts, err := vendors.NewAccounts(vendors.Options{Path: filepath.Join(t.TempDir(), "accounts.json"),
+			_, db := eventstest.OpenCore(t, nil)
+			accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{DB: db,
 				Home: func() bool { return true }})
 			if err != nil {
 				t.Fatal(err)

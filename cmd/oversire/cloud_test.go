@@ -29,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
@@ -264,9 +265,9 @@ func TestCloudStatus(t *testing.T) {
 func testAccount(t *testing.T, hubURL string, client *http.Client) *vendors.Cloud {
 	t.Helper()
 	dir := t.TempDir()
-	rows := eventstest.Open(t, time.Now)
-	account, err := vendors.NewCloud(vendors.CloudOptions{
-		Path:  filepath.Join(dir, "cloud.json"),
+	rows, db := eventstest.OpenCore(t, time.Now)
+	account, err := vendors.NewCloud(t.Context(), vendors.CloudOptions{
+		DB:    db,
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
 		Hub:   hub.Caller{HTTP: client}, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() vendors.CloudLive { return vendors.CloudLive{State: "live"} },
@@ -439,11 +440,7 @@ func TestCloudStateSync(t *testing.T) {
 	data := filepath.Join(dir, "data")
 
 	// The fake cloud: a real store, and the socket of the hints.
-	log, err := fleet.Open(filepath.Join(dir, "cloud.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
 	var mu sync.Mutex
 	var calls []string
 	var sock *websocket.Conn

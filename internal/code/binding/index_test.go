@@ -1,13 +1,16 @@
 package binding
 
 import (
+	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -87,7 +90,7 @@ func TestIndexReadsShowEachChange(t *testing.T) {
 		want   []string
 	}{
 		{"start", func() error { return nil }, []string{"P-2"}},
-		{"push", func() error { return x.Put([]WorktreeBinding{one}) }, []string{"P-1", "P-2"}},
+		{"push", func() error { return x.Put(t.Context(), []WorktreeBinding{one}) }, []string{"P-1", "P-2"}},
 		{"apply", func() error { x.Apply([]fleet.StoreOp{put(three)}); return nil }, []string{"P-1", "P-2", "P-3"}},
 		{"load", func() error { return x.Load(recs{"P-3": raw}) }, []string{"P-1", "P-3"}},
 	} {
@@ -99,6 +102,93 @@ func TestIndexReadsShowEachChange(t *testing.T) {
 			t.Errorf("%s: keys = %v, want %v", c.name, keys(got), c.want)
 		}
 		clear(got) // a caller owns its list
+	}
+}
+
+func newDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// kept is the index of a daemon that starts on db.
+func kept(t *testing.T, db *store.DB) *Index {
+	t.Helper()
+	x := NewIndex("mbp", nil)
+	x.Keep(t.Context(), db)
+	return x
+}
+
+// A restart gives the bindings of the last PUT: each change and each removal is kept.
+func TestKeptBindingsFollowEachPut(t *testing.T) {
+	db := newDB(t)
+	x := kept(t, db)
+	one, two := bind("P-1", "mbp", ".wt/p-1", "", WorktreeOwn), bind("P-2", "mbp", ".wt/p-2", "", WorktreeOwn)
+	moved := bind("P-2", "mini", ".wt/moved", "", WorktreeOwn)
+	for _, c := range []struct {
+		name string
+		put  []WorktreeBinding
+	}{
+		{"two", []WorktreeBinding{one, two}},
+		{"a change and a removal", []WorktreeBinding{moved}},
+		{"the same again", []WorktreeBinding{moved}},
+		{"back", []WorktreeBinding{one, two}},
+		{"none", []WorktreeBinding{}},
+	} {
+		if err := x.Put(t.Context(), c.put); err != nil {
+			t.Fatal(err)
+		}
+		if got := kept(t, db).All(); !slices.Equal(got, c.put) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+}
+
+func TestMoveState(t *testing.T) {
+	page := func(bs ...WorktreeBinding) []byte {
+		body, err := json.Marshal(WorktreeBindingsPage{Bindings: bs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	one, bad := bind("P-1", "mbp", ".wt/p-1", "", WorktreeOwn), bind("P-2", "mbp", "../x", "", WorktreeOwn)
+	for _, c := range []struct {
+		name string
+		old  []byte // nil: no old file
+		want []string
+	}{
+		{"the old file", page(one, bad), []string{"P-1"}},
+		{"no old file", nil, []string{}},
+		{"a damaged file", []byte("{"), []string{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			data, db, ctx := t.TempDir(), newDB(t), context.Background()
+			start := func(old []byte) []string {
+				if old != nil {
+					if err := os.WriteFile(filepath.Join(data, "worktree-bindings.json"), old, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := MoveState(ctx, data, db); err != nil {
+					t.Fatal(err)
+				}
+				return keys(kept(t, db).All())
+			}
+			if got := start(c.old); !slices.Equal(got, c.want) {
+				t.Fatalf("%v", got)
+			}
+			// A second start copies nothing: a change of the old file has no effect.
+			if c.old != nil {
+				if got := start(page(bind("Q-1", "mbp", ".wt/q-1", "", WorktreeOwn))); !slices.Equal(got, c.want) {
+					t.Fatalf("second start: %v", got)
+				}
+			}
+		})
 	}
 }
 

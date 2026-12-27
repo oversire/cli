@@ -28,6 +28,7 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	agentwire "github.com/trebi-ai/agent-wire"
 
@@ -50,6 +51,7 @@ const (
 // aiServe is what the AI engine and its jobs need from the daemon (OVERSIRE-1186).
 type aiServe struct {
 	data, goos string
+	db         *corestore.DB
 	machine    func() string
 	device     func() string // the writer of the store ops
 	settings   *settings.Book
@@ -68,9 +70,9 @@ type aiServe struct {
 
 // serveAI adds the AI engine, its actions and its route. It gives the cause job of a failed run, and what the
 // other jobs of the daemon need.
-func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
-	client := ai.New(ai.Options{
-		Path: filepath.Join(d.data, "ai.json"), Settings: d.settings,
+func (c *cli) serveAI(ctx context.Context, d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
+	client := ai.New(ctx, ai.Options{
+		DB: d.db, Settings: d.settings,
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
 		// A redirect can take the key to another host.
 		Key:   aiapi.New(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}),
@@ -361,7 +363,7 @@ func (c *cli) buildAI(ctx context.Context, p *parts) error {
 	cfg, data, probe, rows, goos, oplog := p.cfg, p.data, p.probe, p.rows, p.goos, p.oplog
 	accLedger, device, keeper, prefs, srv, acts := p.accLedger, p.device, p.keeper, p.prefs, p.srv, p.acts
 	vendorAccounts, ciLogs := p.vendorAccounts, p.ciLogs
-	aiClient, cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+	aiClient, cause, jobOptions := c.serveAI(ctx, aiServe{data: data, goos: goos, db: p.dbs.core, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: p.poller, jobs: p.ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
 	acts.Add(work.NewDrafts(p.board, jobOptions.AI).Actions()...)

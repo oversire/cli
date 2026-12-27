@@ -5,13 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // HolderDaemon is the holder of the automations lease of the home daemon.
@@ -30,7 +29,7 @@ type KeeperOptions struct {
 	Home   func() string // the home machine of the group
 	Self   string        // this machine
 	Remote Remote        // of TakeHome
-	Path   string        // the file of the mark
+	DB     *store.DB     // of the mark
 	// NoHome is why this machine runs nothing as home, also when the group names it (Windows). Empty: it can.
 	NoHome string
 	Log    *slog.Logger
@@ -64,8 +63,11 @@ func NewKeeper(o KeeperOptions) *Keeper {
 		o.Log = slog.Default()
 	}
 	k := &Keeper{o: o, wake: make(chan struct{}, 1)}
-	_, err := os.Stat(o.Path)
-	k.marked = err == nil
+	marks, err := o.DB.Docs(markKind).All(context.Background())
+	if err != nil {
+		o.Log.Warn("automations: read the mark", "err", err)
+	}
+	k.marked = len(marks) > 0
 	last, ok := o.Book.Last(LeaseAutomations)
 	switch {
 	case ok && last.Holder != HolderDaemon:
@@ -244,7 +246,7 @@ func (k *Keeper) isMarked() bool {
 }
 
 func (k *Keeper) markLocked(by string) error {
-	if err := config.WriteJSON(k.o.Path, mark{At: k.o.Book.clock().UTC(), By: by}); err != nil {
+	if err := k.o.DB.Docs(markKind).Put(context.Background(), markID, mark{At: k.o.Book.clock().UTC(), By: by}); err != nil {
 		return err
 	}
 	k.marked = true
@@ -252,7 +254,7 @@ func (k *Keeper) markLocked(by string) error {
 }
 
 func (k *Keeper) unmarkLocked() {
-	if err := os.Remove(k.o.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := k.o.DB.Docs(markKind).Delete(context.Background(), markID); err != nil {
 		k.o.Log.Warn("automations: clear the mark", "err", err)
 	}
 	k.marked = false

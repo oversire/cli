@@ -125,8 +125,9 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	srv := g.cloud.serve(t)
 	log := slog.New(slog.NewTextHandler(&lockedWriter{b: g.log}, nil))
 	dir := t.TempDir()
-	account, err := vendors.NewCloud(vendors.CloudOptions{
-		Path:  filepath.Join(dir, "cloud.json"),
+	_, db := eventstest.OpenCore(t, nil)
+	account, err := vendors.NewCloud(t.Context(), vendors.CloudOptions{
+		DB:    db,
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
 		Hub:   hub.Caller{HTTP: srv.Client()}, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() vendors.CloudLive { return vendors.CloudLive{} },

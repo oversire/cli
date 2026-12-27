@@ -14,9 +14,6 @@ import (
 // The repo settings live in the test map book (testmap.Book.Settings). The ledger answers which CI jobs a tree covers
 // and keeps the commit statuses that the daemons posted.
 
-const statusesSchema = `CREATE TABLE IF NOT EXISTS statuses (repo TEXT NOT NULL, sha TEXT NOT NULL, job TEXT NOT NULL, body TEXT NOT NULL,
-	at INTEGER NOT NULL, PRIMARY KEY (repo, sha, job));`
-
 // coverEntry is one command of a job cover: [<path>:]<command line>.
 type coverEntry struct{ path, command string }
 
@@ -58,7 +55,7 @@ func (c coverEntry) matches(r checks.VerifyRun) bool {
 
 // fullPasses gives the passed full runs of repo on tree, newest first.
 func (l *Ledger) fullPasses(ctx context.Context, repo, tree string) ([]checks.VerifyRun, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE repo = ? AND state = ? AND json_extract(body, '$.tree') = ?
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT body FROM verify_runs WHERE repo = ? AND state = ? AND json_extract(body, '$.tree') = ?
 		ORDER BY ended DESC, id DESC`, repo, string(checks.VerifyPassed), tree)
 	if err != nil {
 		return nil, err
@@ -158,7 +155,7 @@ func (l *Ledger) AddStatus(ctx context.Context, s checks.VerifyStatus) (added bo
 	if err != nil {
 		return false, err
 	}
-	res, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO statuses (repo, sha, job, body, at) VALUES (?, ?, ?, ?, ?)`,
+	res, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO verify_statuses (repo, sha, job, body, at) VALUES (?, ?, ?, ?, ?)`,
 		s.Repo, s.SHA, s.Job, string(body), s.At.UnixMilli())
 	if err != nil {
 		return false, err
@@ -169,7 +166,7 @@ func (l *Ledger) AddStatus(ctx context.Context, s checks.VerifyStatus) (added bo
 
 // Statuses gives the records of a commit, by job.
 func (l *Ledger) Statuses(ctx context.Context, repo, sha string) ([]checks.VerifyStatus, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT body FROM statuses WHERE repo = ? AND sha = ? ORDER BY job`, repo, sha)
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT body FROM verify_statuses WHERE repo = ? AND sha = ? ORDER BY job`, repo, sha)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +187,6 @@ func (l *Ledger) Statuses(ctx context.Context, repo, sha string) ([]checks.Verif
 }
 
 func (l *Ledger) pruneStatuses(ctx context.Context, before time.Time) error {
-	_, err := l.db.ExecContext(ctx, `DELETE FROM statuses WHERE at < ?`, before.UnixMilli())
+	_, err := l.db.ExecContext(ctx, `DELETE FROM verify_statuses WHERE at < ?`, before.UnixMilli())
 	return err
 }

@@ -1,21 +1,19 @@
 package testmap
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // Home finds the home of the group. group.Store implements it.
@@ -40,79 +38,64 @@ const (
 	maxHomeReply  = 32 << 20
 	// The module does not import net/http.
 	statusConflict = 409
+	// cacheKind is the kind of the map cache: one document for each repo.
+	cacheKind = "checks.testmap.cache"
 )
 
-// Client reads and writes the maps of home from each daemon. It keeps the maps that it read in a cache file,
+// Client reads and writes the maps of home from each daemon. It keeps the maps that it read in a cache in core.db,
 // so a daemon that cannot reach home still selects tests.
 // On home it reads the book, and it writes through the loopback routes, so each write gives its event.
 type Client struct {
 	home   Home
 	book   *Book
 	local  string
-	cache  string
+	cache  *store.Docs
 	peers  Peers // for the daemon of this machine
 	member Peers // for a different home: it marks each call as forwarded
-
-	mu sync.Mutex
 }
 
 // NewClient makes a client. book is nil on a daemon that is never home. local is the loopback base of this daemon.
-// cachePath is <data>/testmaps-cache.json. forwarded sends the calls of a member.
-func NewClient(home Home, book *Book, local, cachePath string, peers, forwarded Peers) *Client {
-	return &Client{home: home, book: book, local: local, cache: cachePath, peers: peers, member: forwarded}
+// db keeps the map cache. forwarded sends the calls of a member.
+func NewClient(home Home, book *Book, local string, db *store.DB, peers, forwarded Peers) *Client {
+	return &Client{home: home, book: book, local: local, cache: db.Docs(cacheKind), peers: peers, member: forwarded}
 }
 
-type cacheFile struct {
-	Maps map[string]checks.TestMap `json:"maps"`
-}
-
-func (c cacheFile) maps() []checks.TestMap {
+// cachedMaps gives the maps of the cache, sorted by repo.
+func cachedMaps(ctx context.Context, cache *store.Docs) ([]checks.TestMap, error) {
+	docs, err := cache.All(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []checks.TestMap
-	for _, m := range c.Maps {
-		out = append(out, m)
+	for _, d := range docs {
+		var m checks.TestMap
+		if json.Unmarshal(d.Body, &m) == nil {
+			out = append(out, m)
+		}
 	}
-	slices.SortFunc(out, func(a, b checks.TestMap) int { return strings.Compare(a.Repo, b.Repo) })
-	return out
+	return out, nil
 }
 
-func readCache(path string) cacheFile {
-	c := cacheFile{Maps: map[string]checks.TestMap{}}
-	if path == "" {
-		return c
-	}
-	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &c)
-	}
-	if c.Maps == nil {
-		c.Maps = map[string]checks.TestMap{}
-	}
-	return c
-}
-
-func (c *Client) remember(m checks.TestMap) {
-	if c.cache == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	f := readCache(c.cache)
-	f.Maps[m.Repo] = m
-	data, err := json.Marshal(f)
+// remember keeps m in the cache. It writes only a map that changed. A cache that cannot be written stays as it is.
+func (c *Client) remember(ctx context.Context, m checks.TestMap) {
+	ctx = context.WithoutCancel(ctx)
+	body, err := json.Marshal(m)
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(c.cache), 0o700)
-	tmp := c.cache + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		_ = os.Rename(tmp, c.cache)
+	var old json.RawMessage
+	if _, err := c.cache.Get(ctx, m.Repo, &old); err == nil && bytes.Equal(old, body) {
+		return
+	}
+	if err := c.cache.Put(ctx, m.Repo, json.RawMessage(body)); err != nil {
+		slog.WarnContext(ctx, "testmap: cannot keep the map", "repo", m.Repo, "err", err)
 	}
 }
 
-func (c *Client) cached(repo string) (checks.TestMap, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	m, ok := readCache(c.cache).Maps[repo]
-	return m, ok
+func (c *Client) cached(ctx context.Context, repo string) (checks.TestMap, bool) {
+	var m checks.TestMap
+	ok, err := c.cache.Get(context.WithoutCancel(ctx), repo, &m)
+	return m, ok && err == nil
 }
 
 // Map gives the map of repo. When home does not answer, it gives the cached map.
@@ -120,7 +103,7 @@ func (c *Client) Map(ctx context.Context, repo string) (checks.TestMap, bool, er
 	if _, _, self := c.home.MirrorHome(); self && c.book != nil {
 		m, ok, err := c.book.Map(repo)
 		if err == nil && ok {
-			c.remember(m)
+			c.remember(ctx, m)
 		}
 		return m, ok, err
 	}
@@ -128,14 +111,14 @@ func (c *Client) Map(ctx context.Context, repo string) (checks.TestMap, bool, er
 	err := c.do(ctx, "GET", "/v1/test-maps", url.Values{"repo": {repo}}, nil, &page)
 	if err != nil {
 		if Offline(err) {
-			m, ok := c.cached(repo)
+			m, ok := c.cached(ctx, repo)
 			return m, ok, nil
 		}
 		return checks.TestMap{}, false, err
 	}
 	for _, v := range page.Maps {
 		if v.Repo == repo {
-			c.remember(v.TestMap)
+			c.remember(ctx, v.TestMap)
 			return v.TestMap, true, nil
 		}
 	}
@@ -157,7 +140,7 @@ func (c *Client) Create(ctx context.Context, m checks.TestMap) (checks.TestMap, 
 	if err != nil {
 		return checks.TestMap{}, err
 	}
-	c.remember(out)
+	c.remember(ctx, out)
 	return out, nil
 }
 

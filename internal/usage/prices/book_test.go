@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
 )
@@ -110,11 +111,7 @@ func newBook(t *testing.T, accounts ...string) *bookFixture {
 	t.Helper()
 	f := &bookFixture{events: &fakeEvents{}, usage: &fakeUsage{}, zone: berlin(t)}
 	f.now = day("2026-12-14 12:00", f.zone)
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), fleet.Shapes{}, func() time.Time { return f.now })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { log.Close() })
+	log := fleettest.Records(t, t.TempDir(), fleet.Shapes{}, func() time.Time { return f.now })
 	f.log = log
 	var views fakeAccounts
 	for _, a := range accounts {

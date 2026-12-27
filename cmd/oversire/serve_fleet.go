@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	corestore "github.com/oversire/cli/internal/core/store"
 	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 
@@ -31,7 +32,7 @@ import (
 
 // buildFleet builds the group store, its joins and syncer, the home store and the CI forward.
 func (c *cli) buildFleet(ctx context.Context, p *parts) error {
-	cfg, data, pageSignals, serveCfg, updates, capt := p.cfg, p.data, p.pageSignals, p.serveCfg, p.updates, p.capt
+	cfg, pageSignals, serveCfg, updates, capt := p.cfg, p.pageSignals, p.serveCfg, p.updates, p.capt
 	orcaCLI := p.orcaCLI
 	tailnet := webserver.NewTailnet(c.cmds)
 	// A home override can run more daemons on one machine. Each keeps its group secret in its own folder.
@@ -80,10 +81,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if serveCfg.UseTailscale() {
 		syncer.WithSelfAddrs(tailnet.Addrs)
 	}
-	oplog, err := fleet.Open(filepath.Join(data, "store.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		return err
-	}
+	oplog := fleet.NewRecords(p.dbs.core, webserver.RecordShapes(), time.Now)
 	ciClient := &http.Client{Timeout: 330 * time.Second}
 	ciFwd := webserver.NewForward(store, ciClient)
 	p.tailnet, p.goos, p.store, p.noHome, p.inHome, p.isHome = tailnet, goos, store, noHome, inHome, isHome
@@ -93,12 +91,12 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 
 // buildKeeper builds the lease book, the keeper and the routes of the store records.
 func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
-	cfg, data, inHome, noHome, oplog, store := p.cfg, p.data, p.inHome, p.noHome, p.oplog, p.store
-	leases := fleet.NewLeaseBook(filepath.Join(data, "leases.json"), time.Now)
+	cfg, inHome, noHome, oplog, store := p.cfg, p.inHome, p.noHome, p.oplog, p.store
+	leases := fleet.NewLeaseBook(p.dbs.core, time.Now)
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
-		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient), Log: c.log})
+		Self: cfg.Machine(), DB: p.dbs.core, Remote: peer.New(http.DefaultClient), Log: c.log})
 	storeTaker := fleet.NewRecordTaker(oplog, peer.New(http.DefaultClient), c.log)
 	p.leases, p.keeper, p.storeTaker = leases, keeper, storeTaker
 	return nil
@@ -121,7 +119,7 @@ func (c *cli) buildCloud(ctx context.Context, p *parts) error {
 	desk, cloudHints, hookPlan, plan := p.desk, p.cloudHints, p.hookPlan, p.plan
 	var err error
 	var stateSync *fleet.CloudSync
-	stateSync, p.webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+	stateSync, p.webhooks, err = c.serveCloud(ctx, cloudServe{db: p.dbs.core, data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if inHome() {
 				return true, store.Self().Machine
@@ -144,6 +142,7 @@ const cloudService = "oversire.cloud"
 
 // cloudServe is what the sign-in of this machine to OverSire Cloud needs from the daemon (OVERSIRE-1279).
 type cloudServe struct {
+	db                         *corestore.DB
 	data, goos, machine, human string
 	home                       func() (self bool, name string)
 	rows                       vendors.CloudRows
@@ -161,7 +160,7 @@ type cloudServe struct {
 
 // serveCloud adds the sign-in, its actions and its routes, and gives it to the hints and to the state sync.
 // It also makes the keeper of the webhooks.
-func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error) {
+func (c *cli) serveCloud(ctx context.Context, d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error) {
 	// A redirect can take a pairing code or a token to another host.
 	client := &http.Client{Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -177,8 +176,8 @@ func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error)
 		return repos, workspaces
 	}
 	var stateSync *fleet.CloudSync
-	account, err := vendors.NewCloud(vendors.CloudOptions{
-		Path:  filepath.Join(d.data, "cloud.json"),
+	account, err := vendors.NewCloud(ctx, vendors.CloudOptions{
+		DB:    d.db,
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
 		Hub:   hub.Caller{HTTP: client},
 		Home:  d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,
@@ -200,7 +199,7 @@ func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	stateSync = fleet.NewCloudSync(fleet.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
+	stateSync = fleet.NewCloudSync(fleet.CloudOptions{Log: d.store, DB: d.db,
 		Account: account.Client, Remote: peer.New(client), Now: time.Now, Logger: c.log})
 	d.acts.Add(webserver.CloudActions(account)...)
 	d.srv.Handle(webserver.CloudRoutes(account)...)
