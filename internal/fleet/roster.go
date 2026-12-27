@@ -718,8 +718,8 @@ func (s *Roster) Rekey() (secret string, ok bool) {
 	return base64.StdEncoding.EncodeToString(s.key), true
 }
 
-// TakeRekey takes the new secret that the member from pushed after its rotate.
-func (s *Roster) TakeRekey(from, secret string) error {
+// TakeRekey takes the new secret that the member from pushed after its rotate. token is the credential of its call.
+func (s *Roster) TakeRekey(from, token, secret string) error {
 	key, err := base64.StdEncoding.DecodeString(secret)
 	if err != nil || len(key) != keySize {
 		return errors.New("group: the secret is not valid")
@@ -735,11 +735,15 @@ func (s *Roster) TakeRekey(from, secret string) error {
 	if s.rekeying && from > s.self.Machine {
 		return ErrConflict
 	}
-	old := s.key
-	s.prev, s.key, s.rekeying = old, key, false
-	s.prevUntil = s.clock().Add(RotateGrace)
+	old, prev, until := s.key, s.prev, s.prevUntil
+	s.key, s.rekeying = key, false
+	// A sender signs with its previous secret first. When that is also the previous one here, the sender never had the
+	// current one: two machines rotated, and the current one lost. The secret before it stays.
+	if !s.signedWithPrevLocked(token) {
+		s.prev, s.prevUntil = old, s.clock().Add(RotateGrace)
+	}
 	if err := s.saveKeysLocked(); err != nil {
-		s.key, s.prev = old, nil
+		s.key, s.prev, s.prevUntil = old, prev, until
 		return err
 	}
 	s.notifyLocked()
@@ -813,6 +817,12 @@ func (s *Roster) signedLocked(body string, sum []byte) bool {
 		good = hmac.Equal(sum, sign(s.prev, body)) || good
 	}
 	return good
+}
+
+// signedWithPrevLocked is true when the previous secret, in its grace time, signed token.
+func (s *Roster) signedWithPrevLocked(token string) bool {
+	body, sum, _, ok := parseToken(token)
+	return ok && s.prev != nil && s.clock().Before(s.prevUntil) && hmac.Equal(sum, sign(s.prev, body))
 }
 
 // payload is the JSON part of a credential.

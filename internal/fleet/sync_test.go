@@ -758,3 +758,32 @@ func bareOrder(t *testing.T, n *node) int {
 	t.Fatal("no take-home route")
 	return 0
 }
+
+// Two machines rotate the secret within the grace time, and the lower name wins. The first token of each member, which
+// some calls use alone, then works on each other member, also when a member took the refused secret.
+func TestRotateOnTwoMachines(t *testing.T) {
+	for name, firstRound := range map[string][]int{"the winner pushes first": {0, 1, 2}, "the loser pushes first": {1, 0, 2}} {
+		t.Run(name, func(t *testing.T) {
+			clock := newClock()
+			nodes := []*node{newNode(t, "a", clock), newNode(t, "b", clock), newNode(t, "c", clock)}
+			join(t, nodes[0], nodes[1])
+			join(t, nodes[0], nodes[2])
+			rounds(t.Context(), 2, nodes...)
+			for _, n := range nodes[:2] {
+				clock.Add(time.Minute)
+				n.local(t, http.MethodPost, "/v1/group/rotate", map[string]any{}, nil)
+			}
+			for _, i := range firstRound {
+				rounds(t.Context(), 1, nodes[i])
+			}
+			rounds(t.Context(), 1, nodes...)
+			for _, from := range nodes {
+				for _, to := range nodes {
+					if _, ok := to.store.Verify(from.store.Tokens()[0]); !ok {
+						t.Errorf("%s refuses the first token of %s", to.name, from.name)
+					}
+				}
+			}
+		})
+	}
+}
