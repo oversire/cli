@@ -62,13 +62,13 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
 	h.book = session.NewBook("mbp", filepath.Join(dir, "sessions.json"), noHints{}, h.Now)
 	rows := eventstest.Open(t, h.Now)
-	mirrors, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
+	telemetry, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { mirrors.Close() })
+	t.Cleanup(func() { telemetry.Close() })
 	h.rows = rows
-	feed := docs.New(docs.Config{DB: mirrors, Changed: func() {}, Log: quiet})
+	feed := docs.New(docs.Config{DB: telemetry, Changed: func() {}, Log: quiet})
 	item := func(id, key, status string) provider.Item {
 		return provider.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
 	}

@@ -107,7 +107,7 @@ func (b *Book) PutJobs(repo, run string, attempt int, jobs []checks.CIJob) error
 	return tx.Commit()
 }
 
-// PutHistoryDay notes that a `ciHistory` doc of the day exists. A day is final when all its docs are final.
+// PutHistoryDay notes that a `checks.history` doc of the day exists. A day is final when all its docs are final.
 func (b *Book) PutHistoryDay(repo, day string, final bool, part int) error {
 	if part > 0 {
 		_, err := b.db.Exec(`UPDATE history_days SET final = final AND ? WHERE repo = ? AND day = ?`, final, repo, day)

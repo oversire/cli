@@ -649,7 +649,7 @@
     },
     "CIPullRef": {
       "additionalProperties": true,
-      "description": "The fields of a ChangeRequest in a `prs` doc that the daemon reads to resolve #123. The doc has more fields.",
+      "description": "The fields of a ChangeRequest in a `code.prs` doc that the daemon reads to resolve #123. The doc has more fields.",
       "properties": {
         "headRefName": {
           "type": "string"

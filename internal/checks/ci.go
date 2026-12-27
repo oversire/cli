@@ -116,7 +116,7 @@ type CIRunsDoc struct {
 	Runs []CIRun `json:"runs"`
 }
 
-// The fields of a ChangeRequest in a `prs` doc that the daemon reads to resolve #123. The doc has more fields.
+// The fields of a ChangeRequest in a `code.prs` doc that the daemon reads to resolve #123. The doc has more fields.
 //
 //contract:ci open
 type CIPullRef struct {

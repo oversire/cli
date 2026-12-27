@@ -80,7 +80,7 @@ type KeeperConfig struct {
 	Log          *slog.Logger
 }
 
-// Keepers keeps the ciJobs, ciChecks, ciState and ciHistory documents.
+// Keepers keeps the jobs, commit, state and history documents of the CI.
 type Keepers struct {
 	c KeeperConfig
 

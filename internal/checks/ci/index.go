@@ -380,7 +380,7 @@ func (x *Index) fullSHA(repo string, runs []checks.CIRun, prefix string) (string
 	return "", false
 }
 
-// JobsDoc gives the ciJobs doc of one attempt of a run.
+// JobsDoc gives the jobs document of one attempt of a run.
 func (x *Index) JobsDoc(repo, run string, attempt int) (checks.CIJobsDoc, bool) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
@@ -647,7 +647,7 @@ func (x *Index) Failures(repo, id string, att int) (checks.CIFailuresAnswer, err
 	return checks.CIFailuresAnswer{Repo: repo, Run: id, Attempt: att, Failures: f, CIFreshness: x.Freshness(repo)}, nil
 }
 
-// putHistory writes the runs and the jobs of a `ciHistory` doc to the Book. The doc id tells the part of a large day.
+// putHistory writes the runs and the jobs of a `checks.history` doc to the Book. The doc id tells the part of a large day.
 func (x *Index) putHistory(d checks.CIHistoryDoc, id string) error {
 	runs := make([]checks.CIRun, len(d.Runs))
 	for i, e := range d.Runs {

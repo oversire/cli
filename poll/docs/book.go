@@ -479,7 +479,7 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provid
 	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
 }
 
-// Polled keeps the time and the budget of a repo. The CI keepers make the ciState doc from them.
+// Polled keeps the time and the budget of a repo. The CI keepers make the checks.state doc from them.
 func (b *Book) Polled(repo string, at time.Time, budget *wire.CIBudget) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -14,7 +14,7 @@ import (
 const (
 	// stateEvery is the shortest time between two writes that change only the times.
 	stateEvery = time.Minute
-	stateID    = "home" // the id of the one ciState document
+	stateID    = "home" // the id of the one checks.state document
 )
 
 type stateKeeper struct {
