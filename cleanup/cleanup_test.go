@@ -166,14 +166,14 @@ func TestCleanerRunSafety(t *testing.T) {
 			r.git(r.main, "merge", "-q", "fake-1/door")
 		}, line: tree, want: "1 commit not in main."},
 		{name: "an open sub-item in the parent group", change: func(r *rig) {
-			r.must(r.index.Put([]wire.WorktreeBinding{{Key: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.wt, Branch: "b", Mode: wire.WorktreeOwn},
+			r.must(r.index.Put(context.Background(), []wire.WorktreeBinding{{Key: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.wt, Branch: "b", Mode: wire.WorktreeOwn},
 				{Key: "FAKE-4", Parent: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.wt, Branch: "b", Mode: wire.WorktreeParent}}))
 		}, line: tree, want: "FAKE-4 is not finished."},
 		{name: "the workspace is now a main checkout", change: func(r *rig) { r.mbp.spaces[0].Kind = wire.KindMain }, line: tree,
 			want: "It is a main checkout."},
 		{name: "nothing changed: worktree group", line: group},
 		{name: "an open sub-item of a worktree group", change: func(r *rig) {
-			r.must(r.index.Put([]wire.WorktreeBinding{
+			r.must(r.index.Put(context.Background(), []wire.WorktreeBinding{
 				{Key: "FAKE-4", Parent: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.group, Branch: "b", Mode: wire.WorktreeParent}}))
 		}, line: group, want: "FAKE-4 is not finished."},
 		{name: "force: a changed worktree group stays", change: func(r *rig) { r.write(filepath.Join(r.group, "fake"), "new.txt") }, line: group,

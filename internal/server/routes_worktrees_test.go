@@ -13,6 +13,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 )
@@ -78,9 +79,13 @@ func TestBindingsRoute(t *testing.T) {
 }
 
 func TestPushedBindingsAreKeptAndTheHomeWins(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worktree-bindings.json")
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 	x := bindingIndex(t, worktreeBinding("A-1", ".wt/a-1", ""))
-	x.Keep(path)
+	x.Keep(t.Context(), db)
 	page, _ := json.Marshal(binding.WorktreeBindingsPage{Bindings: []binding.WorktreeBinding{
 		worktreeBinding("A-1", ".wt/other", ""),
 		worktreeBinding("A-2", ".wt/a-2", "A-1"),
@@ -101,7 +106,7 @@ func TestPushedBindingsAreKeptAndTheHomeWins(t *testing.T) {
 		t.Fatal(keys)
 	}
 	again := binding.NewIndex("mbp", nil)
-	again.Keep(path)
+	again.Keep(t.Context(), db)
 	if _, ok := again.Get("A-2"); !ok {
 		t.Fatal("a restart lost the pushed bindings")
 	}

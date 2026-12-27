@@ -26,10 +26,10 @@ import (
 
 // buildBindings builds the worktree bindings and the subscriber of the store ops.
 func (c *cli) buildBindings(ctx context.Context, p *parts) error {
-	cfg, data, pageSignals, oplog, store, syncer := p.cfg, p.data, p.pageSignals, p.oplog, p.store, p.syncer
+	cfg, pageSignals, oplog, store, syncer := p.cfg, p.pageSignals, p.oplog, p.store, p.syncer
 	secretHome, pricesBook := p.secretHome, p.pricesBook
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
-	bindings.Keep(filepath.Join(data, "worktree-bindings.json"))
+	bindings.Keep(ctx, p.dbs.core)
 	if err := bindings.Load(oplog); err != nil {
 		c.log.Warn("worktree bindings", "err", err)
 	}
