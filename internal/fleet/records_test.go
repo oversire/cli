@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 )
 
 var start = time.Date(2026, 10, 22, 10, 0, 0, 0, time.UTC)
@@ -41,12 +41,7 @@ func hlc(ms int64, counter int, device string) string {
 
 func openLog(t *testing.T, shapes fleet.Shapes) *fleet.Records {
 	t.Helper()
-	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), shapes, func() time.Time { return start })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	return l
+	return fleettest.Records(t, t.TempDir(), shapes, func() time.Time { return start })
 }
 
 func mustApply(t *testing.T, l *fleet.Records, ops ...fleet.StoreOp) fleet.StoreApplyResult {
@@ -238,32 +233,11 @@ func TestHLCOrder(t *testing.T) {
 }
 
 func TestReopenKeepsTheLog(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "store.db")
-	l, err := fleet.Open(path, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustApply(t, l, storeOp(t, "put.json"))
-	l.Close()
-	l, err = fleet.Open(path, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
+	dir := t.TempDir()
+	mustApply(t, fleettest.Records(t, dir, nil, nil), storeOp(t, "put.json"))
+	l := fleettest.Records(t, dir, nil, nil)
 	if l.Head() != 1 || len(mustPull(t, l, 0, 0).Ops) != 1 {
 		t.Fatal("lost the log")
-	}
-}
-
-func TestOpenMakesTheFolder(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "share", "oversire")
-	l, err := fleet.Open(filepath.Join(dir, "store.db"), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.Close()
-	if st, err := os.Stat(dir); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o700) {
-		t.Fatalf("folder: %v %v", st, err)
 	}
 }
 

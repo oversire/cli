@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -110,7 +109,7 @@ func (h homeFolder) stopped(ctx context.Context) error {
 type ticketData struct {
 	core, telemetry *corestore.DB
 	tickets         *tracker.Store
-	records         *fleet.Records // nil when the home has none
+	records         *fleet.Records
 }
 
 func openData(ctx context.Context, data string) (_ *ticketData, err error) {
@@ -135,21 +134,15 @@ func openData(ctx context.Context, data string) (_ *ticketData, err error) {
 	if err = d.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
 	}
-	path := filepath.Join(data, "store.db")
-	switch _, err = os.Stat(path); {
-	case errors.Is(err, fs.ErrNotExist):
-		return d, nil
-	case err == nil:
-		d.records, err = fleet.Open(path, webserver.RecordShapes(), time.Now)
+	if err = fleet.MoveState(ctx, data, d.core); err != nil {
+		return nil, err
 	}
-	return d, err
+	d.records = fleet.NewRecords(d.core, webserver.RecordShapes(), time.Now)
+	return d, nil
 }
 
 func (d *ticketData) close() error {
 	var errs []error
-	if d.records != nil {
-		errs = append(errs, d.records.Close())
-	}
 	for _, db := range []*corestore.DB{d.telemetry, d.core} {
 		if db != nil {
 			errs = append(errs, db.Close())
@@ -420,17 +413,20 @@ func (l *Load) Check(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	var records *fleet.Records
-	snapshot := filepath.Join(dir, "store.db")
-	if err := snapshotDatabase(ctx, filepath.Join(home.data, "store.db"), snapshot); err != nil {
-		return err
-	}
-	if _, err := os.Stat(snapshot); err == nil {
-		if records, err = fleet.Open(snapshot, webserver.RecordShapes(), time.Now); err != nil {
+	for _, name := range []string{"core.db", "store.db"} {
+		if err := snapshotDatabase(ctx, filepath.Join(home.data, name), filepath.Join(dir, name)); err != nil {
 			return err
 		}
-		defer func() { err = errors.Join(err, records.Close()) }()
 	}
+	db, err := corestore.Open(ctx, filepath.Join(dir, "core.db"))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if err := fleet.MoveState(ctx, dir, db); err != nil {
+		return err
+	}
+	records := fleet.NewRecords(db, webserver.RecordShapes(), time.Now)
 	rewrite := newRewriter(moved, ids)
 	if err := openOrders(records, rewrite); err != nil {
 		return err

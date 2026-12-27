@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,14 +13,16 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 
 	webserver "github.com/oversire/cli/internal/server"
 )
 
-// keeperRig is a machine mbp with its lease book. A restart keeps the files of dir.
+// keeperRig is a machine mbp with its lease book. A restart keeps the state of db.
 type keeperRig struct {
-	dir            string
+	db             *store.DB
 	book           *fleet.LeaseBook
 	k              *fleet.Keeper
 	away, used     bool // not home; an app used this home before
@@ -29,12 +30,12 @@ type keeperRig struct {
 	started, ended atomic.Int32
 }
 
-func newKeeperRig(t *testing.T) *keeperRig { return &keeperRig{dir: t.TempDir()} }
+func newKeeperRig(t *testing.T) *keeperRig { return &keeperRig{db: fleettest.DB(t, t.TempDir())} }
 
 // boot makes the book and the keeper, as a start of the daemon.
 func (r *keeperRig) boot() *fleet.Keeper {
-	r.book = fleet.NewLeaseBook(filepath.Join(r.dir, "leases.json"), time.Now)
-	r.k = fleet.NewKeeper(fleet.KeeperOptions{Book: r.book, Self: "mbp", Remote: peer.New(http.DefaultClient), Path: filepath.Join(r.dir, "owner.json"), NoHome: r.noHome,
+	r.book = fleet.NewLeaseBook(r.db, time.Now)
+	r.k = fleet.NewKeeper(fleet.KeeperOptions{Book: r.book, Self: "mbp", Remote: peer.New(http.DefaultClient), DB: r.db, NoHome: r.noHome,
 		IsHome: func() bool { return !r.away }, Home: func() string { return "mbp" }, Fresh: func() bool { return !r.used },
 		Log: slog.New(slog.DiscardHandler),
 	}).WithStart(func(context.Context) { r.started.Add(1) }).WithRun(func(ctx context.Context) error {

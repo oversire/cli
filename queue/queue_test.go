@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -260,9 +261,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
 		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
-	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), webserver.RecordShapes(), clock)
-	must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, r.dir, webserver.RecordShapes(), clock)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(r.dir, "settings.json"), Machine: "mbp", Rows: r.rows})
 	must(err)
 	r.edit(settings.Projects, func(v map[string]any) {
@@ -319,11 +318,7 @@ func newRig(t *testing.T) *rig {
 // open makes a queue on a new open of the store, as a daemon start does.
 func (r *rig) open() {
 	r.t.Helper()
-	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), webserver.RecordShapes(), clock)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(r.t, r.dir, webserver.RecordShapes(), clock)
 	r.oplog = oplog
 	r.q = queue.New(queue.Options{Board: r.board, Relations: r.rel, Settings: r.set, Store: oplog, Device: device, Desk: r.desk,
 		Books: r.books, Runs: runbook.NewStarter(runbook.StartOptions{Desk: r.desk, Board: r.board, Books: r.books}),

@@ -3,7 +3,6 @@ package poll_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -58,7 +58,7 @@ type hand struct {
 }
 
 func newHand(t *testing.T) *hand {
-	return &hand{t: t, book: fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), time.Now),
+	return &hand{t: t, book: fleet.NewLeaseBook(fleettest.DB(t, t.TempDir()), time.Now),
 		bad: map[string]error{}, logins: map[string]*login{}}
 }
 
