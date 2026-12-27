@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/notify/needs"
@@ -20,11 +20,7 @@ import (
 
 func TestNeeds(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), nil)
 	at := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	book := needs.NewBook(needs.Sources{
 		Questions: func(context.Context) []needs.Question {

@@ -384,8 +384,8 @@ func (s *Syncer) pokeAll(ctx context.Context) {
 }
 
 func (s *Syncer) pushRekey(ctx context.Context) {
-	if secret, ok := s.store.Rekey(); ok {
-		s.send(ctx, methodPost, "/v1/group/rekey", RekeyBody{Secret: secret}, s.others())
+	if secret, ok := s.store.Rekey(); ok && s.send(ctx, methodPost, "/v1/group/rekey", RekeyBody{Secret: secret}, s.others()) {
+		s.store.Pushed(secret)
 	}
 }
 

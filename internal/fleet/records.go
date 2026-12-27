@@ -5,13 +5,12 @@ package fleet
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,8 +20,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/oversire/cli/internal/core/app"
-
-	_ "modernc.org/sqlite"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 const (
@@ -154,48 +152,27 @@ func utf16Len(record any) int {
 	return n
 }
 
-// Records is the op log of the store in SQLite. It has the tables of the cloud hub: ops, records and store_meta.
+// Records is the op log of the store in core.db. It has the tables of the cloud hub: ops, records and store_meta,
+// with the prefix fleet_.
 type Records struct {
-	db      *sql.DB
+	db      *store.DB
 	shapes  Shapes
 	clock   func() time.Time
-	mu      sync.Mutex // one write at a time, so that a batch is atomic and seq grows
+	mu      sync.Mutex // one write at a time, so that live gets the writes in the order of their commits
 	onApply []func(accepted []StoreOp, head int)
 
 	liveMu sync.RWMutex
 	live   map[string]map[string]json.RawMessage // the live records of each collection that was read
+	writes int                                   // counts the calls of keep
 }
 
-// Open opens or makes the op log at path (<data>/store.db). shapes checks the records of an op.
-func Open(path string, shapes Shapes, clock func() time.Time) (*Records, error) {
+// NewRecords gives the op log in db. MoveState made its tables. shapes checks the records of an op.
+func NewRecords(db *store.DB, shapes Shapes, clock func() time.Time) *Records {
 	if clock == nil {
 		clock = time.Now
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS ops (seq INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, id TEXT NOT NULL,
-			hlc TEXT NOT NULL, device TEXT NOT NULL, op TEXT NOT NULL, record TEXT, at INTEGER NOT NULL);
-		CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, hlc TEXT NOT NULL,
-			device TEXT NOT NULL, op TEXT NOT NULL, record TEXT, at INTEGER NOT NULL, schema INTEGER NOT NULL,
-			PRIMARY KEY (collection, id));
-		CREATE INDEX IF NOT EXISTS records_seq ON records(seq);
-		CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);`)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("store: open %s: %w", path, err)
-	}
-	return &Records{db: db, shapes: shapes, clock: clock, live: map[string]map[string]json.RawMessage{}}, nil
+	return &Records{db: db, shapes: shapes, clock: clock, live: map[string]map[string]json.RawMessage{}}
 }
-
-// Close closes the database.
-func (l *Records) Close() error { return l.db.Close() }
 
 // OnApply adds fn. After each Apply that accepts an op, the log calls each fn with the accepted ops and the head, in
 // the order of the OnApply calls and outside the lock of the log.
@@ -223,7 +200,8 @@ func (l *Records) Apply(ops []StoreOp) (StoreApplyResult, error) {
 // nextHLC gives a clock for a write of device that wins over the stored record of collection and id, a tombstone too.
 func (l *Records) nextHLC(collection, id, device string) (string, error) {
 	var cur string
-	err := l.db.QueryRow("SELECT hlc FROM records WHERE collection = ? AND id = ?", collection, id).Scan(&cur)
+	ctx := context.Background()
+	err := l.db.Read(ctx).QueryRowContext(ctx, "SELECT hlc FROM fleet_records WHERE collection = ? AND id = ?", collection, id).Scan(&cur)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
@@ -250,23 +228,17 @@ func (l *Records) Records(collection string) (out map[string]json.RawMessage, er
 	return out, err
 }
 
-// read calls f with the live records of collection. The first read of a collection loads them, and apply keeps them current.
+// read calls f with the live records of collection. The first read of a collection loads them, and apply keeps them
+// current. A read does not take mu: its caller can be in a transaction, and a write waits for the end of that.
 func (l *Records) read(collection string, f func(map[string]json.RawMessage)) error {
-	kept := func() bool {
-		l.liveMu.RLock()
-		defer l.liveMu.RUnlock()
-		live, ok := l.live[collection]
-		if ok {
-			f(live)
-		}
-		return ok
+	l.liveMu.RLock()
+	live, ok := l.live[collection]
+	writes := l.writes
+	if ok {
+		f(live)
 	}
-	if kept() {
-		return nil
-	}
-	l.mu.Lock() // no write between the load and the first apply
-	defer l.mu.Unlock()
-	if kept() {
+	l.liveMu.RUnlock()
+	if ok {
 		return nil
 	}
 	live, err := l.load(collection)
@@ -274,14 +246,18 @@ func (l *Records) read(collection string, f func(map[string]json.RawMessage)) er
 		return err
 	}
 	l.liveMu.Lock()
-	l.live[collection] = live
-	l.liveMu.Unlock()
+	defer l.liveMu.Unlock()
+	// A write that ran in between is not in this load.
+	if l.writes == writes {
+		l.live[collection] = live
+	}
 	f(live)
 	return nil
 }
 
 func (l *Records) load(collection string) (map[string]json.RawMessage, error) {
-	rows, err := l.db.Query("SELECT id, record FROM records WHERE collection = ? AND op = 'put'", collection)
+	ctx := context.Background()
+	rows, err := l.db.Read(ctx).QueryContext(ctx, "SELECT id, record FROM fleet_records WHERE collection = ? AND op = 'put'", collection)
 	if err != nil {
 		return nil, err
 	}
@@ -304,19 +280,34 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock().UnixMilli()
-	tx, err := l.db.Begin()
+	var accepted []StoreOp
+	var records []json.RawMessage
+	var head int
+	ctx := context.Background()
+	err := l.db.Tx(ctx, func(tx *store.Tx) (err error) {
+		accepted, records, err = write(tx, ops, now)
+		if err == nil {
+			head, err = meta(tx.Context(), tx, "head")
+		}
+		return err
+	})
 	if err != nil {
 		return StoreApplyResult{}, err
 	}
-	defer func() { _ = tx.Rollback() }() // an error after Commit is not an error
-	accepted := []StoreOp{}
-	records := []json.RawMessage{} // as stored, for each accepted op
+	l.keep(accepted, records)
+	return StoreApplyResult{Accepted: accepted, Head: head}, nil
+}
+
+// write stores the ops that are newer than the stored record. records holds the stored record of each accepted op.
+func write(tx *store.Tx, ops []StoreOp, now int64) (accepted []StoreOp, records []json.RawMessage, err error) {
+	ctx := tx.Context()
+	accepted, records = []StoreOp{}, []json.RawMessage{}
 	var head int
 	for _, op := range ops {
 		var cur string
-		err := tx.QueryRow("SELECT hlc FROM records WHERE collection = ? AND id = ?", op.Collection, op.ID).Scan(&cur)
+		err := tx.QueryRowContext(ctx, "SELECT hlc FROM fleet_records WHERE collection = ? AND id = ?", op.Collection, op.ID).Scan(&cur)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return StoreApplyResult{}, err
+			return nil, nil, err
 		}
 		if err == nil && cur >= op.HLC {
 			continue
@@ -326,43 +317,33 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 		if op.Record != nil {
 			var b bytes.Buffer
 			if err := json.Compact(&b, op.Record); err != nil {
-				return StoreApplyResult{}, fmt.Errorf("store: record of %s/%s: %w", op.Collection, op.ID, err)
+				return nil, nil, fmt.Errorf("store: record of %s/%s: %w", op.Collection, op.ID, err)
 			}
 			record, stored = b.String(), b.Bytes()
 		}
-		var seq int
-		if err := tx.QueryRow("INSERT INTO ops (collection, id, hlc, device, op, record, at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
-			op.Collection, op.ID, op.HLC, op.Device, string(op.Op), record, now).Scan(&seq); err != nil {
-			return StoreApplyResult{}, err
+		if err := tx.QueryRowContext(ctx, "INSERT INTO fleet_ops (collection, id, hlc, device, op, record, at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+			op.Collection, op.ID, op.HLC, op.Device, string(op.Op), record, now).Scan(&head); err != nil {
+			return nil, nil, err
 		}
-		if _, err := tx.Exec(`INSERT INTO records (collection, id, seq, hlc, device, op, record, at, schema) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO fleet_records (collection, id, seq, hlc, device, op, record, at, schema) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(collection, id) DO UPDATE SET seq = excluded.seq, hlc = excluded.hlc, device = excluded.device,
 				op = excluded.op, record = excluded.record, at = excluded.at, schema = excluded.schema`,
-			op.Collection, op.ID, seq, op.HLC, op.Device, string(op.Op), record, now, op.Schema); err != nil {
-			return StoreApplyResult{}, err
+			op.Collection, op.ID, head, op.HLC, op.Device, string(op.Op), record, now, op.Schema); err != nil {
+			return nil, nil, err
 		}
-		head = seq
 		accepted, records = append(accepted, op), append(records, stored)
 	}
 	if len(accepted) > 0 {
-		if err := setMeta(tx, "head", head); err != nil {
-			return StoreApplyResult{}, err
-		}
+		err = setMeta(ctx, tx, "head", head)
 	}
-	if err := tx.Commit(); err != nil {
-		return StoreApplyResult{}, err
-	}
-	if len(accepted) == 0 {
-		head = l.Head()
-	}
-	l.keep(accepted, records)
-	return StoreApplyResult{Accepted: accepted, Head: head}, nil
+	return accepted, records, err
 }
 
 // keep puts the accepted ops into the collections that were read. records holds the stored record of each op.
 func (l *Records) keep(accepted []StoreOp, records []json.RawMessage) {
 	l.liveMu.Lock()
 	defer l.liveMu.Unlock()
+	l.writes++
 	for i, op := range accepted {
 		live, ok := l.live[op.Collection]
 		switch {
@@ -377,7 +358,8 @@ func (l *Records) keep(accepted []StoreOp, records []json.RawMessage) {
 
 // Head is the last seq. It does not go back when the log is pruned.
 func (l *Records) Head() int {
-	n, _ := meta(l.db, "head")
+	ctx := context.Background()
+	n, _ := meta(ctx, l.db.Read(ctx), "head")
 	return n
 }
 
@@ -387,7 +369,9 @@ func (l *Records) Pull(after, limit int) (StorePull, error) {
 	if limit <= 0 {
 		limit = StorePageLimit
 	}
-	pruned, err := meta(l.db, "pruned_through")
+	ctx := context.Background()
+	db := l.db.Read(ctx)
+	pruned, err := meta(ctx, db, "pruned_through")
 	if err != nil {
 		return StorePull{}, err
 	}
@@ -395,11 +379,11 @@ func (l *Records) Pull(after, limit int) (StorePull, error) {
 	// Before the query: a write between the two comes again in the next pull, and is never lost.
 	head := l.Head()
 	var rows *sql.Rows
-	const cols = "SELECT seq, collection, id, hlc, device, op, record, schema FROM records"
+	const cols = "SELECT seq, collection, id, hlc, device, op, record, schema FROM fleet_records"
 	if reset {
-		rows, err = l.db.Query(cols + " ORDER BY seq")
+		rows, err = db.QueryContext(ctx, cols+" ORDER BY seq")
 	} else {
-		rows, err = l.db.Query(cols+" WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
+		rows, err = db.QueryContext(ctx, cols+" WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
 	}
 	if err != nil {
 		return StorePull{}, err
@@ -433,50 +417,46 @@ func (l *Records) Prune(now time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-TombstoneTTL).UnixMilli()
-	tx, err := l.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // an error after Commit is not an error
-	var top sql.NullInt64
-	if err := tx.QueryRow("SELECT MAX(seq) FROM records WHERE op = 'delete' AND at < ?", cutoff).Scan(&top); err != nil {
-		return err
-	}
-	if top.Valid {
-		if _, err := tx.Exec("DELETE FROM records WHERE op = 'delete' AND at < ?", cutoff); err != nil {
+	return l.db.Tx(context.Background(), func(tx *store.Tx) error {
+		ctx := tx.Context()
+		var top sql.NullInt64
+		if err := tx.QueryRowContext(ctx, "SELECT MAX(seq) FROM fleet_records WHERE op = 'delete' AND at < ?", cutoff).Scan(&top); err != nil {
 			return err
 		}
-		cur, err := meta(tx, "pruned_through")
-		if err != nil {
-			return err
+		if top.Valid {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM fleet_records WHERE op = 'delete' AND at < ?", cutoff); err != nil {
+				return err
+			}
+			cur, err := meta(ctx, tx, "pruned_through")
+			if err != nil {
+				return err
+			}
+			if err := setMeta(ctx, tx, "pruned_through", max(int(top.Int64), cur)); err != nil {
+				return err
+			}
 		}
-		if err := setMeta(tx, "pruned_through", max(int(top.Int64), cur)); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec("DELETE FROM ops WHERE at < ? AND seq NOT IN (SELECT seq FROM records)", cutoff); err != nil {
+		_, err := tx.ExecContext(ctx, "DELETE FROM fleet_ops WHERE at < ? AND seq NOT IN (SELECT seq FROM fleet_records)", cutoff)
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
-// querier is *sql.DB or *sql.Tx.
+// querier is the read pool or one transaction.
 type querier interface {
-	QueryRow(query string, args ...any) *sql.Row
-	Exec(query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func meta(q querier, key string) (int, error) {
+func meta(ctx context.Context, q querier, key string) (int, error) {
 	var v int
-	err := q.QueryRow("SELECT value FROM store_meta WHERE key = ?", key).Scan(&v)
+	err := q.QueryRowContext(ctx, "SELECT value FROM fleet_meta WHERE key = ?", key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
 	return v, err
 }
 
-func setMeta(q querier, key string, value int) error {
-	_, err := q.Exec("INSERT INTO store_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
+func setMeta(ctx context.Context, q querier, key string, value int) error {
+	_, err := q.ExecContext(ctx, "INSERT INTO fleet_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
 	return err
 }
 

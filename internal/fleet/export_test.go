@@ -101,7 +101,8 @@ func (s *Syncer) NextPoke() (machine string, addr netip.Addr, ok bool) {
 
 // LogRows is the count of the rows in the op log.
 func (l *Records) LogRows() (n int, err error) {
-	err = l.db.QueryRow("SELECT COUNT(*) FROM ops").Scan(&n)
+	ctx := context.Background()
+	err = l.db.Read(ctx).QueryRowContext(ctx, "SELECT COUNT(*) FROM fleet_ops").Scan(&n)
 	return n, err
 }
 

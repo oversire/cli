@@ -4,22 +4,21 @@
 package fleet
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"os"
 	"regexp"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 var leaseName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
-// LeaseBook holds one lease for each name. It saves to a file, so a restart keeps the holder until Until.
+// LeaseBook holds one lease for each name. It saves to core.db, so a restart keeps the holder until Until.
 // A released or expired lease stays in the book with its epoch, so the epoch never goes back.
 type LeaseBook struct {
-	path   string
+	docs   *store.Docs
 	clock  func() time.Time
 	mu     sync.Mutex
 	byName map[string]Lease
@@ -28,12 +27,10 @@ type LeaseBook struct {
 	OnChange func(Lease)
 }
 
-// NewBook reads the book at path. A missing or bad file gives an empty book.
-func NewLeaseBook(path string, clock func() time.Time) *LeaseBook {
-	b := &LeaseBook{path: path, clock: clock, byName: map[string]Lease{}}
-	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &b.byName)
-	}
+// NewLeaseBook reads the book of db. A missing or bad document gives an empty book.
+func NewLeaseBook(db *store.DB, clock func() time.Time) *LeaseBook {
+	b := &LeaseBook{docs: db.Docs(leaseKind), clock: clock, byName: map[string]Lease{}}
+	_, _ = b.docs.Get(context.Background(), leaseID, &b.byName) // a bad document is no book
 	return b
 }
 
@@ -109,7 +106,7 @@ func (b *LeaseBook) Last(name string) (Lease, bool) {
 
 func (b *LeaseBook) setLocked(l Lease) error {
 	b.byName[l.Name] = l
-	return config.WriteJSON(b.path, b.byName)
+	return b.docs.Put(context.Background(), leaseID, b.byName)
 }
 
 func (b *LeaseBook) changed(l Lease) {
