@@ -70,13 +70,14 @@ type marker struct {
 
 // Pull copies one project of Plane into a folder. A second Run reads only what is not there.
 type Pull struct {
-	project string // the identifier, for example FRITZ
-	root    string // D
-	dir     string // D/<project>
-	events  string // core.db of the daemon, for changed
-	changed bool
-	out     io.Writer
-	client  *client
+	project  string // the identifier, for example FRITZ
+	root     string // D
+	dir      string // D/<project>
+	events   string // core.db of the daemon, for changed
+	changed  bool
+	skipOpen bool // changed does not read an open item with no change
+	out      io.Writer
+	client   *client
 
 	mark             marker
 	stage            string
@@ -677,7 +678,7 @@ func (p *Pull) invalidate(ctx context.Context) error {
 		switch {
 		case !i.updated.Before(since) || rows[p.project+"-"+strconv.Itoa(i.number)] || !exists(p.path("item", id)):
 			changed++
-		case i.open:
+		case i.open && !p.skipOpen:
 			open++
 		default:
 			continue

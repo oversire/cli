@@ -34,9 +34,11 @@ else
   [ -z "${OVERSIRE_DAEMON_HOME:-}" ] || die "OVERSIRE_DAEMON_HOME is set. Open a new terminal."
 fi
 
+# pull CALLS: reads the changes, with at most CALLS in one minute. A full pull --changed of the open items comes before
+# this script: they need some thousand calls, and the daemon is off in the last pull.
 pull() {
   for p in "${names[@]}"; do
-    PLANE_API_TOKEN=$token "$tool" pull --changed --project "$p" --dir "$pulls" --events "$data/core.db"
+    PLANE_API_TOKEN=$token "$tool" pull --changed --skip-open --per-minute "$1" --project "$p" --dir "$pulls" --events "$data/core.db"
   done
 }
 
@@ -115,7 +117,7 @@ trap finish EXIT
 trap 'exit 130' INT TERM HUP
 
 step "Pull the changes, with the daemon on"
-pull
+pull 30
 oversire backup now
 oversire backup check
 
@@ -130,7 +132,7 @@ for i in $(seq 60); do
 done
 
 step "Pull the last changes"
-pull
+pull 55
 
 step "Copy the config folder and the data folder"
 stamp=$(date +%Y%m%d-%H%M%S)

@@ -25,7 +25,7 @@ import (
 const (
 	planeHost = "https://api.plane.so"
 	usage     = `usage:
-  plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
+  plane-move pull --project P --dir D [--per-minute 20] [--changed [--skip-open]] [--events FILE] [--workspace ocral]
   plane-move pull --probe --project P --dir D
   plane-move copy --to HOME [--oversire PATH]
   plane-move check --project P[,P…] --dir D --data HOME
@@ -87,6 +87,7 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 	dir := flags.String("dir", "", "the folder of the copy")
 	perMinute := flags.Int("per-minute", 20, "the most API calls in one minute")
 	changed := flags.Bool("changed", false, "read the changes since the pull before")
+	skipOpen := flags.Bool("skip-open", false, "with --changed: do not read an open item that shows no change")
 	events := flags.String("events", "", "the core.db of the daemon, for --changed (default: in its data folder)")
 	probe := flags.Bool("probe", false, "ask Plane which counts and archive routes it has")
 	workspace := flags.String("workspace", "ocral", "the Plane workspace")
@@ -107,7 +108,7 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 	if *probe {
 		return pull.Probe(ctx)
 	}
-	pull.changed, pull.events = *changed, *events
+	pull.changed, pull.skipOpen, pull.events = *changed, *skipOpen, *events
 	if pull.events == "" {
 		data, err := config.DataDir()
 		if err != nil {

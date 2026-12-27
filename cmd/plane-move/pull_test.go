@@ -523,6 +523,20 @@ func TestPullChanged(t *testing.T) {
 	if !m.Complete || m.Items != 7 || !m.Since.Equal(epoch) {
 		t.Errorf("marker = %+v", m)
 	}
+
+	// With skipOpen, i4 and w5 are open with no change. Only the new comment of i8 counts.
+	f.clock.now = later.Add(48 * time.Hour)
+	before = len(f.calls)
+	p = changed()
+	p.skipOpen, p.events = true, eventRows(t, map[string]time.Time{"ENG-8": f.clock.now})
+	if err := p.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls[before:] {
+		if strings.Contains(c.path, "/activities/") && !strings.Contains(c.path, "/i8/") {
+			t.Errorf("read %s with no change", c.path)
+		}
+	}
 }
 
 func TestProbe(t *testing.T) {
