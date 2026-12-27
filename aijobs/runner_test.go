@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
@@ -52,6 +53,17 @@ type jobsHome struct {
 }
 
 // newJobsHome makes a home with AI on and the digest after 8:00 UTC. used is the count of automatic tasks of the day.
+// openCore opens the core.db of the folder dir.
+func openCore(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	t.Helper()
 	dir, began := t.TempDir(), time.Now()
@@ -64,14 +76,14 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	h.Settings = book
 	h.edit(settings.Engine, map[string]any{"enabled": true, "baseURL": "http://ai.test", "model": "m"})
 	h.edit(settings.AIJobs, map[string]any{"ciExplain": true, "digest": true, "digestHour": json.Number("8")})
-	state := filepath.Join(dir, "ai.json")
+	db := openCore(t, dir)
 	if used > 0 {
 		b, _ := json.Marshal(map[string]any{"date": at.Format(time.DateOnly), "today": map[string]any{"automatic": used}, "status": used})
-		if err := os.WriteFile(state, b, 0o600); err != nil {
+		if err := errors.Join(os.WriteFile(filepath.Join(dir, "ai.json"), b, 0o600), ai.MoveState(t.Context(), dir, db)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	client := ai.New(ai.Options{Path: state, Settings: book,
+	client := ai.New(t.Context(), ai.Options{DB: db, Settings: book,
 		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: engine(h.serve).key,
 		Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: now, Log: slog.New(slog.DiscardHandler)})
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {

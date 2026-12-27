@@ -98,7 +98,7 @@ func TestExplainRun(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			client := ai.New(ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: book,
+			client := ai.New(t.Context(), ai.Options{DB: openCore(t, dir), Settings: book,
 				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: service.key,
 				Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: time.Now})
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
