@@ -48,13 +48,13 @@ func (c *cli) buildBindings(ctx context.Context, p *parts) error {
 
 // buildReviews builds the review engine, the git watcher and the binding scanner.
 func (c *cli) buildReviews(ctx context.Context, p *parts) error {
-	cfg, data, pageSignals, reg, runner, book := p.cfg, p.data, p.pageSignals, p.reg, p.runner, p.book
+	cfg, pageSignals, reg, runner, book := p.cfg, p.pageSignals, p.reg, p.runner, p.book
 	capt, places, rows, bindings, asker := p.capt, p.places, p.rows, p.bindings, p.asker
 	var order review.Order
 	if cfg.Review != nil {
 		order = cfg.Review.Order
 	}
-	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
+	reviewStore := review.NewStore(p.dbs.core)
 	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
 		Notify: func(ev review.ReviewEvent) {

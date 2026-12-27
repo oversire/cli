@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
@@ -67,7 +68,7 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	// Each module makes its tables and copies its old state before the daemon builds anything.
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
-		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState,
+		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err

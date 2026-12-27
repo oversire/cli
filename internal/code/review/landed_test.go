@@ -60,8 +60,8 @@ func TestMergeKeepsLandedRange(t *testing.T) {
 	if err := json.Unmarshal(row.Payload, &p); !ok || err != nil || p["from"] != c.old {
 		t.Fatalf("%v %s", err, row.Payload)
 	}
-	// The record on disk has the range too.
-	recs, err := NewStore(c.r.Store).load()
+	// The stored record has the range too.
+	recs, err := NewStore(c.r.DB).load()
 	if err != nil || len(recs) != 1 || len(recs[0].Landed) != 1 {
 		t.Fatal(err, recs)
 	}
@@ -168,7 +168,7 @@ func TestMergedPushedState(t *testing.T) {
 	if err != nil || !d.Summary.Landed[0].Pushed {
 		t.Fatalf("%v %+v", err, d.Summary.Landed)
 	}
-	recs, err := NewStore(c.r.Store).load()
+	recs, err := NewStore(c.r.DB).load()
 	if err != nil || !recs[0].Landed[0].Pushed {
 		t.Fatal(err, recs)
 	}

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -349,18 +348,14 @@ func TestBackfillRoute(t *testing.T) {
 	t.Parallel()
 	w, r := mergedRig(t)
 	// A record from an older daemon has no landed range.
-	path := filepath.Join(r.Store, "code-APP-1.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	docs := r.DB.Docs("code.reviews")
+	var old map[string]any
+	if found, err := docs.Get(t.Context(), "code-APP-1", &old); err != nil || !found {
+		t.Fatal(found, err)
 	}
-	old := decodeAs[map[string]any](t, string(data))
 	delete(old, "landed")
 	delete(old, "backfilled")
-	if data, err = json.Marshal(old); err == nil {
-		err = os.WriteFile(path, data, 0o600)
-	}
-	if err != nil {
+	if err := docs.Put(t.Context(), "code-APP-1", old); err != nil {
 		t.Fatal(err)
 	}
 	loop, tailnet := serve(t, r.Restart(w.Root))

@@ -543,11 +543,11 @@ func (e *Engine) fill(s *ReviewSummary, r *record, ses session.DaemonSession, rs
 // remember keeps the session and its agent in r, for a new session after it ends. It tells if r changed.
 func (e *Engine) remember(r *record, s session.DaemonSession) bool {
 	a := &agentMemo{Runtime: s.Runtime, Launch: session.AgentLaunch{CLI: s.Harness, Model: s.Model, Effort: s.Effort, Profile: s.Profile, DefinedAccount: s.DefinedAccount}}
+	if r.Agent != nil && r.Agent.Launch.CLI == a.Launch.CLI && r.Agent.Runtime == a.Runtime {
+		a.Launch.Command = r.Agent.Launch.Command // before the compare: no change, no write
+	}
 	if s.Harness == "" || r.Session == s.ID && r.Agent != nil && reflect.DeepEqual(*r.Agent, *a) {
 		return false
-	}
-	if r.Agent != nil && r.Agent.Launch.CLI == a.Launch.CLI && r.Agent.Runtime == a.Runtime {
-		a.Launch.Command = r.Agent.Launch.Command
 	}
 	r.Session, r.Agent = s.ID, a
 	return true

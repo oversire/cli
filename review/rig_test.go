@@ -35,7 +35,7 @@ func boundRig(t *testing.T, bs reviewtest.Bindings, roots ...string) *rig {
 
 // engine makes an engine on the store and the fakes of r, as a daemon restart does.
 func (r *rig) engine(roots ...string) *review.Engine {
-	e := review.NewEngine(review.Deps{Store: review.NewStore(r.Store), Git: review.NewGit(r.Runner), Repos: reviewtest.Repos{Roots: roots},
+	e := review.NewEngine(review.Deps{Store: review.NewStore(r.DB), Git: review.NewGit(r.Runner), Repos: reviewtest.Repos{Roots: roots},
 		Sessions: r.Book, Sender: r.Sender, Launcher: r.Launch, Picker: reviewtest.Picker{}, Machine: r.Self, Order: review.Order{"oversire", "cli"},
 		Clock: r.Clock.Now, Events: r, Bindings: r.Bindings})
 	e.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
