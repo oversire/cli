@@ -17,6 +17,7 @@ import (
 type Events interface {
 	Add(ctx context.Context, d event.Draft)
 	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
+	Complete(ctx context.Context, s session.DaemonSession, d event.Draft) (event.Draft, bool)
 }
 
 // Rows writes the event rows of Verify. It is the RunRows, ToolRows, DepsRows, StallRows and StatusRows of the module.
@@ -24,11 +25,11 @@ type Rows struct{ events Events }
 
 func NewRows(events Events) *Rows { return &Rows{events: events} }
 
-// OnEnd writes one row for an ended run. A cancelled run gives no row.
+// EndRow gives the row of an ended run. A cancelled run gives no row.
 // The row has the tool, never the command line or the output.
-func (r *Rows) OnEnd(ctx context.Context, run checks.VerifyRun, s session.DaemonSession) {
+func (r *Rows) EndRow(ctx context.Context, run checks.VerifyRun, s session.DaemonSession) (event.Draft, bool) {
 	if run.State == checks.VerifyCancelled {
-		return
+		return event.Draft{}, false
 	}
 	pl := map[string]any{"run": run.ID, "repo": run.Repo, "tool": run.Tool, "state": string(run.State),
 		"machine": run.Machine, "durationMs": max(run.DurationMs, 0), "full": run.Full, "clean": run.Clean}
@@ -65,7 +66,7 @@ func (r *Rows) OnEnd(ctx context.Context, run checks.VerifyRun, s session.Daemon
 	if s.ID != "" {
 		d.ActorType = event.ActorAgent
 	}
-	r.events.AddFor(ctx, s, d)
+	return r.events.Complete(ctx, s, d)
 }
 
 // OnStalled writes one verify.run.stalled row for each stall of a running run.

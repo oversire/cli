@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 type clock struct{ t time.Time }
@@ -22,12 +23,15 @@ func candidate(subject string) Candidate {
 func newStore(t *testing.T) (*Store, *clock) {
 	t.Helper()
 	c := newClock()
-	st, err := OpenStore(filepath.Join(t.TempDir(), "findings.db"), c.now)
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
-	return st, c
+	t.Cleanup(func() { _ = db.Close() })
+	if err := MoveState(t.Context(), t.TempDir(), db); err != nil {
+		t.Fatal(err)
+	}
+	return NewStore(db, c.now), c
 }
 
 // must fails the test on the error of a setup step.
@@ -333,7 +337,7 @@ func TestStoreNoteNewest(t *testing.T) {
 		t.Fatalf("got %+v %v %v", n, ok, err)
 	}
 	var weeks int
-	must(t, st.db.QueryRow("SELECT COUNT(*) FROM notes").Scan(&weeks))
+	must(t, st.db.Read(t.Context()).QueryRowContext(t.Context(), "SELECT COUNT(*) FROM finding_notes").Scan(&weeks))
 	if weeks != 2 {
 		t.Fatalf("%d notes", weeks)
 	}

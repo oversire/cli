@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -85,12 +84,7 @@ func verifyCall(t *testing.T, method, url, token string, in, out any, header ...
 
 func verifyLedger(t *testing.T) *verify.Ledger {
 	t.Helper()
-	l, err := verify.OpenLedger(filepath.Join(t.TempDir(), "verify.db"), func() time.Time { return verifyT0 })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	return l
+	return verify.NewLedger(server.NewTestDB(t, verify.MoveState), func() time.Time { return verifyT0 })
 }
 
 func ledgerRun(id, key string, state checks.VerifyRunState) checks.VerifyRun {

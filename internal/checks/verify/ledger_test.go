@@ -10,18 +10,29 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
-func testLedger(t *testing.T) (*Ledger, *time.Time) {
+// testDB gives a core.db with the tables of the ledger, after the copy of the old files of dir.
+func testDB(t *testing.T, dir string) *store.DB {
 	t.Helper()
-	now := t0
-	l, err := OpenLedger(filepath.Join(t.TempDir(), "verify.db"), func() time.Time { return now })
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = db.Close() })
+	if err := MoveState(t.Context(), dir, db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func testLedger(t *testing.T) (*Ledger, *time.Time) {
+	t.Helper()
+	now := t0
+	l := NewLedger(testDB(t, t.TempDir()), func() time.Time { return now })
 	l.Peers = testPeer{}
 	return l, &now
 }

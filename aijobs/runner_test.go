@@ -78,12 +78,11 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
-	oplog := fleet.NewRecords(db, webserver.RecordShapes(), now)
-	h.found, err = finding.OpenStore(filepath.Join(dir, "findings.db"), now)
-	if err != nil {
+	if err := finding.MoveState(t.Context(), dir, db); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.found.Close() })
+	oplog := fleet.NewRecords(db, webserver.RecordShapes(), now)
+	h.found = finding.NewStore(db, now)
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
 	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
