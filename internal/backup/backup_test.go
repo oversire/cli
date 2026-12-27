@@ -59,7 +59,7 @@ func newFixture(t *testing.T, sub ...string) *fixture {
 			if f.known != nil {
 				return f.known, nil
 			}
-			return map[string]int{"tickets": 1, "event": 1}, nil
+			return map[string]int{"tickets": 1, "event": 1, "store": 1}, nil
 		},
 		HasItems: func(ctx context.Context) (bool, error) {
 			var has bool

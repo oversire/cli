@@ -50,6 +50,8 @@ The daemon keeps its rows in two SQLite files in `<data>`. Thus the many usage a
 | `core.db` | `events`, `item_links`, the cursors of the events (also the outbox to the home), `hints` |
 | `telemetry.db` | `usage`, `spans`, `usage_outbox`, `spans_outbox` |
 
+Both files also have the tables `docs` and `copies` (`internal/core/store/docs.go`). `docs` holds small JSON state of the modules, by kind and id. `copies` names each old file of `<data>` whose content is in the database.
+
 An older daemon kept all tables in `<data>/events.db`. A daemon moves this file one time, at its start, before it opens the port.
 
 - Each seq and each event id stays the same. The rows that wait for the home still wait.
