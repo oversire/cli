@@ -3,7 +3,6 @@ package automation_test
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -164,9 +164,7 @@ func TestFlaky(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &flakyRig{rig: newRig(t)}
-			oplog, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), func() time.Time { return r.now })
-			r.must(err)
-			t.Cleanup(func() { oplog.Close() })
+			oplog := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), func() time.Time { return r.now })
 			r.marks = fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })
 			c.run(r)
 			if !slices.Equal(r.reruns, c.reruns) {

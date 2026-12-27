@@ -1,22 +1,21 @@
 package fleet
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // cloudBoth are the collections that sync with the cloud in both directions (OVERSIRE-1258). HubOnly comes only down.
@@ -41,8 +40,8 @@ var errMoved = errors.New("the cloud account changed")
 
 // CloudOptions configures CloudSync. All fields are necessary.
 type CloudOptions struct {
-	Log  *Records
-	Path string // <data>/cloud-sync.json
+	Log *Records
+	DB  *store.DB // of the numbers of the sync
 	// Account gives the sign-in of this machine (vendors.Cloud.Client).
 	Account func(ctx context.Context) (hub, device, token string, ok bool)
 	Remote  Remote
@@ -80,7 +79,7 @@ type cloudAccount struct {
 	ok                 bool
 }
 
-// cloudFile is cloud-sync.json. It never holds the token.
+// cloudFile is the document of the sync. It never holds the token.
 type cloudFile struct {
 	V       int      `json:"v"`
 	Hub     string   `json:"hub"`
@@ -95,7 +94,8 @@ type CloudSync struct {
 	o    CloudOptions
 	kick chan struct{}
 
-	round   sync.Mutex // one round at a time; it guards retry and backoff
+	round   sync.Mutex // one round at a time; it guards saved, retry and backoff
+	saved   []byte     // the stored document
 	retry   bool       // the refused records did not go again since the start
 	backoff time.Duration
 
@@ -108,13 +108,13 @@ type CloudSync struct {
 // NewCloudSync reads the numbers of the last run.
 func NewCloudSync(o CloudOptions) *CloudSync {
 	s := &CloudSync{o: o, kick: make(chan struct{}, 1), retry: true}
-	data, err := os.ReadFile(o.Path)
-	if err == nil {
-		err = json.Unmarshal(data, &s.file)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	found, err := o.DB.Docs(cloudKind).Get(context.Background(), cloudID, &s.file)
+	if err != nil {
 		o.Logger.Warn("cloud sync: it starts again from 0", "err", err)
 		s.file = cloudFile{}
+	}
+	if found {
+		s.saved, _ = json.Marshal(s.file) // numbers and texts always marshal
 	}
 	return s
 }
@@ -249,13 +249,22 @@ func (s *CloudSync) readThenSend(ctx context.Context, a cloudAccount) error {
 	return s.send(ctx, a, &f)
 }
 
-// keep writes the numbers. The caller can change f after it.
-func (s *CloudSync) keep(f cloudFile) error {
+// keep writes the numbers when they changed. The caller can change f after it. Only a round calls it.
+func (s *CloudSync) keep(ctx context.Context, f cloudFile) error {
 	f.Refused = slices.Clone(f.Refused)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.file = f
-	return config.WriteJSON(s.o.Path, f)
+	s.mu.Unlock()
+	body, err := json.Marshal(f)
+	if err != nil || bytes.Equal(body, s.saved) {
+		return err
+	}
+	// The numbers tell what was done, so the write ends also when the round stops.
+	if err := s.o.DB.Docs(cloudKind).Put(context.WithoutCancel(ctx), cloudID, f); err != nil {
+		return err
+	}
+	s.saved = body
+	return nil
 }
 
 // call sends one request to the cloud. It sends none when the account is not a any more.
@@ -286,7 +295,7 @@ func (s *CloudSync) read(ctx context.Context, a cloudAccount, f *cloudFile) erro
 		}
 		more := p.More && p.Cursor > f.Read
 		f.Read = p.Cursor
-		if err := s.keep(*f); err != nil || !more {
+		if err := s.keep(ctx, *f); err != nil || !more {
 			return err
 		}
 	}
@@ -322,7 +331,7 @@ func (s *CloudSync) rebuild(ctx context.Context, a cloudAccount, f *cloudFile) e
 		return err
 	}
 	f.Read = after
-	return s.keep(*f)
+	return s.keep(ctx, *f)
 }
 
 // take applies the ops of the cloud.
@@ -358,7 +367,7 @@ func (s *CloudSync) send(ctx context.Context, a cloudAccount, f *cloudFile) erro
 				return err
 			}
 		}
-		if err := s.keep(*f); err != nil {
+		if err := s.keep(ctx, *f); err != nil {
 			return err
 		}
 		s.retry = false
@@ -375,7 +384,7 @@ func (s *CloudSync) send(ctx context.Context, a cloudAccount, f *cloudFile) erro
 			}
 		}
 		f.Sent = p.Cursor
-		if err := s.keep(*f); err != nil || !p.More {
+		if err := s.keep(ctx, *f); err != nil || !p.More {
 			return err
 		}
 	}
@@ -413,7 +422,8 @@ func (s *CloudSync) post(ctx context.Context, a cloudAccount, f *cloudFile, ops 
 // current gives the op of the stored record, a tombstone too.
 func (l *Records) current(collection, id string) (op StoreOp, ok bool, err error) {
 	var record sql.NullString
-	err = l.db.QueryRow("SELECT hlc, device, op, record, schema FROM records WHERE collection = ? AND id = ?", collection, id).
+	ctx := context.Background()
+	err = l.db.Read(ctx).QueryRowContext(ctx, "SELECT hlc, device, op, record, schema FROM fleet_records WHERE collection = ? AND id = ?", collection, id).
 		Scan(&op.HLC, &op.Device, &op.Op, &record, &op.Schema)
 	if errors.Is(err, sql.ErrNoRows) {
 		return op, false, nil
@@ -427,7 +437,8 @@ func (l *Records) current(collection, id string) (op StoreOp, ok bool, err error
 
 // changed counts the records of the collections that changed after after.
 func (l *Records) changed(after int, collections []string) (int, error) {
-	rows, err := l.db.Query("SELECT collection FROM records WHERE seq > ?", after)
+	ctx := context.Background()
+	rows, err := l.db.Read(ctx).QueryContext(ctx, "SELECT collection FROM fleet_records WHERE seq > ?", after)
 	if err != nil {
 		return 0, err
 	}
@@ -448,7 +459,8 @@ func (l *Records) changed(after int, collections []string) (int, error) {
 // drop deletes each live record of the cloud collections that is not in seen and has a seq of through or less. The
 // delete is only just newer than the record, so a write that is on the way wins.
 func (l *Records) drop(seen map[string]bool, through int, device string) error {
-	rows, err := l.db.Query("SELECT collection, id, hlc, schema FROM records WHERE op = 'put' AND seq <= ?", through)
+	ctx := context.Background()
+	rows, err := l.db.Read(ctx).QueryContext(ctx, "SELECT collection, id, hlc, schema FROM fleet_records WHERE op = 'put' AND seq <= ?", through)
 	if err != nil {
 		return err
 	}
@@ -473,7 +485,6 @@ func (l *Records) drop(seen map[string]bool, through int, device string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	rows.Close() // the log has one connection
 	_, err = l.Apply(ops)
 	return err
 }

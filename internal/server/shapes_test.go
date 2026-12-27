@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/server"
 )
 
@@ -25,11 +26,7 @@ func fixture(t *testing.T, kind, name string) []byte {
 // decode reads the body of POST /v1/store/ops with the record rules of RecordShapes.
 func decode(t *testing.T, body []byte) ([]fleet.StoreOp, error) {
 	t.Helper()
-	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), server.RecordShapes(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
+	l := fleettest.Records(t, t.TempDir(), server.RecordShapes(), nil)
 	return l.DecodeOps(body)
 }
 

@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -59,11 +59,7 @@ func agentActions(t *testing.T) *webserver.ActionBook {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), nil)
 	rows := eventstest.Open(t, nil)
 	now := time.Now().UTC()
 	if _, err := rows.Usage().AppendSpans(context.Background(), []usage.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,

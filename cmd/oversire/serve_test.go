@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -522,11 +523,7 @@ func (f fakeRunbookRuns) Get(id string) (runbook.RunbookRun, bool) { run, ok := 
 
 // A bind on the home is in the index, and calls the sender of the bindings page.
 func TestFollowBindings(t *testing.T) {
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer log.Close()
+	log := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
 	x, sent := binding.NewIndex("mbp", nil), 0
 	follow := followBindings(x, func() { sent++ })
 	log.OnApply(func(ops []fleet.StoreOp, _ int) { follow(ops) })

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
@@ -77,11 +77,7 @@ func (noChat) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, err
 
 // OVERSIRE-1312: the summary of a session and a question about it, through the actions and the routes.
 func TestSessionSummary(t *testing.T) {
-	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ops.Close() })
+	ops := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
 	r := &summaryRig{mux: http.NewServeMux(), history: []wire.LastTurn{{Prompt: "fix it", Text: "I fixed it."}}}
 	at := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 	s := aijobs.NewSummaries(aijobs.SummaryOptions{Book: oneSession{}, Chats: noChat{}, AI: r, Group: r, Now: func() time.Time { return at },

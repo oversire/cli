@@ -22,6 +22,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 
 	webserver "github.com/oversire/cli/internal/server"
 )
@@ -81,7 +82,7 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 		webserver.WriteJSON(w, http.StatusOK, daemonInfo{Machine: name, Group: id, Home: home, Features: []string{fleet.FeatureActions, featureTickets}})
 	}})
 	// The lease routes answer 409 on a daemon that is not the home.
-	leases := fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), clock.Now)
+	leases := fleet.NewLeaseBook(fleettest.DB(t, t.TempDir()), clock.Now)
 	routes = append(routes, webserver.LeaseRoutes(leases, n.store)...)
 	for _, r := range routes {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
