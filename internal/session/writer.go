@@ -115,6 +115,25 @@ func (w *Writer) AddSession(ctx context.Context, id string, d event.Draft) {
 
 // AddFor is AddSession with the session in hand. It does not call the book.
 func (w *Writer) AddFor(ctx context.Context, s DaemonSession, d event.Draft) {
+	q := w.complete(ctx, s, d)
+	select {
+	case w.queue <- q:
+	default:
+		w.log.Warn("capture: the queue is full; a row is dropped", "kind", q.d.Kind) //nolint:sloglint // the line has no trace id, as before the move
+	}
+}
+
+// Complete is AddFor for a caller that writes the row in its own transaction: it gives the row and does not queue it.
+// false: there is no row to write.
+func (w *Writer) Complete(ctx context.Context, s DaemonSession, d event.Draft) (event.Draft, bool) {
+	if w == nil {
+		return event.Draft{}, false
+	}
+	return w.finish(ctx, w.complete(ctx, s, d))
+}
+
+// complete gives each empty field of d a value.
+func (w *Writer) complete(ctx context.Context, s DaemonSession, d event.Draft) queued {
 	d.Trace = cmp.Or(d.Trace, obs.Trace(ctx))
 	if d.Session == "" {
 		d.Session = cmp.Or(s.Key, s.ID)
@@ -149,11 +168,7 @@ func (w *Writer) AddFor(ctx context.Context, s DaemonSession, d event.Draft) {
 			d.OnBehalf = w.human
 		}
 	}
-	select {
-	case w.queue <- queued{d, event.Hint{SessionKey: cmp.Or(s.Key, d.Session), Path: s.Cwd, Branch: s.Branch}, s}:
-	default:
-		w.log.Warn("capture: the queue is full; a row is dropped", "kind", d.Kind) //nolint:sloglint // the line has no trace id, as before the move
-	}
+	return queued{d, event.Hint{SessionKey: cmp.Or(s.Key, d.Session), Path: s.Cwd, Branch: s.Branch}, s}
 }
 
 // Run writes the queue in batches until ctx is done. Then it writes what is left.
@@ -188,22 +203,29 @@ func (w *Writer) flush(ctx context.Context, batch []queued) {
 	for len(batch) > 0 {
 		good := make([]event.Draft, 0, len(batch))
 		for _, q := range batch {
-			d := q.d
-			if w.places != nil {
-				w.places.Fill(ctx, &d.Item, &d.ParentItem, q.h)
+			if d, ok := w.finish(ctx, q); ok {
+				good = append(good, d)
 			}
-			if w.tokens != nil {
-				w.tokens.Fill(ctx, &d, q.s)
-			}
-			if _, err := event.Normalize(d); err != nil {
-				w.log.Warn("capture: a bad row", "kind", d.Kind, "err", err) //nolint:sloglint // the line has no trace id, as before the move
-				continue
-			}
-			good = append(good, d)
 		}
 		if _, err := w.store.Append(ctx, good); err != nil {
 			w.log.Warn("capture: write the rows", "err", err, "rows", len(good)) //nolint:sloglint // the line has no trace id, as before the move
 		}
 		batch = w.drain(nil)
 	}
+}
+
+// finish fills the item and the tokens of a queued row and checks it. false: a bad row.
+func (w *Writer) finish(ctx context.Context, q queued) (event.Draft, bool) {
+	d := q.d
+	if w.places != nil {
+		w.places.Fill(ctx, &d.Item, &d.ParentItem, q.h)
+	}
+	if w.tokens != nil {
+		w.tokens.Fill(ctx, &d, q.s)
+	}
+	if _, err := event.Normalize(d); err != nil {
+		w.log.Warn("capture: a bad row", "kind", d.Kind, "err", err) //nolint:sloglint // the line has no trace id, as before the move
+		return d, false
+	}
+	return d, true
 }
