@@ -141,8 +141,8 @@ func (b *Broker) packRun(ctx context.Context, in Input, lay SlotLayout) (tars []
 		}
 	}
 	for n, ln := range lay.Links {
-		if !ln.Clean {
-			if tars[n+1], err = b.packFiles(ctx, ln.Root, nil); err != nil {
+		if !ln.Clean || len(ln.Ignored) > 0 {
+			if tars[n+1], err = b.packFiles(ctx, ln.Root, slices.Sorted(maps.Keys(ln.Ignored))); err != nil {
 				return tars, err
 			}
 		}

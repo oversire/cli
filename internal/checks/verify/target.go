@@ -574,10 +574,19 @@ func (t *Target) prepare(run checks.VerifyRun, rel string, parts []checkoutPart,
 		p := Prepared{Dir: dirs[0], Cleanup: cleanup, Setup: t.setup(run, parts, dirs, rel, prepareCmd, fresh),
 			Env: []string{"TMPDIR=" + tmp, "TMP=" + tmp, "TEMP=" + tmp}} // TMP and TEMP are for Windows
 		if len(came) > 0 {
-			p.Note = "oversire: the ignored files " + strings.Join(came, ", ") + " came with the run."
+			p.Note = "oversire: the ignored files " + shortList(came) + " came with the run."
 		}
 		return p, nil
 	}
+}
+
+// shortList joins the names. It gives the first five and the number of the others.
+func shortList(names []string) string {
+	const most = 5
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:most], ", ") + " and " + strconv.Itoa(len(names)-most) + " more"
 }
 
 // leaveSlot ends the use of the slot of run id, and removes its uploads.
@@ -663,6 +672,9 @@ func (t *Target) checkoutAll(ctx context.Context, key, slot, rel string, parts [
 			err = t.setRefs(ctx, p, partRef(key, i))
 		}
 		if err == nil {
+			err = t.dropCame(ctx, dir) // before the checkout: it puts back a file that is tracked now
+		}
+		if err == nil {
 			err = t.checkout(ctx, p.mirror, dir, p.head)
 		}
 		if err != nil {
@@ -675,7 +687,65 @@ func (t *Target) checkoutAll(ctx context.Context, key, slot, rel string, parts [
 	return dirs, err
 }
 
-// takeFiles waits for the files of the asker and writes them. came gives the ignored files of the main repo.
+// cameList is the file with the names of the ignored files that came into the checkout at dir with its last run.
+// It is in the git folder of the checkout, so it goes away with the checkout.
+func (t *Target) cameList(ctx context.Context, dir string) (string, error) {
+	gitDir, err := t.git.Run(ctx, dir, nil, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.FromSlash(gitDir), "oversire-came.json"), nil
+}
+
+// dropCame removes the ignored files that came with the last run in dir. git clean keeps them, and the asker can have removed one.
+// A file that a prepare command made stays.
+func (t *Target) dropCame(ctx context.Context, dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return nil // no checkout yet
+	}
+	list, err := t.cameList(ctx, dir)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(list)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var names []string
+	if err == nil {
+		err = json.Unmarshal(b, &names)
+	}
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if tarPath(n) != nil || !plainFolder(dir, path.Dir(n)) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(n))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return os.Remove(list)
+}
+
+// keepCame writes the names for dropCame.
+func (t *Target) keepCame(ctx context.Context, dir string, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	list, err := t.cameList(ctx, dir)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	return config.WriteFile(list, b, 0o600)
+}
+
+// takeFiles waits for the files of the asker and writes them. came gives the ignored files, those of a link with its path.
 func (t *Target) takeFiles(ctx context.Context, parts []checkoutPart, dirs []string) (came []string, err error) {
 	deadline := t.b.after(cmpDuration(t.FilesWait, filesWait))
 	for i, p := range parts {
@@ -693,11 +763,14 @@ func (t *Target) takeFiles(ctx context.Context, parts []checkoutPart, dirs []str
 			return nil, p.up.err
 		}
 		names, err := applyTar(p.up.path, dirs[i])
-		if err != nil {
+		if err = errors.Join(err, t.keepCame(ctx, dirs[i], names)); err != nil {
 			return nil, fmt.Errorf("Cannot write the files: %v", err) //nolint:staticcheck // a person reads the text
 		}
-		if i == 0 {
-			came = names
+		for _, n := range names {
+			if i > 0 {
+				n = path.Join(p.path, n)
+			}
+			came = append(came, n)
 		}
 	}
 	return came, nil

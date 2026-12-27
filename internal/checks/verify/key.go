@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -34,8 +35,8 @@ type Input struct {
 	Clean      bool
 	Toolchains []checks.VerifyToolchain
 	Locks      map[string]string // path -> blob ID
-	Links      map[string]string // owner/name or path -> tree ID of that repo
-	Ignored    map[string]string // slash path in the repo -> blob ID of each ignored, untracked manifest in Dir and Root; sent to a member
+	Links      map[string]string // owner/name or path -> LinkedRepo.content of that repo
+	Ignored    map[string]string // slash path in the repo -> blob ID of each file that git ignores and the build reads (see Keyer.ignored); sent to a member
 	Env        map[string]string // name -> sha256 of the value; "" when not set
 	Full       bool              // true for each run in T2: no test selection yet
 	Linked     []LinkedRepo      // the linked repos, one for each Top, for a run on another machine; not in the key
@@ -59,9 +60,21 @@ type LinkedRepo struct {
 	Repo  string // repoName(Root)
 	Named bool   // true when Repo comes from origin
 	Head  string // HEAD commit; "" when the repo has no commit
-	Tree  string // the tree ID of the working tree (the value in Input.Links)
+	Tree  string // the tree ID of the working tree
 	Clean bool   // Tree equals HEAD^{tree}
 	State LinkState
+	// Ignored is as Input.Ignored, for the root of the linked repo.
+	Ignored map[string]string
+}
+
+// content identifies the files of the repo that a run reads: the tree ID, and a hash of the ignored files when there are some.
+func (l LinkedRepo) content() string {
+	if len(l.Ignored) == 0 {
+		return l.Tree
+	}
+	b, _ := json.Marshal(l.Ignored)
+	sum := sha256.Sum256(b)
+	return l.Tree + "+" + hex.EncodeToString(sum[:])
 }
 
 // Key is the sha256 of the fields that make a result the same. Root, Head and Clean stay out:
@@ -299,8 +312,8 @@ func (k *Keyer) locks(ctx context.Context, root, dir string) map[string]string {
 	return out
 }
 
-// ignored gives the blob ID of each file of ignoredNames in root and dir that git ignores and does not track.
-// The tree ID does not cover such a file.
+// ignored gives the blob ID of each file that git ignores and does not track, and that the build reads: a file of
+// ignoredNames in root and dir, and a Go file in a folder with a tracked Go file. The tree ID does not cover such a file.
 func (k *Keyer) ignored(ctx context.Context, root, dir string) (map[string]string, error) {
 	var paths []string
 	for _, d := range uniq(dir, root) {
@@ -311,7 +324,11 @@ func (k *Keyer) ignored(ctx context.Context, root, dir string) (map[string]strin
 			}
 		}
 	}
-	if len(paths) == 0 {
+	loose, err := k.looseGoFiles(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if paths = append(paths, loose...); len(paths) == 0 {
 		return nil, nil
 	}
 	literal := []string{"GIT_LITERAL_PATHSPECS=1"}
@@ -343,7 +360,34 @@ func (k *Keyer) ignored(ctx context.Context, root, dir string) (map[string]strin
 	return out, nil
 }
 
-// links gives the tree ID of each repo that root or dir link to. A path that is not a repo gets a hash of its files and mtimes.
+// looseGoFiles gives the Go files that git does not track, in the folders of root that have a tracked Go file.
+func (k *Keyer) looseGoFiles(ctx context.Context, root string) ([]string, error) {
+	res, err := k.git.Run(ctx, root, nil, "ls-files", "-z", "--", "*.go")
+	if err != nil {
+		return nil, err
+	}
+	tracked, folders := map[string]bool{}, map[string]bool{}
+	for p := range strings.SplitSeq(res, "\x00") {
+		if p != "" {
+			tracked[p], folders[path.Dir(p)] = true, true
+		}
+	}
+	var loose []string
+	for d := range folders {
+		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(d)))
+		if err != nil {
+			continue // the working tree does not have the folder
+		}
+		for _, e := range entries {
+			if p := path.Join(d, e.Name()); e.Type().IsRegular() && strings.HasSuffix(p, ".go") && !tracked[p] {
+				loose = append(loose, p)
+			}
+		}
+	}
+	return loose, nil
+}
+
+// links gives the content of each repo that root or dir link to. A path that is not a repo gets a hash of its files and mtimes.
 // extra are the links of the repo settings. It also gives one LinkedRepo for each Top (for a path with no Top, one for each path).
 func (k *Keyer) links(ctx context.Context, root, dir string, extra []string) (map[string]string, []LinkedRepo, error) {
 	out := map[string]string{}
@@ -378,7 +422,7 @@ func (k *Keyer) links(ctx context.Context, root, dir string, extra []string) (ma
 		if err != nil {
 			return nil, nil, err
 		}
-		out[l.Repo] = l.Tree
+		out[l.Repo] = l.content()
 		if l.Top != "" {
 			add("top:"+l.Top, l)
 		} else {
@@ -429,7 +473,8 @@ func (k *Keyer) linkedRepo(ctx context.Context, p, top string) (LinkedRepo, erro
 		l.Head, headTree, _ = strings.Cut(res, "\n")
 	}
 	l.Clean = headTree != "" && id == headTree
-	return l, nil
+	l.Ignored, err = k.ignored(ctx, l.Root, l.Root)
+	return l, err
 }
 
 // resolveExtra gives the path of a link of the repo settings. An owner/name entry is a folder one or two levels above root

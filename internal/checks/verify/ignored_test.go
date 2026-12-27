@@ -117,19 +117,6 @@ func TestKeyIgnoredLockFile(t *testing.T) {
 	}
 }
 
-func TestKeyNoCandidateNoGitCall(t *testing.T) {
-	dir, rec := repo(t), &recGit{}
-	in, err := NewKeyer(rec, nil, t.TempDir()).Input(context.Background(), checks.VerifyRequest{Argv: []string{"go", "test"}, Dir: dir}, nil)
-	if err != nil || in.Ignored != nil {
-		t.Fatalf("%v %v", err, in.Ignored)
-	}
-	for _, c := range rec.calls {
-		if c[0] == "ls-files" {
-			t.Fatalf("%v", c)
-		}
-	}
-}
-
 func TestKeyIgnoredFieldChangesTheKey(t *testing.T) {
 	in := Input{Dir: "sub", Argv: []string{"npm", "test"}, Repo: "oversire/cloud", Tree: "abc123",
 		Toolchains: []checks.VerifyToolchain{{Name: "daemon", Version: "darwin/arm64"}, {Name: "node", Version: "v22.19.0"}},
@@ -355,6 +342,77 @@ func TestIgnoredFilesLogLine(t *testing.T) {
 	if err != nil || !strings.Contains(lg.Data, "oversire: the ignored files go.work came with the run.\n") {
 		t.Fatalf("%v %q", err, lg.Data)
 	}
+}
+
+// loosePair makes the repos o/app and o/lib side by side. app links to lib. Git ignores "*..go" in both, and scratch/.
+func loosePair(t *testing.T) (app, lib string) {
+	t.Helper()
+	ws := realTemp(t)
+	for name, mod := range map[string]string{"app": "module app\n\nreplace lib => ../lib\n", "lib": "module lib\n"} {
+		dir := repoAt(t, filepath.Join(ws, name))
+		write(t, dir, ".gitignore", "*..go\nscratch/\nmade.go\n")
+		write(t, dir, "go.mod", mod)
+		write(t, dir, "p/a.go", "package p\n")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-q", "-m", "x")
+		git(t, dir, "remote", "add", "origin", "https://github.com/o/"+name+".git")
+		write(t, dir, "p/b..go", "package p // one\n")
+	}
+	return filepath.Join(ws, "app"), filepath.Join(ws, "lib")
+}
+
+func TestKeyCoversIgnoredGoFiles(t *testing.T) {
+	app, lib := loosePair(t)
+	k := keyer(t)
+	last := input(t, k, app, nil).Key()
+	for _, c := range []struct {
+		name, dir, file string
+		changes         bool
+	}{
+		{"main repo", app, "p/b..go", true},
+		{"link", lib, "p/b..go", true},
+		{"folder with no tracked Go file in the main repo", app, "scratch/x.go", false},
+		{"folder with no tracked Go file in a link", lib, "scratch/x.go", false},
+	} {
+		write(t, c.dir, c.file, "package p // "+c.name+"\n")
+		now := input(t, k, app, nil).Key()
+		if (now != last) != c.changes {
+			t.Errorf("%s: the key changed: %v", c.name, now != last)
+		}
+		last = now
+	}
+}
+
+func TestEndToEndIgnoredGoFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, member := pair(t, proc.Tree{})
+	home.take.Store(true)
+	app, lib := loosePair(t)
+	ctx := context.Background()
+	run := func(script string) string {
+		t.Helper()
+		h := member.request(t, app, true, "sh", "-c", script)
+		r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
+		if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" {
+			t.Fatalf("%v %+v", err, r)
+		}
+		log, err := member.b.ReadLog(ctx, h.Run.ID, 0, 0, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return log.Data
+	}
+	// made.go is a file of a command on the target, as a prepare command makes it.
+	log := run("grep -q one p/b..go && grep -q one ../lib/p/b..go && test ! -e scratch && touch p/made.go ../lib/p/made.go")
+	if !strings.Contains(log, "the ignored files p/b..go, lib/p/b..go came with the run.") {
+		t.Fatal(log)
+	}
+	for _, dir := range []string{app, lib} {
+		if err := os.Remove(filepath.Join(dir, "p", "b..go")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("test ! -e p/b..go && test ! -e ../lib/p/b..go && test -e p/made.go && test -e ../lib/p/made.go")
 }
 
 func TestEndToEndIgnoredGoWork(t *testing.T) {
