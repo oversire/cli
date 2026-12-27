@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
@@ -175,7 +176,8 @@ func TestHandover(t *testing.T) {
 	polls := func(h *hand) { h.renew(daemonReads); h.start(); h.want("daemon") }
 	for name, f := range map[string]func(t *testing.T, h *hand){
 		"home with no app list": func(t *testing.T, h *hand) {
-			accounts, err := vendors.NewAccounts(vendors.Options{Path: filepath.Join(t.TempDir(), "accounts.json"),
+			_, db := eventstest.OpenCore(t, nil)
+			accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{DB: db,
 				Home: func() bool { return true }})
 			if err != nil {
 				t.Fatal(err)

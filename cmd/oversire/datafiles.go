@@ -14,6 +14,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
@@ -48,6 +49,11 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	m := f.tickets.Module()
 	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
+	}
+	for _, move := range []func(context.Context, string, *corestore.DB) error{vendors.MoveState} {
+		if err = move(ctx, data, f.core); err != nil {
+			return nil, err
+		}
 	}
 	return f, nil
 }

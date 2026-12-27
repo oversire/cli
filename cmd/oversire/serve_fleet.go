@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	corestore "github.com/oversire/cli/internal/core/store"
 	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 
@@ -123,7 +124,7 @@ func (c *cli) buildCloud(ctx context.Context, p *parts) error {
 	desk, cloudHints, hookPlan, plan := p.desk, p.cloudHints, p.hookPlan, p.plan
 	var err error
 	var stateSync *fleet.CloudSync
-	stateSync, p.webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+	stateSync, p.webhooks, err = c.serveCloud(ctx, cloudServe{db: p.dbs.core, data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if inHome() {
 				return true, store.Self().Machine
@@ -146,6 +147,7 @@ const cloudService = "oversire.cloud"
 
 // cloudServe is what the sign-in of this machine to OverSire Cloud needs from the daemon (OVERSIRE-1279).
 type cloudServe struct {
+	db                         *corestore.DB
 	data, goos, machine, human string
 	home                       func() (self bool, name string)
 	rows                       vendors.CloudRows
@@ -163,7 +165,7 @@ type cloudServe struct {
 
 // serveCloud adds the sign-in, its actions and its routes, and gives it to the hints and to the state sync.
 // It also makes the keeper of the webhooks.
-func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error) {
+func (c *cli) serveCloud(ctx context.Context, d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error) {
 	// A redirect can take a pairing code or a token to another host.
 	client := &http.Client{Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -179,8 +181,8 @@ func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error)
 		return repos, workspaces
 	}
 	var stateSync *fleet.CloudSync
-	account, err := vendors.NewCloud(vendors.CloudOptions{
-		Path:  filepath.Join(d.data, "cloud.json"),
+	account, err := vendors.NewCloud(ctx, vendors.CloudOptions{
+		DB:    d.db,
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
 		Hub:   hub.Caller{HTTP: client},
 		Home:  d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,

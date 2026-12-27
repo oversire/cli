@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -57,7 +58,7 @@ func (v *fakeVault) Delete(_ context.Context, account string) {
 // env is one home daemon.
 type env struct {
 	t     *testing.T
-	path  string
+	db    *store.DB
 	vault *fakeVault
 	home  bool
 	plan  vendors.Plan
@@ -67,16 +68,16 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, path: filepath.Join(t.TempDir(), "vendor-accounts.json"), vault: &fakeVault{values: map[string]string{}}, home: true}
+	e := &env{t: t, db: newDB(t), vault: &fakeVault{values: map[string]string{}}, home: true}
 	e.open()
 	return e
 }
 
-// open makes the store again from its index file, as a daemon start does.
+// open makes the store again from core.db, as a daemon start does.
 func (e *env) open() {
 	e.t.Helper()
-	a, err := vendors.NewAccounts(vendors.Options{
-		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: peer.New(http.DefaultClient),
+	a, err := vendors.NewAccounts(e.t.Context(), vendors.Options{
+		Vault: e.vault, DB: e.db, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: peer.New(http.DefaultClient),
 		Home: func() bool { return e.home }, Plan: func() vendors.Plan { return e.plan },
 	})
 	if err != nil {
@@ -159,12 +160,16 @@ func TestCurrent(t *testing.T) {
 	}
 }
 
-// The GitHub accounts follow the owners of the plan, not the file.
+// The GitHub accounts follow the owners of the plan, not the stored list.
 func TestListFollowsThePlan(t *testing.T) {
 	e := newEnv(t)
 	old := `{"listed":true,"projects":[],"accounts":{"github:old":{"account":{"provider":"github","id":"old"},"values":{},"origin":"app"},
 		"plane:a":{"account":{"provider":"plane","id":"a"},"values":{"v":"1"},"origin":"app","hasToken":true}}}`
-	if err := os.WriteFile(e.path, []byte(old), 0o600); err != nil {
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(data, "vendor-accounts.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := vendors.MoveState(t.Context(), data, e.db); err != nil {
 		t.Fatal(err)
 	}
 	e.open()
@@ -262,16 +267,9 @@ func TestSaveHidesTheToken(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	index, readErr := os.ReadFile(e.path)
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	for where, text := range map[string]string{"error": err.Error(), "read": e.read(), "log": e.log.String(), "index": string(index)} {
+	for where, text := range map[string]string{"error": err.Error(), "read": e.read(), "log": e.log.String(), "database": stored(t, e.db)} {
 		if strings.Contains(text, marker) {
 			t.Errorf("%s holds the marker: %s", where, text)
 		}
-	}
-	if fi, err := os.Stat(e.path); err != nil || fi.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
-		t.Error("index mode", fi.Mode(), err)
 	}
 }
