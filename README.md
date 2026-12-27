@@ -309,7 +309,7 @@ The home makes one copy each day and checks it. It makes no daily copy when it h
 
 The database from before stays next to the new one. The command prints its path. On a new machine, set the folder first: `oversire backup folder PATH`.
 
-A backup has `core.db` and the files. Thus it also has the Verify runs, the findings and the test maps. It does not have the settings. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
+A backup has `core.db` and the files. Thus it also has the home store, the leases, the Verify runs, the findings and the test maps. It does not have the settings. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
 
 ### Move of the home
 
@@ -893,7 +893,9 @@ The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when
 
 ### Home store
 
-The home member of a group without cloud keeps the synced store of the group in `<data>/store.db` (SQLite). It has the API and the rules of the cloud hub: `POST /v1/store/ops` (at most 100 ops) and `GET /v1/store/ops?after=&limit=`. Last write wins for each collection and id, by HLC. A delete is a tombstone for 30 days, and the daemon prunes each day. A client gets 400 for a write to a collection that only the hub writes. An accepted op sends `{"type":"store","head":N}`.
+The home member of a group without cloud keeps the synced store of the group in `<data>/core.db` (the tables `fleet_records`, `fleet_ops` and `fleet_meta`). It has the API and the rules of the cloud hub: `POST /v1/store/ops` (at most 100 ops) and `GET /v1/store/ops?after=&limit=`. Last write wins for each collection and id, by HLC. A delete is a tombstone for 30 days, and the daemon prunes each day. A client gets 400 for a write to a collection that only the hub writes. An accepted op sends `{"type":"store","head":N}`.
+
+At its start, a daemon copies the old files `store.db`, `leases.json`, `owner.json` and `cloud-sync.json` of the data folder into `core.db` one time. It leaves the files. After a downgrade, an older daemon writes to `store.db` again. The next start of a new daemon then takes the newer records of that file, but no other old state.
 
 #### State sync with the cloud
 
@@ -901,7 +903,7 @@ With a sign-in (`cloud login`), the home daemon syncs this store with the cloud 
 
 - Both directions: `queue-lanes`, `queue-triggers`, `queue-autopilot`, `queue-autopilot-items`, `queue-autopilot-global`, `planner-settings`, `suggestions`, `item-areas`, `area-catalog`, `area-candidates`, `changed-paths`, `pins`, `snoozes`, `notes`, `memory`, `jobs`, `agent-links`, `ignored-failures`, `ai-outputs` and `worktree-bindings`. Only from the cloud: `billing`, `work-orders`, `runners`, `runner-sessions` and `area-claims`. Each other collection stays on the home.
 - A round reads from the cloud, then sends. A round runs before the automatic work starts (at most 60 s), 2 s after a change, at each `store` frame and connect of the hints, and each 5 minutes. After an error it waits 1 s to 5 min, or the time of `Retry-After`. After 401, 402 or 403 it waits one hour, or until the account changes.
-- `<data>/cloud-sync.json` keeps the hub, the device, the two positions and the records that the cloud refuses. It never keeps the token. Another hub or device starts at 0. The refused records go again at the next start of the daemon.
+- `<data>/core.db` keeps the hub, the device, the two positions and the records that the cloud refuses. It never keeps the token. Another hub or device starts at 0. The refused records go again at the next start of the daemon.
 - `cloud status` shows the state (`sync`): `off`, `ok`, `offline`, `signedOut` or `plan`, the number of changes that wait, and the refused records.
 
 The daemon keeps the `worktree-bindings` records of the store in memory (package `internal/code/binding`). Each one binds an item key to a folder on one machine. `GET /v1/worktree-bindings` gives them all, or `?key=K`, `?parent=P` (the sub-items) or `?dir=/abs/path` (the binding of this machine whose folder holds the path). A member has no home store. The home daemon sends all bindings to each member with `PUT /v1/worktree-bindings`, at each change. A member keeps them in `<data>/worktree-bindings.json`. A binding of the home store wins. The review engine finds the group of a key through its binding first, then through `<root>/.wt/<key>`. A bound folder that is one git worktree is a group with one repo. A sub-item in `parent` mode uses the group of its parent. `oversire review ready` in a bound folder finds the key through the binding. The runbook placeholder `{group}` gives the bound group.
@@ -1044,7 +1046,7 @@ The daemon runs `intake.create`, `intake.accept`, `intake.decline`, `intake.snoo
 
 The daemon holds the accounts (see "Vendor accounts"). The projects of an account come from the project catalog.
 
-**The owner.** The daemon of the home owns the actions when the state of the app is there (the file `<data>/owner.json`) and no app holds the lease `automations`. Then the daemon holds the lease with the holder `daemon` and `reads=daemon`. An app that takes the lease clears the file. An old app gives its state with `POST /v1/state-owner`, or a person runs `oversire group take-state`. A home that never had an app owns at once. A move of the home needs the state on the old home.
+**The owner.** The daemon of the home owns the actions when the state of the app is there (a mark in `<data>/core.db`) and no app holds the lease `automations`. Then the daemon holds the lease with the holder `daemon` and `reads=daemon`. An app that takes the lease clears the mark. An old app gives its state with `POST /v1/state-owner`, or a person runs `oversire group take-state`. A home that never had an app owns at once. A move of the home needs the state on the old home.
 
 | Route | Access | What it does |
 |---|---|---|
@@ -1224,7 +1226,7 @@ The Mac login: a usage row with no defined account (no account, or an observed a
 
 ### Leases
 
-The home member of the group keeps named leases in `<data>/leases.json`, also when the group has a cloud. Only the daemon that owns the actions (see Actions), or an old app on the home machine, holds the lease `automations`. The holder runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
+The home member of the group keeps named leases in `<data>/core.db`, also when the group has a cloud. Only the daemon that owns the actions (see Actions), or an old app on the home machine, holds the lease `automations`. The holder runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
 
 | Route | What it does |
 | --- | --- |
@@ -2109,7 +2111,7 @@ The layout:
 | `wire` | The Go types of the wire contract. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
-| `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
+| `lease` | The leases of the home member: the book in `core.db` and the `/v1/leases` routes. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |

@@ -10,8 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +18,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 )
 
 // cloudRig is a home log and a cloud: a second log behind the real store routes. The transport calls them in memory.
@@ -29,7 +29,7 @@ type cloudRig struct {
 	home, cloud *fleet.Records
 	handler     http.Handler
 	mu          sync.Mutex // calls and down, which Run reads on its own goroutine
-	path        string
+	db          *store.DB
 	device      string // "": no account
 	token       string
 	calls       []string
@@ -42,7 +42,8 @@ type cloudRig struct {
 
 func newCloudRig(t *testing.T) *cloudRig {
 	t.Helper()
-	r := &cloudRig{t: t, home: openLog(t, nil), cloud: openLog(t, nil), path: filepath.Join(t.TempDir(), "cloud-sync.json"),
+	db := fleettest.DB(t, t.TempDir())
+	r := &cloudRig{t: t, home: fleet.NewRecords(db, nil, func() time.Time { return start }), cloud: openLog(t, nil), db: db,
 		device: "d1", token: "secret-token"}
 	r.handler = storeHandler(t, r.cloud, &fakeGroup{g: fleet.Group{ID: "g", Home: "cloud"}, self: "cloud"})
 	r.home.OnApply(func([]fleet.StoreOp, int) { r.applied++ })
@@ -52,7 +53,7 @@ func newCloudRig(t *testing.T) *cloudRig {
 
 // start makes the sync, as a start of the daemon.
 func (r *cloudRig) start() {
-	r.sync = fleet.NewCloudSync(fleet.CloudOptions{Log: r.home, Path: r.path, Remote: peer.New(&http.Client{Transport: r}), Now: time.Now,
+	r.sync = fleet.NewCloudSync(fleet.CloudOptions{Log: r.home, DB: r.db, Remote: peer.New(&http.Client{Transport: r}), Now: time.Now,
 		Logger: slog.New(slog.DiscardHandler),
 		Account: func(context.Context) (string, string, string, bool) {
 			return "https://cloud.test", r.device, r.token, r.device != ""
@@ -145,9 +146,9 @@ func TestCloudSync(t *testing.T) {
 			if calls := r.round(); !slices.Equal(calls, []string{"GET 1"}) {
 				t.Fatal(calls)
 			}
-			saved, err := os.ReadFile(r.path)
-			if err != nil || strings.Contains(string(saved), r.token) {
-				t.Fatal("the file holds no token", err, string(saved))
+			saved, err := r.db.Docs("fleet.cloudsync").All(t.Context())
+			if err != nil || len(saved) != 1 || strings.Contains(string(saved[0].Body), r.token) {
+				t.Fatal("the document holds no token", err, saved)
 			}
 		},
 		"a write of the cloud arrives, and OnApply runs": func(t *testing.T, r *cloudRig) {

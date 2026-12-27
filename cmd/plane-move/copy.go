@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -124,12 +125,6 @@ func (c *Copy) Run(ctx context.Context) error {
 	if err := config.WriteJSON(paths.Config(), cfg); err != nil {
 		return err
 	}
-	// With this mark the daemon of the copy has the state, so it takes the automations lease and answers each read.
-	mark := map[string]any{"at": time.Now().UTC(), "by": "plane-move"}
-	if err := config.WriteJSON(filepath.Join(data, "owner.json"), mark); err != nil {
-		return err
-	}
-
 	for _, name := range copiedDatabases {
 		if err := snapshotDatabase(ctx, filepath.Join(from.data, name), filepath.Join(data, name)); err != nil {
 			return fmt.Errorf("copy %s: %w", name, err)
@@ -162,7 +157,7 @@ func (c *Copy) Run(ctx context.Context) error {
 	if err := c.settings(ctx, from.paths.Settings(), paths.Settings(), data, cfg.Machine()); err != nil {
 		return err
 	}
-	if err := c.records(filepath.Join(data, "store.db"), cfg.Machine()); err != nil {
+	if err := c.records(ctx, data, cfg.Machine()); err != nil {
 		return err
 	}
 	profile := filepath.Join(to, "quiet.sb")
@@ -273,15 +268,23 @@ func overlay(into, from map[string]any) {
 }
 
 // records puts each lane, each autopilot and each job of the copy to off.
-func (c *Copy) records(path, machine string) (err error) {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	log, err := fleet.Open(path, webserver.RecordShapes(), time.Now)
+func (c *Copy) records(ctx context.Context, data, machine string) (err error) {
+	db, err := corestore.Open(ctx, filepath.Join(data, "core.db"))
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, log.Close()) }()
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if err := fleet.MoveState(ctx, data, db); err != nil {
+		return err
+	}
+	// With this mark the daemon of the copy has the state, so it takes the automations lease and answers each read.
+	// The kinds are of the fleet. core.db of the installed home brings its leases and the numbers of its cloud sync.
+	mark := map[string]any{"at": time.Now().UTC(), "by": "plane-move"}
+	if err := errors.Join(db.Docs("fleet.mark").Put(ctx, "owner", mark), db.Docs("fleet.leases").Delete(ctx, "leases"),
+		db.Docs("fleet.cloudsync").Delete(ctx, "cloud-sync")); err != nil {
+		return err
+	}
+	log := fleet.NewRecords(db, webserver.RecordShapes(), time.Now)
 	for name, off := range map[string]map[string]any{ // nil: the record goes, as a running item would go on
 		"queue-lanes":           {"entries": []any{}},
 		"queue-autopilot":       {"mode": "off"},

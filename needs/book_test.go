@@ -2,13 +2,13 @@ package needs_test
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/notify/needs"
 	webserver "github.com/oversire/cli/internal/server"
@@ -37,11 +37,7 @@ type world struct {
 
 func book(t *testing.T, w *world, clock *time.Time) *needs.Book {
 	t.Helper()
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), nil)
 	return needs.NewBook(needs.Sources{Machine: "mbp",
 		Questions: func(context.Context) []needs.Question { return w.questions },
 		Runbooks:  func(context.Context) []wire.RunbookRun { return w.runbooks },

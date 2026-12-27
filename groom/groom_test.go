@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -210,9 +211,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
-	r.must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 	r.oplog = oplog
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
@@ -688,9 +687,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
-	r.must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
 	book := docs.New(docs.Config{Store: m})

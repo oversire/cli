@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -438,10 +438,6 @@ func TestOps(t *testing.T) {
 func ciStore(t *testing.T, clk *clock) *fleet.Records {
 	t.Helper()
 	anyRecord := func(any, string) error { return nil }
-	oplog, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), fleet.Shapes{"ignored-failures": anyRecord, "ai-outputs": anyRecord}, clk.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = oplog.Close() })
+	oplog := fleettest.Records(t, t.TempDir(), fleet.Shapes{"ignored-failures": anyRecord, "ai-outputs": anyRecord}, clk.now)
 	return oplog
 }

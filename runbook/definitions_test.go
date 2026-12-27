@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -632,9 +633,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(d.PutProject(t.Context(), read, nil))
 
 	rows := &eventRows{}
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), home.c.Now)
-	must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), home.c.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows})
 	must(err)
 	edit := func(s settings.Section, change func(map[string]any)) {

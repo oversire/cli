@@ -16,7 +16,7 @@ import (
 const stateVersion = 1
 
 // state is the file <data>/agent-accounts.json on home. It is not in the home store: the store syncs each
-// record to all apps, and the daemon keeps its own ledger also with a cloud home (as <data>/leases.json).
+// record to all apps, and the daemon keeps its own ledger also with a cloud home (in core.db).
 type state struct {
 	Version   int                     `json:"version"`
 	Levels    agent.AgentLimitLevels  `json:"levels"`

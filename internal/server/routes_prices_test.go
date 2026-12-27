@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
@@ -67,11 +67,7 @@ func (f *priceRows) take() []event.Draft {
 
 func newPriceBook(t *testing.T, accounts ...string) (*prices.Book, *priceRows) {
 	t.Helper()
-	records, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), fleet.Shapes{}, func() time.Time { return t0 })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = records.Close() })
+	records := fleettest.Records(t, t.TempDir(), fleet.Shapes{}, func() time.Time { return t0 })
 	rows := &priceRows{}
 	return prices.NewBook(records, priceAccounts(accounts), noAgents{}, noPriceUsage{}, nil, rows,
 		func() *time.Location { return time.UTC }, func() time.Time { return t0 }, func() string { return "dev-home" }), rows

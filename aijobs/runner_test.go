@@ -22,8 +22,8 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
-	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -78,19 +78,12 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), now)
-	if err != nil {
+	db := fleettest.DB(t, dir)
+	if err := finding.MoveState(t.Context(), dir, db); err != nil {
 		t.Fatal(err)
 	}
-	db, err := corestore.Open(context.Background(), filepath.Join(dir, "core.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := finding.MoveState(context.Background(), dir, db); err != nil {
-		t.Fatal(err)
-	}
+	oplog := fleet.NewRecords(db, webserver.RecordShapes(), now)
 	h.found = finding.NewStore(db, now)
-	t.Cleanup(func() { oplog.Close(); db.Close() })
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
 	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
@@ -313,11 +306,7 @@ func TestFailedRun(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				oplog, err := fleet.Open(filepath.Join(t.TempDir(), "ci.db"), webserver.RecordShapes(), h.Now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer oplog.Close()
+				oplog := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), h.Now)
 				explainer := ci.NewExplainer(repo{}, oplog, nil, owned{aijobs.NewCause(h.AI, h.Out, repo{}, repo{}, repo{})},
 					ci.NewLimiter(time.Minute, h.Now), nil)
 				r := h.runner(explainer.Auto)
