@@ -73,9 +73,13 @@ func (d *Docs) Get(ctx context.Context, id string, v any) (found bool, err error
 }
 
 // All gives the documents in the order of their ids.
-func (d *Docs) All(ctx context.Context) (list []Doc, err error) {
-	defer func() { err = d.wrap("read", "", err) }()
-	rows, err := d.db.read.QueryContext(ctx, "SELECT id, body FROM docs WHERE kind = ? ORDER BY id", d.kind)
+func (d *Docs) All(ctx context.Context) ([]Doc, error) { return d.Prefix(ctx, "") }
+
+// Prefix gives the documents whose id starts with prefix, in the order of their ids.
+func (d *Docs) Prefix(ctx context.Context, prefix string) (list []Doc, err error) {
+	defer func() { err = d.wrap("read", prefix, err) }()
+	rows, err := d.db.read.QueryContext(ctx, "SELECT id, body FROM docs WHERE kind = ? AND id >= ? AND id < ? ORDER BY id",
+		d.kind, prefix, prefix+"\U0010FFFF")
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +92,23 @@ func (d *Docs) All(ctx context.Context) (list []Doc, err error) {
 		list = append(list, Doc{id, json.RawMessage(body)})
 	}
 	return list, rows.Err()
+}
+
+// SetTx writes body as the document id in tx, with its bytes as they are. A nil body removes the document. changed is
+// false when the document had this body, or was not there to remove.
+func (d *Docs) SetTx(tx *Tx, id string, body json.RawMessage) (changed bool, err error) {
+	q, args := "DELETE FROM docs WHERE kind = ? AND id = ?", []any{d.kind, id}
+	if body != nil {
+		q = `INSERT INTO docs (kind, id, body) VALUES (?, ?, ?)
+			ON CONFLICT (kind, id) DO UPDATE SET body = excluded.body WHERE docs.body IS NOT excluded.body`
+		args = append(args, string(body))
+	}
+	res, err := tx.ExecContext(tx.Context(), q, args...)
+	var n int64
+	if err == nil {
+		n, err = res.RowsAffected()
+	}
+	return n > 0, d.wrap("set", id, err)
 }
 
 // Delete removes the document id, when it is there.
