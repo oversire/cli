@@ -203,7 +203,7 @@ func (k *Hooks) pass(ctx context.Context) {
 	}
 	last := c.current().Hooked
 	if last == nil {
-		k.keep(device, plan)
+		k.keep(ctx, device, plan)
 		return
 	}
 	added, left := plan.minus(*last), last.minus(plan)
@@ -231,7 +231,7 @@ func (k *Hooks) apply(ctx context.Context, device string, plan, added, left Hook
 		k.o.Log.InfoContext(ctx, "cloud hooks: new", "target", row.Target, "vendor", row.Vendor, "state", row.State, "detail", row.Detail)
 	}
 	k.remove(ctx, c, device, left)
-	k.keep(device, plan)
+	k.keep(ctx, device, plan)
 }
 
 // remove deletes the hooks of left. A hook that a different machine follows stays.
@@ -258,9 +258,9 @@ func (k *Hooks) remove(ctx context.Context, c hookCloud, device string, left Hoo
 	}
 }
 
-func (k *Hooks) keep(device string, plan HookPlan) {
-	if err := k.o.Cloud.keep(device, func(f *cloudFile) { f.Hooked = &plan }); err != nil {
-		k.o.Log.Warn("cloud hooks: save the plan", "err", err)
+func (k *Hooks) keep(ctx context.Context, device string, plan HookPlan) {
+	if err := k.o.Cloud.keep(ctx, device, func(f *signInDoc) { f.Hooked = &plan }); err != nil {
+		k.o.Log.WarnContext(ctx, "cloud hooks: save the plan", "err", err)
 	}
 }
 
@@ -329,7 +329,7 @@ func (k *Hooks) cloud(ctx context.Context) (hookCloud, error) {
 			return hookCloud{}, errors.New("The cloud is too old.") //nolint:staticcheck // a person reads the text
 		}
 		c.route = me.HookRoute
-		if err := a.keep(f.Device, func(f *cloudFile) { f.HookRoute = me.HookRoute }); err != nil {
+		if err := a.keep(ctx, f.Device, func(f *signInDoc) { f.HookRoute = me.HookRoute }); err != nil {
 			return hookCloud{}, err
 		}
 	}

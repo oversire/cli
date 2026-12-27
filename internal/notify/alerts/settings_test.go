@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -87,8 +88,13 @@ func newLinkRig(t *testing.T) *linkRig {
 	}
 	log := slog.New(slog.DiscardHandler)
 	dir := t.TempDir()
-	account, err := vendors.NewCloud(vendors.CloudOptions{
-		Path:  filepath.Join(dir, "cloud.json"),
+	db, err := store.Open(t.Context(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	account, err := vendors.NewCloud(t.Context(), vendors.CloudOptions{
+		DB:    db,
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
 		Hub:   g.cloud, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() vendors.CloudLive { return vendors.CloudLive{} },

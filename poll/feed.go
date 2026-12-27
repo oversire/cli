@@ -184,7 +184,7 @@ func (r *reading) keep(ctx context.Context, key string) error {
 	if r.direct || ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return r.p.c.Cursors.Set(key, r.page.Cursor)
+	return r.p.c.Cursors.Set(ctx, key, r.page.Cursor)
 }
 
 func (r *reading) observe() {
@@ -416,7 +416,7 @@ func (r *reading) poll(ctx context.Context) error {
 		return err
 	}
 	r.p.engine.Request(0, r.p.reported(r.account, r.resync || since != "" && r.page.Baseline, r.page.Events)...)
-	return r.p.c.Cursors.Set(key, r.page.Cursor)
+	return r.p.c.Cursors.Set(ctx, key, r.page.Cursor)
 }
 
 // reported gives the feeds that a change feed names. all: each project of the account too.

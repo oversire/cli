@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
@@ -114,6 +114,7 @@ type rig struct {
 	t       *testing.T
 	cloud   *fakeCloud
 	dir     string
+	db      *store.DB // of the sign-in
 	account *vendors.Cloud
 	vault   *secret.Keychain
 	rows    *events.Store
@@ -131,9 +132,10 @@ func newRig(t *testing.T) *rig {
 		func(string) (string, error) { return "", exec.ErrNotFound })
 	var err error
 	r.rows = eventstest.Open(t, time.Now)
+	_, r.db = eventstest.OpenCore(t, time.Now) // apart from the rows, so a test can close it
 	log := slog.New(slog.NewTextHandler(r.log, nil))
-	r.account, err = vendors.NewCloud(vendors.CloudOptions{
-		Path: filepath.Join(r.dir, "cloud.json"), Vault: r.vault, Hub: hub.Caller{HTTP: r.cloud.Client()}, Name: "mbp", Human: "me@example.com",
+	r.account, err = vendors.NewCloud(t.Context(), vendors.CloudOptions{
+		DB: r.db, Vault: r.vault, Hub: hub.Caller{HTTP: r.cloud.Client()}, Name: "mbp", Human: "me@example.com",
 		Home:   func() (bool, string) { return r.home == "mbp", r.home },
 		Tracks: func() ([]string, []string) { return []string{"o/r"}, []string{"ws"} },
 		Status: func() vendors.CloudLive {
@@ -209,7 +211,7 @@ func (r *rig) state() string {
 	return fmt.Sprintf("client=%s tokens=%v rows=%v", signed, tokens, kinds)
 }
 
-// noSecrets checks that no token and no code is in a log, a row, the file or an answer.
+// noSecrets checks that no token and no code is in a log, a row, the database or an answer.
 func (r *rig) noSecrets() {
 	r.t.Helper()
 	page, err := r.rows.Tail(context.Background(), 0, 0)
@@ -217,11 +219,11 @@ func (r *rig) noSecrets() {
 		r.t.Fatal(err)
 	}
 	rows, _ := json.Marshal(page.Events)
-	file, _ := os.ReadFile(filepath.Join(r.dir, "cloud.json"))
-	all := r.log.String() + string(rows) + string(file) + r.answers.String()
+	stored, _ := r.db.Docs("vendors.cloud").All(context.Background())
+	all := r.log.String() + string(rows) + fmt.Sprintf("%s", stored) + r.answers.String()
 	for _, secret := range []string{tokenA, tokenB, tokenR, "AAAABBBB", codeClient, codeReporter, codeClientB, codeRefused} {
 		if strings.Contains(all, secret) {
-			r.t.Errorf("%q is in a log, a row, the file or an answer:\n%s", secret, all)
+			r.t.Errorf("%q is in a log, a row, the database or an answer:\n%s", secret, all)
 		}
 	}
 }
@@ -266,8 +268,8 @@ func TestAccount(t *testing.T) {
 					t.Error(len(r.cloud.registers), r.cloud.deleted, r.changes)
 				}
 			}},
-		{name: "the file does not write", setup: func(r *rig) {
-			if err := os.MkdirAll(filepath.Join(r.dir, "cloud.json", "x"), 0o700); err != nil {
+		{name: "the database does not write", setup: func(r *rig) {
+			if err := r.db.Close(); err != nil {
 				t.Fatal(err)
 			}
 		}, act: func(r *rig) wire.AppCallResult { return r.login(codeClient) },

@@ -18,6 +18,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
@@ -41,12 +42,6 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err = events.Move(ctx, data, f.core, log); err != nil {
 		return nil, err
 	}
-	// Each module copies its old state before the daemon builds anything.
-	for _, move := range []func(context.Context, string, *corestore.DB) error{fleet.MoveState} {
-		if err = move(ctx, data, f.core); err != nil {
-			return nil, err
-		}
-	}
 	if f.telemetry, err = corestore.Open(ctx, filepath.Join(data, "telemetry.db")); err != nil {
 		return nil, err
 	}
@@ -59,8 +54,10 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
 	}
-	// Each owner makes its tables and copies its old files.
-	for _, move := range []func(context.Context, string, *corestore.DB) error{verify.MoveState, finding.MoveState, testmap.MoveState} {
+	// Each module makes its tables and copies its old state before the daemon builds anything.
+	for _, move := range []func(context.Context, string, *corestore.DB) error{
+		fleet.MoveState, vendors.MoveState, verify.MoveState, finding.MoveState, testmap.MoveState,
+	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err
 		}

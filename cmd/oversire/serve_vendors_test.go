@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/core/event"
@@ -44,8 +45,9 @@ func vendorBook(t *testing.T) (book *webserver.ActionBook, rows *vendorRows, bin
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	id := vendors.AccountID{Provider: "plane", ID: "ocral"}
-	accounts, err := vendors.NewAccounts(vendors.Options{Vault: &memSecrets{m: map[string]string{}},
-		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: func() bool { return true },
+	_, db := eventstest.OpenCore(t, nil)
+	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{Vault: &memSecrets{m: map[string]string{}},
+		DB: db, Home: func() bool { return true },
 		Plan: func() vendors.Plan {
 			return vendors.Plan{Links: []vendors.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
 		}, Log: log})
