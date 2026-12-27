@@ -52,6 +52,8 @@ The daemon keeps its rows in two SQLite files in `<data>`. Thus the many usage a
 
 Both files also have the tables `docs` and `copies` (`internal/core/store/docs.go`). `docs` holds small JSON state of the modules, by kind and id. `copies` names each old file of `<data>` whose content is in the database.
 
+`core.db` also has the Verify ledger (`verify_*`), the findings (`finding_*`) and the test maps (`testmap_*`). The first start copies `verify.db`, `findings.db`, `testmaps.db` and `testmaps-cache.json` of an older release into it. The old files stay, and no daemon writes them again.
+
 An older daemon kept all tables in `<data>/events.db`. A daemon moves this file one time, at its start, before it opens the port.
 
 - Each seq and each event id stays the same. The rows that wait for the home still wait.
