@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -98,17 +99,14 @@ func TestExplainRun(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			client := ai.New(t.Context(), ai.Options{DB: openCore(t, dir), Settings: book,
+			db := fleettest.DB(t, dir)
+			client := ai.New(t.Context(), ai.Options{DB: db, Settings: book,
 				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: service.key,
 				Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: time.Now})
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
 			}
-			oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { oplog.Close() })
+			oplog := fleet.NewRecords(db, webserver.RecordShapes(), time.Now)
 			out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 			cause := owned{aijobs.NewCause(client, out, repo{}, repo{}, repo{})}
 			explainer := ci.NewExplainer(repo{}, oplog, nil, cause, ci.NewLimiter(time.Minute, time.Now), nil)

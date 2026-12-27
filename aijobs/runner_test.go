@@ -22,8 +22,8 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
-	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -53,17 +53,6 @@ type jobsHome struct {
 }
 
 // newJobsHome makes a home with AI on and the digest after 8:00 UTC. used is the count of automatic tasks of the day.
-// openCore opens the core.db of the folder dir.
-func openCore(t *testing.T, dir string) *store.DB {
-	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(dir, "core.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
-
 func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	t.Helper()
 	dir, began := t.TempDir(), time.Now()
@@ -76,7 +65,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	h.Settings = book
 	h.edit(settings.Engine, map[string]any{"enabled": true, "baseURL": "http://ai.test", "model": "m"})
 	h.edit(settings.AIJobs, map[string]any{"ciExplain": true, "digest": true, "digestHour": json.Number("8")})
-	db := openCore(t, dir)
+	db := fleettest.DB(t, dir)
 	if used > 0 {
 		b, _ := json.Marshal(map[string]any{"date": at.Format(time.DateOnly), "today": map[string]any{"automatic": used}, "status": used})
 		if err := errors.Join(os.WriteFile(filepath.Join(dir, "ai.json"), b, 0o600), ai.MoveState(t.Context(), dir, db)); err != nil {
@@ -89,15 +78,12 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	oplog := fleet.NewRecords(db, webserver.RecordShapes(), now)
 	h.found, err = finding.OpenStore(filepath.Join(dir, "findings.db"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { oplog.Close(); h.found.Close() })
+	t.Cleanup(func() { h.found.Close() })
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
 	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
@@ -320,11 +306,7 @@ func TestFailedRun(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				oplog, err := fleet.Open(filepath.Join(t.TempDir(), "ci.db"), webserver.RecordShapes(), h.Now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer oplog.Close()
+				oplog := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), h.Now)
 				explainer := ci.NewExplainer(repo{}, oplog, nil, owned{aijobs.NewCause(h.AI, h.Out, repo{}, repo{}, repo{})},
 					ci.NewLimiter(time.Minute, h.Now), nil)
 				r := h.runner(explainer.Auto)

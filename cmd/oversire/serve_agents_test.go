@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +16,8 @@ import (
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/core/event"
-	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -60,22 +59,14 @@ func agentActions(t *testing.T) *webserver.ActionBook {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { oplog.Close() })
+	db := fleettest.DB(t, dir)
+	oplog := fleet.NewRecords(db, webserver.RecordShapes(), nil)
 	rows := eventstest.Open(t, nil)
 	now := time.Now().UTC()
 	if _, err := rows.Usage().AppendSpans(context.Background(), []usage.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
 		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: usage.SpanMachine, Sub: "test", Name: "go test", Source: usage.SpanTranscript}}); err != nil {
 		t.Fatal(err)
 	}
-	db, err := corestore.Open(t.Context(), filepath.Join(dir, "core.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
 	ledger, err := agentaccount.OpenLedger(t.Context(), agentaccount.LedgerOptions{DB: db, Machine: self, Events: noRows{}, Log: log})
 	if err != nil {
 		t.Fatal(err)

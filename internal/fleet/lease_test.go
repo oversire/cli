@@ -2,11 +2,12 @@ package fleet_test
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 )
 
 type leaseClock struct{ now time.Time }
@@ -17,11 +18,11 @@ func req(holder string, take bool) fleet.LeaseRequest {
 	return fleet.LeaseRequest{Holder: holder, HolderName: "m-" + holder, TTLSeconds: 90, Take: take}
 }
 
-func newBook(t *testing.T) (*fleet.LeaseBook, *leaseClock, string) {
+func newBook(t *testing.T) (*fleet.LeaseBook, *leaseClock, *store.DB) {
 	t.Helper()
 	c := &leaseClock{now: time.Date(2026, 10, 24, 22, 0, 0, 0, time.UTC)}
-	path := filepath.Join(t.TempDir(), "leases.json")
-	return fleet.NewLeaseBook(path, c.Now), c, path
+	db := fleettest.DB(t, t.TempDir())
+	return fleet.NewLeaseBook(db, c.Now), c, db
 }
 
 func TestAcquireRenewAndHeld(t *testing.T) {
@@ -83,9 +84,9 @@ func TestRelease(t *testing.T) {
 }
 
 func TestRestartKeepsHolder(t *testing.T) {
-	b, c, path := newBook(t)
+	b, c, db := newBook(t)
 	_, _ = b.Acquire("automations", req("a", false))
-	again := fleet.NewLeaseBook(path, c.Now)
+	again := fleet.NewLeaseBook(db, c.Now)
 	l, ok := again.Get("automations")
 	if !ok || l.Holder != "a" || l.Epoch != 1 {
 		t.Fatalf("after restart: %+v %v", l, ok)
@@ -126,7 +127,7 @@ func TestAcquireReads(t *testing.T) {
 		{"a renew after the end", daemon(req("a", false)), 2 * time.Minute, 1, fleet.ReadsDaemon},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b, clk, path := newBook(t)
+			b, clk, db := newBook(t)
 			first, err := b.Acquire("automations", daemon(req("a", false)))
 			if err != nil || first.Reads != fleet.ReadsDaemon {
 				t.Fatalf("%+v %v", first, err)
@@ -138,7 +139,7 @@ func TestAcquireReads(t *testing.T) {
 			if err != nil || l.Reads != c.reads || l.Epoch != first.Epoch || calls != c.calls {
 				t.Fatalf("%+v %v, %d calls", l, err, calls)
 			}
-			if again, ok := fleet.NewLeaseBook(path, clk.Now).Last("automations"); !ok || again.Reads != c.reads {
+			if again, ok := fleet.NewLeaseBook(db, clk.Now).Last("automations"); !ok || again.Reads != c.reads {
 				t.Fatalf("after a load: %+v", again)
 			}
 		})

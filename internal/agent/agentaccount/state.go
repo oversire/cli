@@ -28,7 +28,7 @@ const (
 )
 
 // state is the ledger on home. It is not in the home store: the store syncs each record to all apps, and the
-// daemon keeps its own ledger also with a cloud home (as <data>/leases.json).
+// daemon keeps its own ledger also with a cloud home.
 type state struct {
 	Version   int                     `json:"version"`
 	Levels    agent.AgentLimitLevels  `json:"levels"`

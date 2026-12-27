@@ -28,6 +28,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
@@ -438,11 +439,7 @@ func TestCloudStateSync(t *testing.T) {
 	data := filepath.Join(dir, "data")
 
 	// The fake cloud: a real store, and the socket of the hints.
-	log, err := fleet.Open(filepath.Join(dir, "cloud.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	log := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
 	var mu sync.Mutex
 	var calls []string
 	var sock *websocket.Conn

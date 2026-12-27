@@ -32,7 +32,7 @@ import (
 
 // buildFleet builds the group store, its joins and syncer, the home store and the CI forward.
 func (c *cli) buildFleet(ctx context.Context, p *parts) error {
-	cfg, data, pageSignals, serveCfg, updates, capt := p.cfg, p.data, p.pageSignals, p.serveCfg, p.updates, p.capt
+	cfg, pageSignals, serveCfg, updates, capt := p.cfg, p.pageSignals, p.serveCfg, p.updates, p.capt
 	orcaCLI := p.orcaCLI
 	tailnet := webserver.NewTailnet(c.cmds)
 	// A home override can run more daemons on one machine. Each keeps its group secret in its own folder.
@@ -81,10 +81,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if serveCfg.UseTailscale() {
 		syncer.WithSelfAddrs(tailnet.Addrs)
 	}
-	oplog, err := fleet.Open(filepath.Join(data, "store.db"), webserver.RecordShapes(), time.Now)
-	if err != nil {
-		return err
-	}
+	oplog := fleet.NewRecords(p.dbs.core, webserver.RecordShapes(), time.Now)
 	ciClient := &http.Client{Timeout: 330 * time.Second}
 	ciFwd := webserver.NewForward(store, ciClient)
 	p.tailnet, p.goos, p.store, p.noHome, p.inHome, p.isHome = tailnet, goos, store, noHome, inHome, isHome
@@ -94,13 +91,13 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 
 // buildKeeper builds the lease book, the keeper and the routes of the store records.
 func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
-	cfg, data, inHome, noHome, oplog, store := p.cfg, p.data, p.inHome, p.noHome, p.oplog, p.store
+	cfg, inHome, noHome, oplog, store := p.cfg, p.inHome, p.noHome, p.oplog, p.store
 	mirrors := p.mirrors
-	leases := fleet.NewLeaseBook(filepath.Join(data, "leases.json"), time.Now)
+	leases := fleet.NewLeaseBook(p.dbs.core, time.Now)
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
-		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient),
+		Self: cfg.Machine(), DB: p.dbs.core, Remote: peer.New(http.DefaultClient),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
 	storeTaker := fleet.NewRecordTaker(oplog, peer.New(http.DefaultClient), c.log)
 	p.leases, p.keeper, p.storeTaker = leases, keeper, storeTaker
@@ -204,7 +201,7 @@ func (c *cli) serveCloud(ctx context.Context, d cloudServe) (*fleet.CloudSync, *
 	if err != nil {
 		return nil, nil, err
 	}
-	stateSync = fleet.NewCloudSync(fleet.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
+	stateSync = fleet.NewCloudSync(fleet.CloudOptions{Log: d.store, DB: d.db,
 		Account: account.Client, Remote: peer.New(client), Now: time.Now, Logger: c.log})
 	d.acts.Add(webserver.CloudActions(account)...)
 	d.srv.Handle(webserver.CloudRoutes(account)...)

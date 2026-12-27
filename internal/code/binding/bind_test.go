@@ -9,6 +9,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
@@ -78,11 +79,7 @@ func TestBind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, person := context.Background(), event.Actor{Type: event.ActorHuman, Name: "ann"}
 			dir := t.TempDir()
-			log, err := fleet.Open(filepath.Join(dir, "store.db"), fleet.Shapes{}, func() time.Time { return now })
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer log.Close()
+			log := fleettest.Records(t, dir, fleet.Shapes{}, func() time.Time { return now })
 			set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 			if err != nil {
 				t.Fatal(err)

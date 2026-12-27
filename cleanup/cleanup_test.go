@@ -29,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -563,9 +564,7 @@ func newRig(t *testing.T) *rig {
 	read.Items[3].ParentID = "i3"
 	r.must(d.PutProject(t.Context(), read, nil))
 
-	oplog, err := fleet.Open(filepath.Join(root, "state", "store.db"), webserver.RecordShapes(), time.Now)
-	r.must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, filepath.Join(root, "state"), webserver.RecordShapes(), time.Now)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(root, "state", "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
 	r.edit(settings.Projects, func(v map[string]any) {

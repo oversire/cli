@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/server"
 )
 
@@ -51,11 +51,7 @@ type agentRig struct {
 
 func newAgentRig(t *testing.T) *agentRig {
 	t.Helper()
-	records, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), nil, func() time.Time { return t0 })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = records.Close() })
+	records := fleettest.Records(t, t.TempDir(), nil, func() time.Time { return t0 })
 	f := &agentRig{records: records}
 	f.catalog = agents.NewCatalog(records, agentAccounts{
 		"claude:btd": {ID: "claude:btd", Harness: "claude", Provider: agentdef.ProviderAnthropic, Login: agentdef.AccountLoginOAuth, SecretKey: "CLAUDE_CODE_OAUTH_TOKEN"},

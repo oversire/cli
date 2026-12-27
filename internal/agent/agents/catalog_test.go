@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 )
 
 var t0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -114,11 +115,7 @@ func newFixture(t *testing.T) *fixture {
 			BaseURL: "https://api.z.ai/api/anthropic", Env: []agent.AgentEnvVar{}},
 		"codex:key": {ID: "codex:key", Harness: "codex", Provider: agent.ProviderOpenAI, Login: agent.AccountLoginAPIKey, SecretKey: "OPENAI_API_KEY", Env: []agent.AgentEnvVar{}},
 	}}
-	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), nil, func() time.Time { return f.now })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
+	l := fleettest.Records(t, t.TempDir(), nil, func() time.Time { return f.now })
 	l.OnApply(func(ops []fleet.StoreOp, _ int) {
 		for _, op := range ops {
 			if op.Op == fleet.StoreDelete {

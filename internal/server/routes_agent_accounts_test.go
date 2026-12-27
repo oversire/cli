@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -20,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 
@@ -684,11 +684,7 @@ type accountDefs struct {
 
 func newAccountDefs(t *testing.T) *accountDefs {
 	t.Helper()
-	records, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), nil, func() time.Time { return t0 })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = records.Close() })
+	records := fleettest.Records(t, t.TempDir(), nil, func() time.Time { return t0 })
 	f := &accountDefs{t: t, records: records, ledger: newAccountLedger(t)}
 	f.defs = agentaccount.NewDefs(records, noSecretKeys{}, f.ledger.Ledger, &f.ledger.events,
 		func() string { return "dev-home" }, func() time.Time { return t0 })
