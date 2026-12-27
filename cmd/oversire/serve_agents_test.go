@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -70,7 +71,12 @@ func agentActions(t *testing.T) *webserver.ActionBook {
 		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: usage.SpanMachine, Sub: "test", Name: "go test", Source: usage.SpanTranscript}}); err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(dir, "accounts.json"), Machine: self, Events: noRows{}, Log: log})
+	db, err := corestore.Open(t.Context(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ledger, err := agentaccount.OpenLedger(t.Context(), agentaccount.LedgerOptions{DB: db, Machine: self, Events: noRows{}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}

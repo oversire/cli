@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
@@ -50,7 +52,7 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
 	}
-	for _, move := range []func(context.Context, string, *corestore.DB) error{vendors.MoveState} {
+	for _, move := range []func(context.Context, string, *corestore.DB) error{vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err
 		}

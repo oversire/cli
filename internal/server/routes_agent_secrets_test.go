@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
 )
@@ -71,7 +72,7 @@ func noLook(string) (string, error) { return "", os.ErrNotExist }
 func newSecrets(t *testing.T, g *secretGroup) *secretRig {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := agentsecret.NewStore(secret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), noLook), filepath.Join(dir, "index.json"), nil)
+	st, err := agentsecret.NewStore(context.Background(), secret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), noLook), openCore(t, dir), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,6 +465,17 @@ func TestResolveAccountRefusals(t *testing.T) {
 	}
 }
 
+// openCore opens the core.db of the folder dir.
+func openCore(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 func TestGetAnswerUnchanged(t *testing.T) {
 	dir, ctx := t.TempDir(), context.Background()
 	fixture, err := os.ReadFile(filepath.Join("..", "..", "contract", "fixtures", "agent-secret-list", "keys.json"))
@@ -471,15 +483,18 @@ func TestGetAnswerUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An index from before the token accounts, with a value in the vault.
-	index := filepath.Join(dir, "index.json")
-	if err := os.WriteFile(index, fixture, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "agent-secrets.json"), fixture, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	v := secret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), noLook)
 	if err := v.Set(ctx, "shared/claude/ANTHROPIC_AUTH_TOKEN", "sk-ant-api-OLD-VALUE"); err != nil {
 		t.Fatal(err)
 	}
-	s, err := agentsecret.NewStore(v, index, nil)
+	db := openCore(t, dir)
+	if err := agentsecret.MoveState(ctx, dir, db); err != nil {
+		t.Fatal(err)
+	}
+	s, err := agentsecret.NewStore(ctx, v, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

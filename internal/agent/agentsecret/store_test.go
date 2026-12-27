@@ -1,11 +1,12 @@
 package agentsecret
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // fakeSecurity is /usr/bin/security for the darwin backend. It keeps each item by service and account and records each argv.
@@ -59,8 +61,9 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 	for _, goos := range []string{"", "darwin"} {
 		t.Run("goos="+goos, func(t *testing.T) {
 			dir := t.TempDir()
+			db := openDB(t, dir)
 			sec := &fakeSecurity{}
-			s, err := NewStore(secret.NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
+			s, err := NewStore(context.Background(), secret.NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), db, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,16 +78,11 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 					t.Fatalf("the value is in argv: %s", a)
 				}
 			}
-			index, _ := os.ReadFile(filepath.Join(dir, "agent-secrets.json"))
-			if strings.Contains(string(index), "quoted") {
+			if index := indexBody(t, db); strings.Contains(string(index), "quoted") {
 				t.Fatalf("the index holds the value: %s", index)
 			}
-			// Windows has no Unix file modes.
-			if fi, err := os.Stat(filepath.Join(dir, "agent-secrets.json")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
-				t.Fatalf("index mode = %v, %v", fi.Mode(), err)
-			}
 			// A new Store reads the index again.
-			s2, err := NewStore(secret.NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
+			s2, err := NewStore(context.Background(), secret.NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), db, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,7 +114,7 @@ func TestKeychainServicesKeepTheirOwnValues(t *testing.T) {
 func TestStoreDeleteAndDropAgent(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	s, err := NewStore(secret.NewKeychain(nil, "", Service, dir, noLook), filepath.Join(dir, "index.json"), func() time.Time { return now })
+	s, err := NewStore(context.Background(), secret.NewKeychain(nil, "", Service, dir, noLook), openDB(t, dir), func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +145,127 @@ func TestStoreDeleteAndDropAgent(t *testing.T) {
 	}
 }
 
+func openDB(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(dir, "data", "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// indexBody gives the stored index.
+func indexBody(t *testing.T, db *store.DB) []byte {
+	t.Helper()
+	docs, err := db.Docs(secretsKind).All(context.Background())
+	if err != nil || len(docs) != 1 {
+		t.Fatalf("stored indexes: %d, %v", len(docs), err)
+	}
+	return docs[0].Body
+}
+
+// failVault refuses each Set when fail is true.
+type failVault struct {
+	secret.Vault
+	fail bool
+}
+
+func (f *failVault) Set(ctx context.Context, account, value string) error {
+	if f.fail {
+		return errors.New("no store")
+	}
+	return f.Vault.Set(ctx, account, value)
+}
+
+func TestNoValueGoesIntoTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	db := openDB(t, dir)
+	vault := &failVault{Vault: secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook)}
+	ctx := context.Background()
+	s, err := NewStore(ctx, vault, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []string{"first-fake-value", "second-fake-value"}
+	// noValue reads the database files as bytes, so it sees each table and the write-ahead log.
+	noValue := func(step string) {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(dir, "data", "*"))
+		if err != nil || len(files) == 0 {
+			t.Fatal(files, err)
+		}
+		for _, file := range files {
+			body, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range values {
+				if bytes.Contains(body, []byte(v)) {
+					t.Fatalf("%s: %s holds a value", step, filepath.Base(file))
+				}
+			}
+		}
+	}
+	for i, step := range []string{"set", "replace"} {
+		if _, err := s.Set(ctx, "shared", "claude", "CLAUDE_CODE_OAUTH_TOKEN", values[i], []string{"claude"}); err != nil {
+			t.Fatal(err)
+		}
+		noValue(step)
+	}
+	if ok, err := s.Delete(ctx, "shared", "claude", "CLAUDE_CODE_OAUTH_TOKEN"); !ok || err != nil {
+		t.Fatalf("delete = %v, %v", ok, err)
+	}
+	noValue("remove")
+
+	vault.fail = true
+	if _, err := s.Set(ctx, "shared", "claude", "FAILED_KEY", values[0], nil); err == nil {
+		t.Fatal("the set did not fail")
+	}
+	if l := s.List(); len(l) != 0 {
+		t.Fatalf("list = %+v", l)
+	}
+	if index := indexBody(t, db); bytes.Contains(index, []byte("FAILED_KEY")) {
+		t.Fatalf("the index has the name: %s", index)
+	}
+	noValue("failed set")
+}
+
+func TestMoveStateKeepsABadIndexOutOfTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	db := openDB(t, dir)
+	ctx := context.Background()
+	vault := secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook)
+	names := func() int {
+		t.Helper()
+		s, err := NewStore(ctx, vault, db, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(s.List())
+	}
+	write := func(body string) error {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "agent-secrets.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return MoveState(ctx, dir, db)
+	}
+	if err := MoveState(ctx, dir, db); err != nil || names() != 0 {
+		t.Fatalf("no file: %v", err)
+	}
+	// A bad file stops the start, as before. The repaired file is copied, one time.
+	if err := write("{not json"); err == nil {
+		t.Fatal("a bad file was copied")
+	}
+	if err := write(`{"secrets":[{"scope":"shared","agent":"claude","key":"A","setAt":"2026-11-02T10:00:00Z"}]}`); err != nil || names() != 1 {
+		t.Fatalf("repaired file: %v", err)
+	}
+	if err := write(`{"secrets":[]}`); err != nil || names() != 1 {
+		t.Fatalf("second start: %v", err)
+	}
+}
+
 // countVault counts the reads of each account.
 type countVault struct {
 	secret.Vault
@@ -166,7 +285,7 @@ func oldIndex(t *testing.T) (dir string, v *countVault) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "index.json"), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "agent-secrets.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	v = &countVault{Vault: secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), gets: map[string]int{}}
@@ -196,11 +315,15 @@ func fixedOrder(_, _, key string) []string {
 
 func TestBackfillOldIndex(t *testing.T) {
 	dir, v := oldIndex(t)
-	s, err := NewStore(v, filepath.Join(dir, "index.json"), nil)
+	ctx := context.Background()
+	db := openDB(t, dir)
+	if err := MoveState(ctx, dir, db); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(ctx, v, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	if n, err := s.Backfill(ctx, fixedOrder); n != 1 || err != nil {
 		t.Fatalf("backfill = %d, %v", n, err)
 	}
@@ -215,12 +338,11 @@ func TestBackfillOldIndex(t *testing.T) {
 	if len(a) != 1 || a[0].ID != want.ID || a[0].Login != agent.AgentLoginAPIKey || a[0].Key.Key != "ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("accounts = %+v", a)
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, "index.json"))
-	if strings.Contains(string(data), "OLD-VALUE") {
+	if data := indexBody(t, db); strings.Contains(string(data), "OLD-VALUE") {
 		t.Fatalf("the index holds the value: %s", data)
 	}
 	// A new Store reads the account from the index.
-	s2, err := NewStore(v, filepath.Join(dir, "index.json"), nil)
+	s2, err := NewStore(ctx, v, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +354,11 @@ func TestBackfillOldIndex(t *testing.T) {
 func TestBackfillSkipsAVaultError(t *testing.T) {
 	dir, v := oldIndex(t)
 	v.Delete(context.Background(), "shared/claude/ANTHROPIC_AUTH_TOKEN")
-	s, err := NewStore(v, filepath.Join(dir, "index.json"), nil)
+	db := openDB(t, dir)
+	if err := MoveState(context.Background(), dir, db); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(context.Background(), v, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

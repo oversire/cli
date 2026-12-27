@@ -6,9 +6,7 @@ package agentsecret
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -17,8 +15,8 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/agent"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // Service is the Keychain service of the values. The account is <scope>/<agent>/<KEY>.
@@ -60,32 +58,40 @@ func accountOf(key, value string, harnesses []string) *tokenAccount {
 	return nil
 }
 
+// The index is one document in core.db, with the id of the old file.
+const secretsKind, indexID = "agent.secrets", "agent-secrets"
+
+// MoveState copies <data>/agent-secrets.json into core.db, one time. It holds names, no value. A bad file is an
+// error and is not copied, so the next start reads the repaired file.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	return db.CopyOnce(ctx, data, indexID+".json", func(tx *store.Tx, body []byte) error {
+		var f indexFile
+		if err := json.Unmarshal(body, &f); err != nil {
+			return fmt.Errorf("agentsecret: read the index: %w", err)
+		}
+		return db.Docs(secretsKind).PutTx(tx, indexID, f)
+	})
+}
+
 // Store is the values in the vault plus an index of the keys, their set times and their token accounts. GET reads the index only.
 type Store struct {
 	vault secret.Vault
-	path  string
+	docs  *store.Docs
 	clock func() time.Time
 
 	mu   sync.Mutex
 	keys []indexRow
 }
 
-// NewStore reads the index at path (<data>/agent-secrets.json) when it exists.
-func NewStore(vault secret.Vault, path string, clock func() time.Time) (*Store, error) {
+// NewStore reads the index of db when there is one.
+func NewStore(ctx context.Context, vault secret.Vault, db *store.DB, clock func() time.Time) (*Store, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	s := &Store{vault: vault, path: path, clock: clock, keys: []indexRow{}}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+	s := &Store{vault: vault, docs: db.Docs(secretsKind), clock: clock, keys: []indexRow{}}
 	var f indexFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("agentsecret: read %s: %w", path, err)
+	if _, err := s.docs.Get(ctx, indexID, &f); err != nil {
+		return nil, fmt.Errorf("agentsecret: read the index: %w", err)
 	}
 	if f.Secrets != nil {
 		s.keys = f.Secrets
@@ -112,7 +118,7 @@ func (s *Store) Set(ctx context.Context, scope, name, key, value string, harness
 	}
 	s.keys = slices.DeleteFunc(s.keys, func(k indexRow) bool { return k.is(scope, name, key) })
 	s.keys = append(s.keys, row)
-	return row.AgentSecretKey, s.saveLocked()
+	return row.AgentSecretKey, s.saveLocked(ctx)
 }
 
 // Backfill gives a token account to each row of an older index that has none. It reads the value from the vault
@@ -141,7 +147,7 @@ func (s *Store) Backfill(ctx context.Context, harnesses func(scope, name, key st
 	if n == 0 {
 		return 0, nil
 	}
-	return n, s.saveLocked()
+	return n, s.saveLocked(ctx)
 }
 
 // Delete removes the value. ok is false when the index had no such key.
@@ -154,7 +160,7 @@ func (s *Store) Delete(ctx context.Context, scope, name, key string) (ok bool, e
 	if len(s.keys) == n {
 		return false, nil
 	}
-	return true, s.saveLocked()
+	return true, s.saveLocked(ctx)
 }
 
 // DropAgent removes each value of scope and agent, and gives the removed rows.
@@ -175,7 +181,7 @@ func (s *Store) DropAgent(ctx context.Context, scope, name string) ([]agent.Agen
 	if len(gone) == 0 {
 		return nil, nil
 	}
-	return gone, s.saveLocked()
+	return gone, s.saveLocked(ctx)
 }
 
 // List gives the index with no token accounts, sorted by scope, agent and key.
@@ -223,10 +229,7 @@ func (s *Store) Value(ctx context.Context, scope, name, key string) (value strin
 	return v, err == nil
 }
 
-func (s *Store) saveLocked() error {
-	data, err := json.MarshalIndent(indexFile{Secrets: s.keys}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return config.WriteFile(s.path, data, 0o600)
+func (s *Store) saveLocked(ctx context.Context) error {
+	// The save ends also when the caller stops the wait: the vault has the change.
+	return s.docs.Put(context.WithoutCancel(ctx), indexID, indexFile{Secrets: s.keys})
 }

@@ -167,7 +167,7 @@ func TestDefsRemoveDropsSecrets(t *testing.T) {
 	f := newDefs(t)
 	dir := t.TempDir()
 	vault := secret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
-	secrets, err := agentsecret.NewStore(vault, filepath.Join(dir, "index.json"), nil)
+	secrets, err := agentsecret.NewStore(context.Background(), vault, openDB(t, dir), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

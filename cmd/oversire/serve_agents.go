@@ -63,8 +63,8 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	accBook, linker, logins, zai, goos := p.accBook, p.linker, p.logins, p.zai, p.goos
 	oplog, store := p.oplog, p.store
 	// The agent secrets live on home. A daemon that is not home forwards the key routes and resolves through home.
-	secretValues, err := agentsecret.NewStore(secret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
-		filepath.Join(data, "agent-secrets.json"), time.Now)
+	secretValues, err := agentsecret.NewStore(ctx, secret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
+		p.dbs.core, time.Now)
 	if err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	secretHome.Log = c.log
 	// A call of the accounts to a different daemon waits for this long.
 	accPeer := peer.New(&http.Client{Timeout: 20 * time.Second})
-	accLedger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(data, "agent-accounts.json"), Machine: cfg.Machine,
+	accLedger, err := agentaccount.OpenLedger(ctx, agentaccount.LedgerOptions{DB: p.dbs.core, Machine: cfg.Machine,
 		Members: func() []string {
 			ms := store.Members()
 			if ms == nil {
