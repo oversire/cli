@@ -921,7 +921,7 @@ An env key matches `^[A-Za-z_][A-Za-z0-9_]*$` and has at most 200 characters. Th
 
 `GET /v1/whoami` has `features`, for example `launch-env`, `agent-secrets` and `mirror`. A client sends `env` and `envSecrets` only to a daemon with the first two features.
 
-The home daemon keeps the secret values in the Keychain (service `oversire.agent-env`, account `<scope>/<agent>/<KEY>`). The value goes to `security -i` on stdin, as base64, so quotes and new lines are safe. On Linux the store is the Secret Service, else a 0600 file for each account in `<data>/agent-secrets/`. `<data>/agent-secrets.json` is the index: the keys and their `setAt`, no value. The index also keeps the agent account id of a login token (agent-wire `TokenAccount`), never the value.
+The home daemon keeps the secret values in the Keychain (service `oversire.agent-env`, account `<scope>/<agent>/<KEY>`). The value goes to `security -i` on stdin, as base64, so quotes and new lines are safe. On Linux the store is the Secret Service, else a 0600 file for each account in `<data>/agent-secrets/`. `<data>/core.db` holds the index: the keys and their `setAt`, no value. The index also keeps the agent account id of a login token (agent-wire `TokenAccount`), never the value.
 
 | Route | Access | What it does |
 |---|---|---|
@@ -1259,7 +1259,7 @@ A token secret on home (for example `CLAUDE_CODE_OAUTH_TOKEN` of an agent) is an
 
 An API key gets no numbers from its harness. A key of the z.ai GLM Coding Plan is the exception: the daemon asks the z.ai quota endpoint (`/api/monitor/usage/quota/limit` on `api.z.ai`, or on `open.bigmodel.cn` in China). z.ai does not document this endpoint. Home reads it for a defined account with the provider `zai` or a z.ai base URL, also on `oversire agent account check`. Each daemon reads it for the user's OpenCode login when the OpenCode `auth.json` has a `zai-coding-plan` or `zhipuai-coding-plan` key. The plan is `GLM Coding <level>`. The windows are `five_hour`, `weekly` when z.ai sends it, and `monthly/mcp` for the MCP tool calls. z.ai gives no account id, so two keys of one z.ai account give two rows. Home merges two GLM Coding rows into one when they share a window with the same reset time, to the millisecond. The row with a secret origin keeps its id.
 
-Home keeps the levels, the acknowledges and the use history in `<data>/agent-accounts.json` (0600). The levels are for the whole group: Warn at 70 % and High at 90 % by default. Reached is 100 %, or a call that the vendor refused. An acknowledge holds until the window resets or goes to a higher level. A member that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`. Without a group, or with a cloud, each daemon keeps its own list, as the events table does. A new home copies the levels and the acknowledges from the old home.
+Home keeps the levels, the acknowledges and the use history in `<data>/core.db`. The levels are for the whole group: Warn at 70 % and High at 90 % by default. Reached is 100 %, or a call that the vendor refused. An acknowledge holds until the window resets or goes to a higher level. A member that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`. Without a group, or with a cloud, each daemon keeps its own list, as the events table does. A new home copies the levels and the acknowledges from the old home.
 
 | Route | Access | What it does |
 |---|---|---|
