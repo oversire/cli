@@ -98,7 +98,7 @@ func (c *Keepers) Jobs(ctx context.Context, repo, run string, attempt int) (chec
 	}
 	if attempt > 0 && attempt != max(r.Attempt, 1) {
 		var doc checks.CIJobsDoc
-		if !c.c.Docs.Read(KindJobs, jobsID(repo, run, attempt), &doc) {
+		if !c.c.Docs.Read(JobsKind, jobsID(repo, run, attempt), &doc) {
 			return doc, &vendors.Error{Kind: vendors.ErrNotFound}
 		}
 		return doc, nil
@@ -136,7 +136,7 @@ func (c *Keepers) fetch(ctx context.Context, adapter checks.CIProvider, repo str
 	if err := ctx.Err(); err != nil {
 		return checks.CIJobsDoc{}, err
 	}
-	if c.put(ctx, []Doc{{KindJobs, id, h.doc}}) {
+	if c.put(ctx, []Doc{{JobsKind, id, h.doc}}) {
 		c.mu.Lock()
 		c.jobs[id] = h
 		c.mu.Unlock()
@@ -208,13 +208,13 @@ func (c *Keepers) prune(ctx context.Context) {
 		d := c.jobs[id].doc
 		if count[d.Repo]++; count[d.Repo] > attemptsCap || now.Sub(d.FetchedAt) > jobsKeep {
 			jobs = append(jobs, id)
-			w = append(w, Doc{Kind: KindJobs, ID: id})
+			w = append(w, Doc{Kind: JobsKind, ID: id})
 		}
 	}
 	for id, h := range c.checks {
 		if now.Sub(h.interestedAt) > checksKeep {
 			commits = append(commits, id)
-			w = append(w, Doc{Kind: KindChecks, ID: id})
+			w = append(w, Doc{Kind: ChecksKind, ID: id})
 		}
 	}
 	c.mu.Unlock()

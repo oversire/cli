@@ -22,12 +22,12 @@ const keeperTick = time.Minute
 
 // The kinds of the documents that the CI index reads.
 const (
-	KindRuns    = "checks.runs"
-	KindPRs     = "code.prs"
-	KindJobs    = "checks.jobs"
-	KindChecks  = "checks.commits"
-	KindState   = "checks.state"
-	KindHistory = "checks.history"
+	RunsKind    = "checks.runs"
+	PRsKind     = "code.prs"
+	JobsKind    = "checks.jobs"
+	ChecksKind  = "checks.commits"
+	StateKind   = "checks.state"
+	HistoryKind = "checks.history"
 )
 
 // Docs are the stored CI documents. *docs.Book implements it.
@@ -150,12 +150,12 @@ func (c *Keepers) load() error {
 	clear(c.jobs)
 	clear(c.checks)
 	clear(c.history)
-	err := each(c, KindJobs, "", func(id string, d checks.CIJobsDoc) { c.jobs[id] = heldJobs{doc: d} })
+	err := each(c, JobsKind, "", func(id string, d checks.CIJobsDoc) { c.jobs[id] = heldJobs{doc: d} })
 	if err != nil {
 		return err
 	}
 	now := c.c.Now()
-	err = each(c, KindChecks, "", func(id string, d checks.CIChecksDoc) {
+	err = each(c, ChecksKind, "", func(id string, d checks.CIChecksDoc) {
 		c.checks[id] = heldChecks{doc: d, interestedAt: now}
 	})
 	if err != nil {

@@ -41,7 +41,7 @@ const (
 )
 
 // ciKinds are the kinds of Unread, in the order of its first call: the current runs come after the older ones.
-var ciKinds = []string{ci.KindHistory, ci.KindJobs, ci.KindChecks, ci.KindPRs, ci.KindState, ci.KindRuns}
+var ciKinds = []string{ci.HistoryKind, ci.JobsKind, ci.ChecksKind, ci.PRsKind, ci.StateKind, ci.RunsKind}
 
 // Config is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
 // Changed must be safe for concurrent calls.
@@ -215,12 +215,12 @@ func (b *Book) Activity(prefix string, since time.Time) ([]provider.ActivityEntr
 }
 
 func (b *Book) Runs(repo string) ([]wire.CIRun, bool) {
-	d, ok := keepDoc[wire.CIRunsDoc](b, ci.KindRuns, repo)
+	d, ok := keepDoc[wire.CIRunsDoc](b, ci.RunsKind, repo)
 	return slices.Clone(d.Runs), ok
 }
 
 func (b *Book) Changes(repo string) ([]provider.ChangeRequest, bool) {
-	d, ok := keepDoc[PRs](b, ci.KindPRs, repo)
+	d, ok := keepDoc[PRs](b, ci.PRsKind, repo)
 	return slices.Clone(d.PRs), ok
 }
 
@@ -443,7 +443,7 @@ func (b *Book) PutProject(ctx context.Context, r poll.TrackerRead, changes []pol
 
 func (b *Book) PutRuns(ctx context.Context, repo string, runs []wire.CIRun) error {
 	var w batch
-	w.add(ci.KindRuns, repo, wire.CIRunsDoc{Runs: list(runs)})
+	w.add(ci.RunsKind, repo, wire.CIRunsDoc{Runs: list(runs)})
 	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
 }
 
@@ -457,7 +457,7 @@ func (b *Book) PutCatalog(ctx context.Context, body json.RawMessage) error {
 // PutChanges adds ended to the list of the doc and drops the entries older than 24 hours.
 func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provider.ChangeRequest) error {
 	var old PRs
-	b.Read(ci.KindPRs, repo, &old)
+	b.Read(ci.PRsKind, repo, &old)
 	now := b.c.Now()
 	seen := map[int]bool{}
 	for _, c := range open {
@@ -475,7 +475,7 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provid
 	}
 	slices.SortStableFunc(kept, func(x, y provider.ChangeRequest) int { return strings.Compare(y.UpdatedAt, x.UpdatedAt) })
 	var w batch
-	w.add(ci.KindPRs, repo, PRs{PRs: list(open), Ended: kept[:min(len(kept), endedCap)]})
+	w.add(ci.PRsKind, repo, PRs{PRs: list(open), Ended: kept[:min(len(kept), endedCap)]})
 	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
 }
 
@@ -523,7 +523,7 @@ func (b *Book) drop(ctx context.Context, kinds []string, gone func(kind, id stri
 // Keep drops the project, item, runs and prs docs of the projects and repos that left the plan.
 // The caller gives a plan that it made from the settings and the catalog doc.
 func (b *Book) Keep(ctx context.Context, p poll.Plan) error {
-	changed, err := b.drop(ctx, []string{kindItem, kindProject, ci.KindRuns, ci.KindPRs}, func(kind, id string) bool {
+	changed, err := b.drop(ctx, []string{kindItem, kindProject, ci.RunsKind, ci.PRsKind}, func(kind, id string) bool {
 		switch kind {
 		case kindItem:
 			return !hasProject(p, id[:max(0, strings.LastIndex(id, "/"))])

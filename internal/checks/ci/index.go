@@ -179,26 +179,26 @@ func (x *Index) applyDoc(d checks.FeedDoc) error {
 		return nil
 	}
 	switch d.Kind {
-	case KindRuns:
+	case RunsKind:
 		return decoded(d.Body, func(b checks.CIRunsDoc) error { return x.book.PutRuns(d.ID, b.Runs) })
-	case KindPRs:
+	case PRsKind:
 		return decoded(d.Body, func(b checks.CIPRsDoc) error {
 			x.prs[d.ID] = b.PRs
 			return nil
 		})
-	case KindJobs:
+	case JobsKind:
 		return decoded(d.Body, func(b checks.CIJobsDoc) error {
 			x.jobs[d.ID] = b
 			return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
 		})
-	case KindHistory:
+	case HistoryKind:
 		return decoded(d.Body, func(b checks.CIHistoryDoc) error { return x.putHistory(b, d.ID) })
-	case KindChecks:
+	case ChecksKind:
 		return decoded(d.Body, func(b checks.CIChecksDoc) error {
 			x.checks[d.ID] = b
 			return nil
 		})
-	case KindState:
+	case StateKind:
 		return decoded(d.Body, func(b checks.CIStateDoc) error {
 			x.state = &b
 			return nil
@@ -210,13 +210,13 @@ func (x *Index) applyDoc(d checks.FeedDoc) error {
 // dropDoc forgets a dropped doc. The book keeps the runs and the history.
 func (x *Index) dropDoc(d checks.FeedDoc) {
 	switch d.Kind {
-	case KindPRs:
+	case PRsKind:
 		delete(x.prs, d.ID)
-	case KindJobs:
+	case JobsKind:
 		delete(x.jobs, d.ID)
-	case KindChecks:
+	case ChecksKind:
 		delete(x.checks, d.ID)
-	case KindState:
+	case StateKind:
 		x.state = nil
 	}
 }

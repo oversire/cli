@@ -24,7 +24,7 @@ func MoveState(ctx context.Context, data string, db *store.DB) error {
 			INSERT OR IGNORE INTO docs (kind, id, body)
 			SELECT names.kind, o.id, o.body FROM old.docs o JOIN names ON names.was = o.kind WHERE o.deleted = 0`,
 			kindItem, kindProject, kindActivity, kindCatalog,
-			ci.KindRuns, ci.KindPRs, ci.KindJobs, ci.KindChecks, ci.KindState, ci.KindHistory)
+			ci.RunsKind, ci.PRsKind, ci.JobsKind, ci.ChecksKind, ci.StateKind, ci.HistoryKind)
 		return err
 	})
 }

@@ -149,7 +149,7 @@ func TestPutProjectOrder(t *testing.T) {
 	if err := r.book.Keep(ctx, poll.Plan{Repos: []poll.Repo{{Path: "O/R"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.book.Project(ref); ok || len(r.ids("tracker.item")) != 0 || len(r.ids(ci.KindRuns)) != 1 {
+	if _, ok := r.book.Project(ref); ok || len(r.ids("tracker.item")) != 0 || len(r.ids(ci.RunsKind)) != 1 {
 		t.Fatal("the docs of the project stay")
 	}
 }
@@ -215,7 +215,7 @@ func TestPlanDecidesTheWrite(t *testing.T) {
 		}
 	}
 	count := func() int {
-		return len(r.ids("tracker.project")) + len(r.ids("tracker.item")) + len(r.ids(ci.KindRuns)) + len(r.ids(ci.KindPRs))
+		return len(r.ids("tracker.project")) + len(r.ids("tracker.item")) + len(r.ids(ci.RunsKind)) + len(r.ids(ci.PRsKind))
 	}
 	read()
 	if n := count(); n != 4 {
@@ -239,7 +239,7 @@ func TestUnreadDuringWrites(t *testing.T) {
 		repo := fmt.Sprintf("o/r%d", n%7)
 		var err error
 		if n%5 == 4 {
-			err = r.book.Write(ctx, []ci.Doc{{Kind: ci.KindRuns, ID: repo}})
+			err = r.book.Write(ctx, []ci.Doc{{Kind: ci.RunsKind, ID: repo}})
 		} else {
 			err = r.book.PutRuns(ctx, repo, []wire.CIRun{{ID: fmt.Sprint(n)}})
 		}
@@ -275,7 +275,7 @@ func TestUnreadDuringWrites(t *testing.T) {
 	}
 	wg.Wait()
 	read()
-	list, err := r.store.Docs(ci.KindRuns).All(ctx)
+	list, err := r.store.Docs(ci.RunsKind).All(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestPutChangesEnded(t *testing.T) {
 			if err := r.book.PutChanges(ctx, "o/r", c.open, nil); err != nil {
 				t.Fatal(err)
 			}
-			d, _ := body[docs.PRs](r, ci.KindPRs, "o/r")
+			d, _ := body[docs.PRs](r, ci.PRsKind, "o/r")
 			got := []int{}
 			for _, e := range d.Ended {
 				got = append(got, e.Number)
@@ -329,7 +329,7 @@ func TestPutChangesEnded(t *testing.T) {
 				t.Fatalf("ended %v, open %d", got, len(open))
 			}
 			// cli/ci reads a part of the fields.
-			if _, ok := body[wire.CIPRsDoc](r, ci.KindPRs, "o/r"); !ok {
+			if _, ok := body[wire.CIPRsDoc](r, ci.PRsKind, "o/r"); !ok {
 				t.Fatal("no doc")
 			}
 		})

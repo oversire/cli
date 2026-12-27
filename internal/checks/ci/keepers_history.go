@@ -45,7 +45,7 @@ func (c *Keepers) loadHistory(repo string) (*repoHistory, error) {
 	h := &repoHistory{since: dayStart(c.c.Now().Add(-backfillDays * day)), days: map[string][]checks.CIHistoryEntry{},
 		fetched: map[string]int{}, failures: map[string]int{}}
 	var first, newest string
-	err := each(c, KindHistory, repo+"/", func(_ string, d checks.CIHistoryDoc) {
+	err := each(c, HistoryKind, repo+"/", func(_ string, d checks.CIHistoryDoc) {
 		first, newest = min(cmp.Or(first, d.Day), d.Day), max(newest, d.Day)
 		h.days[d.Day] = append(h.days[d.Day], d.Runs...)
 		for _, e := range d.Runs {
@@ -215,12 +215,12 @@ func (c *Keepers) writeHistory(ctx context.Context, repo string, h *repoHistory)
 				id += "/" + strconv.Itoa(part)
 			}
 			made[id] = true
-			w = append(w, Doc{KindHistory, id, doc})
+			w = append(w, Doc{HistoryKind, id, doc})
 		}
 	}
-	err := c.c.Docs.Each(KindHistory, repo+"/", func(id string, _ []byte) error {
+	err := c.c.Docs.Each(HistoryKind, repo+"/", func(id string, _ []byte) error {
 		if !made[id] {
-			w = append(w, Doc{Kind: KindHistory, ID: id})
+			w = append(w, Doc{Kind: HistoryKind, ID: id})
 		}
 		return nil
 	})

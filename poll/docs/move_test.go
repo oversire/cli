@@ -78,7 +78,7 @@ func TestMoveState(t *testing.T) {
 		len(runs) != 1 || len(prs) != 1 || r.book.CodeUser() != "ann" {
 		t.Fatal(ok, err, p, activity, runs, prs, r.book.CodeUser())
 	}
-	for _, kind := range []string{ci.KindJobs, ci.KindChecks, ci.KindState, ci.KindHistory} {
+	for _, kind := range []string{ci.JobsKind, ci.ChecksKind, ci.StateKind, ci.HistoryKind} {
 		if n := len(r.ids(kind)); n != 1 {
 			t.Errorf("%s: %d docs", kind, n)
 		}

@@ -82,7 +82,7 @@ func (c *Keepers) readCommit(ctx context.Context, checker Checker, repo, sha, st
 		return x.State == checks.CICheckPending || x.State == checks.CICheckRunning
 	})
 	doc := checks.CIChecksDoc{Repo: repo, Sha: sha, PRs: list(prs), Checks: list(found), Final: done, FetchedAt: now.UTC()}
-	if c.put(ctx, []Doc{{KindChecks, id, doc}}) {
+	if c.put(ctx, []Doc{{ChecksKind, id, doc}}) {
 		c.mu.Lock()
 		c.checks[id] = heldChecks{doc, stamp, now}
 		c.mu.Unlock()
