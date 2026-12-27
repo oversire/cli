@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
@@ -81,11 +82,15 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.found, err = finding.OpenStore(filepath.Join(dir, "findings.db"), now)
+	db, err := corestore.Open(context.Background(), filepath.Join(dir, "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { oplog.Close(); h.found.Close() })
+	if err := finding.MoveState(context.Background(), dir, db); err != nil {
+		t.Fatal(err)
+	}
+	h.found = finding.NewStore(db, now)
+	t.Cleanup(func() { oplog.Close(); db.Close() })
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
 	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)

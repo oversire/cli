@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // UnitPasses gives the unit passes of the keys. An unknown key is not in the answer.
@@ -17,7 +18,7 @@ func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]chec
 		for j, k := range part {
 			args[j] = k
 		}
-		rows, err := l.db.QueryContext(ctx, `SELECT key, repo, suite, unit, run, machine, at FROM unit_passes WHERE key IN (?`+
+		rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT key, repo, suite, unit, run, machine, at FROM verify_unit_passes WHERE key IN (?`+
 			strings.Repeat(", ?", len(part)-1)+`)`, args...)
 		if err != nil {
 			return nil, err
@@ -42,25 +43,22 @@ func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]chec
 
 // AddUnitPasses keeps the newest pass of each key.
 func (l *Ledger) AddUnitPasses(ctx context.Context, passes []checks.UnitPass) error {
-	tx, err := l.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, p := range passes {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO unit_passes (key, repo, suite, unit, run, machine, at) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, suite = excluded.suite, unit = excluded.unit, run = excluded.run,
-			machine = excluded.machine, at = excluded.at WHERE excluded.at >= unit_passes.at`,
-			p.Key, p.Repo, p.Suite, p.Unit, p.Run, p.Machine, p.At.UnixMilli()); err != nil {
-			return err
+	return l.db.Tx(ctx, func(tx *store.Tx) error {
+		for _, p := range passes {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO verify_unit_passes (key, repo, suite, unit, run, machine, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(key) DO UPDATE SET repo = excluded.repo, suite = excluded.suite, unit = excluded.unit, run = excluded.run,
+				machine = excluded.machine, at = excluded.at WHERE excluded.at >= verify_unit_passes.at`,
+				p.Key, p.Repo, p.Suite, p.Unit, p.Run, p.Machine, p.At.UnixMilli()); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 // PruneUnitPasses drops the passes from before before.
 func (l *Ledger) PruneUnitPasses(ctx context.Context, before time.Time) (int64, error) {
-	res, err := l.db.ExecContext(ctx, `DELETE FROM unit_passes WHERE at < ?`, before.UnixMilli())
+	res, err := l.db.ExecContext(ctx, `DELETE FROM verify_unit_passes WHERE at < ?`, before.UnixMilli())
 	if err != nil {
 		return 0, err
 	}

@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
-	_ "modernc.org/sqlite"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 var (
@@ -44,59 +42,82 @@ type Actor struct {
 	Project string
 }
 
-// Book keeps the test maps of the group on home (<data>/testmaps.db): the maps, the last 100 revisions of each map,
+// Book keeps the test maps of the group on home (testmap_* in core.db): the maps, the last 100 revisions of each map,
 // the newest graph of each suite, the suspects and the Verify settings of each repo.
 //
 // The Verify settings (checks.VerifyRepoSettings) live here because they belong to a repo, like its map.
 // GET and PUT /v1/verify/settings?repo= read and write them. A repo with no record gives the defaults of DefaultSettings.
 type Book struct {
-	db  *sql.DB
+	db  *store.DB
 	now func() time.Time
 	// Peers reads the old home. TakeHome needs it, and gives it no time limit of its own.
 	Peers Peers
-	// CachePath is the map cache of the Client of this daemon. TakeHome seeds from it when the old home is offline.
-	CachePath string
 }
 
-// Open opens or makes the book at path.
-func Open(path string, clock func() time.Time) (*Book, error) {
+const schema = `
+	CREATE TABLE testmap_maps (repo TEXT PRIMARY KEY, body TEXT NOT NULL);
+	CREATE TABLE testmap_revisions (repo TEXT NOT NULL, rev INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (repo, rev));
+	CREATE TABLE testmap_graphs (repo TEXT NOT NULL, suite TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (repo, suite));
+	CREATE TABLE testmap_settings (repo TEXT PRIMARY KEY, body TEXT NOT NULL);
+	CREATE TABLE testmap_unmapped (repo TEXT PRIMARY KEY, body TEXT NOT NULL);
+	CREATE TABLE testmap_suspects (repo TEXT NOT NULL, suite TEXT NOT NULL, unit TEXT NOT NULL, run TEXT NOT NULL, at INTEGER NOT NULL,
+		PRIMARY KEY (repo, suite, unit, run));`
+
+// MoveState makes the tables of the test maps in db. It copies the old testmaps.db and the map cache
+// testmaps-cache.json of the folder data one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	if err := db.Migrate(ctx, "checks.testmap", []store.Step{{Name: "tables", SQL: schema}}); err != nil {
+		return err
+	}
+	if err := db.ImportOnce(ctx, data, "testmaps.db", func(tx *store.Tx) error {
+		for _, table := range []string{"maps", "revisions", "graphs", "settings", "unmapped", "suspects"} {
+			if err := tx.CopyTable("testmap_"+table, table); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return db.CopyOnce(ctx, data, "testmaps-cache.json", func(tx *store.Tx, body []byte) error {
+		var old struct {
+			Maps map[string]json.RawMessage `json:"maps"`
+		}
+		_ = json.Unmarshal(body, &old) // a damaged cache is an empty cache
+		cache := db.Docs(cacheKind)
+		for repo, m := range old.Maps {
+			if err := cache.PutTx(tx, repo, m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// NewBook gives the book on db. MoveState made its tables.
+func NewBook(db *store.DB, clock func() time.Time) *Book {
 	if clock == nil {
 		clock = time.Now
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS maps (repo TEXT PRIMARY KEY, body TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS revisions (repo TEXT NOT NULL, rev INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (repo, rev));
-		CREATE TABLE IF NOT EXISTS graphs (repo TEXT NOT NULL, suite TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (repo, suite));
-		CREATE TABLE IF NOT EXISTS settings (repo TEXT PRIMARY KEY, body TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS unmapped (repo TEXT PRIMARY KEY, body TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS suspects (repo TEXT NOT NULL, suite TEXT NOT NULL, unit TEXT NOT NULL, run TEXT NOT NULL, at INTEGER NOT NULL,
-			PRIMARY KEY (repo, suite, unit, run));`)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("testmap: open %s: %w", path, err)
-	}
-	return &Book{db: db, now: clock}, nil
+	return &Book{db: db, now: clock}
 }
 
-func (b *Book) Close() error { return b.db.Close() }
-
+// querier is the read pool or a transaction.
 type querier interface {
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
-	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
+}
+
+func (b *Book) read() *sql.DB { return b.db.Read(context.Background()) }
+
+func (b *Book) exec(query string, args ...any) error {
+	_, err := b.db.ExecContext(context.Background(), query, args...)
+	return err
 }
 
 func getMap(ctx context.Context, q querier, repo string) (checks.TestMap, bool, error) {
 	var body string
-	err := q.QueryRowContext(ctx, `SELECT body FROM maps WHERE repo = ?`, repo).Scan(&body)
+	err := q.QueryRowContext(ctx, `SELECT body FROM testmap_maps WHERE repo = ?`, repo).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return checks.TestMap{}, false, nil
 	}
@@ -109,12 +130,12 @@ func getMap(ctx context.Context, q querier, repo string) (checks.TestMap, bool, 
 
 // Map gives the map of repo.
 func (b *Book) Map(repo string) (checks.TestMap, bool, error) {
-	return getMap(context.Background(), b.db, repo)
+	return getMap(context.Background(), b.read(), repo)
 }
 
 // Maps gives the maps of the repos that start with prefix ("owner/" for an org), sorted by repo.
 func (b *Book) Maps(prefix string) ([]checks.TestMap, error) {
-	rows, err := b.db.Query(`SELECT body FROM maps WHERE substr(repo, 1, length(?)) = ? ORDER BY repo`, prefix, prefix)
+	rows, err := b.read().QueryContext(context.Background(), `SELECT body FROM testmap_maps WHERE substr(repo, 1, length(?)) = ? ORDER BY repo`, prefix, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -135,34 +156,27 @@ func (b *Book) Maps(prefix string) ([]checks.TestMap, error) {
 }
 
 // write runs fn in one transaction with the current map of repo.
-func (b *Book) write(repo string, fn func(tx *sql.Tx, cur checks.TestMap, found bool) error) error {
-	ctx := context.Background()
-	tx, err := b.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
-	cur, found, err := getMap(ctx, tx, repo)
-	if err != nil {
-		return err
-	}
-	if err := fn(tx, cur, found); err != nil {
-		return err
-	}
-	return tx.Commit()
+func (b *Book) write(repo string, fn func(tx *store.Tx, cur checks.TestMap, found bool) error) error {
+	return b.db.Tx(context.Background(), func(tx *store.Tx) error {
+		cur, found, err := getMap(tx.Context(), tx, repo)
+		if err != nil {
+			return err
+		}
+		return fn(tx, cur, found)
+	})
 }
 
-func saveMap(tx *sql.Tx, m checks.TestMap) error {
+func saveMap(tx *store.Tx, m checks.TestMap) error {
 	body, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO maps (repo, body) VALUES (?, ?) ON CONFLICT(repo) DO UPDATE SET body = excluded.body`, m.Repo, string(body))
+	_, err = tx.ExecContext(tx.Context(), `INSERT INTO testmap_maps (repo, body) VALUES (?, ?) ON CONFLICT(repo) DO UPDATE SET body = excluded.body`, m.Repo, string(body))
 	return err
 }
 
 // revise writes next as a new revision of the map, and drops the revisions past the last 100.
-func (b *Book) revise(tx *sql.Tx, cur, next checks.TestMap, by Actor, action checks.TestMapAction) (checks.TestMap, error) {
+func (b *Book) revise(tx *store.Tx, cur, next checks.TestMap, by Actor, action checks.TestMapAction) (checks.TestMap, error) {
 	graphs, err := b.graphs(tx, next.Repo)
 	if err != nil {
 		return checks.TestMap{}, err
@@ -182,10 +196,10 @@ func (b *Book) revise(tx *sql.Tx, cur, next checks.TestMap, by Actor, action che
 	if err != nil {
 		return checks.TestMap{}, err
 	}
-	if _, err := tx.Exec(`INSERT OR REPLACE INTO revisions (repo, rev, body) VALUES (?, ?, ?)`, next.Repo, next.Revision, string(body)); err != nil {
+	if _, err := tx.ExecContext(tx.Context(), `INSERT OR REPLACE INTO testmap_revisions (repo, rev, body) VALUES (?, ?, ?)`, next.Repo, next.Revision, string(body)); err != nil {
 		return checks.TestMap{}, err
 	}
-	if _, err := tx.Exec(`DELETE FROM revisions WHERE repo = ? AND rev <= ?`, next.Repo, next.Revision-keepRevisions); err != nil {
+	if _, err := tx.ExecContext(tx.Context(), `DELETE FROM testmap_revisions WHERE repo = ? AND rev <= ?`, next.Repo, next.Revision-keepRevisions); err != nil {
 		return checks.TestMap{}, err
 	}
 	return next, saveMap(tx, next)
@@ -194,7 +208,7 @@ func (b *Book) revise(tx *sql.Tx, cur, next checks.TestMap, by Actor, action che
 // Put writes next as revision base+1. A new map has base 0.
 func (b *Book) Put(repo string, base int, next checks.TestMap, by Actor, action checks.TestMapAction) (checks.TestMap, error) {
 	var out checks.TestMap
-	err := b.write(repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
+	err := b.write(repo, func(tx *store.Tx, cur checks.TestMap, found bool) error {
 		if base != cur.Revision {
 			return ErrStale
 		}
@@ -214,7 +228,7 @@ func (b *Book) History(repo string, limit int) ([]checks.TestMapRevision, error)
 	if limit <= 0 || limit > keepRevisions {
 		limit = keepRevisions
 	}
-	rows, err := b.db.Query(`SELECT body FROM revisions WHERE repo = ? ORDER BY rev DESC LIMIT ?`, repo, limit)
+	rows, err := b.read().QueryContext(context.Background(), `SELECT body FROM testmap_revisions WHERE repo = ? ORDER BY rev DESC LIMIT ?`, repo, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +251,7 @@ func (b *Book) History(repo string, limit int) ([]checks.TestMapRevision, error)
 // Revision gives one revision of repo.
 func (b *Book) Revision(repo string, rev int) (checks.TestMapRevision, bool, error) {
 	var body string
-	err := b.db.QueryRow(`SELECT body FROM revisions WHERE repo = ? AND rev = ?`, repo, rev).Scan(&body)
+	err := b.read().QueryRowContext(context.Background(), `SELECT body FROM testmap_revisions WHERE repo = ? AND rev = ?`, repo, rev).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return checks.TestMapRevision{}, false, nil
 	}
@@ -258,7 +272,7 @@ func (b *Book) Restore(repo string, rev, base int, by Actor) (checks.TestMap, er
 		return checks.TestMap{}, fmt.Errorf("%w The revision %d of %s is not kept.", ErrInvalid, rev, repo) //nolint:staticcheck // a person reads the text
 	}
 	var out checks.TestMap
-	err = b.write(repo, func(tx *sql.Tx, cur checks.TestMap, _ bool) error {
+	err = b.write(repo, func(tx *store.Tx, cur checks.TestMap, _ bool) error {
 		if base != cur.Revision {
 			return ErrStale
 		}
@@ -279,7 +293,7 @@ func (b *Book) Propose(repo string, p checks.TestMapProposal, by Actor) (checks.
 		return checks.TestMap{}, fmt.Errorf("%w %v", ErrInvalid, err)
 	}
 	var out checks.TestMap
-	err := b.write(repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
+	err := b.write(repo, func(tx *store.Tx, cur checks.TestMap, found bool) error {
 		if !found {
 			var err error
 			cur, err = b.revise(tx, checks.TestMap{Repo: repo}, checks.TestMap{Repo: repo, State: checks.TestMapOff, Suites: []checks.TestMapSuite{}}, by, checks.MapCreated)
@@ -298,7 +312,7 @@ func (b *Book) Propose(repo string, p checks.TestMapProposal, by Actor) (checks.
 // Reject: the proposal goes away with no new revision.
 func (b *Book) Decide(repo string, base int, approve bool, edited []checks.TestMapSuite, by Actor) (checks.TestMap, error) {
 	var out checks.TestMap
-	err := b.write(repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
+	err := b.write(repo, func(tx *store.Tx, cur checks.TestMap, found bool) error {
 		if !found || cur.Pending == nil {
 			return ErrNoProposal
 		}
@@ -322,7 +336,7 @@ func (b *Book) Decide(repo string, base int, approve bool, edited []checks.TestM
 }
 
 func (b *Book) graphs(q querier, repo string) ([]checks.TestGraph, error) {
-	rows, err := q.QueryContext(context.Background(), `SELECT body FROM graphs WHERE repo = ? ORDER BY suite`, repo)
+	rows, err := q.QueryContext(context.Background(), `SELECT body FROM testmap_graphs WHERE repo = ? ORDER BY suite`, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +357,7 @@ func (b *Book) graphs(q querier, repo string) ([]checks.TestGraph, error) {
 }
 
 // Graphs gives the newest graph of each suite of repo.
-func (b *Book) Graphs(repo string) ([]checks.TestGraph, error) { return b.graphs(b.db, repo) }
+func (b *Book) Graphs(repo string) ([]checks.TestGraph, error) { return b.graphs(b.read(), repo) }
 
 // PutGraph keeps g when it is newer than the graph of its suite, and gives the unit change.
 func (b *Book) PutGraph(g checks.TestGraph) (Change, error) {
@@ -351,10 +365,10 @@ func (b *Book) PutGraph(g checks.TestGraph) (Change, error) {
 		return Change{}, fmt.Errorf("%w The graph needs a repo and a suite.", ErrInvalid) //nolint:staticcheck // a person reads the text
 	}
 	var ch Change
-	err := b.write(g.Repo, func(tx *sql.Tx, _ checks.TestMap, _ bool) error {
+	err := b.write(g.Repo, func(tx *store.Tx, _ checks.TestMap, _ bool) error {
 		var body string
 		var old checks.TestGraph
-		err := tx.QueryRow(`SELECT body FROM graphs WHERE repo = ? AND suite = ?`, g.Repo, g.Suite).Scan(&body)
+		err := tx.QueryRowContext(tx.Context(), `SELECT body FROM testmap_graphs WHERE repo = ? AND suite = ?`, g.Repo, g.Suite).Scan(&body)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
@@ -372,7 +386,7 @@ func (b *Book) PutGraph(g checks.TestGraph) (Change, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT OR REPLACE INTO graphs (repo, suite, body) VALUES (?, ?, ?)`, g.Repo, g.Suite, string(data))
+		_, err = tx.ExecContext(tx.Context(), `INSERT OR REPLACE INTO testmap_graphs (repo, suite, body) VALUES (?, ?, ?)`, g.Repo, g.Suite, string(data))
 		return err
 	})
 	return ch, err
@@ -384,14 +398,13 @@ func (b *Book) PutUnmapped(repo string, u checks.TestUnmapped) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.db.Exec(`INSERT OR REPLACE INTO unmapped (repo, body) VALUES (?, ?)`, repo, string(body))
-	return err
+	return b.exec(`INSERT OR REPLACE INTO testmap_unmapped (repo, body) VALUES (?, ?)`, repo, string(body))
 }
 
 // Unmapped gives the newest unmapped count of repo, or nil.
 func (b *Book) Unmapped(repo string) (*checks.TestUnmapped, error) {
 	var body string
-	err := b.db.QueryRow(`SELECT body FROM unmapped WHERE repo = ?`, repo).Scan(&body)
+	err := b.read().QueryRowContext(context.Background(), `SELECT body FROM testmap_unmapped WHERE repo = ?`, repo).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -421,17 +434,16 @@ func (b *Book) AddSuspect(s checks.TestSuspect, repo string) error {
 	if s.At.IsZero() {
 		s.At = b.now()
 	}
-	if _, err := b.db.Exec(`INSERT OR REPLACE INTO suspects (repo, suite, unit, run, at) VALUES (?, ?, ?, ?, ?)`,
+	if err := b.exec(`INSERT OR REPLACE INTO testmap_suspects (repo, suite, unit, run, at) VALUES (?, ?, ?, ?, ?)`,
 		repo, s.Suite, s.Unit, s.Run, s.At.UnixMilli()); err != nil {
 		return err
 	}
-	_, err := b.db.Exec(`DELETE FROM suspects WHERE at < ?`, b.now().Add(-keepSuspects).UnixMilli())
-	return err
+	return b.exec(`DELETE FROM testmap_suspects WHERE at < ?`, b.now().Add(-keepSuspects).UnixMilli())
 }
 
 // Suspects gives the suspects of the last 35 days of repo, newest first.
 func (b *Book) Suspects(repo string) ([]checks.TestSuspect, error) {
-	rows, err := b.db.Query(`SELECT suite, unit, run, at FROM suspects WHERE repo = ? AND at >= ? ORDER BY at DESC`,
+	rows, err := b.read().QueryContext(context.Background(), `SELECT suite, unit, run, at FROM testmap_suspects WHERE repo = ? AND at >= ? ORDER BY at DESC`,
 		repo, b.now().Add(-keepSuspects).UnixMilli())
 	if err != nil {
 		return nil, err
@@ -458,7 +470,7 @@ func DefaultSettings(repo string) checks.VerifyRepoSettings {
 // Settings gives the Verify settings of repo.
 func (b *Book) Settings(repo string) (checks.VerifyRepoSettings, error) {
 	var body string
-	err := b.db.QueryRow(`SELECT body FROM settings WHERE repo = ?`, repo).Scan(&body)
+	err := b.read().QueryRowContext(context.Background(), `SELECT body FROM testmap_settings WHERE repo = ?`, repo).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultSettings(repo), nil
 	}
@@ -590,8 +602,7 @@ func (b *Book) saveSettings(s checks.VerifyRepoSettings) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.db.Exec(`INSERT OR REPLACE INTO settings (repo, body) VALUES (?, ?)`, s.Repo, string(body))
-	return err
+	return b.exec(`INSERT OR REPLACE INTO testmap_settings (repo, body) VALUES (?, ?)`, s.Repo, string(body))
 }
 
 // Export gives all maps, revisions and settings, for a new home.
@@ -611,7 +622,7 @@ func (b *Book) Export() (checks.TestMapExport, error) {
 		}
 		out.Revisions = append(out.Revisions, revs...)
 	}
-	rows, err := b.db.Query(`SELECT body FROM settings ORDER BY repo`)
+	rows, err := b.read().QueryContext(context.Background(), `SELECT body FROM testmap_settings ORDER BY repo`)
 	if err != nil {
 		return out, err
 	}
@@ -634,7 +645,7 @@ func (b *Book) Export() (checks.TestMapExport, error) {
 func (b *Book) Import(e checks.TestMapExport) (int, error) {
 	n := 0
 	for _, m := range e.Maps {
-		err := b.write(m.Repo, func(tx *sql.Tx, cur checks.TestMap, found bool) error {
+		err := b.write(m.Repo, func(tx *store.Tx, cur checks.TestMap, found bool) error {
 			if found && cur.Revision > m.Revision {
 				return nil
 			}
@@ -650,7 +661,7 @@ func (b *Book) Import(e checks.TestMapExport) (int, error) {
 		if err != nil {
 			return n, err
 		}
-		if _, err := b.db.Exec(`INSERT OR IGNORE INTO revisions (repo, rev, body) VALUES (?, ?, ?)`, r.Repo, r.Revision, string(body)); err != nil {
+		if err := b.exec(`INSERT OR IGNORE INTO testmap_revisions (repo, rev, body) VALUES (?, ?, ?)`, r.Repo, r.Revision, string(body)); err != nil {
 			return n, err
 		}
 		n++
@@ -668,8 +679,12 @@ func (b *Book) Import(e checks.TestMapExport) (int, error) {
 // When the old home is offline, it seeds the maps from the map cache of this daemon.
 func (b *Book) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	seed := func() (int, bool, error) {
-		c := readCache(b.CachePath)
-		n, err := b.Import(checks.TestMapExport{Maps: c.maps()})
+		// ctx can be at its time limit: an old home that does not answer.
+		maps, err := cachedMaps(context.WithoutCancel(ctx), b.db.Docs(cacheKind))
+		if err != nil {
+			return 0, true, err
+		}
+		n, err := b.Import(checks.TestMapExport{Maps: maps})
 		return n, true, err
 	}
 	var data []byte

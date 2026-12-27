@@ -188,8 +188,8 @@ func (db *DB) Tx(ctx context.Context, fn func(tx *Tx) error) error {
 	return nil
 }
 
-// Exec runs one statement in its own transaction.
-func (db *DB) Exec(ctx context.Context, q string, args ...any) (res sql.Result, err error) {
+// ExecContext runs one statement in its own transaction.
+func (db *DB) ExecContext(ctx context.Context, q string, args ...any) (res sql.Result, err error) {
 	err = db.Tx(ctx, func(tx *Tx) error {
 		res, err = tx.ExecContext(tx.Context(), q, args...)
 		return err

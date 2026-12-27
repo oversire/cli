@@ -5,7 +5,6 @@ package verify
 import (
 	"context"
 	"log/slog"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,11 +16,7 @@ import (
 func TestEndToEndRealCommand(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", "one\n")
-	ledger, err := OpenLedger(filepath.Join(t.TempDir(), "verify.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ledger.Close()
+	ledger := NewLedger(testDB(t, t.TempDir()), time.Now)
 	k := NewKeyer(NewGit(), noMiseTools(), t.TempDir())
 	b := NewBroker(Options{Machine: "m", Slots: 1, Timeout: time.Minute, EnvNames: func() []string { return nil }},
 		k, ledger, NewLogs(t.TempDir(), MaxLog), NewQueue(1), proc.Tree{}, &endRows{}, nil, nil, slog.New(slog.DiscardHandler), nil, nil, nil)

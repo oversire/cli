@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/shellcmd"
@@ -45,9 +46,9 @@ type Options struct {
 	StallAfter time.Duration   // 5 min: no output and no CPU for this time marks a running run as stalled
 }
 
-// RunRows writes the event row of a run that ended (Rows).
+// RunRows gives the event row of a run that ended (Rows). The ledger writes it with the end record. false: no row.
 type RunRows interface {
-	OnEnd(ctx context.Context, r checks.VerifyRun, s session.DaemonSession)
+	EndRow(ctx context.Context, r checks.VerifyRun, s session.DaemonSession) (event.Draft, bool)
 }
 
 // ToolRows writes the verify.toolchain.installed row. It is not part of RunRows: the broker checks b.rows with a type check,
@@ -1079,7 +1080,7 @@ func (b *Broker) poke(l *liveRun) {
 	b.mu.Unlock()
 }
 
-// end writes the record of a run, then the row, then the frame.
+// end writes the record of a run with its row, then the frame.
 func (b *Broker) end(l *liveRun, state checks.VerifyRunState, exit *int, reason string) {
 	ctx := obs.WithTrace(context.WithoutCancel(b.base), l.trace)
 	now := b.clock()
@@ -1116,7 +1117,7 @@ func (b *Broker) end(l *liveRun, state checks.VerifyRunState, exit *int, reason 
 	b.finish(ctx, l, run)
 }
 
-// finish writes the record of a run that is over, then the row, then the frame.
+// finish writes the record of a run that is over with its row, then the frame.
 func (b *Broker) finish(ctx context.Context, l *liveRun, run checks.VerifyRun) {
 	b.mu.Lock()
 	l.ending = true
@@ -1139,7 +1140,7 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run checks.VerifyRun) {
 		}
 		run.Selection = &done
 	}
-	if err := b.ledger.Update(ctx, run); err != nil {
+	if err := b.ledger.Update(ctx, run, b.endRows(ctx, l, run)...); err != nil {
 		b.log.WarnContext(ctx, "verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
@@ -1153,14 +1154,25 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run checks.VerifyRun) {
 	if final, err := b.ledger.Get(ctx, run.ID); err == nil {
 		run = final
 	}
-	if b.rows != nil && run.Machine == b.o.Machine {
-		b.rows.OnEnd(ctx, run, b.session(l))
-	}
 	if b.OnRunEnd != nil {
 		b.OnRunEnd(ctx, run)
 	}
 	b.poke(l)
 	close(l.done)
+}
+
+// endRows gives the event row of the end record of a run of this machine, with the answer counts of the ledger.
+func (b *Broker) endRows(ctx context.Context, l *liveRun, run checks.VerifyRun) []event.Draft {
+	if b.rows == nil || run.Machine != b.o.Machine {
+		return nil
+	}
+	if err := b.ledger.count(ctx, b.ledger.db.Read(ctx), &run); err != nil {
+		b.log.WarnContext(ctx, "verify: cannot count the answers", "run", run.ID, "err", err)
+	}
+	if d, ok := b.rows.EndRow(ctx, run, b.session(l)); ok {
+		return []event.Draft{d}
+	}
+	return nil
 }
 
 // session gives the session of the book that asked: the one that works in the same repo, else the one that the request names.

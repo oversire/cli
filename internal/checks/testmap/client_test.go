@@ -27,9 +27,10 @@ type fakeHome struct {
 
 func (h *fakeHome) MirrorHome() (string, string, bool) { return h.base, "tok", h.self }
 
-func newClient(home testmap.Home, local, cache string) *testmap.Client {
+func newClient(t *testing.T, home testmap.Home, local string) *testmap.Client {
+	t.Helper()
 	hc := &http.Client{}
-	return testmap.NewClient(home, nil, local, cache, peer.New(hc), peer.NewForwarded(hc))
+	return testmap.NewClient(home, nil, local, testmap.OpenDB(t, t.TempDir()), peer.New(hc), peer.NewForwarded(hc))
 }
 
 func TestClientOfflineCache(t *testing.T) {
@@ -39,7 +40,7 @@ func TestClientOfflineCache(t *testing.T) {
 		auth, forwarded = r.Header.Get("Authorization"), r.Header.Get("X-OverSire-Forwarded")
 		_ = json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{TestMap: m}}})
 	}))
-	c := newClient(&fakeHome{base: srv.URL}, "", filepath.Join(t.TempDir(), "cache.json"))
+	c := newClient(t, &fakeHome{base: srv.URL}, "")
 	got, ok, err := c.Map(context.Background(), "o/m")
 	if err != nil || !ok || got.Revision != 2 || auth != "Bearer tok" || forwarded != "1" {
 		t.Fatalf("%v %v %+v %q %q", err, ok, got, auth, forwarded)
@@ -61,7 +62,7 @@ func TestClientOnHome(t *testing.T) {
 		auth, forwarded = r.Header.Values("Authorization"), r.Header.Values("X-OverSire-Forwarded")
 	}))
 	defer srv.Close()
-	c := newClient(&fakeHome{base: "http://127.0.0.1:1", self: true}, srv.URL, "")
+	c := newClient(t, &fakeHome{base: "http://127.0.0.1:1", self: true}, srv.URL)
 	if err := c.PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"}); err != nil || auth != nil || forwarded != nil {
 		t.Fatalf("%v %q %q", err, auth, forwarded)
 	}
@@ -107,7 +108,7 @@ func TestClientAnswers(t *testing.T) {
 		{name: "cut refusal", status: 500, body: `{"error":"Bad."}`, cut: true, bad: true, mapErr: "Bad."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			cl := newClient(&fakeHome{base: homeAnswer(t, c.status, c.body, c.cut).URL}, "", "")
+			cl := newClient(t, &fakeHome{base: homeAnswer(t, c.status, c.body, c.cut).URL}, "")
 			_, found, err := cl.Map(context.Background(), "o/m")
 			if found != c.found || (err == nil) != (c.mapErr == "") || err != nil && !strings.Contains(err.Error(), c.mapErr) {
 				t.Fatalf("map: %v %v", found, err)
@@ -127,7 +128,7 @@ func TestClientAnswers(t *testing.T) {
 
 func TestClientNoAnswer(t *testing.T) {
 	put := func(base string) error {
-		return newClient(&fakeHome{base: base}, "", "").PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"})
+		return newClient(t, &fakeHome{base: base}, "").PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"})
 	}
 	var he *checks.HomeError
 	err := put("http://127.0.0.1:1")
@@ -144,17 +145,13 @@ func TestClientNoAnswer(t *testing.T) {
 }
 
 func TestBookTakeHome(t *testing.T) {
-	open := func() *testmap.Book {
+	open := func(dir string) *testmap.Book {
 		t.Helper()
-		b, err := testmap.Open(filepath.Join(t.TempDir(), "testmaps.db"), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = b.Close() })
+		b := testmap.NewBook(testmap.OpenDB(t, dir), nil)
 		b.Peers = peer.New(&http.Client{})
 		return b
 	}
-	old := open()
+	old := open(t.TempDir())
 	for base, state := range []checks.TestMapState{checks.TestMapActive, checks.TestMapOff} {
 		if _, err := old.Put("o/m", base, checks.TestMap{State: state}, testmap.Actor{Type: event.ActorHuman}, checks.MapEdited); err != nil {
 			t.Fatal(err)
@@ -169,8 +166,8 @@ func TestBookTakeHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	export := string(data)
-	cache := filepath.Join(t.TempDir(), "cache.json")
-	if err := os.WriteFile(cache, []byte(`{"maps":{"o/c":{"repo":"o/c","revision":4,"state":"active","suites":[]}}}`), 0o600); err != nil {
+	cache := t.TempDir() // the data folder with the map cache of an older release
+	if err := os.WriteFile(filepath.Join(cache, "testmaps-cache.json"), []byte(`{"maps":{"o/c":{"repo":"o/c","revision":4,"state":"active","suites":[]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
@@ -203,8 +200,7 @@ func TestBookTakeHome(t *testing.T) {
 			if c.base == "" {
 				c.base = homeAnswer(t, c.status, c.body, c.cut).URL
 			}
-			b := open()
-			b.CachePath = cache
+			b := open(cache)
 			n, offline, err := b.TakeHome(ctxs[c.ctx], c.base, "tok")
 			if !errors.Is(err, c.err) || offline != c.offline || (n > 0) != (c.err == nil) {
 				t.Fatalf("%d %v %v", n, offline, err)

@@ -212,11 +212,12 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
 	acts.Add(webserver.NewCleanupActions(cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Log: c.log})).Actions()...)
-	findings, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), time.Now)
+	dbs, err := openDataFiles(t.Context(), t.TempDir(), c.log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { findings.Close() })
+	t.Cleanup(func() { _ = dbs.close() })
+	findings := finding.NewStore(dbs.core, time.Now)
 	fixer := finding.NewFixer(finding.FixOptions{Findings: finding.NewRunner(findings, nil, nil, nil, nil, nil)})
 	acts.Add(webserver.NewFindingRoutes(findings, nil, fixer).Actions()...)
 

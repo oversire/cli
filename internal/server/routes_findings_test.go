@@ -48,11 +48,7 @@ func (slowInput) Input(_ context.Context, now time.Time) (finding.Input, error) 
 // findingRunner makes a runner of the noTimeout detector on a new store.
 func findingRunner(t *testing.T, events finding.Events, notify func(checks.VerifyFinding)) (*finding.Runner, *finding.Store) {
 	t.Helper()
-	st, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), findingNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := finding.NewStore(server.NewTestDB(t, finding.MoveState), findingNow)
 	return finding.NewRunner(st, []finding.Detector{finding.NewNoTimeout()}, slowInput{}, events, notify, findingNow), st
 }
 

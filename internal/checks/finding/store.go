@@ -2,14 +2,13 @@ package finding
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,7 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	_ "modernc.org/sqlite"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 const (
@@ -65,43 +64,45 @@ type Query struct {
 	After string
 }
 
-// Store keeps the findings in <data>/findings.db.
+// Store keeps the findings in core.db (finding_*).
 type Store struct {
 	// RunEnds gives the end of the fix run of a finding in progress. nil: the end is never known.
 	RunEnds RunEnds
 
-	db  *sql.DB
+	db  *store.DB
 	now func() time.Time
 }
 
-// OpenStore opens or makes the store at path.
-func OpenStore(path string, now func() time.Time) (*Store, error) {
+const schema = `
+	CREATE TABLE finding_findings (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, detector TEXT NOT NULL, repo TEXT NOT NULL,
+		subject TEXT NOT NULL, state TEXT NOT NULL, changed INTEGER NOT NULL, body TEXT NOT NULL);
+	CREATE INDEX finding_findings_detector ON finding_findings(detector, repo, state);
+	CREATE TABLE finding_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+	CREATE TABLE finding_notes (week TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL,
+		since INTEGER, until INTEGER);`
+
+// MoveState makes the tables of the findings in db and copies the old findings.db of the folder data one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	if err := db.Migrate(ctx, "checks.finding", []store.Step{{Name: "tables", SQL: schema}}); err != nil {
+		return err
+	}
+	return db.ImportOnce(ctx, data, "findings.db", func(tx *store.Tx) error {
+		for _, table := range []string{"findings", "meta", "notes"} {
+			if err := tx.CopyTable("finding_"+table, table); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// NewStore gives the store on db. MoveState made its tables.
+func NewStore(db *store.DB, now func() time.Time) *Store {
 	if now == nil {
 		now = time.Now
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS findings (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, detector TEXT NOT NULL, repo TEXT NOT NULL,
-			subject TEXT NOT NULL, state TEXT NOT NULL, changed INTEGER NOT NULL, body TEXT NOT NULL);
-		CREATE INDEX IF NOT EXISTS findings_detector ON findings(detector, repo, state);
-		CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS notes (week TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL,
-			since INTEGER, until INTEGER);`)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("finding: open %s: %w", path, err)
-	}
-	return &Store{db: db, now: now}, nil
+	return &Store{db: db, now: now}
 }
-
-func (s *Store) Close() error { return s.db.Close() }
 
 // FindingID is the id of the finding for a key. The same key always gives the same id.
 func FindingID(detector, repo, subject string) string {
@@ -120,21 +121,28 @@ func scan(r row) (checks.VerifyFinding, error) {
 	return f, json.Unmarshal([]byte(body), &f)
 }
 
+// querier is the read pool or a transaction.
 type querier interface {
-	Query(query string, args ...any) (*sql.Rows, error)
-	QueryRow(query string, args ...any) *sql.Row
-	Exec(query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// execer is the store or a transaction.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (s *Store) read() *sql.DB { return s.db.Read(context.Background()) }
+
 func get(q querier, id string) (checks.VerifyFinding, bool, error) {
-	f, err := scan(q.QueryRow("SELECT body FROM findings WHERE id = ?", id))
+	f, err := scan(q.QueryRowContext(context.Background(), "SELECT body FROM finding_findings WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return checks.VerifyFinding{}, false, nil
 	}
 	return f, err == nil, err
 }
 
-func put(q querier, f checks.VerifyFinding) error {
+func put(q execer, f checks.VerifyFinding) error {
 	body, err := json.Marshal(f)
 	if err != nil {
 		return err
@@ -143,14 +151,14 @@ func put(q querier, f checks.VerifyFinding) error {
 	if f.ChangedAt != nil {
 		changed = *f.ChangedAt
 	}
-	_, err = q.Exec(`INSERT INTO findings (id, key, detector, repo, subject, state, changed, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = q.ExecContext(context.Background(), `INSERT INTO finding_findings (id, key, detector, repo, subject, state, changed, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET state = excluded.state, changed = excluded.changed, body = excluded.body`,
 		f.ID, Key(f.Detector, f.Repo, f.Subject), f.Detector, f.Repo, f.Subject, string(f.State), changed.UnixMilli(), string(body))
 	return err
 }
 
 // Get gives one finding.
-func (s *Store) Get(id string) (checks.VerifyFinding, bool, error) { return get(s.db, id) }
+func (s *Store) Get(id string) (checks.VerifyFinding, bool, error) { return get(s.read(), id) }
 
 // Upsert writes the finding of a candidate. A new key makes a `new` finding and opened is true. A `fixed` finding opens again.
 // An `ignored` finding stays ignored until its `until` time. An `inProgress` finding opens again by the rule of back.
@@ -163,7 +171,7 @@ func (s *Store) Upsert(c Candidate) (f checks.VerifyFinding, opened bool, err er
 // upsert is Upsert. reason tells why the finding opened again, or is empty.
 func (s *Store) upsert(c Candidate) (f checks.VerifyFinding, opened bool, reason string, err error) {
 	id, now := FindingID(c.Detector, c.Repo, c.Subject), s.now().UTC()
-	old, ok, err := get(s.db, id)
+	old, ok, err := get(s.read(), id)
 	if err != nil {
 		return f, false, "", err
 	}
@@ -239,13 +247,13 @@ func (s *Store) Resolve(detector, repo string, seen []string, at time.Time) ([]c
 
 // Active gives the new, open and in-progress findings of the detector in the repo.
 func (s *Store) Active(detector, repo string) ([]checks.VerifyFinding, error) {
-	return read(s.db, "SELECT body FROM findings WHERE detector = ? AND repo = ? AND state IN ('new', 'open', 'inProgress') ORDER BY id", detector, repo)
+	return read(s.read(), "SELECT body FROM finding_findings WHERE detector = ? AND repo = ? AND state IN ('new', 'open', 'inProgress') ORDER BY id", detector, repo)
 }
 
 // ActiveCount gives the number of new, open and in-progress findings of the repo. An error gives 0.
 func (s *Store) ActiveCount(repo string) int {
 	var n int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM findings WHERE repo = ? COLLATE NOCASE AND state IN ('new', 'open', 'inProgress')", repo).Scan(&n)
+	err := s.read().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM finding_findings WHERE repo = ? COLLATE NOCASE AND state IN ('new', 'open', 'inProgress')", repo).Scan(&n)
 	if err != nil {
 		return 0
 	}
@@ -254,7 +262,7 @@ func (s *Store) ActiveCount(repo string) int {
 
 // ActiveRepos gives the repos that have an active finding of the detector.
 func (s *Store) ActiveRepos(detector string) ([]string, error) {
-	rows, err := s.db.Query("SELECT DISTINCT repo FROM findings WHERE detector = ? AND state IN ('new', 'open', 'inProgress') ORDER BY repo", detector)
+	rows, err := s.read().QueryContext(context.Background(), "SELECT DISTINCT repo FROM finding_findings WHERE detector = ? AND state IN ('new', 'open', 'inProgress') ORDER BY repo", detector)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +279,7 @@ func (s *Store) ActiveRepos(detector string) ([]string, error) {
 }
 
 func read(q querier, query string, args ...any) ([]checks.VerifyFinding, error) {
-	rows, err := q.Query(query, args...)
+	rows, err := q.QueryContext(context.Background(), query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +318,7 @@ func rank(s checks.VerifySeverity) int {
 // List gives a page of the findings that match q: high severity first, then the most minutes. Counts cover all states of the
 // findings that match the repos and orgs of q.
 func (s *Store) List(q Query) (checks.VerifyFindingsPage, error) {
-	all, err := read(s.db, "SELECT body FROM findings ORDER BY id")
+	all, err := read(s.read(), "SELECT body FROM finding_findings ORDER BY id")
 	if err != nil {
 		return checks.VerifyFindingsPage{}, err
 	}
@@ -369,7 +377,7 @@ func allows(f checks.VerifyFinding, ch checks.VerifyFindingPatch, by string) err
 // SetState changes the state of a finding. by is "human", "agent" or "detector". Only the detector sets `fixed`.
 // `ignored` needs a reason. It stays until patch.Until, or for ever when Until is nil.
 func (s *Store) SetState(id string, ch checks.VerifyFindingPatch, by string) (checks.VerifyFinding, error) {
-	f, ok, err := get(s.db, id)
+	f, ok, err := get(s.read(), id)
 	if err != nil {
 		return f, err
 	}
@@ -423,7 +431,7 @@ func validAI(in checks.VerifyFindingsAI) error {
 }
 
 // putRanks writes the AI fields of each known finding that in names. named gives the place of each one in changed.
-func putRanks(q querier, in checks.VerifyFindingsAI, at time.Time) (named map[string]int, changed []checks.VerifyFinding, err error) {
+func putRanks(q *store.Tx, in checks.VerifyFindingsAI, at time.Time) (named map[string]int, changed []checks.VerifyFinding, err error) {
 	named = map[string]int{}
 	for _, a := range in.Findings {
 		f, ok, err := get(q, a.ID)
@@ -448,8 +456,8 @@ func putRanks(q querier, in checks.VerifyFindingsAI, at time.Time) (named map[st
 }
 
 // dropRanks removes the rank of each active finding that is not in named, and gives those findings.
-func dropRanks(q querier, named map[string]int) ([]checks.VerifyFinding, error) {
-	all, err := read(q, "SELECT body FROM findings WHERE state IN ('new', 'open', 'inProgress') ORDER BY id")
+func dropRanks(q *store.Tx, named map[string]int) ([]checks.VerifyFinding, error) {
+	all, err := read(q, "SELECT body FROM finding_findings WHERE state IN ('new', 'open', 'inProgress') ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -475,40 +483,38 @@ func (s *Store) PutAI(in checks.VerifyFindingsAI) (updated int, changed []checks
 	if err := validAI(in); err != nil {
 		return 0, nil, err
 	}
-	tx, err := s.db.Begin()
+	err = s.db.Tx(context.Background(), func(tx *store.Tx) error {
+		at := in.At.UTC()
+		named, ranked, err := putRanks(tx, in, at)
+		if err != nil {
+			return err
+		}
+		updated, changed = len(ranked), ranked
+		if len(in.Findings) > 0 {
+			dropped, err := dropRanks(tx, named)
+			if err != nil {
+				return err
+			}
+			changed = append(changed, dropped...)
+		}
+		if n := in.Note; n != nil {
+			_, err = tx.ExecContext(tx.Context(), `INSERT INTO finding_notes (week, text, at, model, since, until) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(week) DO UPDATE SET text = excluded.text, at = excluded.at, model = excluded.model, since = excluded.since, until = excluded.until`,
+				in.Week, n.Text, at.UnixMilli(), in.Model, n.Period.Since.UnixMilli(), n.Period.Until.UnixMilli())
+		}
+		return err
+	})
 	if err != nil {
 		return 0, nil, err
 	}
-	defer func() { _ = tx.Rollback() }() // no effect after Commit
-	at := in.At.UTC()
-	named, changed, err := putRanks(tx, in, at)
-	if err != nil {
-		return 0, nil, err
-	}
-	updated = len(changed)
-	if len(in.Findings) > 0 {
-		dropped, err := dropRanks(tx, named)
-		if err != nil {
-			return 0, nil, err
-		}
-		changed = append(changed, dropped...)
-	}
-	if n := in.Note; n != nil {
-		_, err := tx.Exec(`INSERT INTO notes (week, text, at, model, since, until) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(week) DO UPDATE SET text = excluded.text, at = excluded.at, model = excluded.model, since = excluded.since, until = excluded.until`,
-			in.Week, n.Text, at.UnixMilli(), in.Model, n.Period.Since.UnixMilli(), n.Period.Until.UnixMilli())
-		if err != nil {
-			return 0, nil, err
-		}
-	}
-	return updated, changed, tx.Commit()
+	return updated, changed, nil
 }
 
 // Note gives the newest What changed note. ok is false when there is none.
 func (s *Store) Note() (n checks.VerifyNote, ok bool, err error) {
 	var at int64
 	var since, until sql.NullInt64
-	err = s.db.QueryRow("SELECT week, text, at, model, since, until FROM notes ORDER BY at DESC, week DESC LIMIT 1").
+	err = s.read().QueryRowContext(context.Background(), "SELECT week, text, at, model, since, until FROM finding_notes ORDER BY at DESC, week DESC LIMIT 1").
 		Scan(&n.Week, &n.Text, &at, &n.Model, &since, &until)
 	if errors.Is(err, sql.ErrNoRows) {
 		return n, false, nil
@@ -530,20 +536,20 @@ func (s *Store) Note() (n checks.VerifyNote, ok bool, err error) {
 
 // Prune drops the fixed findings that are 90 days old.
 func (s *Store) Prune(now time.Time) error {
-	_, err := s.db.Exec("DELETE FROM findings WHERE state = 'fixed' AND changed < ?", now.Add(-fixedKeep).UnixMilli())
+	_, err := s.db.ExecContext(context.Background(), "DELETE FROM finding_findings WHERE state = 'fixed' AND changed < ?", now.Add(-fixedKeep).UnixMilli())
 	return err
 }
 
 // SetLastRun notes the time of the last run of the detectors.
 func (s *Store) SetLastRun(t time.Time) error {
-	_, err := s.db.Exec("INSERT INTO meta (k, v) VALUES ('lastRun', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", t.UTC().Format(time.RFC3339))
+	_, err := s.db.ExecContext(context.Background(), "INSERT INTO finding_meta (k, v) VALUES ('lastRun', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", t.UTC().Format(time.RFC3339))
 	return err
 }
 
 // LastRun gives the time of the last run, or nil.
 func (s *Store) LastRun() *time.Time {
 	var v string
-	if s.db.QueryRow("SELECT v FROM meta WHERE k = 'lastRun'").Scan(&v) != nil {
+	if s.read().QueryRowContext(context.Background(), "SELECT v FROM finding_meta WHERE k = 'lastRun'").Scan(&v) != nil {
 		return nil
 	}
 	t, err := time.Parse(time.RFC3339, v)
