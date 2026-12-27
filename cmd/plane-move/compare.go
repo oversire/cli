@@ -1199,11 +1199,8 @@ func readStore(ctx context.Context, home homeFolder) (*storeData, error) {
 	if err != nil {
 		return nil, err
 	}
-	records := filepath.Join(home.data, "store.db")
-	if _, err := os.Stat(records); err == nil {
-		if s.records, err = query(ctx, records, "SELECT collection, id, record FROM records WHERE op = 'put'"); err != nil {
-			return nil, err
-		}
+	if s.records, err = query(ctx, core, "SELECT collection, id, record FROM fleet_records WHERE op = 'put'"); err != nil {
+		return nil, err
 	}
 	for _, r := range s.records {
 		if r["collection"] == "read-marks" {

@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
@@ -38,6 +39,12 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err = events.Move(ctx, data, f.core, log); err != nil {
 		return nil, err
 	}
+	// Each module copies its old state before the daemon builds anything.
+	for _, move := range []func(context.Context, string, *corestore.DB) error{fleet.MoveState, review.MoveState} {
+		if err = move(ctx, data, f.core); err != nil {
+			return nil, err
+		}
+	}
 	if f.telemetry, err = corestore.Open(ctx, filepath.Join(data, "telemetry.db")); err != nil {
 		return nil, err
 	}
@@ -49,11 +56,6 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	m := f.tickets.Module()
 	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
-	}
-	for _, move := range []func(context.Context, string, *corestore.DB) error{review.MoveState} {
-		if err = move(ctx, data, f.core); err != nil {
-			return nil, err
-		}
 	}
 	return f, nil
 }

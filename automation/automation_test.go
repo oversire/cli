@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -209,9 +210,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
-	r.must(err)
-	t.Cleanup(func() { oplog.Close() })
+	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), clock)
 	r.oplog = oplog
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noSettingsRows{}})
 	r.must(err)

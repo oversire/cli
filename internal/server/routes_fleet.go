@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
@@ -171,7 +172,7 @@ type Roster interface {
 	Snapshot() (fleet.Group, bool)
 	Self() fleet.GroupMember
 	Device(id string) (fleet.GroupDevice, bool)
-	TakeRekey(from, secret string) error
+	TakeRekey(from, token, secret string) error
 	Credential(deviceID string) (fleet.DeviceCredential, error)
 	Issue(d fleet.GroupDevice) (fleet.DeviceCredential, error)
 	Remove(machineOrDevice string) error
@@ -237,7 +238,8 @@ func (rt groupRoutes) roster() []Route {
 				groupError(w, err)
 				return
 			}
-			groupReply(w, ok, rt.group.TakeRekey(c.Machine, in.Secret))
+			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			groupReply(w, ok, rt.group.TakeRekey(c.Machine, token, in.Secret))
 		}},
 		{Pattern: "POST /v1/group/rotate", Access: HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			groupReply(w, ok, rt.group.Rotate())

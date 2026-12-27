@@ -2,16 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 )
 
-// The commands copy a real ticket store, and restore puts the copy back.
+// The commands copy a real ticket store and home store, and restore puts the copy back.
 func TestBackupCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	book, err := settings.Open(settings.Options{Path: c.paths.Settings(), Machine: "mbp", Rows: noRows{}, Log: c.log})
@@ -35,6 +38,18 @@ func TestBackupCommand(t *testing.T) {
 	project := write(tracker.CreateProject{ProjectDraft: tracker.ProjectDraft{Key: "ABC", Name: "ABC"}})[0].ID
 	item := tracker.CreateItem{Project: project, ItemDraft: tracker.ItemDraft{Title: "one"}}
 	write(item)
+	// pins gives the collection of the home store of one daemon start.
+	pins := func(db *corestore.DB) fleet.Collection[json.RawMessage] {
+		return fleet.NewCollection[json.RawMessage](fleet.NewRecords(db, webserver.RecordShapes(), nil), "pins",
+			func() string { return "mbp" })
+	}
+	pin := func(id string) {
+		t.Helper()
+		if err := pins(dbs.core).Put(id, json.RawMessage(`{"id":"`+id+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pin("before")
 	backups := c.openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now)
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(webserver.SettingsActions(book)...)
@@ -82,6 +97,7 @@ func TestBackupCommand(t *testing.T) {
 	run("status --json", `"items": 1`)
 
 	write(item)
+	pin("after")
 	run("restore "+name+agent, "An agent cannot run oversire backup restore.")
 	run("restore "+name, "the daemon runs.")
 	if err := dbs.close(); err != nil {
@@ -94,5 +110,13 @@ func TestBackupCommand(t *testing.T) {
 	after, _, err := tracker.ReadCopy(t.Context(), filepath.Join(data, "core.db"))
 	if err != nil || after["items"] != 1 {
 		t.Errorf("%v %v", after, err)
+	}
+	restored, err := openDataFiles(t.Context(), data, c.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restored.close() }()
+	if all, err := pins(restored.core).All(); err != nil || len(all) != 1 || all["before"] == nil {
+		t.Errorf("pins %v %v", all, err)
 	}
 }
