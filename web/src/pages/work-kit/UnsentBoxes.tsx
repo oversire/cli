@@ -51,7 +51,7 @@ const told = new Map<string, Unsent | undefined>()
 
 type BoxProps = {
   unsent: Unsent | undefined
-  of: { key: string } | { project: string; epic: string }
+  of: { key: string } | { epic: string }
   act?: (id: string, args: object) => unknown // none: the page takes no write
 }
 

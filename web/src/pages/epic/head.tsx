@@ -112,7 +112,7 @@ export function Head({ params }: { params: Record<string, string> }) {
       {view && (
         <UnsentBoxes
           unsent={view.unsent}
-          of={{ project: view.project, epic: view.id }}
+          of={{ epic: view.id }}
           {...(canWrite.value ? { act: (id, args) => run(id, args, changed) } : {})}
         />
       )}
