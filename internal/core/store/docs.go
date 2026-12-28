@@ -151,7 +151,7 @@ func (d *Docs) Copy(ctx context.Context, data, pattern string, id func(name stri
 }
 
 // CopyOnce gives fn the content of the old file name of the folder data, one time. The mark of the copy is in the
-// transaction of fn. With no file it does nothing. The old file stays as it is.
+// transaction of fn. With no file it does nothing. It does not change the old file: OldFiles moves it later.
 func (db *DB) CopyOnce(ctx context.Context, data, name string, fn func(tx *Tx, body []byte) error) error {
 	return db.once(ctx, data, name, func(file string) error {
 		body, err := os.ReadFile(file)
