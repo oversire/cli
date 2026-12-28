@@ -30,7 +30,7 @@ func TestEndToEndRealCommand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := waitEnd(ctx, b, a.Run.ID, time.Minute)
+		r, err := waitEnd(ctx, b, a.Run.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

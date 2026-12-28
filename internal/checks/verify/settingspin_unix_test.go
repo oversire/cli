@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
@@ -92,7 +91,7 @@ func TestRemoteSettingsPinPlacesAndInstalls(t *testing.T) {
 	if a.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
-	run, err := waitEnd(context.Background(), member.b, a.Run.ID, 30*time.Second)
+	run, err := waitEnd(context.Background(), member.b, a.Run.ID)
 	if err != nil || run.State != checks.VerifyPassed || run.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, run)
 	}

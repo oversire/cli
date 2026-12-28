@@ -34,7 +34,7 @@ func addAgentActions(acts *webserver.ActionBook, self func() string, catalog *ag
 }
 
 // buildLogins builds the agent logins of this machine, the account book and the linker of the sessions.
-func (c *cli) buildLogins(ctx context.Context, p *parts) error {
+func (dm *daemon) buildLogins(ctx context.Context, p *parts) error {
 	cfg, local, probe, book, sessionRows, watch := p.cfg, p.local, p.probe, p.book, p.sessionRows, p.watch
 	// The agent accounts of this machine. The tap must be in before the Boot of the visor runtime.
 	logins := local.AccountLogins(probe)
@@ -46,8 +46,8 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 	if logins != nil {
 		bookLogins = agentaccount.NewZAILogins(logins, zai, agentaccount.OpenCodeAuthFile())
 	}
-	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: agentSessions{book}, Log: c.log})
-	linker := agentaccount.NewLinker(agentSessions{book}, accBook, local.SessionAccounts(), c.log)
+	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: agentSessions{book}, Log: dm.log})
+	linker := agentaccount.NewLinker(agentSessions{book}, accBook, local.SessionAccounts(), dm.log)
 	book.OnSend(func(s session.DaemonSession, action string, at time.Time) {
 		sessionRows.OnSend(s, action, at)
 		watch.OnSession(s, action, at)
@@ -58,7 +58,7 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 }
 
 // buildAgents builds the agent secrets, the account ledger and desk, the pace book and the agent catalog.
-func (c *cli) buildAgents(ctx context.Context, p *parts) error {
+func (dm *daemon) buildAgents(ctx context.Context, p *parts) error {
 	cfg, data, probe, runner, book, capt := p.cfg, p.data, p.probe, p.runner, p.book, p.capt
 	accBook, linker, logins, zai, goos := p.accBook, p.linker, p.logins, p.zai, p.goos
 	oplog, store := p.oplog, p.store
@@ -69,7 +69,7 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 		return err
 	}
 	secretHome := agentsecret.NewHome(secretValues, store, oplog, capt, time.Now)
-	secretHome.Log = c.log
+	secretHome.Log = dm.log
 	// A call of the accounts to a different daemon waits for this long.
 	accPeer := peer.New(&http.Client{Timeout: 20 * time.Second})
 	accLedger, err := agentaccount.OpenLedger(ctx, agentaccount.LedgerOptions{DB: p.dbs.core, Machine: cfg.Machine,
@@ -83,7 +83,7 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 				names = append(names, m.Machine)
 			}
 			return names
-		}, Events: capt, Remote: accPeer, Log: c.log})
+		}, Events: capt, Remote: accPeer, Log: dm.log})
 	if err != nil {
 		return err
 	}
@@ -91,21 +91,21 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	paceSettings := pace.NewStore(p.dbs.core, time.Now)
 	paceBook := pace.NewBook(pace.BookOptions{Settings: paceSettings, Accounts: accLedger, Events: capt, DB: p.dbs.core, Machine: cfg.Machine})
 	accSecrets := agentaccount.NewSecretReader(secretValues, probe, logins, cfg.Machine, filepath.Join(data, "agent-accounts", "probe"), time.Now)
-	accSecrets.Log = c.log
+	accSecrets.Log = dm.log
 	secretHome.OnChange = accSecrets.Kick
 	if _, _, self := store.HomeEndpoint(); self {
 		go func() {
 			if _, err := secretHome.Backfill(ctx); err != nil {
-				c.log.Warn("agent secrets: backfill", "err", err)
+				dm.log.Warn("agent secrets: backfill", "err", err)
 			}
 		}()
 	}
-	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, accPeer, c.log)
+	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, accPeer, dm.log)
 	// The user name of an ack or a levels change. It has no email.
-	userName, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.name"}, nil)
+	userName, _, _ := dm.cmds.Run(ctx, "git", []string{"config", "--global", "user.name"}, nil)
 	human := strings.TrimSpace(string(userName))
 	accDesk := agentaccount.NewDesk(accBook, accLedger, accSecrets, store, accPeer, func() string { return human })
-	accDesk.Log = c.log
+	accDesk.Log = dm.log
 	// The writer of the store ops of this daemon is its own device.
 	device := func() string { return cmp.Or(store.SelfDevice(), store.Self().Machine) }
 	selfMachine := func() string { return store.Self().Machine }
@@ -117,7 +117,7 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(agentSessions{book}).
 		WithTests(agentStarter{runner, book}, store, homePeer, linker.Kick)
 	secretEnv := agentsecret.NewEnv(store, secretHome, homePeer)
-	secretEnv.Log = c.log
+	secretEnv.Log = dm.log
 	runner.WithEnv(launchEnv{secretEnv})
 	p.secretHome, p.accLedger, p.paceSettings, p.paceBook, p.accSecrets, p.accOutbox = secretHome, accLedger, paceSettings, paceBook, accSecrets, accOutbox
 	p.accDesk, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accDesk, device, selfMachine, accDefs, agentCatalog

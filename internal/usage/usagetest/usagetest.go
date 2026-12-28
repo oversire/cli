@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
 )
 
@@ -35,4 +37,17 @@ func OpenCore(t testing.TB, clock func() time.Time) (*usage.Events, *store.DB) {
 		t.Fatal(err)
 	}
 	return s, core
+}
+
+// OpenWriter gives the events and a row writer of the machine mini. The run r1 is a run of OVERSIRE-9.
+func OpenWriter(t testing.TB, sessions session.RowSessions, human string) (*usage.Events, *session.Writer) {
+	t.Helper()
+	events := Open(t, time.Now)
+	runs := func(run string) string {
+		if run == "r1" {
+			return "OVERSIRE-9"
+		}
+		return ""
+	}
+	return events, session.NewWriter(events, event.NewResolver(events.Log(), runs), sessions, "mini", human, nil)
 }

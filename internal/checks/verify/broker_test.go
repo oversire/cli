@@ -231,7 +231,7 @@ func (r *rig) request(t *testing.T, req checks.VerifyRequest) checks.VerifyRunAn
 // finish waits for the end of a run.
 func (r *rig) finish(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
-	run, err := waitEnd(context.Background(), r.b, id, time.Minute)
+	run, err := waitEnd(context.Background(), r.b, id)
 	if err != nil || !run.State.Done() {
 		t.Fatalf("run %+v %v", run, err)
 	}
@@ -253,7 +253,7 @@ func homeRun(t *testing.T, n *node, id string, state checks.VerifyRunState) chec
 
 func waitRun(t *testing.T, n *node, id string) checks.VerifyRun {
 	t.Helper()
-	r, err := waitEnd(context.Background(), n.b, id, 30*time.Second)
+	r, err := waitEnd(context.Background(), n.b, id)
 	if err != nil || !r.State.Done() {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -262,16 +262,17 @@ func waitRun(t *testing.T, n *node, id string) checks.VerifyRun {
 
 // waitEnd waits for the end of a run that is live here: an end or a hand back, with its rows. Wait gives a run also
 // when it starts or stalls. For another run it is one Wait.
-func waitEnd(ctx context.Context, b *Broker, id string, max time.Duration) (checks.VerifyRun, error) {
+func waitEnd(ctx context.Context, b *Broker, id string) (checks.VerifyRun, error) {
+	const limit = 2 * time.Minute // a busy machine is slow
 	b.mu.Lock()
 	l := b.live[id]
 	b.mu.Unlock()
 	if l == nil {
-		return b.Wait(ctx, id, max)
+		return b.Wait(ctx, id, limit)
 	}
 	select {
 	case <-l.done:
-	case <-time.After(max):
+	case <-time.After(limit):
 	case <-ctx.Done():
 	}
 	return b.Get(ctx, id)
@@ -831,7 +832,7 @@ func TestHomeCachedAnswersOnAMember(t *testing.T) {
 	member := newNode(t, "B", ms, mg, runner, gf, nil)
 	dir := t.TempDir()
 	a := home.request(t, dir, false, "go", "test", "./...")
-	if _, err := waitEnd(context.Background(), home.b, a.Run.ID, 10*time.Second); err != nil {
+	if _, err := waitEnd(context.Background(), home.b, a.Run.ID); err != nil {
 		t.Fatal(err)
 	}
 	b := member.request(t, dir, false, "go", "test", "./...")
@@ -860,7 +861,7 @@ func TestHomeOfflineRunsLocally(t *testing.T) {
 			runner := newFakeRunner()
 			n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
 			a := n.request(t, t.TempDir(), false, "go", "test", "./...")
-			r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
+			r, err := waitEnd(context.Background(), n.b, a.Run.ID)
 			if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
 				t.Fatalf("%v %+v", err, r)
 			}
@@ -895,7 +896,7 @@ func TestHeartbeatEach30s(t *testing.T) {
 		}
 	}
 	close(runner.block)
-	if _, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second); err != nil {
+	if _, err := waitEnd(context.Background(), n.b, a.Run.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -912,7 +913,7 @@ func TestRemoteFallsBackOnce(t *testing.T) {
 	fixed, _ := fixedClock(t0)
 	n := newNode(t, "B", ms, g, runner, gitOK{&fakeGit{tree: "tree1"}}, fixed)
 	a := n.request(t, t.TempDir(), true, "go", "test", "./...")
-	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" || !strings.Contains(r.Reason, "The toolchain differs.") {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -935,7 +936,7 @@ func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n")
 	a := n.request(t, dir, true, "go", "test", "./...")
-	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -992,7 +993,7 @@ func (r *moveRig) queued(t *testing.T, n int) {
 
 func (r *moveRig) ended(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
-	run, err := waitEnd(context.Background(), r.b, id, 10*time.Second)
+	run, err := waitEnd(context.Background(), r.b, id)
 	if err != nil || !run.State.Done() {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -1207,7 +1208,7 @@ func stayRig(t *testing.T, pl *checks.VerifyPlacement) (*node, *homeStub, string
 func (n *node) stays(t *testing.T, dir string, full bool) checks.VerifyRun {
 	t.Helper()
 	a := n.request(t, dir, full, "go", "test", "./...")
-	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}

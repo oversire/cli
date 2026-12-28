@@ -222,9 +222,6 @@ type cli struct {
 	git     func(ctx context.Context, dir string, args ...string) (string, error) // runs git; nil is the real git
 	tty     func(io.Writer) bool                                                  // tells if out is a terminal; nil checks the file
 	getenv  func(string) string                                                   // reads the env; nil is os.Getenv
-	atStop  func()                                                                // waits for work that must not stop in the middle; serveTasks sets it
-	atExit  func()                                                                // closes core.db and telemetry.db; serveTasks sets it
-	moved   fleet.Result                                                          // the move that ended run, with errMoved
 	restart func(exe string) error                                                // starts the new binary; nil is restart
 	updater func(exe string) *selfupdate.Updater                                  // makes the updater; nil is the real one
 	clock   func() time.Time                                                      // the clock of the CI printer; nil is time.Now
@@ -238,6 +235,12 @@ type cli struct {
 	// The calls of the pair commands. newCLI sets them from the adapters.
 	newPeer func(*http.Client) fleet.Remote // calls a daemon of a group
 	hubPair func(ctx context.Context, hubURL, code, name string) (vendors.PairResult, error)
+}
+
+// newDaemon makes the wiring of the serve and the run roles.
+func (c *cli) newDaemon() *daemon {
+	return &daemon{paths: c.paths, log: c.log, logBook: c.logBook, cmds: c.cmds, secrets: c.secrets, service: c.service,
+		exe: c.exe, home: c.home, findOrca: c.findOrca, env: c.env, setup: c.setup, newUpdater: c.newUpdater}
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.

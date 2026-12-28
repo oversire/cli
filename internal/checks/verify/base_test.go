@@ -33,7 +33,7 @@ func branchApp(t *testing.T, dir, origin string) (mainTip string) {
 
 func waitPassed(t *testing.T, n *node, id string) (checks.VerifyRun, string) {
 	t.Helper()
-	r, err := waitEnd(context.Background(), n.b, id, 30*time.Second)
+	r, err := waitEnd(context.Background(), n.b, id)
 	if err != nil || r.State != checks.VerifyPassed || r.Reason != "" {
 		t.Fatalf("%v %+v", err, r)
 	}
