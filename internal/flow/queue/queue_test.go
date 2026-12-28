@@ -19,29 +19,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/flowtest"
 	"github.com/oversire/cli/internal/flow/launch"
-	"github.com/oversire/cli/internal/flow/queue"
-	"github.com/oversire/cli/internal/flow/runbook"
-	"github.com/oversire/cli/internal/tracker/work"
-
-	"github.com/oversire/cli/internal/adapter/peer"
-	"github.com/oversire/cli/internal/core/event"
-	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/poll"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
-	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
-	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var now = time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
@@ -54,23 +53,23 @@ func device() string { return "mbp" }
 type daemon struct {
 	flowtest.Executor
 	mu     sync.Mutex
-	starts []wire.LaunchRequest
-	live   []wire.DaemonSession
-	runs   []wire.RunbookRun
+	starts []session.LaunchRequest
+	live   []session.DaemonSession
+	runs   []runbook.RunbookRun
 	url    string
 }
 
-func (d *daemon) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
+func (d *daemon) Do(_ context.Context, o orders.WorkOrder) (*session.WorkOrderResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.starts = append(d.starts, o.Payload.(wire.LaunchRequest))
+	d.starts = append(d.starts, o.Payload.(session.LaunchRequest))
 	return d.Started(len(d.starts)), nil
 }
 
 func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessionbook.NewBook("mbp", engine.NewHints(10), clock)
+	book := session.NewBook("mbp", vendors.NewHints(10), clock)
 	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &flowtest.Journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
@@ -85,7 +84,7 @@ func serve(t *testing.T) *daemon {
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
+		webserver.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: d.live})
 	})
 	mux.HandleFunc("GET /v1/runbook-runs", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
@@ -93,15 +92,15 @@ func serve(t *testing.T) *daemon {
 		webserver.WriteJSON(w, http.StatusOK, d.runs)
 	})
 	mux.HandleFunc("POST /v1/runbook-runs", func(w http.ResponseWriter, req *http.Request) {
-		var ask wire.RunbookStart
+		var ask runbook.RunbookStart
 		if err := json.NewDecoder(req.Body).Decode(&ask); err != nil {
 			webserver.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		run := wire.RunbookRun{ID: "r" + strconv.Itoa(len(d.runs)+1), Item: ask.Item, Runbook: ask.Runbook,
-			State: wire.RunRunning, Started: now}
+		run := runbook.RunbookRun{ID: "r" + strconv.Itoa(len(d.runs)+1), Item: ask.Item, Runbook: ask.Runbook,
+			State: runbook.RunRunning, Started: now}
 		d.runs = append(d.runs, run)
 		webserver.WriteJSON(w, http.StatusOK, run)
 	})
@@ -113,22 +112,22 @@ func serve(t *testing.T) *daemon {
 
 // tracker is the fake tracker with the relations of the test by key.
 type tracker struct {
-	*providertest.FakeTracker
-	relations map[string][]wire.ItemRelation
+	*adaptertest.FakeTracker
+	relations map[string][]source.ItemRelation
 }
 
-func (t tracker) Relations(_ context.Context, ref wire.ItemRef) ([]wire.ItemRelation, error) {
+func (t tracker) Relations(_ context.Context, ref session.ItemRef) ([]source.ItemRelation, error) {
 	return t.relations[ref.Key], nil
 }
 
-func project(id, key string) provider.Project {
-	return provider.Project{Identifier: key, Title: key,
-		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: id, Key: key}}
+func project(id, key string) source.Project {
+	return source.Project{Identifier: key, Title: key,
+		Ref: session.ProjectRef{Account: vendors.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: id, Key: key}}
 }
 
 var (
-	fake, app = project("p1", "FAKE"), project("p2", "APP")
-	pk        = fake.Ref.StoreKey()
+	fake, appProject = project("p1", "FAKE"), project("p2", "APP")
+	pk               = fake.Ref.StoreKey()
 )
 
 type rig struct {
@@ -140,7 +139,7 @@ type rig struct {
 	rel       *work.Relations
 	desk      *launch.Desk
 	books     *runbook.Definitions
-	writer    *sessionbook.Writer
+	writer    *session.Writer
 	rows      *flowtest.Rows
 	oplog     *fleet.Records
 	q         *queue.Queue
@@ -149,7 +148,7 @@ type rig struct {
 	areaHolds bool
 	live      bool // the link to the cloud
 	passed    map[string]bool
-	relations map[string][]wire.ItemRelation // of the tracker, by key
+	relations map[string][]source.ItemRelation // of the tracker, by key
 }
 
 // newRig is the home mbp with a member gone that is offline. FAKE has the items of the queue order test of the app:
@@ -169,13 +168,13 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	d := poll.NewBook(poll.BookConfig{DB: m, Now: clock})
-	item := func(key, status, epic, days, priority string) provider.Item {
-		return provider.Item{ID: strings.ToLower(key), Key: key, Title: "Item " + key, EpicID: epic, StatusOptionID: status,
-			URL: "https://x/" + key, Fields: map[string]string{provider.FieldEstimate: days, provider.FieldPriority: priority}}
+	item := func(key, status, epic, days, priority string) source.Item {
+		return source.Item{ID: strings.ToLower(key), Key: key, Title: "Item " + key, EpicID: epic, StatusOptionID: status,
+			URL: "https://x/" + key, Fields: map[string]string{source.FieldEstimate: days, source.FieldPriority: priority}}
 	}
-	options := []provider.StatusOption{{ID: "backlog", Name: "Backlog", Group: "backlog"}, {ID: "todo", Name: "Todo", Group: "unstarted"},
+	options := []source.StatusOption{{ID: "backlog", Name: "Backlog", Group: "backlog"}, {ID: "todo", Name: "Todo", Group: "unstarted"},
 		{ID: "done", Name: "Done", Group: "completed"}}
-	var items []provider.Item
+	var items []source.Item
 	for _, v := range []struct{ n, status, days, priority string }{
 		{"1", "todo", "6", "high"}, {"2", "todo", "6", "none"}, {"3", "todo", "10", "low"}, {"4", "todo", "2", "urgent"},
 		{"5", "todo", "2", "high"}, {"6", "done", "2", ""}, {"7", "backlog", "2", ""}, {"8", "todo", "4", "medium"},
@@ -186,11 +185,11 @@ func newRig(t *testing.T) *rig {
 	items[1].Labels, items[2].Labels, items[5].Labels = []string{"Agent"}, []string{"agent"}, []string{"agent"}
 	items[4].Assignees = []string{"bot"}
 	must(d.PutProject(t.Context(), source.TrackerRead{Summary: fake, FetchedAt: now, StatusOptions: options, Items: items,
-		Epics: []provider.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}}}, nil))
+		Epics: []source.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}}}, nil))
 	child := item("APP-2", "todo", "e2", "2", "")
 	child.ParentID = "app-1"
-	must(d.PutProject(t.Context(), source.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
-		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
+	must(d.PutProject(t.Context(), source.TrackerRead{Summary: appProject, FetchedAt: now, StatusOptions: options,
+		Items: []source.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []source.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
 	oplog := fleettest.Records(t, r.dir, webserver.RecordShapes(), clock)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(r.dir, "settings.json"), Machine: "mbp", Rows: r.rows})
@@ -203,25 +202,25 @@ func newRig(t *testing.T) *rig {
 	r.edit(settings.Agents, func(v map[string]any) { v["startLabel"] = "" })
 
 	catalog := agents.NewCatalog(oplog, flowtest.NoAccounts{}, r.rows, device, clock)
-	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, event.Actor{Type: wire.ActorHuman})
+	_, err = catalog.Put(context.Background(), agent.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, event.Actor{Type: event.ActorHuman})
 	must(err)
 
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(r.self.url, "http://"))
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
 	machines := fleet.NewRoster(filepath.Join(r.dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
-	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
-		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
+	must(machines.Adopt(fleet.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: fleet.Group{ID: "g1", Home: "mbp",
+		Members: []fleet.GroupMember{self, {Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
+		Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}))
 
-	r.writer = sessionbook.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
-	adapter := tracker{providertest.NewFakeTracker(), map[string][]wire.ItemRelation{}}
+	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
+	adapter := tracker{adaptertest.NewFakeTracker(), map[string][]source.ItemRelation{}}
 	r.relations = adapter.relations
 	blockedBy := func(key, by string) {
-		adapter.relations[key] = []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: fake.Ref, Key: by}}}
+		adapter.relations[key] = []source.ItemRelation{{Kind: source.RelBlockedBy, Item: session.ItemRef{Project: fake.Ref, Key: by}}}
 	}
 	for _, key := range []string{"FAKE-9", "FAKE-10", "FAKE-11"} {
 		blockedBy(key, "FAKE-5")
@@ -232,12 +231,12 @@ func newRig(t *testing.T) *rig {
 	r.rel = work.NewRelations(r.board, filepath.Join(r.dir, "relations.json"))
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock,
-		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
+		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),
+		Rows:    func(context.Context, event.Actor, event.Draft) error { return nil }})
 	r.desk = launch.NewDesk(launch.Options{Board: r.board, Settings: r.set, Agents: catalog, Binder: binder, Group: machines,
-		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: clock})
+		Links: fleet.NewCollection[launch.AgentLink](oplog, "agent-links", device), Now: clock})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project {
-		return []settings.Project{fake.Ref.SettingsProject(fake.Identifier), app.Ref.SettingsProject(app.Identifier)}
+		return []settings.Project{fake.Ref.SettingsProject(fake.Identifier), appProject.Ref.SettingsProject(appProject.Identifier)}
 	}}
 	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: r.set, Projects: webserver.NewProjectActions(r.set, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: r.rows, Agents: func() []string { return []string{"claude"} }})
@@ -263,7 +262,7 @@ func (r *rig) open() {
 
 func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 	r.t.Helper()
-	_, err := r.set.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, s, func(v map[string]any) error {
+	_, err := r.set.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, s, func(v map[string]any) error {
 		change(v)
 		return nil
 	})
@@ -289,9 +288,9 @@ func (r *rig) read() {
 }
 
 // call runs the action as a CLI does.
-func (r *rig) call(id, args, agent string) wire.AppCallResult {
+func (r *rig) call(id, args, agent string) app.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -306,30 +305,30 @@ func put[T any](r *rig, collection, id string, v T) {
 }
 
 // lane writes the lane of FAKE as the app did.
-func (r *rig) lane(entries ...wire.QueueEntry) {
-	put(r, "queue-lanes", pk, wire.QueueLane{Project: pk, Identifier: "FAKE", Entries: entries})
+func (r *rig) lane(entries ...queue.QueueEntry) {
+	put(r, "queue-lanes", pk, queue.QueueLane{Project: pk, Identifier: "FAKE", Entries: entries})
 }
 
-func entry(n string, change ...func(*wire.QueueEntry)) wire.QueueEntry {
-	e := wire.QueueEntry{Key: "FAKE-" + n, Title: "Item FAKE-" + n, Condition: wire.QueueSlot, Added: now, Source: "you"}
+func entry(n string, change ...func(*queue.QueueEntry)) queue.QueueEntry {
+	e := queue.QueueEntry{Key: "FAKE-" + n, Title: "Item FAKE-" + n, Condition: queue.QueueSlot, Added: now, Source: "you"}
 	for _, f := range change {
 		f(&e)
 	}
 	return e
 }
 
-func with(runbookID string) func(*wire.QueueEntry) {
-	return func(e *wire.QueueEntry) { e.Runbook = runbookID }
+func with(runbookID string) func(*queue.QueueEntry) {
+	return func(e *queue.QueueEntry) { e.Runbook = runbookID }
 }
 
-func when(condition string) func(*wire.QueueEntry) {
-	return func(e *wire.QueueEntry) { e.Condition = condition }
+func when(condition string) func(*queue.QueueEntry) {
+	return func(e *queue.QueueEntry) { e.Condition = condition }
 }
 
-// session gives a live session of the start key.
-func session(key string) wire.DaemonSession {
+// liveSession gives a live session of the start key.
+func liveSession(key string) session.DaemonSession {
 	at := now.Add(time.Minute)
-	return wire.DaemonSession{ID: key, Key: key, Machine: "mbp", State: wire.PhaseWorking, StartedAt: &at}
+	return session.DaemonSession{ID: key, Key: key, Machine: "mbp", State: session.PhaseWorking, StartedAt: &at}
 }
 
 // areas gives the items of FAKE the code area ui.
@@ -337,7 +336,7 @@ func (r *rig) areas(numbers ...string) {
 	for _, n := range numbers {
 		key := "FAKE-" + n
 		put(r, "item-areas", pk+"/"+key, map[string]any{"id": pk + "/" + key, "areas": []string{"ui"}, "source": "user", "updatedAt": now,
-			"item": wire.ItemRef{Project: fake.Ref, ID: key, Key: key, URL: "https://x/" + key}})
+			"item": session.ItemRef{Project: fake.Ref, ID: key, Key: key, URL: "https://x/" + key}})
 	}
 }
 
@@ -364,13 +363,13 @@ func (r *rig) lanes() string {
 }
 
 // state gives the lane states that have a last start or an error, as one.
-func (r *rig) state() wire.QueueLaneState {
+func (r *rig) state() queue.QueueLaneState {
 	r.t.Helper()
-	all, err := fleet.NewCollection[wire.QueueLaneState](r.oplog, wire.CollectionQueueLaneState, device).All()
+	all, err := fleet.NewCollection[queue.QueueLaneState](r.oplog, queue.CollectionQueueLaneState, device).All()
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	var out wire.QueueLaneState
+	var out queue.QueueLaneState
 	for _, s := range all {
 		out.LastStarted += s.LastStarted
 		out.Error += s.Error
@@ -384,7 +383,7 @@ func (r *rig) summaries(kinds ...string) []string {
 	return r.rows.Summaries(kinds...)
 }
 
-func data(t *testing.T, res wire.AppCallResult) string {
+func data(t *testing.T, res app.AppCallResult) string {
 	t.Helper()
 	raw, err := json.Marshal(res.Data)
 	if err != nil {
@@ -486,7 +485,7 @@ func TestQueue(t *testing.T) {
 		{name: "list", setup: func(r *rig) {
 			r.read()
 			add("8", "1", "3")(r)
-			r.self.live = []wire.DaemonSession{session("work:FAKE-2")}
+			r.self.live = []session.DaemonSession{liveSession("work:FAKE-2")}
 		}, id: "queue.list", args: `{"project":"fake"}`, want: "3 items in 1 lane.",
 			data: `{"lanes":[{"project":"FAKE","slots":3,"running":["FAKE-2"],"startWhen":"slot","afterPlan":"ship","pins":[],` +
 				`"ready":["FAKE-3","FAKE-5","FAKE-4","FAKE-1","FAKE-7"],"entries":[` +
@@ -511,7 +510,7 @@ func TestQueue(t *testing.T) {
 				}
 			}
 			if tc.rows != nil {
-				got := r.summaries(wire.KindQueueAdded, wire.KindQueuePinned, wire.KindProjectSettingsChanged)
+				got := r.summaries(queue.KindQueueAdded, queue.KindQueuePinned, settings.KindProjectSettingsChanged)
 				if !slices.Equal(got, tc.rows) {
 					t.Errorf("rows %q, want %q", got, tc.rows)
 				}
@@ -527,7 +526,7 @@ func TestQueue(t *testing.T) {
 
 func TestQueueHoldsOnOtherProject(t *testing.T) {
 	r := newRig(t)
-	r.relations["FAKE-1"] = []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: app.Ref, Key: "APP-1"}}}
+	r.relations["FAKE-1"] = []source.ItemRelation{{Kind: source.RelBlockedBy, Item: session.ItemRef{Project: appProject.Ref, Key: "APP-1"}}}
 	r.read()
 	r.call("queue.add", `{"key":"FAKE-1"}`, "")
 	if got := data(t, r.call("queue.list", `{"project":"FAKE"}`, "")); !strings.Contains(got, `"waits":"Waits on the open blockers APP-1."`) {
@@ -538,9 +537,9 @@ func TestQueueHoldsOnOtherProject(t *testing.T) {
 func TestStart(t *testing.T) {
 	const liveText = "FAKE-1 has a live session on this Mac already, so no new session started. OverSire shows that session. " +
 		"Stop it to start a new one."
-	planRun := wire.RunbookRun{ID: "r9", Item: wire.ItemRef{Project: fake.Ref, Key: "FAKE-1"}, Runbook: wire.Runbook{ID: "plan"},
-		State: wire.RunRunning, Started: now.Add(time.Minute)}
-	queued := func(change ...func(*wire.QueueEntry)) func(*rig) {
+	planRun := runbook.RunbookRun{ID: "r9", Item: session.ItemRef{Project: fake.Ref, Key: "FAKE-1"}, Runbook: settings.Runbook{ID: "plan"},
+		State: runbook.RunRunning, Started: now.Add(time.Minute)}
+	queued := func(change ...func(*queue.QueueEntry)) func(*rig) {
 		return func(r *rig) { r.lane(entry("1", change...)) }
 	}
 	appEntry := func(r *rig) { r.call("queue.add", `{"key":"APP-1"}`, "") }
@@ -572,25 +571,25 @@ func TestStart(t *testing.T) {
 		{name: "no entry", key: "FAKE-1", want: "FAKE-1 is not in the queue."},
 		{name: "a lost answer, then start", setup: func(r *rig) {
 			queued()(r)
-			r.self.live = []wire.DaemonSession{session("work:FAKE-1")}
+			r.self.live = []session.DaemonSession{liveSession("work:FAKE-1")}
 		}, key: "FAKE-1", want: liveText},
 		{name: "a lost answer, then absorb", setup: func(r *rig) {
 			queued()(r)
-			r.self.live = []wire.DaemonSession{session("work:FAKE-1")}
+			r.self.live = []session.DaemonSession{liveSession("work:FAKE-1")}
 		}},
 		{name: "a lost run, then start", setup: func(r *rig) {
 			queued(with("ship"))(r)
 			run := planRun
 			run.Runbook.ID = "ship"
-			r.self.runs = []wire.RunbookRun{run}
+			r.self.runs = []runbook.RunbookRun{run}
 		}, key: "FAKE-1", want: "FAKE-1 has the open run r9.", runs: 1},
 		{name: "a plan run keeps a ship entry", setup: func(r *rig) {
 			queued(with("ship"))(r)
-			r.self.runs = []wire.RunbookRun{planRun}
+			r.self.runs = []runbook.RunbookRun{planRun}
 		}, lanes: "FAKE: FAKE-1", runs: 1},
 		{name: "a plan session keeps an entry", setup: func(r *rig) {
 			queued()(r)
-			r.self.live = []wire.DaemonSession{session("plan:FAKE-1")}
+			r.self.live = []session.DaemonSession{liveSession("plan:FAKE-1")}
 		}, lanes: "FAKE: FAKE-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -619,7 +618,7 @@ func TestStart(t *testing.T) {
 			if len(r.self.starts) != tc.starts || len(r.self.runs) != tc.runs {
 				t.Errorf("%d starts and %d runs, want %d and %d", len(r.self.starts), len(r.self.runs), tc.starts, tc.runs)
 			}
-			picked := r.summaries(wire.KindQueuePicked)
+			picked := r.summaries(queue.KindQueuePicked)
 			if want := tc.starts+tc.runs > 0 && strings.HasSuffix(tc.want, " starts."); want != (len(picked) == 1) {
 				t.Errorf("picked rows %q", picked)
 			}
@@ -632,7 +631,7 @@ func TestStart(t *testing.T) {
 		errs := make([]error, 2)
 		for i := range errs {
 			wg.Go(func() {
-				_, errs[i] = r.q.Start(t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE-1", queue.StartOptions{})
+				_, errs[i] = r.q.Start(t.Context(), event.Actor{Type: event.ActorHuman}, "FAKE-1", queue.StartOptions{})
 			})
 		}
 		wg.Wait()
@@ -692,7 +691,7 @@ func TestOrder(t *testing.T) {
 		return func(r *rig) {
 			r.areaHolds = holds
 			r.areas("3", "5")
-			r.self.live = []wire.DaemonSession{session("work:FAKE-3")}
+			r.self.live = []session.DaemonSession{liveSession("work:FAKE-3")}
 		}
 	}
 	for _, tc := range []struct {
@@ -748,13 +747,13 @@ func TestOrder(t *testing.T) {
 func TestNext(t *testing.T) {
 	night := time.Date(2026, 12, 24, 23, 0, 0, 0, time.Local)
 	day := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
-	after := func(last string, entries ...wire.QueueEntry) func(*rig) {
+	after := func(last string, entries ...queue.QueueEntry) func(*rig) {
 		return func(r *rig) {
 			r.lane(entries...)
-			put(r, wire.CollectionQueueLaneState, pk, wire.QueueLaneState{Project: pk, LastStarted: last})
+			put(r, queue.CollectionQueueLaneState, pk, queue.QueueLaneState{Project: pk, LastStarted: last})
 		}
 	}
-	lane := func(entries ...wire.QueueEntry) func(*rig) { return func(r *rig) { r.lane(entries...) } }
+	lane := func(entries ...queue.QueueEntry) func(*rig) { return func(r *rig) { r.lane(entries...) } }
 	rule := func(startWhen string, then func(*rig)) func(*rig) {
 		return func(r *rig) {
 			r.call("queue.setRules", `{"project":"FAKE","startWhen":"`+startWhen+`"}`, "")
@@ -765,7 +764,7 @@ func TestNext(t *testing.T) {
 	}
 	busy := func(r *rig) {
 		r.call("queue.setSlots", `{"project":"FAKE","slots":1}`, "")
-		r.self.live = []wire.DaemonSession{session("work:FAKE-3")}
+		r.self.live = []session.DaemonSession{liveSession("work:FAKE-3")}
 		r.lane(entry("1"))
 	}
 	starts := queue.Pick{Key: "FAKE-1", Next: "FAKE-1", MayStart: true}
@@ -791,20 +790,20 @@ func TestNext(t *testing.T) {
 		{name: "a busy area", setup: func(r *rig) {
 			r.areaHolds = true
 			r.areas("3", "5")
-			r.self.live = []wire.DaemonSession{session("work:FAKE-3")}
+			r.self.live = []session.DaemonSession{liveSession("work:FAKE-3")}
 			r.lane(entry("5"))
 		}, want: queue.Pick{MayStart: true, Holds: map[string]string{"FAKE-5": "⊘ Area busy: ui · FAKE-3 runs"}}},
 		{name: "no free slot", setup: busy, want: waits},
 		{name: "a released item holds no slot", setup: func(r *rig) { busy(r); r.q.Release("fake-3") }, want: starts},
-		{name: "done: the one above runs", setup: after("FAKE-2", entry("1", when(wire.QueueDone))), want: waits},
-		{name: "done: the one above is done", setup: after("FAKE-6", entry("1", when(wire.QueueDone))), want: starts},
-		{name: "CI did not pass", setup: after("FAKE-2", entry("1", when(wire.QueueCIPassed))), want: waits},
+		{name: "done: the one above runs", setup: after("FAKE-2", entry("1", when(queue.QueueDone))), want: waits},
+		{name: "done: the one above is done", setup: after("FAKE-6", entry("1", when(queue.QueueDone))), want: starts},
+		{name: "CI did not pass", setup: after("FAKE-2", entry("1", when(queue.QueueCIPassed))), want: waits},
 		{name: "CI passed", setup: func(r *rig) {
 			r.passed["FAKE-2"] = true
-			after("FAKE-2", entry("1", when(wire.QueueCIPassed)))(r)
+			after("FAKE-2", entry("1", when(queue.QueueCIPassed)))(r)
 		}, want: starts},
-		{name: "tonight at day", setup: lane(entry("1", when(wire.QueueTonight))), at: day, want: waits},
-		{name: "tonight at night", setup: lane(entry("1", when(wire.QueueTonight))), at: night, want: starts},
+		{name: "tonight at day", setup: lane(entry("1", when(queue.QueueTonight))), at: day, want: waits},
+		{name: "tonight at night", setup: lane(entry("1", when(queue.QueueTonight))), at: night, want: starts},
 		{name: "the start rule wins", setup: rule("done", after("FAKE-2", entry("1"))), want: queue.Pick{Next: "FAKE-1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -837,7 +836,7 @@ func TestAbsorb(t *testing.T) {
 	r := newRig(t)
 	r.read()
 	r.edit(settings.Agents, func(v map[string]any) { v["startLabel"], v["botUser"] = "agent", "bot" })
-	r.self.live = []wire.DaemonSession{session("work:FAKE-3")}
+	r.self.live = []session.DaemonSession{liveSession("work:FAKE-3")}
 	absorb := func(want string) {
 		t.Helper()
 		if err := r.q.Absorb(t.Context()); err != nil {
@@ -881,13 +880,13 @@ func TestPlanChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := func(n string) wire.ItemRef {
-		return wire.ItemRef{Project: fake.Ref, ID: "FAKE-" + n, Key: "FAKE-" + n, URL: "https://x/FAKE-" + n}
+	item := func(n string) session.ItemRef {
+		return session.ItemRef{Project: fake.Ref, ID: "FAKE-" + n, Key: "FAKE-" + n, URL: "https://x/FAKE-" + n}
 	}
 	proposal, err := json.Marshal(map[string]any{"type": "plan", "plan": map[string]any{
 		"order": []any{map[string]any{"item": item("2"), "after": item("1"), "lane": pk, "reason": "first"}},
 		"relations": []any{map[string]any{"item": item("3"), "remove": []any{}, "reason": "same code",
-			"add": []any{wire.ItemRelation{Kind: wire.RelBlockedBy, Item: item("4")}}}},
+			"add": []any{source.ItemRelation{Kind: source.RelBlockedBy, Item: item("4")}}}},
 		"areas":    []any{map[string]any{"item": item("5"), "add": []any{}, "remove": []string{"ui"}, "reason": "no page"}},
 		"triggers": []any{},
 		"overlaps": map[string]any{"before": 3, "after": 0},
@@ -895,7 +894,7 @@ func TestPlanChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := wire.Suggestion{ID: "s1", Kind: "plan", Title: "New order", State: "open", DedupeKey: "d1", Subject: subject, CreatedAt: now,
+	s := queue.Suggestion{ID: "s1", Kind: "plan", Title: "New order", State: "open", DedupeKey: "d1", Subject: subject, CreatedAt: now,
 		ExpiresAt: now.Add(time.Hour), Proposal: proposal}
 	put(r, "suggestions", s.ID, s)
 	old := s
@@ -903,7 +902,7 @@ func TestPlanChanges(t *testing.T) {
 	put(r, "suggestions", old.ID, old)
 	decided := func() (string, string, []int) {
 		t.Helper()
-		got, _, err := fleet.NewCollection[wire.Suggestion](r.oplog, "suggestions", device).Get("s1")
+		got, _, err := fleet.NewCollection[queue.Suggestion](r.oplog, "suggestions", device).Get("s1")
 		if err != nil {
 			t.Fatal(err)
 		}

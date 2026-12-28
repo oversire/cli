@@ -9,7 +9,6 @@ import (
 	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // TestRuns reads and controls the runs of two daemons through the action table.
@@ -18,13 +17,13 @@ func TestRuns(t *testing.T) {
 	g.edit(settings.Projects, func(v map[string]any) {
 		runtime := object(v, "runtime")
 		list, _ := runtime["runbooks"].([]any)
-		gated := wire.Runbook{ID: "gated", Name: "Gated", Steps: []wire.RunbookStep{
+		gated := settings.Runbook{ID: "gated", Name: "Gated", Steps: []settings.RunbookStep{
 			{ID: "plan", Name: "Plan", Agent: "claude", Prompt: runbook.Prompt("Plan {key}.")},
 			{ID: "build", Name: "Build", Agent: "claude", Prompt: runbook.Prompt("Build {key}."), PauseBefore: true},
-			{ID: "review", Name: "Review", Agent: "claude", Prompt: runbook.Prompt("Review {key}."), Review: &wire.Review{Fix: "fix", Rounds: 1}},
+			{ID: "review", Name: "Review", Agent: "claude", Prompt: runbook.Prompt("Review {key}."), Review: &settings.Review{Fix: "fix", Rounds: 1}},
 			{ID: "fix", Name: "Fix", Agent: "claude", Prompt: runbook.Prompt("Fix {key}.")},
 		}}
-		runtime["runbooks"] = append(list, plain([]wire.Runbook{gated})...)
+		runtime["runbooks"] = append(list, plain([]settings.Runbook{gated})...)
 	})
 	runs := runbook.NewRuns(g.machines, g.starter, g.books)
 	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
@@ -41,7 +40,7 @@ func TestRuns(t *testing.T) {
 		return func() {
 			run, _, err := runs.Of(t.Context(), key)
 			if err == nil {
-				_, err = g.home.e.Done(context.Background(), run.ID, run.Current, wire.StepDone{Verdict: wire.VerdictDone})
+				_, err = g.home.e.Done(context.Background(), run.ID, run.Current, runbook.StepDone{Verdict: runbook.VerdictDone})
 			}
 			if err != nil {
 				t.Fatal(err)
