@@ -142,5 +142,6 @@ func (c *cli) buildBackup(ctx context.Context, p *parts) error {
 		}
 	})
 	p.backups = backups
+	dbs.moveOld(ctx, backups.Status(), time.Now())
 	return nil
 }

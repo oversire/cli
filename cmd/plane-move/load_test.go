@@ -738,6 +738,7 @@ func writeReferences(t *testing.T, home string) {
 		// The last record names two items that Plane got after the pull.
 		"data/relations.json":          `{"FRITZ-1":{},"TREBI-1":{"relations":[{"item":{"key":"FRITZ-2"}}]},"TREBI-2":{"relations":[]},"FRITZ-98":{"relations":[{"item":{"key":"FRITZ-99","project":` + projectJSON + `}}]}}`,
 		"data/catalog.json":            `{"projects":["` + key + `"]}`,
+		"data/old/sessions.json":       `{"sessions":[{"item":` + itemJSON + `}]}`, // no program reads it
 		"data/visor/session/log.jsonl": `{"text":"` + key + `"}`,
 	} {
 		writeFile(t, filepath.Join(home, filepath.FromSlash(name)), text)
@@ -829,6 +830,7 @@ func TestRewriteReferences(t *testing.T) {
 		"data/usage-state.json":      {`"home"`, web},
 		"data/relations.json":        {"TREBI-2"},
 		"data/catalog.json":          {key},
+		"data/old/sessions.json":     {`"acme"`},
 	} {
 		text := readText(t, filepath.Join(home, filepath.FromSlash(name)))
 		for _, w := range want {

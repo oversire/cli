@@ -132,29 +132,15 @@ func putFiles(to, from string, files []stored) error {
 
 // swap moves the database db to aside and next to db. It gives aside, or "" when there was no database.
 func swap(db, next, aside string) (moved string, err error) {
-	var done []string // the suffixes that are at aside
-	back := func() error {
-		var errs []error
-		for _, suffix := range done {
-			errs = append(errs, os.Rename(aside+suffix, db+suffix))
-		}
-		return errors.Join(errs...)
-	}
-	// SQLite finds the WAL file by the name of the database, so the three move together.
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		err := os.Rename(db+suffix, aside+suffix)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return "", errors.Join(fmt.Errorf("backup: move the database aside: %w", err), back())
-		}
-		done = append(done, suffix)
+	found, err := store.Rename(db, aside)
+	if err != nil {
+		return "", fmt.Errorf("backup: move the database aside: %w", err)
 	}
 	if err := os.Rename(next, db); err != nil {
-		return "", errors.Join(fmt.Errorf("backup: put the copy back: %w", err), back())
+		_, back := store.Rename(aside, db)
+		return "", errors.Join(fmt.Errorf("backup: put the copy back: %w", err), back)
 	}
-	if len(done) == 0 {
+	if !found {
 		return "", nil
 	}
 	return aside, nil
