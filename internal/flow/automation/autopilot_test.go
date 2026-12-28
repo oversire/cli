@@ -29,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
@@ -263,7 +264,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: r.settings, Projects: webserver.NewProjectActions(r.settings, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noSettingsRows{}, Agents: func() []string { return []string{"claude"} }})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board, Books: books})
-	relations := work.NewRelations(r.board, filepath.Join(r.data, "relations.json"))
+	relations := work.NewRelations(r.board, fleettest.DB(t, t.TempDir()))
 	r.must(relations.Load(t.Context(), []string{"FAKE-1", "FAKE-2", "FAKE-3", "FAKE-4", "FAKE-5", "FAKE-6", "FAKE-7"}))
 	r.rel = relations
 	r.queue = queue.New(queue.Options{Board: r.board, Relations: relations, Settings: r.settings, Store: r.oplog, Device: device, Desk: desk,

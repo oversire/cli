@@ -244,7 +244,7 @@ func newRig(t *testing.T) *rig {
 	r.desk = desk
 	r.acts.Add(desk.Actions()...)
 	r.acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
-	r.acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
+	r.acts.Add(work.NewItemWrites(board, work.NewRelations(board, m)).Actions()...)
 	return r
 }
 

@@ -161,7 +161,7 @@ func newEnhanceRig(t *testing.T) *enhanceRig {
 		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
 			return vendors.VendorRefreshAnswer{}, nil
 		}})
-	r.relations = work.NewRelations(r.board, filepath.Join(dir, "relations.json"))
+	r.relations = work.NewRelations(r.board, r.db)
 	r.writes = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.settings, Now: clock,
 		Records: fleet.NewCollection[binding.WorktreeBinding](r.store, binding.CollectionWorktreeBindings, enhanceDevice),

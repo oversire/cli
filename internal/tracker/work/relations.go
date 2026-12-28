@@ -3,14 +3,12 @@ package work
 import (
 	"context"
 	"encoding/json"
-	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
@@ -22,6 +20,7 @@ const (
 	relationsWait  = 20 * time.Second // Load waits this long for them
 	relationsRetry = 10 * time.Minute // Run does not read a failed key again before this
 	relationsRead  = time.Minute      // the most time of one read
+	relationsKind  = "tracker.relations"
 )
 
 type relationRecord struct {
@@ -37,12 +36,20 @@ func (r relationRecord) stale(i source.Item, now time.Time) bool {
 	return now.Sub(r.At) > relationsAge || i.UpdatedAt.After(r.ItemUpdatedAt)
 }
 
-// Relations keeps which item waits for which. Most trackers need one call for each item, so the records stay on disk.
-// The file is a cache: a lost file only costs new reads.
+// same ignores At. The age rule is for the items that are read one by one, and each of those reads writes its
+// record. A project with a list of relations is listed again after each start.
+func (r relationRecord) same(o relationRecord) bool {
+	return slices.Equal(r.Relations, o.Relations) && r.ItemUpdatedAt.Equal(o.ItemUpdatedAt) &&
+		(r.Item == nil) == (o.Item == nil) && (r.Item == nil || *r.Item == *o.Item)
+}
+
+// Relations keeps which item waits for which. Most trackers need one call for each item, so db keeps one document
+// for each record. The documents are a cache: a lost one only costs a new read.
 type Relations struct {
 	b    *Board
-	path string
+	db   *corestore.DB
 	wake chan struct{}
+	disk sync.Mutex // one flush at a time, so that the last state of a record wins
 
 	mu      sync.Mutex
 	records map[string]relationRecord // by upper-case key
@@ -50,15 +57,48 @@ type Relations struct {
 	reading map[string]chan struct{}  // closed at the end of the read
 	queue   []string                  // the keys that Run reads
 	listed  map[string]time.Time      // by store key, the read of the project whose relations the tracker listed
+	dirty   map[string]bool           // the keys whose document is old
 }
 
-func NewRelations(b *Board, path string) *Relations {
-	r := &Relations{b: b, path: path, wake: make(chan struct{}, 1), records: map[string]relationRecord{},
-		failed: map[string]failedRead{}, reading: map[string]chan struct{}{}, listed: map[string]time.Time{}}
-	if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &r.records) != nil {
-		r.records = map[string]relationRecord{}
+// NewRelations loads the records of db.
+func NewRelations(b *Board, db *corestore.DB) *Relations {
+	r := &Relations{b: b, db: db, wake: make(chan struct{}, 1), records: map[string]relationRecord{},
+		failed: map[string]failedRead{}, reading: map[string]chan struct{}{}, listed: map[string]time.Time{},
+		dirty: map[string]bool{}}
+	docs, err := db.Docs(relationsKind).All(context.WithoutCancel(b.o.Base))
+	if err != nil {
+		b.o.Log.Warn("work: relations", "err", err) //nolint:sloglint // the start has no caller context
+	}
+	for _, d := range docs {
+		var rec relationRecord
+		if json.Unmarshal(d.Body, &rec) == nil {
+			r.records[d.ID] = rec
+		}
 	}
 	return r
+}
+
+// MoveState copies the records of the old <data>/relations.json to db, one time.
+func MoveState(ctx context.Context, data string, db *corestore.DB) error {
+	docs := db.Docs(relationsKind)
+	return db.CopyOnce(ctx, data, "relations.json", func(tx *corestore.Tx, body []byte) error {
+		var old map[string]relationRecord
+		if json.Unmarshal(body, &old) != nil {
+			return nil // a damaged file has no record
+		}
+		for key, rec := range old {
+			// A record that is there is from a read after a failed copy. It stays.
+			var has json.RawMessage
+			found, err := docs.Get(ctx, key, &has)
+			if err == nil && !found {
+				err = docs.PutTx(tx, key, rec)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Of gives the relations of an item. loaded is false when no read did end yet. An old record counts as loaded.
@@ -140,6 +180,7 @@ func (r *Relations) list(ctx context.Context, p source.ProjectSnapshot) bool {
 	defer cancel()
 	all, err := lister.ProjectRelations(ctx, ref)
 	now := r.b.o.Now()
+	defer r.flush() // after the unlock
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {
@@ -149,8 +190,6 @@ func (r *Relations) list(ctx context.Context, p source.ProjectSnapshot) bool {
 		r.b.o.Log.Debug("work: relations", "project", p.Summary.Identifier, "err", err) //nolint:sloglint // the line stays as it was
 		return true
 	}
-	// An item that is gone takes its record with it.
-	maps.DeleteFunc(r.records, func(_ string, rec relationRecord) bool { return rec.Item != nil && rec.Item.Project.ID == ref.ID })
 	// An item that the board did not load also gets a record: its page shows its relations.
 	items := map[string]source.Item{}
 	for key := range all {
@@ -164,14 +203,32 @@ func (r *Relations) list(ctx context.Context, p source.ProjectSnapshot) bool {
 	for _, i := range p.Items {
 		items[strings.ToUpper(i.Key)] = i
 	}
+	next := make(map[string]relationRecord, len(items))
 	for key, i := range items {
 		item := i.Ref(ref)
 		delete(r.failed, key)
-		r.records[key] = relationRecord{Relations: all[i.Key], At: now, ItemUpdatedAt: i.UpdatedAt, Item: &item}
+		next[key] = relationRecord{Relations: all[i.Key], At: now, ItemUpdatedAt: i.UpdatedAt, Item: &item}
 	}
+	r.replace(ref.ID, next)
 	r.listed[place] = p.FetchedAt
-	r.save()
 	return true
+}
+
+// replace puts the listed records of a project in place of the old ones. The caller holds the lock.
+func (r *Relations) replace(project string, next map[string]relationRecord) {
+	for key, rec := range r.records {
+		// An item that is gone takes its record with it.
+		if _, ok := next[key]; !ok && rec.Item != nil && rec.Item.Project.ID == project {
+			delete(r.records, key)
+			r.dirty[key] = true
+		}
+	}
+	for key, rec := range next {
+		if old, ok := r.records[key]; !ok || !rec.same(old) {
+			r.dirty[key] = true
+		}
+		r.records[key] = rec
+	}
 }
 
 // Load reads the first keys with no record now and waits for them, at most 20 s. The other keys with no record or an
@@ -275,14 +332,18 @@ func (r *Relations) Progress(keys []string) (loaded, total, failed int) {
 
 // Forget drops the records of the keys, so that the next Load reads them again.
 func (r *Relations) Forget(keys ...string) {
+	defer r.flush() // after the unlock
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, k := range keys {
-		delete(r.records, strings.ToUpper(k))
-		delete(r.failed, strings.ToUpper(k))
+		k = strings.ToUpper(k)
+		if _, ok := r.records[k]; ok {
+			delete(r.records, k)
+			r.dirty[k] = true
+		}
+		delete(r.failed, k)
 	}
 	clear(r.listed)
-	r.save()
 }
 
 // Run reads the queued keys, one at a time. At the start and after each change of the projects it queues the open
@@ -367,6 +428,7 @@ func (r *Relations) read(ctx context.Context, key string) {
 	ctx, cancel := context.WithTimeout(ctx, relationsRead)
 	defer cancel()
 	list, updated, err := r.fetch(ctx, key)
+	defer r.flush() // after the unlock
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer close(done)
@@ -378,7 +440,7 @@ func (r *Relations) read(ctx context.Context, key string) {
 	}
 	delete(r.failed, key)
 	r.records[key] = relationRecord{Relations: list, At: r.b.o.Now(), ItemUpdatedAt: updated}
-	r.save()
+	r.dirty[key] = true
 }
 
 // fetch also gives the change time of the item at the start of the read.
@@ -399,9 +461,45 @@ func (r *Relations) fetch(ctx context.Context, key string) ([]source.ItemRelatio
 	return slices.Clone(list), it.Item.UpdatedAt, err
 }
 
-// save writes the file. The caller holds the lock.
-func (r *Relations) save() {
-	if err := config.WriteJSON(r.path, r.records); err != nil {
-		r.b.o.Log.Warn("work: relations", "err", err)
+// flush writes the documents of the dirty keys in one transaction. The caller does not hold mu, so that no reader
+// waits for the disk. The keys of a failed write stay dirty.
+func (r *Relations) flush() {
+	r.disk.Lock()
+	defer r.disk.Unlock()
+	r.mu.Lock()
+	changed := make(map[string]*relationRecord, len(r.dirty))
+	for key := range r.dirty {
+		changed[key] = nil
+		if rec, ok := r.records[key]; ok {
+			changed[key] = &rec
+		}
+	}
+	clear(r.dirty)
+	r.mu.Unlock()
+	if len(changed) == 0 {
+		return
+	}
+	docs := r.db.Docs(relationsKind)
+	// The write does not end with the caller.
+	err := r.db.Tx(context.WithoutCancel(r.b.o.Base), func(tx *corestore.Tx) (err error) {
+		for key, rec := range changed {
+			if rec == nil {
+				err = docs.DeleteTx(tx, key)
+			} else {
+				err = docs.PutTx(tx, key, rec)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for key := range changed {
+			r.dirty[key] = true
+		}
+		r.b.o.Log.Warn("work: relations", "err", err) //nolint:sloglint // the write has no caller context
 	}
 }

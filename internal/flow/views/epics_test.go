@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -77,7 +79,7 @@ type planRig struct {
 	docs    *poll.Book
 	board   *work.Board
 	rel     *work.Relations
-	path    string
+	db      *corestore.DB
 }
 
 // newPlanRig loads the projects of the testdata files. now nil is the clock of the test.
@@ -94,14 +96,14 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 		t.Fatal(err)
 	}
 	r := &planRig{tracker: &relTracker{FakeTracker: adaptertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
-		path: filepath.Join(dir, "relations.json")}
+		db: m}
 	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: now, Changed: func() {
 		if r.board != nil {
 			r.board.Changed()
 		}
 	}})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.tracker}, Settings: set, Machine: device, Now: now, Home: home})
-	r.rel = work.NewRelations(r.board, r.path)
+	r.rel = work.NewRelations(r.board, r.db)
 	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return sig }).Actions()...)
 	r.rig = rig{t: t, book: book, settings: set}
@@ -406,20 +408,21 @@ func TestRelations(t *testing.T) {
 			load(r, keys[:3]...)
 			r.rel.Forget("fake-1", key(2))
 			progress(r, 1, 0)
+			r.rel = work.NewRelations(r.board, r.db)
+			progress(r, 1, 0)
 			load(r, keys[:3]...)
 			asked(r, 5, 0)
 		}},
-		{"the file keeps the records, and can be lost", true, func(r *planRig) {
+		{"a restart gives the relations of the last read", true, func(r *planRig) {
 			load(r, keys[:3]...)
-			r.rel = work.NewRelations(r.board, r.path)
+			r.tracker.by[key(2)] = []string{key(3)}
+			r.rel.Forget(key(2))
+			load(r, key(2))
+			r.rel = work.NewRelations(r.board, r.db)
 			progress(r, 3, 0)
-			if err := os.WriteFile(r.path, []byte("{broken"), 0o600); err != nil {
-				r.t.Fatal(err)
+			if list, ok := r.rel.Of("fake-2"); !ok || len(list) != 1 || list[0].Item.Key != "FAKE-3" {
+				r.t.Errorf("of FAKE-2: %v %v", list, ok)
 			}
-			r.rel = work.NewRelations(r.board, r.path)
-			progress(r, 0, 0)
-			load(r, keys[:3]...)
-			progress(r, 3, 0)
 		}},
 		{"a daemon that is not home reads none", false, func(r *planRig) {
 			run(r)
@@ -437,4 +440,62 @@ func TestRelations(t *testing.T) {
 			})
 		})
 	}
+}
+
+// listTracker also lists the relations of a project with one call, as the built-in tracker does.
+type listTracker struct{ *relTracker }
+
+func (t listTracker) ProjectRelations(_ context.Context, p vendorbook.ProjectRef) (map[string][]source.ItemRelation, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string][]source.ItemRelation{}
+	for key, by := range t.by {
+		out[key] = nil
+		for _, k := range by {
+			out[key] = append(out[key], source.ItemRelation{Kind: source.RelBlockedBy, Item: sessionbook.ItemRef{Project: p, ID: k, Key: k}})
+		}
+	}
+	return out, nil
+}
+
+func TestListedRelationsAfterARestart(t *testing.T) {
+	r := newPlanRig(t, nil, nil, work.Signals{})
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{listTracker{r.tracker}}, Settings: r.settings, Machine: device})
+	r.rel = work.NewRelations(r.board, r.db)
+	ref := sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}
+	at := time.Now()
+	// read puts a new read of the project, lists its relations and restarts. want has the key that blocks each item.
+	// "" is no relation, and "gone" is no record.
+	read := func(by map[string][]string, want map[string]string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		p := source.TrackerRead{Summary: source.Project{Ref: ref, Identifier: "FAKE"}, FetchedAt: at}
+		for k := range by {
+			p.Items = append(p.Items, source.Item{ID: k, Key: k})
+		}
+		r.tracker.by = by
+		r.put(p)
+		r.board.Changed()
+		if err := r.rel.Load(t.Context(), slices.Collect(maps.Keys(by))); err != nil {
+			t.Fatal(err)
+		}
+		r.rel = work.NewRelations(r.board, r.db)
+		for key, blocker := range want {
+			list, loaded := r.rel.Of(key)
+			got := "gone"
+			if loaded {
+				got = ""
+				for _, rel := range list {
+					got += rel.Item.Key
+				}
+			}
+			if got != blocker {
+				t.Errorf("of %s: %q, want %q", key, got, blocker)
+			}
+		}
+	}
+	read(map[string][]string{"FAKE-1": nil, "FAKE-2": {"FAKE-1"}, "FAKE-3": nil},
+		map[string]string{"FAKE-1": "", "FAKE-2": "FAKE-1", "FAKE-3": ""})
+	read(map[string][]string{"FAKE-2": {"FAKE-3"}, "FAKE-3": nil},
+		map[string]string{"FAKE-1": "gone", "FAKE-2": "FAKE-3", "FAKE-3": ""})
 }

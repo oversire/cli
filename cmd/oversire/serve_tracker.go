@@ -57,7 +57,7 @@ func (dm *daemon) buildWork(ctx context.Context, p *parts) error {
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
 			return p.poller.Refresh(ctx, r)
-		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings, dbs.tickets)
+		}, Sessions: book.All}, dbs.telemetry, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings, dbs.tickets)
 	acts.Add(reads...)
 	enhancer := openEnhance(enhance.Options{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Relations: relations, Actions: acts, Owns: keeper.Owns,
@@ -113,11 +113,11 @@ func (dm *daemon) buildWebPrefs(ctx context.Context, p *parts) error {
 // contextWait is the most time that work.context waits for the other machines.
 const contextWait = 15 * time.Second
 
-// openWork makes the board of the loaded work, the relations of its items in the folder data, and the actions that
+// openWork makes the board of the loaded work, the relations of its items in db, and the actions that
 // read and change them (OVERSIRE-1259, 1264, 1266).
-func openWork(o work.Options, data string, signals func() work.Signals, bindings *binding.Index, receipts work.Receipts) (*work.Board, *work.Relations, *binding.Binder, []webserver.Action) {
+func openWork(o work.Options, db *corestore.DB, signals func() work.Signals, bindings *binding.Index, receipts work.Receipts) (*work.Board, *work.Relations, *binding.Binder, []webserver.Action) {
 	b := work.NewBoard(o)
-	rel := work.NewRelations(b, filepath.Join(data, "relations.json"))
+	rel := work.NewRelations(b, db)
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: o.Settings, Now: time.Now,
 		Item: func(key string) (binding.Subject, bool) {
 			it, err := b.Item(key)

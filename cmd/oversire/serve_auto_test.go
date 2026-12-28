@@ -175,7 +175,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	}}
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: webserver.NewProjectActions(set, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: servertest.NoRows{}, Agents: func() []string { return []string{"claude"} }})
-	relations := work.NewRelations(board, filepath.Join(dir, "relations.json"))
+	relations := work.NewRelations(board, m)
 	must(relations.Load(ctx, []string{"FAKE-1", "FAKE-2"}))
 	parts := queue.Options{Board: board, Relations: relations, Settings: set, Store: oplog, Device: device, Desk: desk, Books: books,
 		CIPassed: func(string) bool { return false }, AreaHolds: func() bool { return false },

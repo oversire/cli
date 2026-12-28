@@ -36,6 +36,7 @@ import (
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/enhance"
 	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
@@ -70,6 +71,10 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	// The docs are a copy of vendor data: the daemon reads them again, so it starts also when the copy fails.
 	if err := poll.MoveState(ctx, data, f.telemetry); err != nil {
 		log.Warn("docs: copy of the old feed", "err", err)
+	}
+	// The relations are a cache of vendor data too.
+	if err := work.MoveState(ctx, data, f.telemetry); err != nil {
+		log.Warn("work: copy of the old relations", "err", err)
 	}
 	// A lost offset or tie state costs one more read or pass, and the row ids drop the repeats. So the daemon starts
 	// also when a copy fails.

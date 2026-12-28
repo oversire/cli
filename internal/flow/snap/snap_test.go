@@ -176,7 +176,7 @@ func newRig(t *testing.T) *rig {
 		Rows:    func(context.Context, event.Actor, event.Draft) error { return nil }})
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
-	acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
+	acts.Add(work.NewItemWrites(board, work.NewRelations(board, db)).Actions()...)
 
 	r.book = snap.NewBook(snap.Options{Dir: r.dir, DB: db, Machine: "mbp", Board: board, Settings: r.set, Acts: acts, Desk: r.desk,
 		Session: func(id string) (session.DaemonSession, bool) {

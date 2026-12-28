@@ -117,7 +117,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, r.linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
 		Refresh: refresh, Now: func() time.Time { return time.Now().Add(time.Duration(r.late.Load())) }})
 	r.actions(dir, time.Now)
-	r.rel = work.NewRelations(r.board, filepath.Join(dir, "epic-relations.json"))
+	r.rel = work.NewRelations(r.board, telemetry)
 	r.book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return work.Signals{} }).Actions()...)
 	r.cursor = func() string { return string(cursors.Get("oversire/home")) }
 	run, stop := context.WithCancel(context.Background())

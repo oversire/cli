@@ -172,7 +172,7 @@ func newPulls(t *testing.T, s pullSettings) *pulls {
 		}})
 	p.board = board
 	p.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
-	p.book.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
+	p.book.Add(work.NewItemWrites(board, work.NewRelations(board, m)).Actions()...)
 	p.book.Add(webserver.Action{ID: "run.list", Title: "Runs", Help: "Runs.", Kind: webserver.ActionRead, Command: "ci ls",
 		Run: func(context.Context, webserver.Call) (webserver.Answer, error) {
 			return webserver.Answer{Data: map[string]any{"runs": []map[string]any{

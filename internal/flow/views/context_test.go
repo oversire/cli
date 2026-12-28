@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/views"
@@ -62,7 +62,7 @@ func addContext(r *rig, in contextFacts) (jobCalls *int) {
 	r.book.Add(views.NewContext(views.ContextOptions{
 		Board:     r.board,
 		Docs:      r.docs,
-		Relations: work.NewRelations(r.board, filepath.Join(r.t.TempDir(), "relations.json")),
+		Relations: work.NewRelations(r.board, fleettest.DB(r.t, r.t.TempDir())),
 		Repos:     jobRepos{checkstest.NewFakeCI(), jobCalls},
 		Bindings:  binding.NewIndex("mbp", nil),
 		Queue:     func(key string) (queue.QueueFact, bool) { q, ok := in.queue[key]; return q, ok },

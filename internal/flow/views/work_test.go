@@ -187,11 +187,12 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 			return nil
 		}})
 	r.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Human: "fritz@example.com"})
-	writes := work.Writes{Items: work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))),
+	cache := fleettest.DB(r.t, r.t.TempDir())
+	writes := work.Writes{Items: work.NewItemWrites(r.board, work.NewRelations(r.board, cache)),
 		Epics: work.NewEpicWrites(r.board), Intake: work.NewIntakeWrites(r.board, binder), Creates: work.NewCreates(r.board, binder)}
 	r.book.Add(work.NewBatches(r.board, writes, r.receipts).Actions()...)
 	r.book.Add(writes.Creates.Actions()...)
-	r.book.Add(work.NewReads(r.board, work.NewRelations(r.board, filepath.Join(dir, "read-relations.json"))).Actions()...)
+	r.book.Add(work.NewReads(r.board, work.NewRelations(r.board, cache)).Actions()...)
 	r.book.Add(writes.Epics.Actions()...)
 	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
 	r.book.Add(writes.Intake.Actions()...)

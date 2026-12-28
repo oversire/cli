@@ -228,7 +228,7 @@ func newRig(t *testing.T) *rig {
 	blockedBy("FAKE-8", "FAKE-2")
 	blockedBy("FAKE-12", "FAKE-4")
 	r.board = work.NewBoard(work.Options{Docs: d, Vendors: flowtest.Vendors{Adapter: adapter}, Settings: r.set, Store: oplog, Rows: r.writer, Machine: device, Now: clock})
-	r.rel = work.NewRelations(r.board, filepath.Join(r.dir, "relations.json"))
+	r.rel = work.NewRelations(r.board, fleettest.DB(t, t.TempDir()))
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock,
 		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),

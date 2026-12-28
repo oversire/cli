@@ -194,11 +194,12 @@ var oldTexts = map[string]string{
 	"reviews/code-ABC-1.json": `{"key":"ABC-1","kind":"code"}`, "reviews/roots.json": `[]`, "worker-sessions/s1.json": `{}`,
 	"pace-state.json": `{}`, "pace/registry.json": `{}`, "runbooks/r1.json": `{"id":"r1"}`, "snaps/basket-1/basket.json": `{}`,
 	"automation/writeback.json": `{}`, "conduct/c1.json": `{"id":"c1"}`, "alerts.json": `{}`, "adopted.json": `{}`,
+	"relations.json": `{"ABC-1":{}}`,
 }
 
 // otherFiles stay: they have no mark.
 var otherFiles = []string{"app-backups/OverSire.zip", "artifacts/link.key", "catalog.json", "conduct-files/c1/brief.md",
-	"pace/gate.json", "relations.json", "ship-abc/notes.md", "snaps/basket-1/shot.png"}
+	"pace/gate.json", "ship-abc/notes.md", "snaps/basket-1/shot.png"}
 
 func newReleaseHome(t *testing.T) *releaseHome {
 	t.Helper()
@@ -354,7 +355,7 @@ func TestOldFiles(t *testing.T) {
 	dbs := h.start()
 	good := h.backUp(dbs, t.TempDir())
 	want := h.counts(dbs)
-	for _, key := range []string{"pins", "lease epoch", "telemetry docs usage.transcripts", "core docs artifact.records"} {
+	for _, key := range []string{"pins", "lease epoch", "telemetry docs usage.transcripts", "telemetry docs tracker.relations", "core docs artifact.records"} {
 		if want[key] == 0 {
 			t.Fatalf("no %s in the copy: %v", key, want)
 		}
