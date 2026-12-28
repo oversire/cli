@@ -62,7 +62,7 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 	acts.Add(reads...)
 	enhancer := openEnhance(enhance.Options{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Relations: relations, Actions: acts, Owns: keeper.Owns,
-		Polled: polled, Log: c.log}, oplog, device, data)
+		Polled: polled, Log: c.log, DB: dbs.core}, oplog, device)
 	acts.Add(enhancer.Actions()...)
 	grooms, groomRuns := c.openGroom(groom.RunOptions{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: c.log,
@@ -247,10 +247,10 @@ func findingFixer(o finding.FixOptions, acts *webserver.ActionBook, creates *wor
 	return finding.NewFixer(o)
 }
 
-// openEnhance makes the Enhance of the daemon (OVERSIRE-1287). The file of its automatic start is in the folder data.
-func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string, data string) *enhance.Enhance {
+// openEnhance makes the Enhance of the daemon (OVERSIRE-1287).
+func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string) *enhance.Enhance {
 	o.Reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device), time.Now)
-	o.Path, o.Now = filepath.Join(data, "enhance.json"), time.Now
+	o.Now = time.Now
 	return enhance.New(o)
 }
 
