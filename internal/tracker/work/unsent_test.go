@@ -244,7 +244,7 @@ func (d *daemon) start() {
 			return vendors.VendorRefreshAnswer{}, nil
 		}})
 	d.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Human: "me@example.com"})
-	rel := work.NewRelations(d.board, filepath.Join(d.t.TempDir(), "relations.json"))
+	rel := work.NewRelations(d.board, d.db)
 	d.book.Add(work.NewItemWrites(d.board, rel).Actions()...)
 	d.book.Add(work.NewReads(d.board, rel).Actions()...)
 	ctx, cancel := context.WithCancel(context.Background())
