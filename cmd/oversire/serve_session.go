@@ -93,7 +93,7 @@ func (dm *daemon) buildSession(ctx context.Context, p *parts) error {
 		AlsoTo(kg).AlsoTo(res).WithAnswerer(res).
 		WithPromptSource(func(s, p string) bool { return kg.FromKeepGoing(s, p) || res.FromResume(s, p) }).WithSpans(usageCapture)
 	asks.WithDecisions(ingest)
-	installer := hookInstaller(dm.home, dm.exe, dm.paths).WithWatch(watch).WithEvents(capt)
+	installer := sessionhooks.NewKeepingInstaller(dm.home, dm.exe, dm.paths).WithWatch(watch).WithEvents(capt)
 	// The kept questions come before the spool: its calls close and replace them.
 	if err := asks.Keep(ctx, p.dbs.core); err != nil {
 		dm.log.Warn("questions: read the kept questions", "err", err)

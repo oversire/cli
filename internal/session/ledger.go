@@ -21,6 +21,9 @@ type Ledger struct{ dir string }
 
 func NewLedger(dir string) *Ledger { return &Ledger{dir: dir} }
 
+// NewTicketLedger is the ledger of the ticket sessions in the config folder.
+func NewTicketLedger(configDir string) *Ledger { return NewLedger(filepath.Join(configDir, "tickets")) }
+
 func (l *Ledger) path(key string) string { return filepath.Join(l.dir, key+".json") }
 
 func (l *Ledger) read(key string) (ledgerFile, error) {

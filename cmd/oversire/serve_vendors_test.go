@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,9 +14,12 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
@@ -46,7 +50,7 @@ func vendorBook(t *testing.T) (book *webserver.ActionBook, rows *vendorRows, bin
 	log := slog.New(slog.DiscardHandler)
 	id := vendors.AccountID{Provider: "plane", ID: "ocral"}
 	_, db := usagetest.OpenCore(t, nil)
-	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{Vault: &memSecrets{m: map[string]string{}},
+	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{Vault: fleettest.NewSecrets(),
 		DB: db, Home: func() bool { return true },
 		Plan: func() vendors.Plan {
 			return vendors.Plan{Links: []vendors.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
@@ -73,17 +77,20 @@ func vendorBook(t *testing.T) (book *webserver.ActionBook, rows *vendorRows, bin
 
 func TestServeVendors(t *testing.T) {
 	book, rows, bin := vendorBook(t)
-	c, out, _ := testCLI(t, "")
-	app := appDaemon(t, c, book.Routes()...)
+	o, out := testOptions(t, "")
+	env := map[string]string{}
+	o.Getenv = func(k string) string { return env[k] }
+	c := cli.New(o)
+	servertest.Serve(t, o.Paths, o.Log, nil, book.Routes()...)
 	run := func(args ...string) {
 		t.Helper()
 		out.Reset()
-		if err := c.dispatch(context.Background(), args); err != nil {
+		if err := c.Dispatch(context.Background(), args); err != nil {
 			t.Fatal(args, err)
 		}
 	}
 
-	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "5b6e"})
+	env["CLAUDE_CODE_SESSION_ID"] = "5b6e"
 	run("vendor", "run", "--project", "oversire", "--", "wi", "list")
 	if out.String() != "ok\n" || len(rows.rows) != 1 || rows.rows[0].ActorType != event.ActorAgent || !strings.HasPrefix(rows.rows[0].Actor, "claude") {
 		t.Fatalf("%q %+v", out, rows.rows)
@@ -117,20 +124,13 @@ func TestServeVendors(t *testing.T) {
 		if err := json.Unmarshal([]byte(strings.ReplaceAll(tc.want, `"BIN"`, string(quoted))), &want); err != nil {
 			t.Fatal(err)
 		}
-		if !jsonEqual(got, want) {
+		if !servertest.JSONEqual(got, want) {
 			t.Errorf("%v:\n got %v\nwant %v", tc.args, got, want)
 		}
 	}
-	if app.count() != 0 {
-		t.Fatal("a vendor command went to the app")
-	}
-
 	t.Run("a paired CLI cannot install", func(t *testing.T) {
-		ft := newFakeTarget(t, book.Routes()...)
-		c, _ := clientCLI(t, "")
-		pairByCode(t, c, ft)
-		err := runArgs(c, "vendor", "install", "plane")
-		if exitCode(err) != 1 || err.Error() != "vendor.install runs only from a CLI on mbp." {
+		err := pairedCLI(t, book.Routes()...).Dispatch(context.Background(), []string{"vendor", "install", "plane"})
+		if e, ok := errors.AsType[*cli.ExitError](err); !ok || e.Code != 1 || err.Error() != "vendor.install runs only from a CLI on mbp." {
 			t.Fatal(err)
 		}
 	})

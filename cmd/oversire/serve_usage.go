@@ -8,6 +8,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
 )
@@ -16,7 +17,7 @@ import (
 func (dm *daemon) buildUsageCapture(ctx context.Context, p *parts) error {
 	cfg, local, book, capt, places := p.cfg, p.local, p.book, p.capt, p.places
 	rows, userHome, accBook := p.rows, p.userHome, p.accBook
-	usageCapture := transcript.NewCapture(transcript.CaptureOptions{Store: rows.Usage(), Sessions: book, Ledger: ticketLedger(dm.paths), Places: places, Logins: accBook,
+	usageCapture := transcript.NewCapture(transcript.CaptureOptions{Store: rows.Usage(), Sessions: book, Ledger: session.NewTicketLedger(dm.paths.Dir), Places: places, Logins: accBook,
 		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), ClaudeJSON: filepath.Join(userHome, ".claude.json"),
 		Transcripts: []transcript.TranscriptHome{{Harness: agentwire.Claude}, {Harness: agentwire.Codex}, {Harness: agentwire.OMP}, {Harness: agentwire.OpenCode2}},
 		DB:          p.dbs.telemetry, Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: dm.log})

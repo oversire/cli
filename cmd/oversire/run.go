@@ -18,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/code/wtgroup"
@@ -38,7 +39,7 @@ const (
 	tasksStop = 10 * time.Second
 )
 
-// daemon is the wiring of the serve and the run roles. cli.newDaemon makes one when a role starts.
+// daemon is the wiring of the serve and the run roles.
 type daemon struct {
 	paths      config.Paths
 	log        *slog.Logger
@@ -54,9 +55,15 @@ type daemon struct {
 	newUpdater func() *selfupdate.Updater
 
 	// The command reads these after run.
-	moved  fleet.Result // the move that ended run, with errMoved
+	moved  fleet.Result // the move that ended run, with cli.ErrMoved
 	atStop func()       // waits for work that must not stop in the middle; serveTasks sets it
 	atExit func()       // closes core.db and telemetry.db; serveTasks sets it
+}
+
+// newDaemon makes the daemon from the values of the program.
+func newDaemon(d cli.DaemonDeps) *daemon {
+	return &daemon{paths: d.Paths, log: d.Log, logBook: d.LogBook, cmds: d.Cmds, secrets: d.Secrets, service: d.Service,
+		exe: d.Exe, home: d.Home, findOrca: d.FindOrca, env: d.Env, setup: d.Setup, newUpdater: d.NewUpdater}
 }
 
 // newRegistry has ov when it is not nil, and orca when its CLI is on this machine. local gives the
@@ -77,12 +84,6 @@ func newRegistry(ov runtime.Runtime, local *localSessions, findOrca func() (stri
 	}
 	return runtime.NewRegistry(rts...).WithGroups(wtgroup.New(proc.Local{}))
 }
-
-// errRestart ends run after an update, so that its deferred closes run before the new binary replaces it.
-var errRestart = errors.New("daemon: restart with the new binary")
-
-// errMoved ends run after an update that put the new binary in another folder. c.moved tells where.
-var errMoved = errors.New("daemon: restart from the new folder")
 
 func (dm *daemon) run(ctx context.Context) error {
 	ctx = obs.WithTrace(ctx, "") // the daemon is no one command: each unit of its work has its own trace
@@ -168,7 +169,7 @@ func (dm *daemon) run(ctx context.Context) error {
 	if cfg.Paired() {
 		if token, err = dm.secrets.Get(ctx, cfg.Device); err != nil {
 			if cfg.Has(config.RoleRunner) {
-				return &exitError{2, err}
+				return &cli.ExitError{Code: 2, Err: err}
 			}
 			dm.log.Warn("alerts: no hub token", "err", err)
 		}
@@ -220,9 +221,9 @@ func (dm *daemon) run(ctx context.Context) error {
 		}
 		if r.Exe != "" {
 			dm.moved = r
-			return errMoved
+			return cli.ErrMoved
 		}
-		return errRestart
+		return cli.ErrRestart
 	case err = <-done:
 		cancel()
 		late := time.After(tasksStop)

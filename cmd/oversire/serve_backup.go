@@ -30,6 +30,13 @@ func openBackup(data, machine string, db *corestore.DB, hasItems func(context.Co
 	})
 }
 
+// restorer puts a copy of the backup folder into the data folder.
+func restorer(log *slog.Logger) func(context.Context, string, string, string, func() settings.Settings) (backup.Report, error) {
+	return func(ctx context.Context, data, machine, name string, book func() settings.Settings) (backup.Report, error) {
+		return openBackup(data, machine, nil, nil, book, log).Restore(ctx, name, data)
+	}
+}
+
 // programSchema gives the schema steps of this program: those of a new data folder.
 func programSchema(ctx context.Context, log *slog.Logger) (map[string]int, error) {
 	dir, err := os.MkdirTemp("", "oversire-schema-*")
@@ -71,7 +78,7 @@ func backupActions(b *backup.Backup) []webserver.Action {
 				if err != nil {
 					return webserver.Answer{}, err
 				}
-				return webserver.Answer{Summary: "Backup made: " + backupText(r), Data: r}, nil
+				return webserver.Answer{Summary: "Backup made: " + r.Text(), Data: r}, nil
 			}},
 		{ID: "backup.ls", Title: "List the backups", Kind: webserver.ActionRead, Command: "backup ls",
 			Help: "Gives the copies in the backup folder of the home, the newest first.",
@@ -102,17 +109,9 @@ func backupActions(b *backup.Backup) []webserver.Action {
 				if err != nil {
 					return webserver.Answer{}, err
 				}
-				return webserver.Answer{Summary: "The backup is good: " + backupText(r), Data: r}, nil
+				return webserver.Answer{Summary: "The backup is good: " + r.Text(), Data: r}, nil
 			}},
 	}
-}
-
-func backupText(r backup.Report) string {
-	text := fmt.Sprintf("%s, %d items, %d files, %d MB.", r.Name, r.Counts["items"], r.Files, (r.Bytes+1<<20-1)>>20)
-	if r.Lost > 0 {
-		text += fmt.Sprintf(" Files with no bytes: %d.", r.Lost)
-	}
-	return text
 }
 
 func statusText(s backup.Status) string {

@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
@@ -37,8 +38,10 @@ import (
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -166,7 +169,7 @@ func TestServeFeatures(t *testing.T) {
 	}
 	secret := map[string]bool{}
 	for _, a := range actions.Actions {
-		if a.Command != "" && !usageCovers(a.Command) {
+		if a.Command != "" && !servertest.UsageCovers(cli.UsageText(), a.Command) {
 			t.Errorf("%s: %q is not in the usage text", a.ID, a.Command)
 		}
 		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg app.ActionArg) bool { return arg.Secret })
@@ -371,14 +374,17 @@ func TestHookHealth(t *testing.T) {
 }
 
 func TestKeepHooksOffWithHomeOverride(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	if c.newDaemon().keepHooks(c.installer()) != nil {
+	o, _ := testOptions(t, "")
+	keep := func() func(context.Context) error {
+		return newDaemon(cli.New(o).DaemonDeps()).keepHooks(sessionhooks.NewKeepingInstaller(o.Home, o.Exe, o.Paths))
+	}
+	if keep() != nil {
 		t.Fatal("no home must give no task")
 	}
-	c.home = t.TempDir()
+	o.Home = t.TempDir()
 	t.Setenv("OVERSIRE_RUNNER_HOME", "")
 	t.Setenv("OVERSIRE_DAEMON_HOME", t.TempDir())
-	if c.newDaemon().keepHooks(c.installer()) != nil {
+	if keep() != nil {
 		t.Fatal("a home override must give no task")
 	}
 }
@@ -386,11 +392,18 @@ func TestKeepHooksOffWithHomeOverride(t *testing.T) {
 func TestKeepHooksRepairsAtStart(t *testing.T) {
 	t.Setenv("OVERSIRE_DAEMON_HOME", "")
 	t.Setenv("OVERSIRE_RUNNER_HOME", "")
-	c, _, _ := testCLI(t, "")
-	c.home = t.TempDir()
-	testExe(t, c)
-	deadHooks(t, c)
-	task := c.newDaemon().keepHooks(c.installer())
+	o, _ := testOptions(t, "")
+	o.Home = t.TempDir()
+	o.Exe = filepath.Join(t.TempDir(), "oversire")
+	if err := os.WriteFile(o.Exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The hooks call a binary that is gone.
+	if _, err := sessionhooks.NewKeepingInstaller(o.Home, "/gone/oversire", o.Paths).Install("claude"); err != nil {
+		t.Fatal(err)
+	}
+	installer := sessionhooks.NewKeepingInstaller(o.Home, o.Exe, o.Paths)
+	task := newDaemon(cli.New(o).DaemonDeps()).keepHooks(installer)
 	if task == nil {
 		t.Fatal("no task")
 	}
@@ -399,11 +412,11 @@ func TestKeepHooksRepairsAtStart(t *testing.T) {
 	if err := task(ctx); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(c.home, ".claude", "settings.json"))
+	b, err := os.ReadFile(filepath.Join(o.Home, ".claude", "settings.json"))
 	if err != nil || bytes.Contains(b, []byte("/gone/")) {
 		t.Fatalf("%v %s", err, b)
 	}
-	if st := c.installer().Status()[0]; st.Name != "claude" || st.Hooks != session.HooksInstalled || st.Problem != "" {
+	if st := installer.Status()[0]; st.Name != "claude" || st.Hooks != session.HooksInstalled || st.Problem != "" {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -426,10 +439,10 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	}
 	book := kept()
 	st := session.PhaseWorking
-	book.Apply(session.Patch{ID: "A", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeOrca),
-		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
-	book.Apply(session.Patch{ID: "B", Source: session.FromOrca, At: now, Runtime: ptr(agent.RuntimeOrca),
-		Harness: ptr("opencode"), HarnessSession: ptr("S2"), State: &st})
+	book.Apply(session.Patch{ID: "A", Source: session.FromHook, At: now, Runtime: new(agent.RuntimeOrca),
+		Harness: new("opencode"), HarnessSession: new("S1"), State: &st})
+	book.Apply(session.Patch{ID: "B", Source: session.FromOrca, At: now, Runtime: new(agent.RuntimeOrca),
+		Harness: new("opencode"), HarnessSession: new("S2"), State: &st})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := clearOpenCodePaneIDs(t.Context(), book, data, log); err != nil {
 		t.Fatal(err)
@@ -444,8 +457,8 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	if s, _ := reload.Get("B"); s.HarnessSession != "S2" {
 		t.Fatalf("B %+v", s)
 	}
-	reload.Apply(session.Patch{ID: "C", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeOrca),
-		Harness: ptr("opencode"), HarnessSession: ptr("S3"), State: &st})
+	reload.Apply(session.Patch{ID: "C", Source: session.FromHook, At: now, Runtime: new(agent.RuntimeOrca),
+		Harness: new("opencode"), HarnessSession: new("S3"), State: &st})
 	if err := reload.Save(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
@@ -546,8 +559,8 @@ func TestParkedWorkerWakesAfterARestart(t *testing.T) {
 			Limits: &agent.AgentLimits{Windows: []agent.AgentLimitWindow{{Key: "custom", Minutes: 300, UsedPercent: percent, ResetsAt: &resets}}}})
 	}
 	sessions := session.NewBook("mbp", nil, clock)
-	sessions.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: ptr(agent.RuntimeOversire), Harness: ptr("claude"), Key: ptr("work:OVERSIRE-1"),
-		State: ptr(session.PhaseWaiting), Reason: ptr(session.ReasonTurnEnd)})
+	sessions.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: new(agent.RuntimeOversire), Harness: new("claude"), Key: new("work:OVERSIRE-1"),
+		State: new(session.PhaseWaiting), Reason: new(session.ReasonTurnEnd)})
 	sessions.SetAccount(id, account)
 	workers := &spyWaker{wakes: make(chan string, 1)}
 
@@ -702,16 +715,16 @@ func TestFollowBindings(t *testing.T) {
 }
 
 func TestHubCredentialsKeepTheRoles(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp", MaxSessions: 3})
-	creds := hubCredentials{c.paths, c.secrets}
+	o, _ := testOptions(t, "")
+	_ = o.Paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp", MaxSessions: 3})
+	creds := hubCredentials{o.Paths, o.Secrets}
 	if _, _, _, ok := creds.Load(context.Background()); ok {
 		t.Fatal("an unpaired daemon has a credential")
 	}
 	if err := creds.Save(context.Background(), "https://hub", vendors.PairResult{Token: "t1", DeviceID: "DEV2", Role: "reporter"}); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, _ := c.paths.LoadConfig()
+	cfg, _, _ := o.Paths.LoadConfig()
 	if cfg.Has(config.RoleRunner) || cfg.Name != "mbp" || cfg.MaxSessions != 3 || cfg.Device != "DEV2" || cfg.Hub != "https://hub" {
 		t.Fatalf("config %#v", cfg)
 	}

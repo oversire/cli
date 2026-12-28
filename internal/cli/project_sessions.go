@@ -1,0 +1,78 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// projectSessions runs `oversire project sessions`: it shows or sets where the sessions of a project open, and with
+// which agent and model. With no change flag it reads the setting. `--open-in tab|workspace` sets the place.
+// `--agent A` and `--model M` set the agent and its model; `default` sends an empty value.
+func (c *CLI) projectSessions(ctx context.Context, args []string) error {
+	f := c.newAppFlags("project sessions")
+	var openIn, agent, model string
+	f.fs.StringVar(&openIn, "open-in", "", "where the sessions open: tab or workspace")
+	f.fs.StringVar(&agent, "agent", "", "the agent of the sessions: an agent name, orca:<id> for an agent kind of Orca, or default")
+	f.fs.StringVar(&model, "model", "", "the model of that agent, or default")
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(projectUsage, err)
+	}
+	given := f.projectGiven()
+	if err := f.projectWord(projectUsage, pos); err != nil {
+		return err
+	}
+	change := map[string]any{}
+	if given["open-in"] {
+		if openIn = strings.ToLower(strings.TrimSpace(openIn)); openIn != "tab" && openIn != "workspace" {
+			return f.usage(projectUsage, errors.New("--open-in takes tab or workspace"))
+		}
+		change["openIn"] = openIn
+	}
+	err = projectDefaults(change, given, []projectDefault{{"agent", agent, "an agent name"}, {"model", model, "a model id"}})
+	if err != nil {
+		return f.usage(projectUsage, err)
+	}
+	var cur projectSessionsData
+	return c.runProjectCard(ctx, f, projectCard{"project.sessions", "project.setSessions", c.printProjectSessions, &cur, &cur.Project}, change)
+}
+
+// projectSessionsData is the answer of project.sessions and project.setSessions: {project, openIn, root, group, agent, model}.
+type projectSessionsData struct {
+	Project string  `json:"project"`
+	OpenIn  string  `json:"openIn"`
+	Root    *string `json:"root"`
+	Group   string  `json:"group"`
+	Agent   *string `json:"agent"`
+	Model   *string `json:"model"`
+}
+
+// printProjectSessions prints where the sessions of the project open, the workspace, the folder of the code, and the agent and its model.
+func (c *CLI) printProjectSessions(data json.RawMessage) error {
+	var s projectSessionsData
+	if err := json.Unmarshal(data, &s); err != nil || s.Project == "" {
+		return c.printData(data)
+	}
+	if s.OpenIn == "workspace" {
+		fmt.Fprintln(c.out, "Sessions open in: own Orca workspace")
+		fmt.Fprintln(c.out, "Each session gets its own Orca card. The code goes to "+s.Group+".")
+	} else {
+		fmt.Fprintln(c.out, "Sessions open in: tab")
+		fmt.Fprintln(c.out, "One tab for each epic in the main workspace, one pane for each session. The code goes to "+s.Group+".")
+	}
+	if s.Root == nil || *s.Root == "" {
+		fmt.Fprintln(c.out, "Workspace: none. Set it with: oversire project links --root DIR")
+	} else {
+		fmt.Fprintln(c.out, "Workspace: "+*s.Root)
+	}
+	if s.Agent != nil && *s.Agent != "" {
+		fmt.Fprintln(c.out, "Agent: "+*s.Agent)
+	}
+	if s.Model != nil && *s.Model != "" {
+		fmt.Fprintln(c.out, "Model: "+*s.Model)
+	}
+	return nil
+}

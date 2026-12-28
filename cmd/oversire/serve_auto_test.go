@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks"
@@ -30,6 +31,8 @@ import (
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
+	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage/usagetest"
@@ -85,7 +88,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 	table, db := usagetest.OpenCore(t, time.Now)
 	writer := session.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
-	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
+	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: servertest.NoRows{}})
 	must(err)
 
 	watch := gitwatch.NewWatcher(ctx, review.NewGit(proc.Local{}), nil, writer, event.NewResolver(nil, nil),
@@ -96,8 +99,8 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	watch.Scan(ctx)
 
 	// The sessions machine: the real runbook engine on a launcher that keeps the launches, and one worktree.
-	launched := &bookLauncher{book: session.NewBook("mbp", nil, nil)}
-	engine := runbook.NewEngine(db, launched, onePicker{}, launched.book, "mbp",
+	launched := &runbooktest.SessionLauncher{Book: session.NewBook("mbp", nil, nil)}
+	engine := runbook.NewEngine(db, launched, runbooktest.Picker(agent.RuntimeOversire), launched.Book, "mbp",
 		func(context.Context, runbook.RunbookRun) {}, time.Now)
 	mux := http.NewServeMux()
 	for _, route := range webserver.NewRunbookRuns(engine, device).Routes() {
@@ -130,14 +133,14 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), fleettest.NewSecrets(), peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 
 	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do
 	projects, err := f.Projects(ctx)
 	must(err)
 	book := poll.NewBook(poll.BookConfig{DB: m})
-	board := work.NewBoard(work.Options{Docs: book, Vendors: oneTracker{f}, Settings: set, Store: oplog, Rows: writer, Machine: device})
+	board := work.NewBoard(work.Options{Docs: book, Vendors: servertest.OneTracker{P: f}, Settings: set, Store: oplog, Rows: writer, Machine: device})
 	items, err := f.Items(ctx, projects[0].Ref, time.Time{}, 100)
 	must(err)
 	statuses, err := f.Statuses(ctx, projects[0].Ref)
@@ -172,7 +175,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 		return out
 	}}
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: webserver.NewProjectActions(set, sources),
-		Tracked: sources.Projects, Machine: "mbp", Rows: noRows{}, Agents: func() []string { return []string{"claude"} }})
+		Tracked: sources.Projects, Machine: "mbp", Rows: servertest.NoRows{}, Agents: func() []string { return []string{"claude"} }})
 	relations := work.NewRelations(board, filepath.Join(dir, "relations.json"))
 	must(relations.Load(ctx, []string{"FAKE-1", "FAKE-2"}))
 	parts := queue.Options{Board: board, Relations: relations, Settings: set, Store: oplog, Device: device, Desk: desk, Books: books,
@@ -186,7 +189,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board, Books: books})
 	runs := runbook.NewRuns(machines, starter, books)
 	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Settings: set, Bindings: index, Desk: desk, Runs: runs, Group: machines,
-		Cmds: proc.Local{}, Watch: watch, Scanner: binding.NewScanner(watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, launched.book, time.Now),
+		Cmds: proc.Local{}, Watch: watch, Scanner: binding.NewScanner(watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, launched.Book, time.Now),
 		ItemOf: func(string, code.ChangeRequest) string { return "" }, Log: quiet})
 	runner, _, _, _ := openAutomations(automation.Deps{Board: board, Settings: set, Owns: func() bool { return true }, Log: quiet},
 		db, automationParts{

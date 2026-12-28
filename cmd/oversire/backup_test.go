@@ -7,22 +7,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/cli"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 )
 
 // The commands copy a real ticket store and home store, and restore puts the copy back.
 func TestBackupCommand(t *testing.T) {
-	c, out, _ := testCLI(t, "")
-	book, err := settings.Open(settings.Options{Path: c.paths.Settings(), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	o, out := testOptions(t, "")
+	c := cli.New(o)
+	book, err := settings.Open(settings.Options{Path: o.Paths.Settings(), Machine: "mbp", Rows: servertest.NoRows{}, Log: o.Log})
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	dbs, err := openDataFiles(t.Context(), data, c.paths.Dir, c.log)
+	dbs, err := openDataFiles(t.Context(), data, o.Paths.Dir, o.Log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,17 +53,17 @@ func TestBackupCommand(t *testing.T) {
 		}
 	}
 	pin("before")
-	backups := openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now, c.log)
-	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
+	backups := openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now, o.Log)
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: o.Log})
 	acts.Add(webserver.SettingsActions(book)...)
 	acts.Add(backupActions(backups)...)
-	appDaemon(t, c, acts.Routes()...)
-	cfg, _, err := c.paths.LoadConfig()
+	servertest.Serve(t, o.Paths, o.Log, nil, acts.Routes()...)
+	cfg, _, err := o.Paths.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.DataDir = data
-	if err := c.paths.SaveConfig(cfg); err != nil {
+	if err := o.Paths.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -69,7 +72,7 @@ func TestBackupCommand(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		got := ""
-		if err := c.dispatch(context.Background(), append([]string{"backup"}, strings.Fields(args)...)); err != nil {
+		if err := c.Dispatch(context.Background(), append([]string{"backup"}, strings.Fields(args)...)); err != nil {
 			got = err.Error()
 		}
 		if got += out.String(); !strings.Contains(got, want) {
@@ -111,7 +114,7 @@ func TestBackupCommand(t *testing.T) {
 	if err != nil || after["items"] != 1 {
 		t.Errorf("%v %v", after, err)
 	}
-	restored, err := openDataFiles(t.Context(), data, c.paths.Dir, c.log)
+	restored, err := openDataFiles(t.Context(), data, o.Paths.Dir, o.Log)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,11 +15,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -29,7 +32,6 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
-	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/flow/automation"
@@ -276,9 +278,9 @@ type sessionHost struct {
 }
 
 // remote gives the daemon of the sessions machine when that is another member of the group.
-func (h sessionHost) remote() (daemonClient, bool) {
+func (h sessionHost) remote() (cli.DaemonClient, bool) {
 	base, token, ok := h.group.MemberEndpoint(h.settings.Now().Sessions.Sessions)
-	return daemonClient{base: base, token: token, http: &http.Client{Timeout: 10 * time.Second}}, ok
+	return cli.MemberClient(base, token), ok
 }
 
 func (h sessionHost) all() []session.DaemonSession {
@@ -318,12 +320,11 @@ func (h sessionHost) read(ctx context.Context, s session.DaemonSession, p sessio
 	if !ok {
 		return none, errors.New("No daemon of " + s.Machine + " is in the group.")
 	}
-	d := daemonClient{base: base, token: token, http: &http.Client{Timeout: 10 * time.Second}}
-	return d.order(ctx, s, "status-"+app.RandomHex(8), p, readWait)
+	return cli.MemberClient(base, token).Order(ctx, s, "status-"+app.RandomHex(8), p, readWait)
 }
 
 func (h sessionHost) history(ctx context.Context, s session.DaemonSession, b session.HistoryBudget) (session.SessionDigest, error) {
-	res, err := h.read(ctx, s, session.HistoryPayload{Session: orderRef(s), Budget: &b})
+	res, err := h.read(ctx, s, session.HistoryPayload{Session: cli.OrderRef(s), Budget: &b})
 	if err == nil && res.Digest == nil {
 		err = errors.New("The session gave no history.")
 	}
@@ -334,7 +335,7 @@ func (h sessionHost) history(ctx context.Context, s session.DaemonSession, b ses
 }
 
 func (h sessionHost) screen(ctx context.Context, s session.DaemonSession) ([]string, error) {
-	res, err := h.read(ctx, s, session.ReadPayload{Session: orderRef(s), Lines: 200})
+	res, err := h.read(ctx, s, session.ReadPayload{Session: cli.OrderRef(s), Lines: 200})
 	return res.Lines, err
 }
 

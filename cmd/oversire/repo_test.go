@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/code/catalog"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
@@ -37,16 +39,17 @@ func (fakeVendors) Provider(_ context.Context, id vendors.AccountID) (vendors.Ad
 
 // The commands run on a real catalog of the daemon.
 func TestCatalogCommands(t *testing.T) {
-	c, out, _ := testCLI(t, "")
-	set, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	o, out := testOptions(t, "")
+	c := cli.New(o)
+	set, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: servertest.NoRows{}, Log: o.Log})
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: o.Log})
 	acts.Add(catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: fakeVendors{}, Settings: set,
 		Capabilities: provider.Capabilities,
-		Put:          func(context.Context, json.RawMessage) error { return nil }, Log: c.log}).Actions()...)
-	appDaemon(t, c, acts.Routes()...)
+		Put:          func(context.Context, json.RawMessage) error { return nil }, Log: o.Log}).Actions()...)
+	servertest.Serve(t, o.Paths, o.Log, nil, acts.Routes()...)
 	for _, tc := range []struct {
 		args string
 		out  string // a part of the output, or of the error
@@ -63,12 +66,8 @@ func TestCatalogCommands(t *testing.T) {
 	} {
 		out.Reset()
 		words := strings.Fields(tc.args)
-		run := c.project
-		if words[0] == "repo" {
-			run = c.repo
-		}
 		got := ""
-		if err := run(t.Context(), words[1:]); err != nil {
+		if err := c.Dispatch(t.Context(), words); err != nil {
 			got = err.Error()
 		}
 		if got += out.String(); !strings.Contains(got, tc.out) {

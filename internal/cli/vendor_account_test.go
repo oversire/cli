@@ -1,0 +1,253 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"reflect"
+	"strings"
+	"testing"
+
+	coreapp "github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/vendors"
+)
+
+const accountRows = `[
+ {"id":"plane:acme","provider":"plane","displayName":"Plane","layer":"tracker","values":{"workspace":"acme","host":"https://plane.example.com"},"auth":["token"],"secret":"set","state":"ok","user":"Ada","projects":["ACME","OPS"]},
+ {"id":"bigtimer:bt.example.com","provider":"bigtimer","displayName":"Big Timer","layer":"tracker","values":{"server":"https://bt.example.com"},"auth":["token"],"secret":"missing","state":"failed","error":"The token is not valid","projects":[],"live":"off"}
+]`
+
+func accountCLI(t *testing.T, stdin string) (*CLI, *bytes.Buffer, *fakeApp) {
+	t.Helper()
+	c, out, _ := testCLI(t, stdin)
+	c.errOut = &bytes.Buffer{}
+	return c, out, appDaemon(t, c)
+}
+
+func TestVendorAccountLs(t *testing.T) {
+	c, out, app := accountCLI(t, "")
+	answerWith(app, coreapp.AppCallOK, "2 vendor accounts.", accountRows)
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "ls"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "vendorAccount.list" {
+		t.Fatal(app.last(t))
+	}
+	want := `2 vendor accounts.
+ACCOUNT                  PROVIDER  STATE   USER  PROJECTS  DETAIL
+plane:acme               plane     ok      Ada   ACME,OPS  host=https://plane.example.com
+bigtimer:bt.example.com  bigtimer  failed  -     -         The token is not valid
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s", out)
+	}
+}
+
+func TestVendorAccountLsShowsMissingTokenAndFeed(t *testing.T) {
+	r := vendors.VendorAccountRow{ID: "bigtimer:bt.example.com", Secret: "missing", Live: "live", Values: map[string]string{"server": "https://bt.example.com"}}
+	if got := vendorAccountDetail(r); got != "server=https://bt.example.com no token feed live" {
+		t.Fatal(got)
+	}
+}
+
+func TestVendorAccountLsJSON(t *testing.T) {
+	c, out, app := accountCLI(t, "")
+	answerWith(app, coreapp.AppCallOK, "2 vendor accounts.", accountRows)
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "ls", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var res coreapp.AppCallResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.Summary != "2 vendor accounts." {
+		t.Fatal(err, out)
+	}
+	var rows []vendors.VendorAccountRow
+	if err := json.Unmarshal(res.Data, &rows); err != nil || len(rows) != 2 || rows[0].User != "Ada" {
+		t.Fatal(err, rows)
+	}
+}
+
+func TestVendorAccountAddTokenOnStdin(t *testing.T) {
+	c, out, app := accountCLI(t, "tok\n")
+	answerWith(app, coreapp.AppCallOK, "Account plane:acme added. Connected as Ada.", `{}`)
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	call := app.last(t)
+	if call.Action != "vendorAccount.add" {
+		t.Fatal(call)
+	}
+	var got vendors.VendorAccountAddArgs
+	if err := json.Unmarshal(call.Args, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := vendors.VendorAccountAddArgs{Provider: "plane", Values: map[string]string{"workspace": "acme"}, Token: "tok"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	if !strings.Contains(string(call.Args), `"replace":false`) {
+		t.Fatal(string(call.Args))
+	}
+	if strings.Contains(out.String(), "tok") || !strings.Contains(out.String(), "Connected as Ada.") {
+		t.Fatalf("out %q", out)
+	}
+}
+
+func TestVendorAccountAddReplace(t *testing.T) {
+	c, _, app := accountCLI(t, "tok")
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "add", "Plane", "--replace", "--workspace=acme"}); err != nil {
+		t.Fatal(err)
+	}
+	a := app.args(t)
+	if a["replace"] != true || a["provider"] != "plane" || a["token"] != "tok" {
+		t.Fatal(a)
+	}
+}
+
+func TestVendorAccountAddRefusesTokenFlag(t *testing.T) {
+	for _, args := range [][]string{
+		{"--token", "sekret"}, {"--api-key=sekret"}, {"--field", "token=sekret"}, {"--field", "API-KEY=sekret"},
+	} {
+		c, out, app := accountCLI(t, "tok\n")
+		err := c.Dispatch(context.Background(), append([]string{"vendor", "account", "add", "plane"}, args...))
+		if exitCode(err) != 2 || !strings.Contains(err.Error(), "Give it on stdin") || strings.Contains(err.Error(), "sekret") {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if app.count() != 0 || out.Len() != 0 {
+			t.Fatalf("%v: an app call or output", args)
+		}
+	}
+}
+
+func TestVendorAccountAddEmptyStdin(t *testing.T) {
+	c, _, app := accountCLI(t, "\n")
+	err := c.Dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"})
+	if exitCode(err) != 2 || app.count() != 0 {
+		t.Fatal(err, app.count())
+	}
+}
+
+func TestVendorAccountAddFieldForms(t *testing.T) {
+	var seen []string
+	for _, args := range [][]string{
+		{"--server", "https://bt.example.com"},
+		{"--field", "server=https://bt.example.com"},
+		{"--field=server=https://bt.example.com", "--server", "https://bt.example.com"},
+	} {
+		c, _, app := accountCLI(t, "tok\n")
+		if err := c.Dispatch(context.Background(), append([]string{"vendor", "account", "add", "bigtimer"}, args...)); err != nil {
+			t.Fatal(args, err)
+		}
+		seen = append(seen, string(app.last(t).Args))
+	}
+	if seen[0] != seen[1] || seen[1] != seen[2] || !strings.Contains(seen[0], `"values":{"server":"https://bt.example.com"}`) {
+		t.Fatal(seen)
+	}
+	c, _, app := accountCLI(t, "tok\n")
+	for _, args := range [][]string{{"--field", "bad"}, {"--field", "=x"}, {"--server", "a", "--field", "server=b"}, {}} {
+		err := c.Dispatch(context.Background(), append([]string{"vendor", "account", "add", "bigtimer"}, args...))
+		if len(args) > 0 && exitCode(err) != 2 {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if app.count() != 1 {
+		t.Fatalf("the empty case sends one call, got %d", app.count())
+	}
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "add"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestVendorAccountCheckFailed(t *testing.T) {
+	c, _, app := accountCLI(t, "")
+	answerWith(app, coreapp.AppCallFailed, "Account acme failed: The token is not valid.", ``)
+	err := c.Dispatch(context.Background(), []string{"vendor", "account", "check", "acme"})
+	if exitCode(err) != 1 || err.Error() != "Account acme failed: The token is not valid." {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "vendorAccount.check" || string(call.Args) != `{"account":"acme"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+}
+
+func TestVendorAccountRm(t *testing.T) {
+	c, out, app := accountCLI(t, "")
+	answerWith(app, coreapp.AppCallOK, "Account plane:acme removed.", `{}`)
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "rm", "plane:acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "vendorAccount.remove" || string(call.Args) != `{"account":"plane:acme"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	if out.String() != "Account plane:acme removed.\n" {
+		t.Fatalf("%q", out)
+	}
+}
+
+func TestVendorAccountAgentRefused(t *testing.T) {
+	// The flags name an agent too.
+	c, _, app := accountCLI(t, "")
+	err := c.Dispatch(context.Background(), []string{"vendor", "account", "rm", "--harness", "claude", "--session", "s1", "acme"})
+	if exitCode(err) != 1 || app.count() != 0 {
+		t.Fatal(err, app.count())
+	}
+	// A session in the environment gets the same refusal, before the CLI reads stdin or calls the app.
+	c2, _, app2 := accountCLI(t, "tok\n")
+	agentEnv(c2, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
+	for _, args := range [][]string{{"add", "plane", "--workspace", "acme"}, {"rm", "acme"}} {
+		err := c2.Dispatch(context.Background(), append([]string{"vendor", "account"}, args...))
+		if exitCode(err) != 1 || !strings.HasPrefix(err.Error(), "An agent cannot run oversire vendor account "+args[0]) {
+			t.Fatal(args, err)
+		}
+	}
+	if app2.count() != 0 {
+		t.Fatal("the CLI called the app")
+	}
+	// An agent can list and check.
+	answerWith(app2, coreapp.AppCallOK, "ok.", `[]`)
+	for _, args := range [][]string{{"ls"}, {"check", "acme"}} {
+		if err := c2.Dispatch(context.Background(), append([]string{"vendor", "account"}, args...)); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	if a := app2.last(t).Agent; a != "claude s1" {
+		t.Fatal(a)
+	}
+}
+
+func TestVendorAccountAppRefusesAddFromAnAgentCall(t *testing.T) {
+	c, _, app := accountCLI(t, "tok\n")
+	answerWith(app, coreapp.AppCallNotAllowed, "Only a person changes a vendor account. Ask the user to run it.", ``)
+	err := c.Dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Only a person") {
+		t.Fatal(err)
+	}
+}
+
+func TestVendorAccountNoDaemon(t *testing.T) {
+	c, _, _ := testCLI(t, "tok\n")
+	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	for _, args := range [][]string{{"ls"}, {"check", "acme"}, {"rm", "acme"}} {
+		if err := c.Dispatch(context.Background(), append([]string{"vendor", "account"}, args...)); exitCode(err) != 3 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	c, _, _ = testCLI(t, "tok\n")
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	if err := c.Dispatch(context.Background(), []string{"vendor", "account", "add", "plane", "--workspace", "acme"}); exitCode(err) != 3 {
+		t.Errorf("add: %v", err)
+	}
+}
+
+func TestVendorAccountUsage(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	for _, args := range [][]string{{"vendor", "account"}, {"vendor", "account", "x"}, {"vendor", "account", "ls", "extra"}, {"vendor", "account", "check"}} {
+		if err := c.Dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}

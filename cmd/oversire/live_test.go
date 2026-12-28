@@ -28,11 +28,13 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/server/servertest"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
@@ -122,7 +124,7 @@ func newLiveMachine(t *testing.T) *liveMachine {
 			t.Fatalf("git %v: %s", args, out)
 		}
 	}
-	port := freePort(t)
+	port := servertest.FreePort(t)
 	off := false
 	cfg := config.Config{Name: "test", Roles: []string{config.RoleServe}, DataDir: filepath.Join(root, "d"),
 		Serve: &config.ServeConfig{Port: port, Tailscale: &off}}
@@ -133,27 +135,27 @@ func newLiveMachine(t *testing.T) *liveMachine {
 	return m
 }
 
-// cli makes one oversire process of the machine.
-func (m *liveMachine) cli(t *testing.T, stdin string) (*cli, *bytes.Buffer) {
-	c, out, _ := testCLI(t, stdin)
-	c.paths = config.Paths{Dir: m.conf}
-	c.home = m.home
-	c.exe = os.Args[0]
+// options are the values of one oversire process of the machine.
+func (m *liveMachine) options(t *testing.T, stdin string) (cli.Options, *bytes.Buffer) {
+	o, out := testOptions(t, stdin)
+	o.Paths = config.Paths{Dir: m.conf}
+	o.Home = m.home
+	o.Exe = os.Args[0]
 	if m.orca != "" {
-		c.findOrca = func() (string, bool) { return m.orca, true }
+		o.FindOrca = func() (string, bool) { return m.orca, true }
 	}
-	return c, out
+	return o, out
 }
 
 // start runs the daemon as `oversire daemon run` does. The returned function stops it.
 func (m *liveMachine) start(t *testing.T) (stop func()) {
 	t.Helper()
-	c, _ := m.cli(t, "")
-	c.log = slog.New(slog.NewTextHandler(m.log, nil))
-	c.cmds = proc.NewLogged(c.log)
+	o, _ := m.options(t, "")
+	o.Log = slog.New(slog.NewTextHandler(m.log, nil))
+	o.Cmds = proc.NewLogged(o.Log)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.newDaemon().run(ctx) }()
+	go func() { done <- newDaemon(cli.New(o).DaemonDeps()).run(ctx) }()
 	stop = sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -232,8 +234,8 @@ func (m *liveMachine) hook(t *testing.T, session, event string, fields map[strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, out := m.cli(t, string(b))
-	if err := c.hook(context.Background(), []string{"claude"}); err != nil {
+	o, out := m.options(t, string(b))
+	if err := cli.New(o).Hook(context.Background(), []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(out.String())

@@ -14,13 +14,14 @@ import (
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/fleet"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/core/config"
-	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/event"

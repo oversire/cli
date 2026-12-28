@@ -14,10 +14,11 @@ import (
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
-	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/usage"
@@ -67,26 +68,28 @@ func agentActions(t *testing.T) *webserver.ActionBook {
 		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: usage.SpanMachine, Sub: "test", Name: "go test", Source: usage.SpanTranscript}}); err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := agentaccount.OpenLedger(t.Context(), agentaccount.LedgerOptions{DB: db, Machine: self, Events: noRows{}, Log: log})
+	ledger, err := agentaccount.OpenLedger(t.Context(), agentaccount.LedgerOptions{DB: db, Machine: self, Events: servertest.NoRows{}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := agentaccount.NewDefs(oplog, noKeys{}, ledger, noRows{}, self, nil).WithChecks(goodProbe{}, nil, self)
+	defs := agentaccount.NewDefs(oplog, noKeys{}, ledger, servertest.NoRows{}, self, nil).WithChecks(goodProbe{}, nil, self)
 	ledger.SetDefined(defs)
-	catalog := agents.NewCatalog(oplog, defs, noRows{}, self, nil).WithTests(agentStarter{noRuntime{}, noRuntime{}}, nil, nil, nil)
+	catalog := agents.NewCatalog(oplog, defs, servertest.NoRows{}, self, nil).WithTests(agentStarter{noRuntime{}, noRuntime{}}, nil, nil, nil)
 	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: log})
 	imports := accountimport.NewImporter(noImport{}, os.UserHomeDir, exec.LookPath)
 	addAgentActions(book, self, catalog, defs, agentaccount.NewDesk(nil, ledger, nil, nil, nil, nil), ledger, imports,
-		prices.NewBook(oplog, defs, catalog, rows.Usage(), ledger, noRows{}, nil, nil, self), webserver.NewUsageRoutes(rows.Usage(), nil, nil, "mbp", "Sam"))
+		prices.NewBook(oplog, defs, catalog, rows.Usage(), ledger, servertest.NoRows{}, nil, nil, self), webserver.NewUsageRoutes(rows.Usage(), nil, nil, "mbp", "Sam"))
 	return book
 }
 
 func TestServeAgentActions(t *testing.T) {
 	book := agentActions(t)
-	c, out, _ := testCLI(t, "")
-	app := appDaemon(t, c, book.Routes()...)
-	paired, _ := clientCLI(t, "")
-	pairByCode(t, paired, newFakeTarget(t, book.Routes()...))
+	o, out := testOptions(t, "")
+	env := map[string]string{}
+	o.Getenv = func(k string) string { return env[k] }
+	c := cli.New(o)
+	servertest.Serve(t, o.Paths, o.Log, nil, book.Routes()...)
+	paired := pairedCLI(t, book.Routes()...)
 	const card = `{"card":{"name":"My Card","rows":[{"model":"m","validFrom":"2026-01-01","input":1,"output":2,"write5m":0,"write1h":0,"cacheRead":0}]}}`
 
 	// In order: a later row reads what an earlier row saved.
@@ -134,20 +137,20 @@ func TestServeAgentActions(t *testing.T) {
 		{id: "account.remove", args: `{"id":"btd"}`, want: "Account claude:btd removed.", person: true},
 	} {
 		if tc.person {
-			agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "5b6e"})
-			if err := runArgs(c, "app", "run", tc.id, tc.args); err == nil || err.Error() != "An agent cannot run "+tc.id+". Ask the user to run it." {
+			env["CLAUDE_CODE_SESSION_ID"] = "5b6e"
+			if err := c.Dispatch(context.Background(), []string{"app", "run", tc.id, tc.args}); err == nil || err.Error() != "An agent cannot run "+tc.id+". Ask the user to run it." {
 				t.Errorf("%s by an agent: %v", tc.id, err)
 			}
 		}
 		if tc.host {
-			if err := runArgs(paired, "app", "run", tc.id, tc.args); err == nil || err.Error() != tc.id+" runs only from a CLI on mbp." {
+			if err := paired.Dispatch(context.Background(), []string{"app", "run", tc.id, tc.args}); err == nil || err.Error() != tc.id+" runs only from a CLI on mbp." {
 				t.Errorf("%s by a paired CLI: %v", tc.id, err)
 			}
 		}
-		agentEnv(c, nil)
+		clear(env)
 		out.Reset()
 		got, data := "", ""
-		if err := runArgs(c, "app", "run", tc.id, tc.args); err != nil {
+		if err := c.Dispatch(context.Background(), []string{"app", "run", tc.id, tc.args}); err != nil {
 			got = err.Error()
 		} else {
 			got, data, _ = strings.Cut(out.String(), "\n")
@@ -156,13 +159,4 @@ func TestServeAgentActions(t *testing.T) {
 			t.Errorf("%s %s: %q, data %s", tc.id, tc.args, got, data)
 		}
 	}
-	if app.count() != 0 {
-		t.Fatal("an action went to the app")
-	}
 }
-
-type noRows struct{}
-
-func (noRows) Add(context.Context, event.Draft) {}
-
-func (noRows) AddFor(context.Context, session.DaemonSession, event.Draft) {}

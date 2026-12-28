@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 )
@@ -115,6 +116,11 @@ func (i *Installer) WithWatch(w *Watch) *Installer {
 func (i *Installer) WithEvents(a EventAdder) *Installer {
 	i.events = a
 	return i
+}
+
+// NewKeepingInstaller is the installer that keeps the hooks that the user removed out of the harnesses.
+func NewKeepingInstaller(home, exe string, paths config.Paths) *Installer {
+	return NewInstaller(home, exe).WithRemoved(NewSettings(paths))
 }
 
 // WithRemoved keeps the record of the removed harnesses in r. nil turns it off.

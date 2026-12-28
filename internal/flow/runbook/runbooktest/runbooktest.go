@@ -72,6 +72,34 @@ func (l *Launcher) Count() int {
 	return len(l.Requests)
 }
 
+// SessionLauncher starts each session in a real book at once, with the start key, as orders.Runner does.
+type SessionLauncher struct {
+	Book *session.Book
+	mu   sync.Mutex
+	reqs []session.LaunchRequest
+}
+
+// Launch starts a working session.
+func (l *SessionLauncher) Launch(_ context.Context, rt string, _ runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
+	l.mu.Lock()
+	l.reqs = append(l.reqs, r)
+	id := fmt.Sprintf("s%d", len(l.reqs))
+	l.mu.Unlock()
+	working := session.PhaseWorking
+	l.Book.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: &rt, Key: &r.Key, Prompt: &r.Prompt, State: &working})
+	return runtime.Started{Session: session.SessionRef{ID: id}, PaneKey: id, TurnStarted: true}, nil
+}
+
+// Stop does nothing.
+func (l *SessionLauncher) Stop(context.Context, string, runtime.Order, session.SessionRef) error {
+	return nil
+}
+
+// Send does nothing. With it, the launcher is also a launcher of Groom.
+func (*SessionLauncher) Send(context.Context, string, runtime.Order, session.SendPayload) error {
+	return nil
+}
+
 // Picker is the runtime registry. Its value is the default runtime.
 type Picker string
 

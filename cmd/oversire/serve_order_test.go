@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/visor"
+	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -27,25 +28,25 @@ import (
 // the order of their lists.
 func TestServeOrder(t *testing.T) {
 	var logs bytes.Buffer
-	c, _, _ := testCLI(t, "")
-	c.log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	c.cmds = proc.NewLogged(c.log)
+	o, _ := testOptions(t, "")
+	o.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	o.Cmds = proc.NewLogged(o.Log)
 	// The home override keeps each secret in a file, not in the Keychain.
-	t.Setenv("OVERSIRE_DAEMON_HOME", c.paths.Dir)
+	t.Setenv("OVERSIRE_DAEMON_HOME", o.Paths.Dir)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(c.paths.Dir, "gitconfig"))
-	data := filepath.Join(c.paths.Dir, "data")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(o.Paths.Dir, "gitconfig"))
+	data := filepath.Join(o.Paths.Dir, "data")
 	off := false
 	cfg := config.Config{Name: "test", Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: 1, Tailscale: &off}}
 	// No Orca and no visor: the build starts no program of them.
 	reg := runtime.NewRegistry()
 	reps := &reports{}
-	local := &localSessions{rt: visor.New(visor.Options{}, nil, nil, nil), log: c.log}
-	probe := agentwire.New(agentwire.Options{ClientName: "oversire", LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
-	runner := orders.NewRunner(orderRuntimes{reg}, orders.AllowFile{Path: c.paths.Allow()}, hub.OpenJournal(c.paths.Journal()), time.Now)
-	dm := c.newDaemon()
+	local := &localSessions{rt: visor.New(visor.Options{}, nil, nil, nil), log: o.Log}
+	probe := agentwire.New(agentwire.Options{ClientName: "oversire", LedgerPath: filepath.Join(data, "agents.json"), Logger: o.Log})
+	runner := orders.NewRunner(orderRuntimes{reg}, orders.AllowFile{Path: o.Paths.Allow()}, hub.OpenJournal(o.Paths.Journal()), time.Now)
+	dm := newDaemon(cli.New(o).DaemonDeps())
 	_, err := dm.serveTasks(t.Context(), cfg, "", reg, data, func() string { return "off" }, runner, reps,
-		fleet.NewLoop(c.newUpdater(), version, time.Now), probe, probe, local)
+		fleet.NewLoop(dm.newUpdater(), version, time.Now), probe, probe, local)
 	if dm.atExit != nil {
 		defer dm.atExit()
 	}

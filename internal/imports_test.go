@@ -94,6 +94,8 @@ func broken(files []goFile) []string {
 			case inside && to == "":
 				out = append(out, f.path+" imports "+local+": internal/ imports only internal/")
 			// An external test is a client of its package. It can drive the package through the edges.
+			// The tests of the commands run them against the real server of the daemon.
+			case from == "cli" && to == "server" && strings.HasSuffix(f.path, "_test.go"):
 			case from != "" && !allows(from, to) && (!f.client || !slices.Contains(edges, to)):
 				out = append(out, f.path+" imports "+local+": "+from+" cannot import "+to)
 			// cmd/plane-move reads the text of Plane. It goes away with the move.
@@ -180,6 +182,9 @@ func TestImportRules(t *testing.T) {
 		{"an adapter imports os/exec", "internal/adapter/plane/api.go", "os/exec", 1},
 		{"the old tree imports core", "provider/gate.go", "internal/core/obs", 0},
 		{"an external test of a module imports an edge", "internal/fleet/sync_test.go", "internal/server", 0},
+		{"a test of the commands imports the server", "internal/cli/main_test.go", "internal/server/servertest", 0},
+		{"the commands import the server", "internal/cli/cli.go", "internal/server", 1},
+		{"a test of the commands imports an adapter", "internal/cli/main_test.go", "internal/adapter/peer", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -187,7 +192,7 @@ func TestImportRules(t *testing.T) {
 			if imp != "os/exec" {
 				imp = module + imp
 			}
-			got := broken([]goFile{{path: c.file, client: strings.HasSuffix(c.file, "_test.go"), imports: []string{"context", imp}}})
+			got := broken([]goFile{{path: c.file, client: strings.HasPrefix(c.name, "an external test"), imports: []string{"context", imp}}})
 			if len(got) != c.errors {
 				t.Errorf("%d errors, want %d: %q", len(got), c.errors, got)
 			}

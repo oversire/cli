@@ -98,6 +98,15 @@ type Report struct {
 	Aside   string         `json:"aside,omitempty"`   // where Restore put the database from before
 }
 
+// Text is one line on a copy.
+func (r Report) Text() string {
+	text := fmt.Sprintf("%s, %d items, %d files, %d MB.", r.Name, r.Counts["items"], r.Files, (r.Bytes+1<<20-1)>>20)
+	if r.Lost > 0 {
+		text += fmt.Sprintf(" Files with no bytes: %d.", r.Lost)
+	}
+	return text
+}
+
 type manifest struct {
 	Report
 	Schema map[string]int `json:"schema"`
