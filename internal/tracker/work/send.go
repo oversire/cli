@@ -404,11 +404,11 @@ func (w *ItemWrites) sendChanges(ctx context.Context, c app.Call) (app.Answer, e
 			return app.Answer{Summary: w.b.saved(account, r)}, nil
 		}
 	}
-	count := "1 change"
+	text := fmt.Sprintf("1 change of %s is", key)
 	if len(results) > 1 {
-		count = fmt.Sprintf("%d changes", len(results))
+		text = fmt.Sprintf("%d changes of %s are", len(results), key)
 	}
-	return app.Answer{Summary: fmt.Sprintf("%s of %s is at %s now.", count, key, w.b.o.Vendors.Name(account.Provider))}, nil
+	return app.Answer{Summary: text + " at " + w.b.o.Vendors.Name(account.Provider) + " now."}, nil
 }
 
 // dropChange is item.dropChange.

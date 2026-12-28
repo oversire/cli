@@ -141,6 +141,13 @@ func (o *Outbox) changes(match func(*change) bool) []change {
 	return out
 }
 
+// unanswered tells that a change waited for the tracker of the account and got no answer.
+func (o *Outbox) unanswered(account vendors.AccountID, now time.Time) bool {
+	return len(o.changes(func(c *change) bool {
+		return !c.Refused && c.Op.Item.Project.Account == account && now.Sub(c.At) >= unsentWait
+	})) > 0
+}
+
 // of gives the changes of one item.
 func (o *Outbox) of(item string) []change {
 	return o.changes(func(c *change) bool { return c.item() == item })
