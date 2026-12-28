@@ -12,15 +12,16 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/fleet/fleettest"
+
 	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
 )
 
 // remote is one repo at the vendor. A change bumps version or prVersion, and Poll then gives an event.
@@ -72,7 +73,7 @@ type world struct {
 }
 
 func newWorld(t *testing.T) *world {
-	_, db := eventstest.OpenCore(t, nil)
+	db := fleettest.DB(t, t.TempDir())
 	return &world{
 		remotes: map[string]*remote{}, projects: map[string]source.TrackerRead{}, runs: map[string][]checks.CIRun{},
 		prs: map[string][]code.ChangeRequest{}, cursors: vendors.OpenCursors(t.Context(), db),
@@ -380,7 +381,7 @@ func (w *world) start(t *testing.T) *poll.Poller {
 
 // build makes the poller and does not run it.
 func (w *world) build() *poll.Poller {
-	w.poller = poll.New(poll.Config{
+	w.poller = poll.NewPoller(poll.PollerConfig{
 		Registry: w.registry(), Gates: w.gates,
 		Accounts: func() []vendors.Record { w.mu.Lock(); defer w.mu.Unlock(); return w.records },
 		Desk:     w, Docs: w, Rows: w, Cursors: w.cursors,

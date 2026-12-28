@@ -17,13 +17,13 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 )
 
 func writeTemp(t *testing.T, name, text string) string {
@@ -206,7 +206,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	}
 	t.Cleanup(func() { m.Close() })
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	book := docs.New(docs.Config{DB: m})
+	book := poll.NewBook(poll.BookConfig{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Log: c.log})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})

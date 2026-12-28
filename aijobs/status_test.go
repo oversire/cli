@@ -19,12 +19,12 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -68,7 +68,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	}
 	t.Cleanup(func() { telemetry.Close() })
 	h.rows = rows
-	feed := docs.New(docs.Config{DB: telemetry, Changed: func() {}, Log: quiet})
+	feed := poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func() {}, Log: quiet})
 	item := func(id, key, status string) provider.Item {
 		return provider.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
 	}

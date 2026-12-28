@@ -1,4 +1,4 @@
-package docs_test
+package poll_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/internal/flow/poll"
 )
 
 // oldFeed is a small mirror.db of an older version.
@@ -37,7 +37,7 @@ func TestMoveState(t *testing.T) {
 	data := t.TempDir()
 	move := func() {
 		t.Helper()
-		if err := docs.MoveState(ctx, data, r.store); err != nil {
+		if err := poll.MoveState(ctx, data, r.store); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,7 +48,7 @@ func TestMoveState(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := newRig(t, nil)
-	if err := docs.MoveState(ctx, data, empty.store); err != nil {
+	if err := poll.MoveState(ctx, data, empty.store); err != nil {
 		t.Fatal(err)
 	}
 	if refs, err := empty.book.ProjectRefs(); err != nil || len(refs) != 0 {

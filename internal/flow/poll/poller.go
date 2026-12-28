@@ -1,10 +1,12 @@
-// Package poll reads the vendors for the home daemon and writes one event row for each difference (OVERSIRE-1175).
+// Package poll reads the vendors for the home daemon, keeps the documents that it makes from the reads and writes one
+// event row for each difference (OVERSIRE-1175, OVERSIRE-1244).
 package poll
 
 import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -20,8 +22,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
 )
-
-var errNotRunning = vendors.ErrNotRunning
 
 // Plan is what the poller reads.
 type Plan struct {
@@ -89,7 +89,7 @@ type Desk interface {
 	Provider(ctx context.Context, id vendors.AccountID) (vendors.Adapter, error)
 }
 
-type Config struct {
+type PollerConfig struct {
 	Registry *vendors.Registry
 	Gates    *vendors.Gates   // the call budgets that the adapters share
 	Now      func() time.Time // nil: time.Now
@@ -165,7 +165,7 @@ type keptMark struct {
 // Poller reads the vendors of a plan and writes the event rows. It is the source of the engine, which has the time
 // rules.
 type Poller struct {
-	c      Config
+	c      PollerConfig
 	engine *vendors.Poller
 
 	mu      sync.Mutex // never held in a call of the engine: the engine calls Feeds under its own lock
@@ -177,7 +177,7 @@ type Poller struct {
 
 var _ vendors.Source = (*Poller)(nil)
 
-func New(c Config) *Poller {
+func NewPoller(c PollerConfig) *Poller {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
@@ -536,6 +536,44 @@ func (p *Poller) endMarks(place string, start time.Time) {
 			delete(k.projects, place)
 		}
 	}
+}
+
+// Resolve checks a request against the plan. A project with no id is found by its key. A request that names
+// nothing gets each project and repo of the plan.
+func (p *Poller) Resolve(in *vendors.VendorRefresh) error {
+	for _, m := range in.Marks {
+		if m.Kind != "item" && m.Kind != "epic" && m.Kind != "run" {
+			return errors.New("The mark kind " + m.Kind + " is not known.")
+		}
+	}
+	plan := p.c.Plan()
+	if len(in.Projects) == 0 && len(in.Repos) == 0 && len(in.Marks) == 0 {
+		for _, pr := range plan.Projects {
+			in.Projects = append(in.Projects, pr.Ref)
+		}
+		for _, repo := range plan.Repos {
+			in.Repos = append(in.Repos, repo.Path)
+		}
+		return nil
+	}
+	for i, ref := range in.Projects {
+		j := slices.IndexFunc(plan.Projects, func(p Project) bool {
+			if ref.ID == "" {
+				return strings.EqualFold(p.Identifier, ref.Key)
+			}
+			return p.Ref.Account == ref.Account && p.Ref.ID == ref.ID
+		})
+		if j < 0 {
+			return errors.New("The plan does not have the project " + strings.TrimSpace(ref.Key+" "+ref.ID) + ".")
+		}
+		in.Projects[i] = plan.Projects[j].Ref
+	}
+	for _, repo := range in.Repos {
+		if !slices.ContainsFunc(plan.Repos, func(p Repo) bool { return strings.EqualFold(p.Path, repo) }) {
+			return errors.New("The plan does not have the repo " + repo + ".")
+		}
+	}
+	return nil
 }
 
 // Accounts gives the state of each account of the plan.

@@ -38,10 +38,10 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
 )
@@ -137,7 +137,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do
 	projects, err := f.Projects(ctx)
 	must(err)
-	book := docs.New(docs.Config{DB: m})
+	book := poll.NewBook(poll.BookConfig{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Vendors: oneTracker{f}, Settings: set, Store: oplog, Rows: writer, Machine: device})
 	items, err := f.Items(ctx, projects[0].Ref, time.Time{}, 100)
 	must(err)

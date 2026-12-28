@@ -24,8 +24,8 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/poll"
 
 	"github.com/oversire/cli/internal/usage/transcript"
 )

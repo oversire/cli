@@ -5,7 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/fleet/fleettest"
+
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
@@ -20,7 +21,7 @@ func same[T comparable](t *testing.T, name string, got []T, want ...T) {
 }
 
 func TestCursors(t *testing.T) {
-	_, db := eventstest.OpenCore(t, nil)
+	db := fleettest.DB(t, t.TempDir())
 	open := func() *vendors.Cursors { return vendors.OpenCursors(t.Context(), db) }
 	c := open()
 	for _, k := range []string{"github/a/b", "bigtimer/x"} {

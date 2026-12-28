@@ -33,12 +33,12 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage/insights"
 
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/icon"
-	"github.com/oversire/cli/poll"
 
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/event"

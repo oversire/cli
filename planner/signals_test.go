@@ -20,13 +20,13 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/planner"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -98,7 +98,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 		return nil
 	})
 	must(err)
-	feed := docs.New(docs.Config{DB: m, Now: time.Now, Log: quiet})
+	feed := poll.NewBook(poll.BookConfig{DB: m, Now: time.Now, Log: quiet})
 	must(feed.PutProject(t.Context(), source.TrackerRead{Summary: provider.Project{Ref: p, Identifier: "FAKE"},
 		Items: []provider.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
 	book := session.NewBook("mbp", "", vendors.NewHints(10), nil)

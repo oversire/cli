@@ -161,7 +161,7 @@ type repoAdapters interface {
 	Host(repo string) (code.CodeHost, bool)
 }
 
-// loadedDocs gives the loaded pull requests, CI runs and activity (docs.Book).
+// loadedDocs gives the loaded pull requests, CI runs and activity (poll.Book).
 type loadedDocs interface {
 	CodeUser() string
 	TrackedRepos(s settings.Settings) []string // by name, with no case

@@ -2122,6 +2122,7 @@ The layout:
 | `internal/usage/insights` | The counts of Home and Insights: CI runs, pull requests, the items of the user, the merges and the session hours. |
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
+| `internal/flow/poll` | The reads of the vendors on home: the plan, the poller, the event rows of each difference and the documents of the reads. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
 | `internal/flow/automation` | The automatic jobs of the home daemon, their memory files and the take of the memory files of the app. |
 | `internal/flow/snap` | The screenshot baskets of the home: their types, their folder, the pictures of a send and the send. |

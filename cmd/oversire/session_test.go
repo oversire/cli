@@ -21,10 +21,10 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/wire"
 )
 
@@ -638,7 +638,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
-	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{DB: m}), Log: c.log})
+	board := work.NewBoard(work.Options{Docs: poll.NewBook(poll.BookConfig{DB: m}), Log: c.log})
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Board: board}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)

@@ -33,12 +33,12 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -237,7 +237,7 @@ func newRig(t *testing.T) *rig {
 	m, err := corestore.Open(context.Background(), filepath.Join(r.dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{DB: m, Now: clock})
+	d := poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	item := func(key, status, epic, days, priority string) provider.Item {
 		return provider.Item{ID: strings.ToLower(key), Key: key, Title: "Item " + key, EpicID: epic, StatusOptionID: status,
 			URL: "https://x/" + key, Fields: map[string]string{provider.FieldEstimate: days, provider.FieldPriority: priority}}

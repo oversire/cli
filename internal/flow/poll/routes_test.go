@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
 )
 
 // homeAt is a ci.HomeFinder. An empty base means that this machine is home.
@@ -38,7 +38,7 @@ func TestVendorDataRoutes(t *testing.T) {
 			Logins: func() []vendors.AccountID { return nil },
 			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
-		list := poll.NewRoutes(w.poller, handover, webserver.NewForward(homeAt(""), http.DefaultClient)).Routes()
+		list := webserver.PollRoutes(w.poller, handover, webserver.NewForward(homeAt(""), http.DefaultClient))
 		if list[1].Access != webserver.HostOnly {
 			t.Fatal("a paired client can refresh")
 		}
@@ -102,7 +102,7 @@ func TestVendorDataRoutes(t *testing.T) {
 			asked = append(asked, req.Method+" "+req.URL.Path)
 		}))
 		defer home.Close()
-		get := poll.NewRoutes(nil, nil, webserver.NewForward(homeAt(home.URL), http.DefaultClient)).Routes()[0]
+		get := webserver.PollRoutes(nil, nil, webserver.NewForward(homeAt(home.URL), http.DefaultClient))[0]
 		rec := httptest.NewRecorder()
 		get.Handle(rec, httptest.NewRequest("GET", "/v1/vendor-data", nil))
 		if rec.Code != 200 || !slices.Equal(asked, []string{"GET /v1/vendor-data"}) {

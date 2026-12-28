@@ -50,7 +50,7 @@ type actionRunner interface {
 	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }
 
-// pullDocs gives the loaded pull requests (docs.Book).
+// pullDocs gives the loaded pull requests (poll.Book).
 type pullDocs interface {
 	CodeUser() string
 	TrackedRepos(s settings.Settings) []string // by name, with no case

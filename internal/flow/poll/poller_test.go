@@ -13,11 +13,10 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/wire"
 )
 
 // bubble runs f with a fake clock.
@@ -371,7 +370,7 @@ func TestPollerMarks(t *testing.T) {
 	move := func(tracker *gated, item session.ItemRef, to string) {
 		_ = tracker.Update(ctx, item, source.ItemPatch{Status: &to})
 	}
-	refresh := func(t *testing.T, p *poll.Poller, ref session.ProjectRef, wait int, marks ...wire.VendorMark) {
+	refresh := func(t *testing.T, p *poll.Poller, ref session.ProjectRef, wait int, marks ...vendors.VendorMark) {
 		if _, err := p.Refresh(t.Context(), vendors.VendorRefresh{Projects: []session.ProjectRef{ref}, Wait: wait, Marks: marks}); err != nil {
 			t.Fatal(err)
 		}

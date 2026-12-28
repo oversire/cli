@@ -19,13 +19,13 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	trackersource "github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -186,7 +186,7 @@ type rig struct {
 	src       source
 	p         wire.ProjectRef
 	board     *work.Board
-	docs      *docs.Book
+	docs      *poll.Book
 	settings  *settings.Book
 	writer    *session.Writer
 	rows      *rows
@@ -223,7 +223,7 @@ func newRig(t *testing.T) *rig {
 	r.status("i1", "doing")
 	_, err = r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "A part", Status: "todo", Parent: "i1"})
 	r.must(err)
-	r.docs = docs.New(docs.Config{DB: m, Now: clock})
+	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.vendor = &vendors{r.f}
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,

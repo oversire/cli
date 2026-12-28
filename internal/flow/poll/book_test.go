@@ -1,4 +1,4 @@
-package docs_test
+package poll_test
 
 import (
 	"context"
@@ -19,17 +19,16 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 )
 
 type rig struct {
 	t      *testing.T
 	store  *store.DB
-	book   *docs.Book
+	book   *poll.Book
 	frames int        // the changes that the book told
 	seen   func()     // runs at each of them
 	mu     sync.Mutex // the keepers write at the same time
@@ -44,7 +43,7 @@ func newRig(t *testing.T, now func() time.Time) *rig {
 	}
 	t.Cleanup(func() { db.Close() })
 	r := &rig{t: t, store: db, seen: func() {}}
-	r.book = docs.New(docs.Config{DB: db, Now: now, Changed: func() {
+	r.book = poll.NewBook(poll.BookConfig{DB: db, Now: now, Changed: func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.frames++
@@ -205,7 +204,7 @@ func TestPlanDecidesTheWrite(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, nil)
 	plan := poll.Plan{Projects: []poll.Project{{Project: proj}}, Repos: []poll.Repo{{Path: "O/R"}}}
-	r.book = docs.New(docs.Config{DB: r.store, Planned: func() poll.Plan { return plan }})
+	r.book = poll.NewBook(poll.BookConfig{DB: r.store, Planned: func() poll.Plan { return plan }})
 	read := func() {
 		t.Helper()
 		if err := errors.Join(
@@ -321,7 +320,7 @@ func TestPutChangesEnded(t *testing.T) {
 			if err := r.book.PutChanges(ctx, "o/r", c.open, nil); err != nil {
 				t.Fatal(err)
 			}
-			d, _ := body[docs.PRs](r, ci.PRsKind, "o/r")
+			d, _ := body[poll.PRs](r, ci.PRsKind, "o/r")
 			got := []int{}
 			for _, e := range d.Ended {
 				got = append(got, e.Number)
@@ -357,7 +356,7 @@ func TestActivity(t *testing.T) {
 		{source.ItemChange{Kind: "unassigned", User: "dee"}, "Unassigned dee", "bob"},
 		{source.ItemChange{Kind: "comments", New: 1, Last: &source.Comment{Author: "eve"}}, "New comment by eve", "eve"},
 	} {
-		got := docs.Activity(proj, []source.Item{item}, ch(c.change), nanos, false)
+		got := poll.Activity(proj, []source.Item{item}, ch(c.change), nanos, false)
 		id := fmt.Sprintf("plane/ws/p1|i1|%s|%d", c.text, nanos.Unix())
 		if !strings.HasSuffix(ref.StoreKey(), "p1") || len(got) != 1 || got[0].ID != strings.Replace(id, "plane/ws/p1", ref.StoreKey(), 1) ||
 			got[0].Actor != c.actor || got[0].Text != c.text || !got[0].Unread || got[0].ItemKey != "ENG-1" || got[0].URL != item.URL {
@@ -365,7 +364,7 @@ func TestActivity(t *testing.T) {
 		}
 	}
 	added := ch(source.ItemChange{Kind: "added"})
-	away := docs.Activity(proj, nil, append(added, ch(source.ItemChange{Kind: "mention"})...), at, true)
+	away := poll.Activity(proj, nil, append(added, ch(source.ItemChange{Kind: "mention"})...), at, true)
 	if len(away) != 1 || away[0].Text != "1 item changed while you were away" || away[0].ItemID != "" || away[0].Title != "Engine" {
 		t.Errorf("away: %+v", away)
 	}
@@ -426,7 +425,7 @@ func TestPlanOf(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := book.Now()
-		p := docs.PlanOf(s, catalog, worktrees, func(repo string) bool { return repo == "o/r" })
+		p := poll.PlanOf(s, catalog, worktrees, func(repo string) bool { return repo == "o/r" })
 		var repos []string
 		for _, x := range p.Repos {
 			repos = append(repos, x.Path)

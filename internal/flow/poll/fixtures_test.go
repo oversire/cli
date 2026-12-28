@@ -1,4 +1,4 @@
-package docs_test
+package poll_test
 
 import (
 	"encoding/json"
@@ -11,10 +11,10 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 )
 
 var (
@@ -49,7 +49,7 @@ func bodies() map[string]any {
 		"project-empty-lists":       source.ProjectSnapshot{TrackerRead: on, Fields: []source.Field{}, Me: "ann", MeID: "u1"},
 		"runs-empty":                checks.CIRunsDoc{Runs: []checks.CIRun{}},
 		"runs-one":                  checks.CIRunsDoc{Runs: []checks.CIRun{{ID: "1", Name: "CI", DisplayTitle: "Fix", Status: "queued", HeadBranch: "main", HeadSha: "a", Event: "push", URL: "https://code.test/r/1", UpdatedAt: "2026-11-21T10:00:00Z", CreatedAt: "2026-11-21T10:00:00Z", Number: 1}}},
-		"prs-ended":                 docs.PRs{PRs: []code.ChangeRequest{pr}, Ended: []code.ChangeRequest{merged}},
+		"prs-ended":                 poll.PRs{PRs: []code.ChangeRequest{pr}, Ended: []code.ChangeRequest{merged}},
 		"activity-status":           source.NewActivityEntry("plane/ws/p1", "i1", source.ItemChange{Kind: "status", From: "Todo", To: "Done"}, "ann", "https://plane.test/i1", nanos),
 		"activity-added":            source.NewActivityEntry("plane/ws/p1", "i1", source.ItemChange{Kind: "added"}, "", "https://plane.test/i1", at),
 		"ci-jobs-job-with-no-steps": checks.CIJobsDoc{Repo: "o/r", Run: "1", Attempt: 1, Status: "in_progress", HeadSha: "a", HeadBranch: "main", Event: "push", URL: "https://code.test/r/1", Jobs: []checks.CIJob{{ID: "9", Name: "build", Status: "queued"}}, Failures: []checks.CIFailureView{}, FetchedAt: nanos},
@@ -95,7 +95,7 @@ func TestBodiesMatchFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, _ := body[json.RawMessage](r, "tracker.project", name)
-		want, err := os.ReadFile(filepath.Join("..", "..", "contract", "fixtures", "mirror-body", name+".json"))
+		want, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "fixtures", "mirror-body", name+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}

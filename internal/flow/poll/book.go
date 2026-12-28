@@ -1,4 +1,4 @@
-package docs
+package poll
 
 import (
 	"cmp"
@@ -19,7 +19,6 @@ import (
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/poll"
 )
 
 const (
@@ -44,20 +43,20 @@ const (
 // ciKinds are the kinds of Unread, in the order of its first call: the current runs come after the older ones.
 var ciKinds = []string{ci.HistoryKind, ci.JobsKind, ci.ChecksKind, ci.PRsKind, ci.StateKind, ci.RunsKind}
 
-// Config is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
+// BookConfig is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
 // Changed must be safe for concurrent calls.
-type Config struct {
+type BookConfig struct {
 	DB      *store.DB // telemetry.db: the poller can read all of it again
 	Changed func()    // a write changed or dropped a doc
 	// Planned gives the plan now. A read of a project or a repo that is not in it writes no doc. nil: no check.
-	Planned func() poll.Plan
+	Planned func() Plan
 	Now     func() time.Time
 	Log     *slog.Logger
 }
 
-// Book is the stored state of the poller. It implements poll.Docs.
+// Book is the stored state of the poller. It implements Docs.
 type Book struct {
-	c Config
+	c BookConfig
 
 	wmu sync.Mutex // one write at a time: the plan check and the order of unread go with the commit
 
@@ -111,12 +110,12 @@ func keepDoc[T any](b *Book, kind, id string) (T, bool) {
 }
 
 var (
-	_ poll.Docs = (*Book)(nil)
-	_ ci.Docs   = (*Book)(nil)
-	_ ci.Feed   = (*Book)(nil)
+	_ Docs    = (*Book)(nil)
+	_ ci.Docs = (*Book)(nil)
+	_ ci.Feed = (*Book)(nil)
 )
 
-func New(c Config) *Book {
+func NewBook(c BookConfig) *Book {
 	if c.Changed == nil {
 		c.Changed = func() {}
 	}
@@ -250,7 +249,7 @@ func (w *batch) drop(kind, id string) { w.docs = append(w.docs, doc{kind: kind, 
 
 // put writes docs in batches. The cuts come from the end, so the last docs are in one batch when they fit.
 // planned tells if the plan has the source of the docs; nil: the write does not depend on the plan.
-func (b *Book) put(ctx context.Context, docs []doc, planned func(poll.Plan) bool) error {
+func (b *Book) put(ctx context.Context, docs []doc, planned func(Plan) bool) error {
 	cuts := []int{len(docs)}
 	n, size := 0, 0
 	for i := len(docs) - 1; i >= 0; i-- {
@@ -278,7 +277,7 @@ func (b *Book) put(ctx context.Context, docs []doc, planned func(poll.Plan) bool
 }
 
 // commit writes one batch in one transaction. A doc with the same body does not change.
-func (b *Book) commit(ctx context.Context, docs []doc, planned func(poll.Plan) bool) (bool, error) {
+func (b *Book) commit(ctx context.Context, docs []doc, planned func(Plan) bool) (bool, error) {
 	b.wmu.Lock()
 	defer b.wmu.Unlock()
 	// Here, not before: Keep drops the docs of a source that left the plan, and they do not come back after it.
@@ -318,7 +317,7 @@ func (b *Book) apply(ctx context.Context, docs []doc) (bool, error) {
 	return len(changed) > 0, nil
 }
 
-func (b *Book) write(ctx context.Context, w batch, planned func(poll.Plan) bool) error {
+func (b *Book) write(ctx context.Context, w batch, planned func(Plan) bool) error {
 	if w.err != nil {
 		return w.err
 	}
@@ -439,13 +438,13 @@ func (b *Book) PutProject(ctx context.Context, r source.TrackerRead, changes []s
 	if err := errors.Join(w.err, last.err); err != nil {
 		return err
 	}
-	return b.put(ctx, append(w.docs, last.docs...), func(p poll.Plan) bool { return hasProject(p, key) })
+	return b.put(ctx, append(w.docs, last.docs...), func(p Plan) bool { return hasProject(p, key) })
 }
 
 func (b *Book) PutRuns(ctx context.Context, repo string, runs []checks.CIRun) error {
 	var w batch
 	w.add(ci.RunsKind, repo, checks.CIRunsDoc{Runs: list(runs)})
-	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
+	return b.write(ctx, w, func(p Plan) bool { return hasRepo(p, repo) })
 }
 
 // PutCatalog writes the catalog doc of the daemon.
@@ -477,7 +476,7 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []code.C
 	slices.SortStableFunc(kept, func(x, y code.ChangeRequest) int { return strings.Compare(y.UpdatedAt, x.UpdatedAt) })
 	var w batch
 	w.add(ci.PRsKind, repo, PRs{PRs: list(open), Ended: kept[:min(len(kept), endedCap)]})
-	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
+	return b.write(ctx, w, func(p Plan) bool { return hasRepo(p, repo) })
 }
 
 // Polled keeps the time and the budget of a repo. The CI keepers make the checks.state doc from them.
@@ -494,12 +493,12 @@ func (b *Book) Polls() map[string]ci.Poll {
 	return maps.Clone(b.polled)
 }
 
-func hasProject(p poll.Plan, key string) bool {
-	return slices.ContainsFunc(p.Projects, func(x poll.Project) bool { return x.Ref.StoreKey() == key })
+func hasProject(p Plan, key string) bool {
+	return slices.ContainsFunc(p.Projects, func(x Project) bool { return x.Ref.StoreKey() == key })
 }
 
-func hasRepo(p poll.Plan, repo string) bool {
-	return slices.ContainsFunc(p.Repos, func(x poll.Repo) bool { return strings.EqualFold(x.Path, repo) })
+func hasRepo(p Plan, repo string) bool {
+	return slices.ContainsFunc(p.Repos, func(x Repo) bool { return strings.EqualFold(x.Path, repo) })
 }
 
 // drop drops the docs of a kind that gone picks, in one transaction. No write comes between the list and the drop.
@@ -523,7 +522,7 @@ func (b *Book) drop(ctx context.Context, kinds []string, gone func(kind, id stri
 
 // Keep drops the project, item, runs and prs docs of the projects and repos that left the plan.
 // The caller gives a plan that it made from the settings and the catalog doc.
-func (b *Book) Keep(ctx context.Context, p poll.Plan) error {
+func (b *Book) Keep(ctx context.Context, p Plan) error {
 	changed, err := b.drop(ctx, []string{kindItem, kindProject, ci.RunsKind, ci.PRsKind}, func(kind, id string) bool {
 		switch kind {
 		case kindItem:

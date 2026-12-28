@@ -30,6 +30,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -37,7 +38,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -120,7 +120,7 @@ type rig struct {
 	t       *testing.T
 	book    *snap.Book
 	set     *settings.Book
-	docs    *docs.Book
+	docs    *poll.Book
 	tracker *tracker
 	desk    *desk
 	now     time.Time
@@ -154,7 +154,7 @@ func newRig(t *testing.T) *rig {
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{DB: m, Now: clock})
+	d := poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.docs = d
 	must(d.PutProject(t.Context(), source.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))

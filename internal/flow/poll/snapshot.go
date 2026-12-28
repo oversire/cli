@@ -1,5 +1,4 @@
-// Package docs keeps the documents that the daemon makes from its reads of the vendors (OVERSIRE-1244).
-package docs
+package poll
 
 import (
 	"bytes"

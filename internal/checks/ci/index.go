@@ -51,7 +51,7 @@ type textError struct {
 func (e textError) Error() string        { return e.text }
 func (e textError) Is(target error) bool { return target == e.is }
 
-// Feed gives the CI documents to the index. *docs.Book implements it.
+// Feed gives the CI documents to the index. *poll.Book implements it.
 type Feed interface {
 	// Unread gives all documents at the first call, then each one that changed or was dropped after the last call.
 	Unread() ([]checks.FeedDoc, error)

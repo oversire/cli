@@ -34,13 +34,12 @@ import (
 
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 )
 
 const (
@@ -118,7 +117,7 @@ func (a aiSpend) AddSpend(ctx context.Context, s ai.Spend) error {
 // jobsServe is what the jobs of the daemon read (OVERSIRE-1187).
 type jobsServe struct {
 	sessions sessionHost
-	feed     *docs.Book
+	feed     *poll.Book
 	plan     func() poll.Plan
 	ci       *ci.Book
 	oplog    *fleet.Records

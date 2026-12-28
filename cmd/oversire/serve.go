@@ -50,6 +50,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/notify/needs"
 	"github.com/oversire/cli/internal/notify/problems"
@@ -62,8 +63,6 @@ import (
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 )
 
@@ -169,7 +168,7 @@ type parts struct {
 	bindings *binding.Index
 
 	// buildDocs; buildVendors sets feedChanged
-	feed        *docs.Book
+	feed        *poll.Book
 	feedChanged func() // the docs changed: the parts that show them read them again
 
 	// buildKeeper

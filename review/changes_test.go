@@ -18,12 +18,12 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -108,7 +108,7 @@ func (w *written) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event,
 type pulls struct {
 	t        *testing.T
 	book     *webserver.ActionBook
-	docs     *docs.Book
+	docs     *poll.Book
 	tracker  *providertest.FakeTracker
 	flaky    *flakyTracker
 	board    *work.Board
@@ -154,7 +154,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 
 	p := &pulls{t: t, tracker: providertest.NewFakeTracker(), host: &codeHost{FakeCodeHost: providertest.NewFakeCodeHost()}, rows: &written{}}
-	p.docs = docs.New(docs.Config{DB: m, Now: time.Now})
+	p.docs = poll.NewBook(poll.BookConfig{DB: m, Now: time.Now})
 	p.loadItems()
 	must(p.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"me","owners":[]}}`)))
 	p.load()

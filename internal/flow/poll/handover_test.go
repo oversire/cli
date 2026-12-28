@@ -10,13 +10,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
 )
 
 // login is the adapter of one account. It answers only Probe.
@@ -176,7 +175,7 @@ func TestHandover(t *testing.T) {
 	polls := func(h *hand) { h.renew(daemonReads); h.start(); h.want("daemon") }
 	for name, f := range map[string]func(t *testing.T, h *hand){
 		"home with no app list": func(t *testing.T, h *hand) {
-			_, db := eventstest.OpenCore(t, nil)
+			db := fleettest.DB(t, t.TempDir())
 			accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{DB: db,
 				Home: func() bool { return true }})
 			if err != nil {

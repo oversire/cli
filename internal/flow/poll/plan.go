@@ -1,4 +1,4 @@
-package docs
+package poll
 
 import (
 	"slices"
@@ -8,7 +8,6 @@ import (
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/poll"
 )
 
 // homeID is the id of the catalog doc.
@@ -50,16 +49,16 @@ func (b *Book) TrackedRepos(s settings.Settings) []string {
 }
 
 // PlanOf gives what the poller reads. hooked tells if the cloud reports the changes of a repo.
-func PlanOf(s settings.Settings, c Catalog, w []code.Worktree, hooked func(repo string) bool) poll.Plan {
-	p := poll.Plan{
+func PlanOf(s settings.Settings, c Catalog, w []code.Worktree, hooked func(repo string) bool) Plan {
+	p := Plan{
 		TrackerEvery: time.Duration(min(30, max(2, s.Projects.PollMinutes))) * time.Minute,
 		ItemLimit:    s.Projects.ItemsPerProject,
 		RunLimit:     s.CI.RunsPerRepo,
 		Links:        code.Links{Rules: s.Linking, Worktrees: w},
 	}
 	add := func(repo string) {
-		if !slices.ContainsFunc(p.Repos, func(r poll.Repo) bool { return strings.EqualFold(r.Path, repo) }) {
-			p.Repos = append(p.Repos, poll.Repo{Path: repo, Hooked: hooked(repo)})
+		if !slices.ContainsFunc(p.Repos, func(r Repo) bool { return strings.EqualFold(r.Path, repo) }) {
+			p.Repos = append(p.Repos, Repo{Path: repo, Hooked: hooked(repo)})
 		}
 	}
 	for _, repo := range s.Repos.Repos {
@@ -75,7 +74,8 @@ func PlanOf(s settings.Settings, c Catalog, w []code.Worktree, hooked func(repo 
 		}
 	}
 	for _, pr := range c.Projects {
-		p.Projects = append(p.Projects, poll.Project{Project: pr.Summary, Categories: source.CategoriesOf(s.Project(pr.Summary.Identifier).Categories)})
+		categories := source.CategoriesOf(s.Project(pr.Summary.Identifier).Categories)
+		p.Projects = append(p.Projects, Project{Project: pr.Summary, Categories: categories})
 		p.Links.Projects = append(p.Links.Projects, pr.Summary.Identifier)
 	}
 	return p
