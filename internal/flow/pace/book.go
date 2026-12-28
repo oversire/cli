@@ -185,7 +185,11 @@ func (b *Book) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			b.save()
+			select {
+			case <-b.unsaved:
+				b.save()
+			default:
+			}
 			return nil
 		case <-t.C:
 			b.evaluate()

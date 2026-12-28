@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -582,7 +583,9 @@ func TestParkedWorkerWakesAfterARestart(t *testing.T) {
 		waker := pace.NewWaker(book, reg, sessions, noPlan{}, nil, workers, nil, nil,
 			func() session.AfterLimitSettings { return session.AfterLimitSettings{Cap: 3} }, clock)
 		return daemon{book, waker, store, func() {
-			if err := dbs.close(); err != nil {
+			ended, end := context.WithCancel(t.Context())
+			end()
+			if err := errors.Join(book.Run(ended), dbs.close()); err != nil { // the job of the book saves at its end
 				t.Fatal(err)
 			}
 		}}

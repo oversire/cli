@@ -92,6 +92,7 @@ type Board struct {
 	cache   map[string]source.ProjectSnapshot // by store key, until the documents change
 	numbers map[string]map[string]int         // intake numbers by store key, then by work item id: a number never changes
 	unread  map[string][]unread               // by store key, the writes that the docs do not have yet
+	loads   map[string]*load                  // by store key, the running reads of snapshot
 	flights map[string]*flight                // by the once of Finish
 	lists   map[string]any                    // the last labels and members that a linked tracker gave
 
@@ -110,7 +111,7 @@ func NewBoard(o Options) *Board {
 		o.Base = context.Background()
 	}
 	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]source.ProjectSnapshot{}, numbers: map[string]map[string]int{},
-		unread: map[string][]unread{}, flights: map[string]*flight{}, lists: map[string]any{}}
+		unread: map[string][]unread{}, loads: map[string]*load{}, flights: map[string]*flight{}, lists: map[string]any{}}
 }
 
 // Changed drops the cached projects: there are new documents.
@@ -125,31 +126,51 @@ func (b *Board) Changed() {
 	}
 }
 
+// load is a running read of a project. done closes when s and ok are set.
+type load struct {
+	gen  int
+	done chan struct{}
+	s    source.ProjectSnapshot
+	ok   bool
+}
+
 // snapshot caches the docs of a project with the unread writes and the unsent changes: a read of 2,000 items takes more
-// than 50 ms.
+// than 50 ms. The callers of one time share one read.
 func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 	b.mu.Lock()
-	s, ok := b.cache[key]
-	gen := b.gen
-	b.mu.Unlock()
-	if ok {
+	if s, ok := b.cache[key]; ok {
+		b.mu.Unlock()
 		return s, true
 	}
+	if l := b.loads[key]; l != nil && l.gen == b.gen {
+		b.mu.Unlock()
+		<-l.done
+		return l.s, l.ok
+	}
+	l := &load{gen: b.gen, done: make(chan struct{})}
+	b.loads[key] = l
+	b.mu.Unlock()
+	defer close(l.done)
 	read := b.o.Docs.Snapshot
 	if b.base != nil {
 		read = b.base.snapshot
 	}
-	if s, ok = read(key); ok {
-		b.mu.Lock()
-		defer b.mu.Unlock()
+	s, ok := read(key)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ok {
 		s = b.withUnread(key, s)
 		if b.base == nil { // the read of a draft has them already
 			s = b.withUnsent(key, s)
 		}
-		if gen == b.gen {
+		if l.gen == b.gen {
 			b.cache[key] = s
 		}
 	}
+	if b.loads[key] == l {
+		delete(b.loads, key)
+	}
+	l.s, l.ok = s, ok
 	return s, ok
 }
 
