@@ -51,7 +51,7 @@ A runtime that is not reachable gives no capabilities. The web UI then hides the
 
 ## 4. Register the driver
 
-Add the driver to `cli.registry` in `cmd/oversire/run.go`. Add it only when `FindCLI` finds the program:
+Add the driver to `newRegistry` in `cmd/oversire/run.go`. Add it only when `FindCLI` finds the program:
 
 ```go
 if exe, ok := conductor.FindCLI(exec.LookPath); ok {

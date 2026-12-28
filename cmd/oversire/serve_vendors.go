@@ -32,17 +32,17 @@ import (
 )
 
 // buildDocs builds the docs of the reads of the vendors. Later builds set the parts that it calls.
-func (c *cli) buildDocs(ctx context.Context, p *parts) error {
+func (dm *daemon) buildDocs(ctx context.Context, p *parts) error {
 	p.feed = poll.NewBook(poll.BookConfig{DB: p.dbs.telemetry, Changed: func() { p.feedChanged() },
-		Planned: func() poll.Plan { return p.plan() }, Log: c.log})
+		Planned: func() poll.Plan { return p.plan() }, Log: dm.log})
 	return nil
 }
 
 // buildVendors builds the vendor accounts and the vendor desk.
-func (c *cli) buildVendors(ctx context.Context, p *parts) error {
+func (dm *daemon) buildVendors(ctx context.Context, p *parts) error {
 	cfg, data, dbs, pageSignals, capt, goos := p.cfg, p.data, p.dbs, p.pageSignals, p.capt, p.goos
 	isHome, prefs, ciIndex, web, srv, feed := p.isHome, p.prefs, p.ciIndex, p.web, p.srv, p.feed
-	queued := newQueueJob(func() *queue.Queue { return p.works }, isHome, c.log)
+	queued := newQueueJob(func() *queue.Queue { return p.works }, isHome, dm.log)
 	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
 	p.feedChanged = func() {
 		p.board.Changed()
@@ -61,13 +61,13 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	providerEnv := provider.Env{
 		HTTP:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Runner: proc.Local{}, Gates: vendors.NewGates(vendors.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
-		Now: time.Now, Log: c.log,
+		Now: time.Now, Log: dm.log,
 	}
 	registry := providers(providerEnv, dbs.tickets, web.Get)
 	vendorAccounts, err := vendors.NewAccounts(ctx, vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		DB:      dbs.core, Log: c.log, Home: isHome, Peers: peer.New(http.DefaultClient),
+		DB:      dbs.core, Log: dm.log, Home: isHome, Peers: peer.New(http.DefaultClient),
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -84,7 +84,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	}
 	srv.Handle(webserver.VendorAccountRoutes(vendorAccounts)...)
 	// The vendor commands. An app of release 1 uses the same folder of copies.
-	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
+	vendorRoot := filepath.Join(filepath.Dir(dm.paths.Dir), "vendors")
 	if home := config.Home(); home != "" {
 		vendorRoot = filepath.Join(home, "vendors")
 	}
@@ -96,7 +96,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{Get: releases.New(&http.Client{}, "OverSire/"+version).Get,
 		Extract: selfupdate.Extract, Run: proc.Local{}, Root: vendorRoot, GOOS: goos, GOARCH: goruntime.GOARCH, CatalogKey: catalogKey})
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry,
-		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
+		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: dm.log, Dropped: prefs.dropAccount,
 		Forget: func(ctx context.Context, workspace string) error { return p.webhooks.Forget(ctx, workspace) },
 		OnCheck: func(id vendors.AccountID) {
 			p.poller.AccountsChanged([]vendors.AccountID{id})
@@ -110,14 +110,14 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 }
 
 // buildPoller builds the poll of the vendors and the landing of the reviews.
-func (c *cli) buildPoller(ctx context.Context, p *parts) error {
+func (dm *daemon) buildPoller(ctx context.Context, p *parts) error {
 	cfg, rows, store, prefs, desk := p.cfg, p.rows, p.store, p.prefs, p.desk
 	feed, providerEnv, registry, vendorAccounts := p.feed, p.providerEnv, p.registry, p.vendorAccounts
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
 	}
-	cloudHints := &homeHints{c: c, kick: make(chan struct{}, 1),
+	cloudHints := &homeHints{creds: hubCredentials{dm.paths, dm.secrets}, log: dm.log, kick: make(chan struct{}, 1),
 		home:    func() bool { _, _, self := store.MirrorHome(); return self },
 		got:     func(e []vendors.ProviderEvent) { p.poller.Hint(e) },
 		changed: func() { p.poller.PlanChanged() },
@@ -130,7 +130,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 		return poll.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
 	itemOf := reviewItems(plan, feed.Changes)
-	landing := review.NewLanding(review.LandingOptions{Board: p.board, Docs: feed, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
+	landing := review.NewLanding(review.LandingOptions{Board: p.board, Docs: feed, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: dm.log})
 	var keepers *ci.Keepers
 	p.poller = poll.NewPoller(poll.PollerConfig{Registry: registry, Gates: providerEnv.Gates, Now: providerEnv.Now,
 		Log: providerEnv.Log, Accounts: vendorAccounts.List, Desk: desk, Plan: plan, Docs: feed, Rows: rows,
@@ -147,7 +147,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 		},
 		Ended: landing.Ended})
 	keepers = ci.NewKeepers(ci.KeeperConfig{Docs: feed, Source: p.poller, Polls: feed.Polls,
-		Capabilities: provider.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: c.log})
+		Capabilities: provider.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: dm.log})
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
 	hookPlan := func() (poll.Plan, bool) {
 		var lists poll.Catalog
@@ -162,7 +162,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 }
 
 // buildHandover builds the handover of the poll.
-func (c *cli) buildHandover(ctx context.Context, p *parts) error {
+func (dm *daemon) buildHandover(ctx context.Context, p *parts) error {
 	noHome, store, leases, prefs, desk, feed := p.noHome, p.store, p.leases, p.prefs, p.desk, p.feed
 	vendorAccounts, hasDocs, keepers, plan := p.vendorAccounts, p.hasDocs, p.keepers, p.plan
 	planChanged := make(chan struct{}, 1)
@@ -177,7 +177,7 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 			var wg sync.WaitGroup
 			wg.Go(func() {
 				if err := keepers.Run(ctx); ctx.Err() == nil {
-					c.log.Warn("poll: ci docs", "err", err)
+					dm.log.Warn("poll: ci docs", "err", err)
 				}
 			})
 			// The docs of a project or a repo that left the plan go.
@@ -185,7 +185,7 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 				for ctx.Err() == nil {
 					if hasDocs() {
 						if err := feed.Keep(ctx, plan()); err != nil && ctx.Err() == nil {
-							c.log.Warn("poll: drop old docs", "err", err)
+							dm.log.Warn("poll: drop old docs", "err", err)
 						}
 					}
 					select {
@@ -223,7 +223,7 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 }
 
 // buildReader builds the CI reader, the poll routes and the vendor actions.
-func (c *cli) buildReader(ctx context.Context, p *parts) error {
+func (dm *daemon) buildReader(ctx context.Context, p *parts) error {
 	cfg, capt, ciFwd := p.cfg, p.capt, p.ciFwd
 	ciIndex, srv, acts, desk, registry, vendorAccounts := p.ciIndex, p.srv, p.acts, p.desk, p.registry, p.vendorAccounts
 	vendorInstaller, keepers := p.vendorInstaller, p.keepers

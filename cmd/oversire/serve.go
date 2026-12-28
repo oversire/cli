@@ -360,46 +360,46 @@ type parts struct {
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
-func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *fleet.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
+func (dm *daemon) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *fleet.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	// Before the hints and the listeners: no caller sees the files before the move ends.
-	dbs, err := openDataFiles(ctx, data, c.paths.Dir, c.log)
+	dbs, err := openDataFiles(ctx, data, dm.paths.Dir, dm.log)
 	if err != nil {
 		return nil, err
 	}
 	pageSignals := webserver.NewSignals()
-	c.atExit = func() {
+	dm.atExit = func() {
 		if err := dbs.close(); err != nil {
-			c.log.Warn("stop: close the data files", "err", err)
+			dm.log.Warn("stop: close the data files", "err", err)
 		}
 	}
 	p := &parts{cfg: cfg, hubToken: hubToken, reg: reg, data: data, hubHealth: hubHealth, runner: runner, reports: reports,
 		updates: updates, models: models, probe: probe, local: local, serveCfg: serveCfg, dbs: dbs, pageSignals: pageSignals}
 	// The order of the calls is the order of the construction.
 	for _, build := range []func(context.Context, *parts) error{
-		c.buildSessionBook, c.buildLogins, c.buildUsageCapture, c.buildSession,
-		c.buildFleet, c.buildAgents, c.buildPrices, c.buildBindings,
-		c.buildDocs, c.buildKeeper, c.buildSettings, c.buildTickets,
-		c.buildBackup, c.buildCI, c.buildOutbox, c.buildWebBase,
-		c.buildAlerts, c.buildServer, c.buildRoutes, c.buildActions,
-		c.buildVendors, c.buildWork, c.buildStarts, c.buildPoller,
-		c.buildCloud, c.buildPlanner, c.buildHandover, c.buildCatalog,
-		c.buildRunbooks, c.buildQueue, c.buildItemContext, c.buildRunbookRuns,
-		c.watchSettings, c.buildReader, c.buildArtifacts, c.buildCIRoutes,
-		c.buildAI, c.buildCIOps, c.buildJobs, c.buildNeeds,
-		c.buildReviews, c.buildAutomations, c.buildCIWatches, c.buildSummaries,
-		c.buildSessionAPI, c.buildRunners, c.buildConductor, c.buildVerify,
-		c.buildReviewRoutes, c.buildAttest, c.buildFindings, c.buildWebPrefs,
-		c.buildNotices,
+		dm.buildSessionBook, dm.buildLogins, dm.buildUsageCapture, dm.buildSession,
+		dm.buildFleet, dm.buildAgents, dm.buildPrices, dm.buildBindings,
+		dm.buildDocs, dm.buildKeeper, dm.buildSettings, dm.buildTickets,
+		dm.buildBackup, dm.buildCI, dm.buildOutbox, dm.buildWebBase,
+		dm.buildAlerts, dm.buildServer, dm.buildRoutes, dm.buildActions,
+		dm.buildVendors, dm.buildWork, dm.buildStarts, dm.buildPoller,
+		dm.buildCloud, dm.buildPlanner, dm.buildHandover, dm.buildCatalog,
+		dm.buildRunbooks, dm.buildQueue, dm.buildItemContext, dm.buildRunbookRuns,
+		dm.watchSettings, dm.buildReader, dm.buildArtifacts, dm.buildCIRoutes,
+		dm.buildAI, dm.buildCIOps, dm.buildJobs, dm.buildNeeds,
+		dm.buildReviews, dm.buildAutomations, dm.buildCIWatches, dm.buildSummaries,
+		dm.buildSessionAPI, dm.buildRunners, dm.buildConductor, dm.buildVerify,
+		dm.buildReviewRoutes, dm.buildAttest, dm.buildFindings, dm.buildWebPrefs,
+		dm.buildNotices,
 	} {
 		if err := build(ctx, p); err != nil {
 			return nil, err
 		}
 	}
 	// launchd kills the process 20 s after the stop signal.
-	c.atStop = func() {
+	dm.atStop = func() {
 		if !p.reviews.Close(15 * time.Second) {
-			c.log.Warn("stop: a review merge still runs")
+			dm.log.Warn("stop: a review merge still runs")
 		}
 	}
 
@@ -412,10 +412,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	keeperSteps := []named[func(context.Context)]{{"settings signal", func(context.Context) { p.prefs.changed() }}, {"cloud catch up", p.stateSync.CatchUp},
 		{"runbook seed", func(ctx context.Context) {
 			if err := p.runbookBooks.Seed(ctx); err != nil {
-				c.log.Warn("runbooks: seed the defaults", "err", err)
+				dm.log.Warn("runbooks: seed the defaults", "err", err)
 			}
 			if err := p.prefs.book.RenewPrompts(ctx, event.Actor{Type: event.ActorSystem, Machine: cfg.Machine()}); err != nil {
-				c.log.Warn("settings: renew the default prompts", "err", err)
+				dm.log.Warn("settings: renew the default prompts", "err", err)
 			}
 		}}}
 
@@ -428,10 +428,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 				return nil
 			case <-t.C:
 				if err := p.ingest.DrainSpool(p.spool); err != nil {
-					c.log.Warn("hook spool", "err", err)
+					dm.log.Warn("hook spool", "err", err)
 				}
 				if _, err := p.eventSpool.Drain(ctx, p.rows); err != nil {
-					c.log.Warn("events: spool", "err", err)
+					dm.log.Warn("events: spool", "err", err)
 				}
 			}
 		}
@@ -446,11 +446,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"questions", p.asks.Run},
 		{"keep going", p.kg.Run},
 		{"spool drain", drain},
-		{"store prune", c.pruneStore(p.oplog)},
+		{"store prune", dm.pruneStore(p.oplog)},
 		{"ci index", p.ciIndex.Run},
 		{"ci watches", p.ciWatches.Run},
 		{"ci notify", p.ciNotify.Resume},
-		{"ci prune", c.pruneCI(p.ciBook, p.findings)},
+		{"ci prune", dm.pruneCI(p.ciBook, p.findings)},
 		{"findings", p.findingRunner.Run},
 		{"runbooks", p.runbooks.Run},
 		{"reviews", p.reviews.Run},
@@ -474,7 +474,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"git watch", p.gitRows.Run},
 		{"web base", p.web.Run},
 		{"data files", func(ctx context.Context) error { return p.dbs.run(ctx, p.auto.Module(p.cfg.Machine())) }},
-		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), c.log).Run},
+		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), dm.log).Run},
 		{"account book", p.accBook.Run},
 		{"account outbox", p.accOutbox.Run},
 		{"account linker", p.linker.Run},
@@ -494,10 +494,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		tasks = append(tasks, task{"account logins", func(ctx context.Context) error { return p.logins.Run(ctx, p.accBook) }})
 	}
 	// A daemon with a home override (a test or a second daemon) does not read the transcripts of the user.
-	if c.home != "" && config.Home() == "" {
+	if dm.home != "" && config.Home() == "" {
 		tasks = append(tasks, task{"usage capture", p.usageCapture.Run})
 	}
-	if keep := c.keepHooks(p.installer); keep != nil {
+	if keep := dm.keepHooks(p.installer); keep != nil {
 		tasks = append(tasks, task{"hook upkeep", keep})
 	}
 	tasks = append(tasks, p.prefTasks...)
@@ -519,7 +519,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		p.keeper.WithStart(step.part)
 	}
 	// TestServeOrder reads this line.
-	c.log.Debug("serve: order", "required", required.name, "takers", namesOf(takers), "starts", namesOf(keeperSteps), "tasks", namesOf(tasks))
+	dm.log.Debug("serve: order", "required", required.name, "takers", namesOf(takers), "starts", namesOf(keeperSteps), "tasks", namesOf(tasks))
 	run := make([]func(context.Context) error, 0, len(tasks))
 	for _, t := range tasks {
 		run = append(run, t.part)

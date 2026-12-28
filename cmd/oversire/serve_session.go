@@ -22,19 +22,19 @@ import (
 )
 
 // buildSessionBook builds the session book, the event hints, the capture writer and the accounts of the sessions.
-func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
+func (dm *daemon) buildSessionBook(ctx context.Context, p *parts) error {
 	cfg, data, dbs, pageSignals, runner, updates := p.cfg, p.data, p.dbs, p.pageSignals, p.runner, p.updates
 	rows := dbs.rows
 	hints := vendors.NewHints(vendors.DefaultHintCapacity)
 	if err := hints.Keep(ctx, rows); err != nil {
-		c.log.Warn("events: read the kept hints", "err", err)
+		dm.log.Warn("events: read the kept hints", "err", err)
 	}
 	book := session.NewBook(cfg.Machine(), sessionHints{hints, pageSignals}, time.Now)
 	if err := book.Keep(ctx, dbs.core); err != nil {
-		c.log.Warn("sessions: read the kept sessions", "err", err)
+		dm.log.Warn("sessions: read the kept sessions", "err", err)
 	}
-	if err := clearOpenCodePaneIDs(ctx, book, data, c.log); err != nil {
-		c.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
+	if err := clearOpenCodePaneIDs(ctx, book, data, dm.log); err != nil {
+		dm.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
 	}
 	runner.WithKeys(book)
 	places := events.NewResolver(rows, func(run string) string {
@@ -44,13 +44,13 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 		r, _ := p.runbooks.Get(run)
 		return r.Item.Key
 	})
-	email, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.email"}, nil)
-	capt := session.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
+	email, _, _ := dm.cmds.Run(ctx, "git", []string{"config", "--global", "user.email"}, nil)
+	capt := session.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), dm.log)
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
 	accounts := session.NewAccounts(book, time.Now).WithEvents(capt)
 	if err := accounts.Keep(ctx, dbs.core); err != nil {
-		c.log.Warn("sessions: read the account records", "err", err)
+		dm.log.Warn("sessions: read the account records", "err", err)
 	}
 	watch := sessionhooks.NewWatch(time.Now)
 	sessionRows := session.NewSessionRows(capt)
@@ -61,14 +61,14 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 }
 
 // buildSession builds the Orca watcher, the questions, keep going and the hooks.
-func (c *cli) buildSession(ctx context.Context, p *parts) error {
+func (dm *daemon) buildSession(ctx context.Context, p *parts) error {
 	data, local, pageSignals, reg, book, capt := p.data, p.local, p.pageSignals, p.reg, p.book, p.capt
 	hints, userHome, watch, usageCapture := p.hints, p.userHome, p.watch, p.usageCapture
-	exe, ok := c.findOrca()
+	exe, ok := dm.findOrca()
 	if !ok && exe == "" {
 		exe = orca.MacPath // Reachable is false, and the watcher waits and tries again
 	}
-	orcaCLI := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(c.paths.Dir, "orca-launch"))
+	orcaCLI := orca.New(exe, dm.cmds).WithLog(dm.log).WithTabs(orca.NewTabBook(filepath.Join(dm.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(dm.paths.Dir, "orca-launch"))
 	// One driver for the registry, the watcher and the questions.
 	rt, hasOrca := reg.Get(orca.ID)
 	if o, ok := rt.(*orca.Orca); ok {
@@ -79,28 +79,28 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 	local.OnOrcaPoll(watcher.Hint)
 	screen := orca.NewScreen(orcaCLI)
 	files := questions.NewFiles(filepath.Join(userHome, ".claude", "projects"), screen)
-	apStore := approve.NewStore(c.paths.Approvals(), time.Now)
+	apStore := approve.NewStore(dm.paths.Approvals(), time.Now)
 	asks := questions.NewChannel(book, screen, files, sessionHints{hints, pageSignals}, time.Now).WithEvents(capt)
-	switches := approve.NewSwitches(c.paths.ApprovalSwitches())
+	switches := approve.NewSwitches(dm.paths.ApprovalSwitches())
 	kg := keepgoing.NewDriver(apStore, asks, book, capt, switches, time.Now)
 	res := keepgoing.NewResumer(apStore, book, switches, capt, time.Now)
 	kg.WithResumer(res)
 	asks.WithObserver(kg).WithPlans(kg)
 	if hasOrca {
-		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
+		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), dm.log)
 	}
 	ingest := sessionhooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).
 		AlsoTo(kg).AlsoTo(res).WithAnswerer(res).
 		WithPromptSource(func(s, p string) bool { return kg.FromKeepGoing(s, p) || res.FromResume(s, p) }).WithSpans(usageCapture)
 	asks.WithDecisions(ingest)
-	installer := c.installer().WithWatch(watch).WithEvents(capt)
+	installer := hookInstaller(dm.home, dm.exe, dm.paths).WithWatch(watch).WithEvents(capt)
 	// The kept questions come before the spool: its calls close and replace them.
 	if err := asks.Keep(ctx, p.dbs.core); err != nil {
-		c.log.Warn("questions: read the kept questions", "err", err)
+		dm.log.Warn("questions: read the kept questions", "err", err)
 	}
 	spool := sessionhooks.SpoolPath(data)
 	if err := ingest.DrainSpool(spool); err != nil {
-		c.log.Warn("hook spool", "err", err)
+		dm.log.Warn("hook spool", "err", err)
 	}
 	p.orcaCLI, p.watcher, p.screen, p.apStore, p.asks, p.kg = orcaCLI, watcher, screen, apStore, asks, kg
 	p.res, p.ingest, p.installer, p.spool = res, ingest, installer, spool
@@ -108,7 +108,7 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 }
 
 // buildSummaries builds the session summaries and the asker routes.
-func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
+func (dm *daemon) buildSummaries(ctx context.Context, p *parts) error {
 	reg, book, store, srv, acts, keyOf := p.reg, p.book, p.store, p.srv, p.acts, p.keyOf
 	asker, jobOptions, jobsRead := p.asker, p.jobOptions, p.jobsRead
 	srv.Handle(webserver.SessionAskRoutes(asker)...)
@@ -128,16 +128,16 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 }
 
 // buildSessionAPI builds the routes of the hooks, the updates, the runtimes, the agents and the terminals.
-func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
+func (dm *daemon) buildSessionAPI(ctx context.Context, p *parts) error {
 	data, models, reg, updates, book, installer := p.data, p.models, p.reg, p.updates, p.book, p.installer
 	ciFwd, store, srv := p.ciFwd, p.store, p.srv
-	srv.Handle(webserver.HookRoutes(installer, sessionhooks.NewSettings(c.paths))...)
+	srv.Handle(webserver.HookRoutes(installer, sessionhooks.NewSettings(dm.paths))...)
 	srv.Handle(webserver.UpdateRoutes(updates, ciFwd.Wrap)...)
-	runtimeAPI := webserver.NewRuntimes(reg, filepath.Join(data, "files"), c.log, time.Now)
+	runtimeAPI := webserver.NewRuntimes(reg, filepath.Join(data, "files"), dm.log, time.Now)
 	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "GET /v1/runtimes",
 		"POST /v1/runtimes/{id}/retry", "POST /v1/runtimes/{id}/pair", "DELETE /v1/runtimes/{id}/pair")...)
-	srv.Handle(webserver.AgentModelRoutes(models, c.log)...)
-	streams := webserver.TermRoutes(webserver.TermOptions{Sessions: book, Open: reg, Hold: srv.Hold, Members: store, Log: c.log, Now: time.Now})
+	srv.Handle(webserver.AgentModelRoutes(models, dm.log)...)
+	streams := webserver.TermRoutes(webserver.TermOptions{Sessions: book, Open: reg, Hold: srv.Hold, Members: store, Log: dm.log, Now: time.Now})
 	srv.Handle(onMember(store, streams, "GET /v1/sessions/{id}/turns")...)
 	p.runtimeAPI = runtimeAPI
 	return nil
@@ -145,8 +145,8 @@ func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 
 // keepHooks installs the hooks again at the start and then each hour, when a hook table is old or a hook binary is missing.
 // A daemon with a home override (a test or a second daemon) does not edit the hooks of the user, so it gets no task.
-func (c *cli) keepHooks(i *sessionhooks.Installer) func(context.Context) error {
-	if c.home == "" || config.Home() != "" {
+func (dm *daemon) keepHooks(i *sessionhooks.Installer) func(context.Context) error {
+	if dm.home == "" || config.Home() != "" {
 		return nil
 	}
 	return func(ctx context.Context) error {
@@ -156,15 +156,15 @@ func (c *cli) keepHooks(i *sessionhooks.Installer) func(context.Context) error {
 		for {
 			done, err := i.RefreshOutdated()
 			for _, r := range done {
-				c.log.Info("hooks: installed again", "harness", r.Harness, "reason", r.Reason, "exe", r.Exe)
+				dm.log.Info("hooks: installed again", "harness", r.Harness, "reason", r.Reason, "exe", r.Exe)
 			}
 			if err != nil {
-				c.log.Warn("hooks: refresh", "err", err)
+				dm.log.Warn("hooks: refresh", "err", err)
 			}
 			for _, w := range i.Warnings() {
 				if !warned[w] {
 					warned[w] = true
-					c.log.Warn("hooks", "warning", w)
+					dm.log.Warn("hooks", "warning", w)
 				}
 			}
 			select {

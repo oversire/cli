@@ -113,7 +113,7 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	(&homeSettings{c: c, book: book}).shareTargets(svc, fleet.NewSyncer(store, peer.New(http.DefaultClient), nil, nil))
+	(&homeSettings{log: c.log, book: book}).shareTargets(svc, fleet.NewSyncer(store, peer.New(http.DefaultClient), nil, nil))
 
 	if err := c.dispatch(context.Background(), []string{"project", "links", "--project", "ACME", "--add", "acme/app"}); err != nil {
 		t.Fatal(err)

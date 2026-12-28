@@ -50,17 +50,17 @@ import (
 )
 
 // buildAlerts builds the cloud alerts.
-func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
+func (dm *daemon) buildAlerts(ctx context.Context, p *parts) error {
 	cfg, hubToken, book, rows, store := p.cfg, p.hubToken, p.book, p.rows, p.store
 	vledger, web := p.vledger, p.web
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
 	alertBook := alerts.NewBook(time.Now)
 	if err := alertBook.Load(ctx, rows, time.Now().Add(-24*time.Hour)); err != nil {
-		c.log.Warn("alerts: read the open waits", "err", err)
+		dm.log.Warn("alerts: read the open waits", "err", err)
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
-		DB: p.dbs.core, Log: c.log, Now: time.Now,
+		DB: p.dbs.core, Log: dm.log, Now: time.Now,
 		Runs: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
 	rows.Subscribe(func(e []event.Record) {
 		if alertBook.Apply(e) {
@@ -75,12 +75,12 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 }
 
 // buildPlanner builds the signals of the Planner and the actions of the alert settings.
-func (c *cli) buildPlanner(ctx context.Context, p *parts) error {
+func (dm *daemon) buildPlanner(ctx context.Context, p *parts) error {
 	cfg, book, oplog, device, bindings, keeper := p.cfg, p.book, p.oplog, p.device, p.bindings, p.keeper
 	prefs, alertReporter, alertPairing, acts, cloudHints := p.prefs, p.alertReporter, p.alertPairing, p.acts, p.cloudHints
 	// The news of the home for the Planner (OVERSIRE-1289).
 	signals := planner.NewSignals(planner.Options{Sessions: book, Board: p.board, Settings: prefs.book, Bindings: bindings,
-		Git: proc.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
+		Git: proc.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: dm.log,
 		Paths: fleet.NewCollection[session.ChangedPaths](oplog, "changed-paths", device),
 		Areas: fleet.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
 	acts.Add(signals.Actions()...)
@@ -91,12 +91,12 @@ func (c *cli) buildPlanner(ctx context.Context, p *parts) error {
 }
 
 // buildQueue builds the queue and the autopilot.
-func (c *cli) buildQueue(ctx context.Context, p *parts) error {
+func (dm *daemon) buildQueue(ctx context.Context, p *parts) error {
 	cfg, rows, oplog, accLedger, agentCatalog, device := p.cfg, p.rows, p.oplog, p.accLedger, p.agentCatalog, p.device
 	paceBook, prefs, acts, feed, relations, starts := p.paceBook, p.prefs, p.acts, p.feed, p.relations, p.starts
 	cloudHints, plan := p.cloudHints, p.plan
 	queueOptions := queue.Options{Board: p.board, Relations: relations, Settings: prefs.book, Store: oplog, Device: device, Desk: starts,
-		Books: p.runbookBooks, CIPassed: ciPassed(plan, feed), AreaHolds: cloudHints.account.CanPlan, Log: c.log,
+		Books: p.runbookBooks, CIPassed: ciPassed(plan, feed), AreaHolds: cloudHints.account.CanPlan, Log: dm.log,
 		Cloud: func(ctx context.Context) (string, bool) {
 			_, id, _, signed := cloudHints.account.Client(ctx)
 			if !signed {
@@ -109,7 +109,7 @@ func (c *cli) buildQueue(ctx context.Context, p *parts) error {
 	limits := func() []automation.Limit {
 		catalog, err := agentCatalog.List()
 		if err != nil {
-			c.log.Warn("automations: autopilot: the agents", "err", err)
+			dm.log.Warn("automations: autopilot: the agents", "err", err)
 		}
 		page := accLedger.Page()
 		return automation.Limits(page, paceBook, accountAgents(page.Defined, catalog), time.Now())
@@ -133,11 +133,11 @@ func (c *cli) buildQueue(ctx context.Context, p *parts) error {
 }
 
 // buildNeeds builds the needs of the user.
-func (c *cli) buildNeeds(ctx context.Context, p *parts) error {
+func (dm *daemon) buildNeeds(ctx context.Context, p *parts) error {
 	cfg, places, ciFwd, oplog, device, srv := p.cfg, p.places, p.ciFwd, p.oplog, p.device, p.srv
 	acts, feed, keyOf, starts, plan, status := p.acts, p.feed, p.keyOf, p.starts, p.plan, p.status
 	needsReads := &needs.Reads{Machine: cfg.Machine(), Actions: acts, Runbooks: p.runs, Desk: starts, KeyOf: keyOf, Places: places,
-		Status: status, Board: p.board, Feed: feed, Plan: plan, Records: oplog, Device: device, Log: c.log}
+		Status: status, Board: p.board, Feed: feed, Plan: plan, Records: oplog, Device: device, Log: dm.log}
 	needsBook := needsReads.Book()
 	srv.Handle(webserver.NeedsRoutes(needsBook, ciFwd.Wrap)...)
 	p.needsReads, p.needsBook = needsReads, needsBook
@@ -145,14 +145,14 @@ func (c *cli) buildNeeds(ctx context.Context, p *parts) error {
 }
 
 // buildAutomations builds clean up and the automations.
-func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
+func (dm *daemon) buildAutomations(ctx context.Context, p *parts) error {
 	capt, oplog, store, accDesk, device := p.capt, p.oplog, p.store, p.accDesk, p.device
 	bindings, keeper, prefs, web, srv, acts := p.bindings, p.keeper, p.prefs, p.web, p.srv, p.acts
 	feed, binder, starts, itemOf, plan, autopilot := p.feed, p.binder, p.starts, p.itemOf, p.plan, p.autopilot
 	limits, starter, jobOptions, ops, jobsRead, gitRows := p.limits, p.starter, p.jobOptions, p.ops, p.jobsRead, p.gitRows
 	reviews, scanner := p.reviews, p.scanner
 	cleaner := cleanup.NewCleaner(cleanup.Options{Board: p.board, Docs: feed, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
-		Runs: p.runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
+		Runs: p.runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: dm.cmds, ItemOf: itemOf, Log: dm.log})
 	repoRuns := func() map[string][]checks.CIRun {
 		out := map[string][]checks.CIRun{}
 		for _, repo := range plan().Repos {
@@ -162,7 +162,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	}
 	var memory *automation.Memory
 	var flaky *automation.Flaky
-	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
+	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: dm.log},
 		p.dbs.core, automationParts{
 			runs:    repoRuns,
 			marks:   fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
@@ -192,7 +192,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 				Start: autopilotStart(p.board, p.runbookBooks, starter),
 				Refresh: func(ctx context.Context) {
 					if err := accDesk.Refresh(ctx); err != nil {
-						c.log.Warn("automations: autopilot: read the limits", "err", err)
+						dm.log.Warn("automations: autopilot: read the limits", "err", err)
 					}
 				}},
 		})
@@ -207,7 +207,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 }
 
 // buildConductor builds the conductor runs.
-func (c *cli) buildConductor(ctx context.Context, p *parts) error {
+func (dm *daemon) buildConductor(ctx context.Context, p *parts) error {
 	cfg, data, pageSignals, reg, runner, capt := p.cfg, p.data, p.pageSignals, p.reg, p.runner, p.capt
 	rows, ciFwd, store, agentCatalog, paceBook, prefs := p.rows, p.ciFwd, p.store, p.agentCatalog, p.paceBook, p.prefs
 	srv, acts, starts, paceReg, workers := p.srv, p.acts, p.starts, p.paceReg, p.workers
@@ -217,7 +217,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 		conductRows.OnChange(r)
 		pageSignals.Changed(webserver.SignalRuns)
 	}, time.Now)
-	conducts.Log = c.log
+	conducts.Log = dm.log
 	paceReg.OnBind(paceBind{conducts}.bound)
 	// The workspace folder of a project and its GitHub links.
 	workspace := func(project string) (string, []string) {
@@ -245,12 +245,12 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 }
 
 // buildNotices builds the notices, the status light and the popover, and adds their routes.
-func (c *cli) buildNotices(ctx context.Context, p *parts) error {
+func (dm *daemon) buildNotices(ctx context.Context, p *parts) error {
 	data, rows, ciFwd, joins, store, accLedger := p.data, p.rows, p.ciFwd, p.joins, p.store, p.accLedger
 	paceBook, bindings, keeper, prefs, vledger, srv := p.paceBook, p.bindings, p.keeper, p.prefs, p.vledger, p.srv
 	snaps, artifactsDir, needsBook, needsReads, repoRuns := p.snaps, p.artifactsDir, p.needsBook, p.needsReads, p.repoRuns
 	cfg, problemSet, board, works := p.cfg, p.problemSet, p.board, p.works
-	reads := &notices.Reads{Board: board, Feed: p.feed, Plan: p.plan, Settings: prefs.book.Now, Flaky: p.flaky, Log: c.log,
+	reads := &notices.Reads{Board: board, Feed: p.feed, Plan: p.plan, Settings: prefs.book.Now, Flaky: p.flaky, Log: dm.log,
 		Tests: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }}
 	needsNow := needsBook.List
 	clients := webserver.NewNotifyClients(srv)
@@ -276,14 +276,14 @@ func (c *cli) buildNotices(ctx context.Context, p *parts) error {
 			}
 			n, err := board.Unread()
 			if err != nil {
-				c.log.Warn("status light: read the unread items", "err", err)
+				dm.log.Warn("status light: read the unread items", "err", err)
 			}
 			return n
 		},
 		Shots: func() int {
 			n, err := snaps.Waiting()
 			if err != nil {
-				c.log.Warn("status light: read the snap baskets", "err", err)
+				dm.log.Warn("status light: read the snap baskets", "err", err)
 			}
 			return n
 		},
@@ -299,14 +299,14 @@ func (c *cli) buildNotices(ctx context.Context, p *parts) error {
 		Lanes: func() []queue.QueueLane {
 			lanes, err := works.Lanes()
 			if err != nil {
-				c.log.Warn("popover: read the queue", "err", err)
+				dm.log.Warn("popover: read the queue", "err", err)
 			}
 			return lanes
 		},
 		Plans: func() int {
 			n, err := works.PlanLines()
 			if err != nil {
-				c.log.Warn("popover: read the plan suggestions", "err", err)
+				dm.log.Warn("popover: read the plan suggestions", "err", err)
 			}
 			return n
 		},
@@ -315,7 +315,7 @@ func (c *cli) buildNotices(ctx context.Context, p *parts) error {
 		Keep:     desk.Keep,
 	}, time.Now)
 
-	folders := openin.Folders{Machine: cfg.Machine(), GOOS: goruntime.GOOS, Run: c.cmds, Bindings: bindings.All,
+	folders := openin.Folders{Machine: cfg.Machine(), GOOS: goruntime.GOOS, Run: dm.cmds, Bindings: bindings.All,
 		Session: func(ctx context.Context, id string) (session.DaemonSession, bool) {
 			all := needsReads.Sessions(ctx)
 			i := slices.IndexFunc(all, func(s session.DaemonSession) bool { return s.ID == id })

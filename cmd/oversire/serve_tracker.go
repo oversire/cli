@@ -46,7 +46,7 @@ import (
 )
 
 // buildWork builds the work board, Enhance and Groom.
-func (c *cli) buildWork(ctx context.Context, p *parts) error {
+func (dm *daemon) buildWork(ctx context.Context, p *parts) error {
 	cfg, data, dbs, reg, runner, book := p.cfg, p.data, p.dbs, p.reg, p.runner, p.book
 	capt, asks, oplog, store, agentCatalog, device := p.capt, p.asks, p.oplog, p.store, p.agentCatalog, p.device
 	bindings, keeper, prefs, acts, desk, feed := p.bindings, p.keeper, p.prefs, p.acts, p.desk, p.feed
@@ -54,7 +54,7 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 	var relations *work.Relations
 	var binder *binding.Binder
 	var reads []webserver.Action
-	p.board, relations, binder, reads = openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
+	p.board, relations, binder, reads = openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: dm.log, Base: ctx,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
 			return p.poller.Refresh(ctx, r)
@@ -62,10 +62,10 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 	acts.Add(reads...)
 	enhancer := openEnhance(enhance.Options{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Relations: relations, Actions: acts, Owns: keeper.Owns,
-		Polled: polled, Log: c.log, DB: dbs.core}, oplog, device)
+		Polled: polled, Log: dm.log, DB: dbs.core}, oplog, device)
 	acts.Add(enhancer.Actions()...)
-	grooms, groomRuns := c.openGroom(groom.RunOptions{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
-		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: c.log,
+	grooms, groomRuns := dm.openGroom(groom.RunOptions{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
+		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: dm.log,
 		Busy: func(ctx context.Context, key string) bool { return p.works.Busy(ctx, key) }}, oplog, device, data, dbs.core)
 	acts.Add(grooms.Actions()...)
 	acts.Add(groomRuns.Actions()...)
@@ -74,7 +74,7 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 }
 
 // buildItemContext builds the context of an item and the work actions that read the poller.
-func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
+func (dm *daemon) buildItemContext(ctx context.Context, p *parts) error {
 	book, places, rows, oplog, store, device := p.book, p.places, p.rows, p.oplog, p.store, p.device
 	bindings, acts, relations, asked, keyOf, starts := p.bindings, p.acts, p.relations, p.asked, p.keyOf, p.starts
 	itemCtx, sessions := itemContext(views.ContextOptions{Board: p.board, Docs: p.feed, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
@@ -89,12 +89,12 @@ func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
 }
 
 // buildWebPrefs builds the web preferences, the problems and the icons.
-func (c *cli) buildWebPrefs(ctx context.Context, p *parts) error {
+func (dm *daemon) buildWebPrefs(ctx context.Context, p *parts) error {
 	cfg, data, dbs, pageSignals, updates, installer := p.cfg, p.data, p.dbs, p.pageSignals, p.updates, p.installer
 	ciFwd, isHome, store, keeper, prefs, backups := p.ciFwd, p.isHome, p.store, p.keeper, p.prefs, p.backups
 	alertReporter, srv, desk, vendorAccounts, cloudHints, stateSync := p.alertReporter, p.srv, p.desk, p.vendorAccounts, p.cloudHints, p.stateSync
 	aiClient := p.aiClient
-	prefTasks, problemSet, icons := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store,
+	prefTasks, problemSet, icons := dm.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store,
 		home: prefs, catalog: p.cat, accounts: vendorAccounts, desk: desk, poller: p.poller, cloud: cloudHints, sync: stateSync,
 		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd,
 		backup: func() string {
@@ -103,7 +103,7 @@ func (c *cli) buildWebPrefs(ctx context.Context, p *parts) error {
 			}
 			items, err := dbs.tickets.HasItems(ctx)
 			if err != nil {
-				c.log.Warn("backup: the items", "err", err)
+				dm.log.Warn("backup: the items", "err", err)
 			}
 			return backups.Status().Problem(time.Now(), items)
 		}})
@@ -256,7 +256,7 @@ func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string) 
 
 // openGroom makes the Groom writes and runs of the daemon (OVERSIRE-1286). Its journals are in db. It sets the
 // reviews, the writes and the files of o.
-func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() string, data string,
+func (dm *daemon) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() string, data string,
 	db *corestore.DB) (*groom.Groom, *groom.Runs) {
 	journal := groom.NewJournal(db, time.Now)
 	o.Reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device), time.Now)
@@ -295,14 +295,14 @@ type forwarder interface {
 }
 
 // serveWebPrefs adds the routes and gives the tasks, the problems and the icons.
-func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *webserver.IconRoutes) {
+func (dm *daemon) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *webserver.IconRoutes) {
 	self := d.cfg.Machine()
 	isHome := func() bool { _, _, home := d.store.MirrorHome(); return home }
-	if c.logBook != nil {
-		if err := c.logBook.Keep(filepath.Join(d.data, "logs")); err != nil {
-			c.log.Warn("logs: no file", "err", err)
+	if dm.logBook != nil {
+		if err := dm.logBook.Keep(filepath.Join(d.data, "logs")); err != nil {
+			dm.log.Warn("logs: no file", "err", err)
 		}
-		d.srv.Handle(webserver.LogRoutes(c.logBook, c.env("OVERSIRE_LOG_LEVEL") != "", c.saveLogLevel)...)
+		d.srv.Handle(webserver.LogRoutes(dm.logBook, dm.env("OVERSIRE_LOG_LEVEL") != "", dm.saveLogLevel)...)
 	}
 
 	set := problems.NewSet(
@@ -350,7 +350,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 	d.srv.Handle(webserver.ProblemRoutes(set)...)
 
 	icons := icon.NewBook(icon.Options{
-		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Fetcher: webimage.New(), Log: c.log,
+		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: dm.cmds, Fetcher: webimage.New(), Log: dm.log,
 		Hosts: func(ref session.ProjectRef) (out []string) {
 			for _, r := range d.accounts.List() {
 				if r.Account != ref.Account {
@@ -370,8 +370,8 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 		Changed: func() { d.signals.Changed(webserver.SignalLooks) },
 	})
 	if isHome() {
-		if err := icons.ImportUploads(filepath.Join(c.paths.Dir, "icons")); err != nil {
-			c.log.Warn("project icons: import the uploads of the app", "err", err)
+		if err := icons.ImportUploads(filepath.Join(dm.paths.Dir, "icons")); err != nil {
+			dm.log.Warn("project icons: import the uploads of the app", "err", err)
 		}
 	}
 	iconRoutes := webserver.NewIconRoutes(icons)
@@ -386,11 +386,11 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 }
 
 // saveLogLevel keeps the log level in the config.
-func (c *cli) saveLogLevel(level string) error {
-	cfg, _, err := c.paths.LoadConfig()
+func (dm *daemon) saveLogLevel(level string) error {
+	cfg, _, err := dm.paths.LoadConfig()
 	if err != nil {
 		return err
 	}
 	cfg.Log = &config.LogConfig{Level: level}
-	return c.paths.SaveConfig(cfg)
+	return dm.paths.SaveConfig(cfg)
 }

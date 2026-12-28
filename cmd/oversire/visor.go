@@ -111,17 +111,17 @@ type localSessions struct {
 	log    *slog.Logger
 }
 
-func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, reps *reports) (*localSessions, error) {
+func (dm *daemon) openSessions(ctx context.Context, cfg config.Config, data string, reps *reports) (*localSessions, error) {
 	home := filepath.Join(data, "visor")
 	sock := filepath.Join(home, "visor.sock")
-	l := &localSessions{sock: sock, log: c.log}
+	l := &localSessions{sock: sock, log: dm.log}
 	var backends []agentvisor.Backend
-	if exe, ok := c.findOrca(); ok {
+	if exe, ok := dm.findOrca(); ok {
 		// The backend follows the Orca sessions of the visor and adopts the agents that the user starts in Orca.
 		l.gate = orca.NewPollGate(vorca.ExecRunner{}, time.Now)
 		b, err := vorca.New(vorca.Options{
 			CLI: vorca.NewCLI(exe, l.gate), Dir: filepath.Join(home, "orca"), Poll: orcaPoll, Discover: true,
-			Logger: c.log.With("source", "visor-orca"),
+			Logger: dm.log.With("source", "visor-orca"),
 			OnPoll: func() {
 				if f := l.polled.Load(); f != nil {
 					(*f)()
@@ -136,11 +136,11 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 	v, err := agentvisor.New(ctx, agentvisor.Options{
 		Home: home, Client: "oversire", ClientVersion: version, Build: version, Socket: sock,
 		Backends:      backends,
-		HolderCommand: []string{c.exe, "visor", "hold"},
-		HookCommand:   []string{c.exe, "visor", "--home", home, "hook"},
+		HolderCommand: []string{dm.exe, "visor", "hold"},
+		HookCommand:   []string{dm.exe, "visor", "--home", home, "hook"},
 		// A handover runs the agent CLI in a terminal: claude and codex resume there.
 		TerminalCommand: visor.TerminalCommand,
-		Logger:          c.log.With("source", "visor"),
+		Logger:          dm.log.With("source", "visor"),
 		// The daemon updates itself. A visor upgrade must not replace it.
 		Exec: func(string, []string, []string) error {
 			return errors.New("The oversire daemon updates itself. Use oversire update.")
@@ -150,7 +150,7 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 		return nil, err
 	}
 	l.visor = v
-	l.rt = visor.New(visor.Options{Runner: cfg.Device, DataDir: data, Slots: cfg.Sessions()}, v, c.cmds, reps)
+	l.rt = visor.New(visor.Options{Runner: cfg.Device, DataDir: data, Slots: cfg.Sessions()}, v, dm.cmds, reps)
 	return l, nil
 }
 

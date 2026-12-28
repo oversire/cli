@@ -34,7 +34,7 @@ import (
 )
 
 // buildStarts builds the launch desk, the snaps and the question board.
-func (c *cli) buildStarts(ctx context.Context, p *parts) error {
+func (dm *daemon) buildStarts(ctx context.Context, p *parts) error {
 	cfg, data, book, capt, places, ciFwd := p.cfg, p.data, p.book, p.capt, p.places, p.ciFwd
 	oplog, store, agentCatalog, device, bindings, prefs := p.oplog, p.store, p.agentCatalog, p.device, p.bindings, p.prefs
 	srv, acts, desk, binder := p.srv, p.acts, p.desk, p.binder
@@ -63,7 +63,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 }
 
 // buildRunbooks builds the runbook definitions.
-func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
+func (dm *daemon) buildRunbooks(ctx context.Context, p *parts) error {
 	cfg, reg, capt, accDefs, agentCatalog, prefs := p.cfg, p.reg, p.capt, p.accDefs, p.agentCatalog, p.prefs
 	acts := p.acts
 	var projectActions []webserver.Action
@@ -75,7 +75,7 @@ func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
 }
 
 // buildRunbookRuns builds the runs of the runbooks and the plan view.
-func (c *cli) buildRunbookRuns(ctx context.Context, p *parts) error {
+func (dm *daemon) buildRunbookRuns(ctx context.Context, p *parts) error {
 	book, asks, store, acts, relations, starts := p.book, p.asks, p.store, p.acts, p.relations, p.starts
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: p.board, Books: p.runbookBooks})
 	p.runs = runbook.NewRuns(store, starter, p.runbookBooks)
@@ -87,15 +87,15 @@ func (c *cli) buildRunbookRuns(ctx context.Context, p *parts) error {
 }
 
 // buildRunners builds the direct orders, the runbook engine, the workers and the pace.
-func (c *cli) buildRunners(ctx context.Context, p *parts) error {
+func (dm *daemon) buildRunners(ctx context.Context, p *parts) error {
 	cfg, data, pageSignals, reg, reports, runner := p.cfg, p.data, p.pageSignals, p.reg, p.reports, p.runner
 	book, capt, accBook, apStore, ingest, res := p.book, p.capt, p.accBook, p.apStore, p.ingest, p.res
 	store, paceBook, bindings, srv := p.store, p.paceBook, p.bindings, p.srv
 	direct := webserver.NewDirectOrders(runner, time.Now, func() string { _, home := store.Info(); return home })
-	direct.Log = c.log
+	direct.Log = dm.log
 	srv.Handle(direct.Routes()...)
 	claims := webserver.NewClaimRoutes(runner, orders.NewClaimRows(capt).OnClaim)
-	claims.Log = c.log
+	claims.Log = dm.log
 	srv.Handle(claims.Routes()...)
 	reports.add(book)
 	reports.add(direct)
@@ -105,26 +105,26 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 		pageSignals.Changed(webserver.SignalRuns)
 		p.auto.Wake()
 	}, time.Now)
-	p.runbooks.Log = c.log
+	p.runbooks.Log = dm.log
 	p.runbooks.Groups = bindings.GroupPath
 	stepRoutes := webserver.NewRunbookRuns(p.runbooks, func() string { _, home := store.Info(); return home }).Routes()
 	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
 	workerStore := worker.NewStore(p.dbs.core)
-	workers := worker.NewEngine(workerStore, book, reg, review.NewGit(c.cmds), runner, reg, worker.NewRows(capt).OnChange, time.Now).
+	workers := worker.NewEngine(workerStore, book, reg, review.NewGit(dm.cmds), runner, reg, worker.NewRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, webserver.PaceHomeReader(nil), capt))
-	workers.Log = c.log
+	workers.Log = dm.log
 	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
 	paceReg := pace.NewRegistry(paceBook, p.dbs.core, book, paceRecords{workerStore}, paceRuns{p.runbooks}, time.Now)
-	paceReg.Log = c.log
+	paceReg.Log = dm.log
 	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
-	paceGate.Log = c.log
+	paceGate.Log = dm.log
 	ingest.WithPace(paceGate)
 	srv.Handle(webserver.PaceGateRoutes(paceGate)...)
 	// The park and the wake of the paced work (OVERSIRE-1148).
-	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, paceWorkers{workers}, review.NewGit(c.cmds), capt,
+	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, paceWorkers{workers}, review.NewGit(dm.cmds), capt,
 		func() session.AfterLimitSettings { return apStore.Get().LimitResume() }, time.Now)
-	paceWake.Log = c.log
+	paceWake.Log = dm.log
 	ingest.AlsoTo(paceWake)
 	srv.Handle(webserver.PaceWaitRoutes(paceWake)...)
 	p.workers, p.paceReg, p.paceGate, p.paceWake = workers, paceReg, paceGate, paceWake

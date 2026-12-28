@@ -129,7 +129,7 @@ func (f *dataFiles) close() error {
 }
 
 // buildTickets builds the tickets of the home.
-func (c *cli) buildTickets(ctx context.Context, p *parts) error {
+func (dm *daemon) buildTickets(ctx context.Context, p *parts) error {
 	dbs := p.dbs
 	tickets := webserver.NewTicketHome(dbs.tickets)
 	p.tickets = tickets

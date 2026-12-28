@@ -2,16 +2,20 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 
 	goruntime "runtime"
 	"slices"
@@ -26,7 +30,7 @@ import (
 )
 
 // buildWebBase builds the web base of the links.
-func (c *cli) buildWebBase(ctx context.Context, p *parts) error {
+func (dm *daemon) buildWebBase(ctx context.Context, p *parts) error {
 	serveCfg, tailnet := p.serveCfg, p.tailnet
 	web := fleet.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 	p.web = web
@@ -34,7 +38,7 @@ func (c *cli) buildWebBase(ctx context.Context, p *parts) error {
 }
 
 // buildServer builds the server, its stream, the browsers and HTTPS. It drains the event spool.
-func (c *cli) buildServer(ctx context.Context, p *parts) error {
+func (dm *daemon) buildServer(ctx context.Context, p *parts) error {
 	cfg, data, hubHealth, pageSignals, reg, serveCfg := p.cfg, p.data, p.hubHealth, p.pageSignals, p.reg, p.serveCfg
 	updates, book, hints, rows, ingest, installer := p.updates, p.book, p.hints, p.rows, p.ingest, p.installer
 	watcher, joins, store, syncer, tailnet, web := p.watcher, p.joins, p.store, p.syncer, p.tailnet, p.web
@@ -52,18 +56,18 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 		return d
 	}
 	srv := webserver.NewServer(serveCfg, info, webserver.Devices{DeviceRoster: store}, hints, book, ingest)
-	srv.Log, srv.Names = c.log, web.Hosts
+	srv.Log, srv.Names = dm.log, web.Hosts
 	srv.Stream = webserver.NewStream(rows.Log(), pageSignals, version)
-	srv.Handle(webserver.WebReportRoute(webserver.NewReportBook(c.log, srv.RoutePattern, time.Now)))
-	if c.logBook != nil {
-		srv.Handle(webserver.TraceRoute(c.logBook, rows.Log()))
+	srv.Handle(webserver.WebReportRoute(webserver.NewReportBook(dm.log, srv.RoutePattern, time.Now)))
+	if dm.logBook != nil {
+		srv.Handle(webserver.TraceRoute(dm.logBook, rows.Log()))
 	}
 	// The drain publishes to srv, so it comes after srv.
 	eventSpool := event.NewSpool(event.SpoolPath(data))
 	if n, err := eventSpool.Drain(ctx, rows); err != nil {
-		c.log.Warn("events: spool", "err", err)
+		dm.log.Warn("events: spool", "err", err)
 	} else if n > 0 {
-		c.log.Info("events: read the spool", "rows", n)
+		dm.log.Info("events: read the spool", "rows", n)
 	}
 	srv.Health = func() webserver.HealthSources {
 		return webserver.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
@@ -72,20 +76,20 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []webserver.Peer) any {
 		return fleet.Discover(ctx, syncer, peers, func(i notify.DaemonInfo) string { return i.Machine })
 	})...)
-	browsers := webserver.NewWebSessions(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+	browsers := webserver.NewWebSessions(filepath.Join(dm.paths.Dir, "web-sessions.json"), struct {
 		*fleet.Roster
 		*fleet.Joins
 		*fleet.Syncer
-	}{store, joins, syncer}, srv, srv.Stream, c.log, time.Now)
+	}{store, joins, syncer}, srv, srv.Stream, dm.log, time.Now)
 	srv.Browsers = browsers
-	https := webserver.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
+	https := webserver.NewHTTPS(dm.paths, tailnet, srv, serveCfg.ListenPort(), dm.log)
 	srv.Handle(browsers.Routes(https)...)
 	p.srv, p.eventSpool, p.browsers, p.https = srv, eventSpool, browsers, https
 	return nil
 }
 
 // buildRoutes builds the routes of the parts that come before the server.
-func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
+func (dm *daemon) buildRoutes(ctx context.Context, p *parts) error {
 	pageSignals, capt, rows, usageCapture, apStore, asks := p.pageSignals, p.capt, p.rows, p.usageCapture, p.apStore, p.asks
 	kg, res, ciFwd, store, accDefs, accDesk := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accDesk
 	agentCatalog, paceBook, paceSettings, secretHome, selfMachine, eventRoutes := p.agentCatalog, p.paceBook, p.paceSettings, p.secretHome, p.selfMachine, p.eventRoutes
@@ -104,7 +108,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(p.usageRoutes.Routes(webserver.NewRowForward(store, &http.Client{Timeout: 30 * time.Second}))...)
 	srv.Handle(webserver.SpanReportRoutes(usageCapture)...)
-	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair, hub.NewReports)
+	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{dm.paths, dm.secrets}, hub.Pair, hub.NewReports)
 	srv.Handle(webserver.AlertRoutes(alertPairing)...)
 	leases.OnChange = func(l fleet.Lease) {
 		keeper.Changed(l)
@@ -123,7 +127,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 }
 
 // buildActions builds the table of actions.
-func (c *cli) buildActions(ctx context.Context, p *parts) error {
+func (dm *daemon) buildActions(ctx context.Context, p *parts) error {
 	cfg, capt, noHome, store, accDefs, accDesk := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accDesk
 	agentCatalog, selfMachine, pricesBook, keeper, prefs := p.agentCatalog, p.selfMachine, p.pricesBook, p.keeper, p.prefs
 	backups, srv, importer := p.backups, p.srv, p.importer
@@ -133,7 +137,7 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := webserver.NewActionBook(webserver.ActionOptions{Keeper: keeper, Home: webserver.NewActionForward(store, &http.Client{Transport: homeTransport}),
-		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
+		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: dm.log, Human: capt.Human()})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importer, pricesBook, p.usageRoutes)
 	acts.Add(webserver.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
@@ -156,4 +160,39 @@ func hookHealth(st []session.HarnessHooks) string {
 		return "live"
 	}
 	return "off"
+}
+
+// hubCredentials keeps the hub credential of the daemon in the config and the secret store (alerts.Credentials).
+// It reads the config at each call, so a credential of `oversire hub pair` applies with no restart.
+type hubCredentials struct {
+	paths   config.Paths
+	secrets *secret.Store
+}
+
+func (h hubCredentials) Load(ctx context.Context) (hub, device, token string, ok bool) {
+	cfg, _, err := h.paths.LoadConfig()
+	if err != nil || !cfg.Paired() || cfg.Hub == "" {
+		return "", "", "", false
+	}
+	token, err = h.secrets.Get(ctx, cfg.Device)
+	if err != nil || token == "" {
+		return "", "", "", false
+	}
+	return cfg.Hub, cfg.Device, token, true
+}
+
+// Save stores the token and sets the hub and the device. The roles and the machine name do not change.
+func (h hubCredentials) Save(ctx context.Context, hub string, r vendors.PairResult) error {
+	cfg, _, err := h.paths.LoadConfig()
+	if err != nil {
+		return err
+	}
+	if cfg.Device != "" && cfg.Device != r.DeviceID {
+		h.secrets.Delete(ctx, cfg.Device)
+	}
+	if err := h.secrets.Set(ctx, r.DeviceID, r.Token); err != nil {
+		return fmt.Errorf("store the token: %w", err)
+	}
+	cfg.Hub, cfg.Device = hub, r.DeviceID
+	return h.paths.SaveConfig(cfg)
 }

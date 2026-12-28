@@ -50,7 +50,7 @@ func TestBackupCommand(t *testing.T) {
 		}
 	}
 	pin("before")
-	backups := c.openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now)
+	backups := openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now, c.log)
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(webserver.SettingsActions(book)...)
 	acts.Add(backupActions(backups)...)
