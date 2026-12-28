@@ -156,7 +156,7 @@ func TestStartRefusesABadTab(t *testing.T) {
 		}
 	}
 	// The engine refuses the start and tells the problems.
-	g := newRig(t, "")
+	g := newRig(t)
 	_, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: agents, Place: PlaceTab})
 	var e *Error
 	if !errors.As(err, &e) || e.Kind != app.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "place tab needs a tab." {
@@ -213,7 +213,7 @@ func TestStartRefusesRuntimeAgentWithCommand(t *testing.T) {
 		t.Fatalf("an OverSire agent with a command is valid: %+v", got)
 	}
 	// The engine refuses the start and tells the problem.
-	g := newRig(t, "")
+	g := newRig(t)
 	a = ok
 	set["command"](&a)
 	_, err := g.e.Start(context.Background(), start(a))

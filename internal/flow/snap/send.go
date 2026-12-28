@@ -208,12 +208,19 @@ func (s *sending) files(yield func(picture) error) error {
 }
 
 // upload adds the files to the item of the basket. A basket that misses files stays partial, and a second send uploads
-// only those.
+// only those. A partial basket with no list of missing files misses all of them.
 func (s *sending) upload(ctx context.Context, summary string) (string, error) {
+	// The item exists: keep the target now, so that a send that stops here makes no second item.
+	if s.r.State == SnapOpen {
+		s.r.State = SnapPartial
+		if err := s.save(); err != nil {
+			return "", err
+		}
+	}
 	var missing []string
 	var cause error
 	err := s.files(func(f picture) error {
-		if s.r.State == SnapPartial && !slices.Contains(s.r.Missing, f.name) {
+		if len(s.r.Missing) > 0 && !slices.Contains(s.r.Missing, f.name) {
 			return nil
 		}
 		err := s.b.o.Acts.Invoke(ctx, s.who, "item.attach", map[string]any{"key": s.r.Key, "name": f.name, "data": f.data,
@@ -259,17 +266,20 @@ func (s *sending) session(ctx context.Context, id string) (string, error) {
 	return "Sent " + shots(len(s.r.Shots)) + " to the session.", s.done(ctx, nil)
 }
 
-// done keeps where the basket went, and writes the row of the first send.
+func (s *sending) save() error {
+	s.b.mu.Lock()
+	defer s.b.mu.Unlock()
+	return s.b.save(&s.r)
+}
+
+// done keeps where the basket went, and writes the row of the first send that ends.
 func (s *sending) done(ctx context.Context, missing []string) error {
-	first, now := s.r.State == SnapOpen, s.b.o.Now().UTC().Truncate(time.Second)
+	first, now := s.r.SentAt == nil, s.b.o.Now().UTC().Truncate(time.Second)
 	s.r.State, s.r.Missing, s.r.SentAt = SnapSent, missing, &now
 	if len(missing) > 0 {
 		s.r.State = SnapPartial
 	}
-	s.b.mu.Lock()
-	err := s.b.save(&s.r)
-	s.b.mu.Unlock()
-	if err != nil || !first {
+	if err := s.save(); err != nil || !first {
 		return err
 	}
 	target := map[settings.SnapTarget]string{settings.SnapToIntake: "a new ticket", settings.SnapToAgent: "a new ticket with an agent",
