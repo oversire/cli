@@ -99,7 +99,11 @@ func TestSearch(t *testing.T) {
 			if err := r.docs.PutRuns(t.Context(), "fake/app", []wire.CIRun{{ID: "7", DisplayTitle: "Paint the door", Status: "completed", Conclusion: "failure"}}); err != nil {
 				t.Fatal(err)
 			}
-			r.book.Add(views.NewSearch(r.board, r.docs, repos{providertest.NewFakeCI(), host}, session(), 50*time.Millisecond).Actions()...)
+			wait := time.Minute // the other sources answer, also on a busy machine
+			if tc.name == "a slow source" {
+				wait = 50 * time.Millisecond
+			}
+			r.book.Add(views.NewSearch(r.board, r.docs, repos{providertest.NewFakeCI(), host}, session(), wait).Actions()...)
 			res, data := r.call("search.all", tc.args)
 			if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)

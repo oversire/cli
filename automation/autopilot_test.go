@@ -37,7 +37,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
+	trackersource "github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -448,7 +448,7 @@ func (r *pilotRig) state(key string) string {
 func TestAutopilotHoldsOnOtherProject(t *testing.T) {
 	r := newPilotRig(t, false)
 	app := provider.Project{Identifier: "APP", Title: "App", Ref: wire.ProjectRef{Account: r.p.Account, ID: "p2", Key: "APP"}}
-	r.must(r.docs.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: r.now,
+	r.must(r.docs.PutProject(t.Context(), trackersource.TrackerRead{Summary: app, FetchedAt: r.now,
 		StatusOptions: []provider.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}},
 		Items:         []provider.Item{{ID: "a1", Key: "APP-1", Title: "Blocker", StatusOptionID: "todo"}}}, nil))
 	r.board.Changed()

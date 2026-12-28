@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -19,13 +20,13 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
+	trackersource "github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -181,36 +182,38 @@ type source interface {
 }
 
 type rig struct {
-	t         *testing.T
-	f         *tracker
-	src       source
-	p         wire.ProjectRef
-	board     *work.Board
-	docs      *docs.Book
-	settings  *settings.Book
-	writer    *session.Writer
-	rows      *rows
-	app, data string
-	now       time.Time
-	since     time.Time
-	owns      bool
-	oplog     *fleet.Records
-	vendor    *vendors
-	bindings  *binding.Index
-	binds     *binding.Binder
+	t        *testing.T
+	f        *tracker
+	src      source
+	p        wire.ProjectRef
+	board    *work.Board
+	docs     *poll.Book
+	settings *settings.Book
+	writer   *session.Writer
+	rows     *rows
+	data     string
+	now      time.Time
+	since    time.Time
+	owns     bool
+	oplog    *fleet.Records
+	vendor   *vendors
+	db       *corestore.DB // core.db, with the memory of the jobs
+	bindings *binding.Index
+	binds    *binding.Binder
 }
 
 // newRig has the fake project. FAKE-1 is in progress and has the open sub-item FAKE-3.
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &rig{t: t, rows: &rows{}, app: filepath.Join(dir, "app"), data: filepath.Join(dir, "data"), owns: true,
+	r := &rig{t: t, rows: &rows{}, data: filepath.Join(dir, "data"), owns: true,
 		now: time.Date(2026, 10, 1, 11, 0, 0, 0, time.UTC), since: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)}
 	clock := func() time.Time { return r.now }
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), clock)
+	r.db = fleettest.DB(t, dir)
+	oplog := fleet.NewRecords(r.db, webserver.RecordShapes(), clock)
 	r.oplog = oplog
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noSettingsRows{}})
 	r.must(err)
@@ -223,7 +226,7 @@ func newRig(t *testing.T) *rig {
 	r.status("i1", "doing")
 	_, err = r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "A part", Status: "todo", Parent: "i1"})
 	r.must(err)
-	r.docs = docs.New(docs.Config{DB: m, Now: clock})
+	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.vendor = &vendors{r.f}
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,
@@ -263,7 +266,7 @@ func (r *rig) poll() {
 	r.must(err)
 	epics, err := r.src.Epics(ctx, r.p)
 	r.must(err)
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index,
+	r.must(r.docs.PutProject(ctx, trackersource.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index,
 		Epics: epics, FetchedAt: r.now}, nil))
 	r.board.Changed()
 }
@@ -292,31 +295,31 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 	return home, parent, ids
 }
 
-// deps are new for each call, as after a restart: the memory is in its files.
+// deps are new for each call, as after a restart: the memory is in core.db.
 func (r *rig) deps() automation.Deps {
 	return automation.Deps{Board: r.board, Since: func() time.Time { return r.since }, Settings: r.settings,
-		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), automation.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
+		Memory: automation.NewMemory(r.db),
 		Owns:   func() bool { return r.owns }, Now: func() time.Time { return r.now }, Log: slog.Default()}
 }
 
-// appFile writes a file of the app, with a time that is later than the take before.
-func (r *rig) appFile(name, body string, age time.Duration) {
-	r.t.Helper()
-	path := filepath.Join(r.app, name)
-	r.must(os.MkdirAll(r.app, 0o700))
-	r.must(os.WriteFile(path, []byte(body), 0o600))
-	at := time.Now().Add(-age)
-	r.must(os.Chtimes(path, at, at))
+// lose removes the memory of a job, as on a new home.
+func (r *rig) lose(job string) error {
+	return r.db.Docs("flow.jobs").Delete(r.t.Context(), job)
 }
 
-// lose removes a memory file, as on a new home.
-func (r *rig) lose(name string) error {
-	return os.Remove(filepath.Join(r.data, "automation", name+".json"))
-}
-
-func (r *rig) memory(name string) string {
-	data, _ := os.ReadFile(filepath.Join(r.data, "automation", name+".json"))
+// memory gives the memory of a job; "" for none and for a damaged one.
+func (r *rig) memory(job string) string {
+	var data json.RawMessage
+	_, _ = r.db.Docs("flow.jobs").Get(r.t.Context(), job, &data)
 	return string(data)
+}
+
+// oldFile writes the memory file of a job as an old daemon did, then starts the daemon of now.
+func (r *rig) oldFile(job, body string) {
+	r.t.Helper()
+	r.must(os.MkdirAll(filepath.Join(r.data, "automation"), 0o700))
+	r.must(os.WriteFile(filepath.Join(r.data, "automation", job+".json"), []byte(body), 0o600))
+	r.must(automation.MoveState(r.t.Context(), r.data, r.db))
 }
 
 func (r *rig) eventRows() []wire.EventDraft {
@@ -335,8 +338,6 @@ func TestParentGuard(t *testing.T) {
 		r.poll()
 		return look(r)
 	}
-	// apple is a date of a file of the app: the seconds since 2001. This one is 2026-09-30.
-	const apple = "812419200"
 	for _, c := range []struct {
 		name             string
 		run              func(r *rig) error
@@ -400,29 +401,18 @@ func TestParentGuard(t *testing.T) {
 			r.f.fail = provider.Transport(context.DeadlineExceeded)
 			return closeIt(r)
 		}},
-		{name: "the old file of the app gives the last open state", status: "todo", writes: 1, comments: 1, marks: []string{"i1"}, run: func(r *rig) error {
-			r.appFile("parent-guard.json", `{"lastOpen":{"i1":"todo"},"reopened":{}}`, 0)
+		{name: "a reopen of the old daemon does not come again after the copy", status: "done", marks: []string{"i1"}, run: func(r *rig) error {
+			r.oldFile("guard", "{\n  \"lastOpen\": {\"i1\": \"doing\"},\n  \"reopened\": {\"i1\": \"2026-10-01T10:00:00Z\"}\n}\n")
 			r.status("i1", "done")
 			r.poll()
-			return look(r)
-		}},
-		{name: "a mark of the app", status: "done", marks: []string{"i1"}, run: func(r *rig) error {
-			r.appFile("parent-guard.json", `{"reopened":{"i1":`+apple+`}}`, 0)
-			return closeIt(r)
-		}},
-		{name: "a newer file of the app after a roll back adds its marks and removes none", status: "doing", writes: 1, comments: 1, marks: []string{"i1", "i9"}, run: func(r *rig) error {
-			r.appFile("parent-guard.json", `{}`, time.Hour)
-			r.must(closeIt(r))
-			r.appFile("parent-guard.json", `{"reopened":{"i9":`+apple+`}}`, 0)
 			return look(r)
 		}},
 		{name: "a bad memory file stops the job", status: "done", fails: true, run: func(r *rig) error {
-			r.must(os.MkdirAll(filepath.Join(r.data, "automation"), 0o700))
-			r.must(os.WriteFile(filepath.Join(r.data, "automation", "guard.json"), []byte("{"), 0o600))
+			r.oldFile("guard", "{")
 			r.status("i1", "done")
 			r.poll()
 			err := look(r)
-			if err == nil || !strings.Contains(err.Error(), "guard.json") {
+			if err == nil || !strings.Contains(err.Error(), "the job guard") {
 				r.t.Errorf("error: %v", err)
 			}
 			return err
@@ -550,8 +540,8 @@ func TestEpicClose(t *testing.T) {
 			r.f.fail = provider.Transport(context.DeadlineExceeded)
 			return ready(r)
 		}},
-		{name: "a mark of the app", state: provider.EpicActive, marked: true, run: func(r *rig, e provider.Epic) error {
-			r.appFile("epic-autoclose.json", `{"closed":{"`+r.p.StoreKey()+`/`+e.ID+`":812419200}}`, 0)
+		{name: "a close of the old daemon does not come again after the copy", state: provider.EpicActive, marked: true, run: func(r *rig, e provider.Epic) error {
+			r.oldFile("epics", `{"closed":{"`+r.p.StoreKey()+`/`+e.ID+`":"2026-10-01T10:00:00Z"}}`)
 			return ready(r)
 		}},
 	} {

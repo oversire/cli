@@ -29,7 +29,7 @@ type Vendors interface {
 	Emitted(vendor, kind string) bool
 }
 
-// Docs gives the loaded projects and their activity (docs.Book).
+// Docs gives the loaded projects and their activity (poll.Book).
 type Docs interface {
 	Snapshot(key string) (source.ProjectSnapshot, bool)
 	ProjectRefs() ([]session.ProjectRef, error)

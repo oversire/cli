@@ -22,17 +22,22 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/flow/worker"
+	"github.com/oversire/cli/internal/notify/alerts"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/internal/tracker/enhance"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 )
 
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
@@ -60,7 +65,7 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 		return nil, err
 	}
 	// The docs are a copy of vendor data: the daemon reads them again, so it starts also when the copy fails.
-	if err := docs.MoveState(ctx, data, f.telemetry); err != nil {
+	if err := poll.MoveState(ctx, data, f.telemetry); err != nil {
 		log.Warn("docs: copy of the old feed", "err", err)
 	}
 	// A lost offset or tie state costs one more read or pass, and the row ids drop the repeats. So the daemon starts
@@ -87,7 +92,8 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
 		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
-		artifact.MoveState, session.MoveState, worker.MoveState, paceState, runbook.MoveState, snap.MoveState,
+		artifact.MoveState, session.MoveState, worker.MoveState, paceState, enhance.MoveState, groom.MoveState,
+		automation.MoveState, conduct.MoveState, alerts.MoveState, runbook.MoveState, snap.MoveState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err

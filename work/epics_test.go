@@ -14,11 +14,11 @@ import (
 	"time"
 
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -73,7 +73,7 @@ func (t *relTracker) asked(who string) (n int) {
 type planRig struct {
 	rig
 	tracker *relTracker
-	docs    *docs.Book
+	docs    *poll.Book
 	board   *work.Board
 	rel     *work.Relations
 	path    string
@@ -94,7 +94,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	}
 	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
 		path: filepath.Join(dir, "relations.json")}
-	r.docs = docs.New(docs.Config{DB: m, Now: now, Changed: func() {
+	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: now, Changed: func() {
 		if r.board != nil {
 			r.board.Changed()
 		}
@@ -106,8 +106,8 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	r.rig = rig{t: t, book: book, settings: set}
 	for _, file := range files {
 		var data struct {
-			Projects  []poll.TrackerRead  `json:"projects"`
-			BlockedBy map[string][]string `json:"blockedBy"`
+			Projects  []source.TrackerRead `json:"projects"`
+			BlockedBy map[string][]string  `json:"blockedBy"`
 		}
 		raw, err := os.ReadFile(filepath.Join("testdata", file))
 		if err == nil {
@@ -126,7 +126,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	return r
 }
 
-func (r *planRig) put(p poll.TrackerRead) {
+func (r *planRig) put(p source.TrackerRead) {
 	r.t.Helper()
 	if err := r.docs.PutProject(r.t.Context(), p, nil); err != nil {
 		r.t.Fatal(err)
@@ -305,9 +305,9 @@ func TestRelations(t *testing.T) {
 	for n := 1; n <= count; n++ {
 		keys = append(keys, key(n))
 	}
-	project := func(changed time.Time) poll.TrackerRead {
+	project := func(changed time.Time) source.TrackerRead {
 		ref := wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}
-		read := poll.TrackerRead{Summary: provider.Project{Ref: ref, Identifier: "FAKE"}, FetchedAt: time.Now(),
+		read := source.TrackerRead{Summary: provider.Project{Ref: ref, Identifier: "FAKE"}, FetchedAt: time.Now(),
 			StatusOptions: []provider.StatusOption{{ID: "todo", Group: "unstarted"}, {ID: "done", Group: "completed"}}}
 		for n := 1; n <= count+1; n++ {
 			i := provider.Item{ID: key(n), Key: key(n), StatusOptionID: "todo", UpdatedAt: changed}

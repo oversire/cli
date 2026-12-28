@@ -19,6 +19,7 @@ import (
 // countRunner counts the git calls and the most calls at the same time.
 type countRunner struct {
 	delay     time.Duration
+	hold      chan struct{} // when set, a call waits until it closes
 	calls     atomic.Int64
 	now, most atomic.Int64
 }
@@ -34,6 +35,9 @@ func (c *countRunner) Run(ctx context.Context, exe string, args []string, stdin 
 		}
 	}
 	time.Sleep(c.delay)
+	if c.hold != nil {
+		<-c.hold
+	}
 	return proc.Local{}.Run(ctx, exe, args, stdin)
 }
 
@@ -243,14 +247,14 @@ func TestCacheReadWaitIsBounded(t *testing.T) {
 	w.Commit(wt, "More", map[string]string{"more.go": "package lib\n"})
 	g2 := w.Group("app-2", "app")
 	w.Commit(filepath.Join(g2, "app"), "Work", map[string]string{"two.go": "package lib\n"})
-	run.delay = 200 * time.Millisecond
+	run.hold = make(chan struct{})
+	release := sync.OnceFunc(func() { close(run.hold) })
+	defer release()
+	time.AfterFunc(30*time.Second, release) // a read with no limit then gives the new state and fails
 	r.cache.readWait = 20 * time.Millisecond
 
-	start := time.Now()
 	s := list(t, r)
-	if d := time.Since(start); d > 150*time.Millisecond {
-		t.Fatalf("the read took %s", d)
-	}
+	release()
 	if len(s) != 1 || s[0].Repos[0].Ahead != 1 {
 		t.Fatalf("the first read must give the kept state and skip the new group: %+v", s)
 	}

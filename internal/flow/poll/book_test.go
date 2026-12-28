@@ -1,4 +1,4 @@
-package docs_test
+package poll_test
 
 import (
 	"context"
@@ -15,19 +15,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 type rig struct {
 	t      *testing.T
 	store  *store.DB
-	book   *docs.Book
+	book   *poll.Book
 	frames int        // the changes that the book told
 	seen   func()     // runs at each of them
 	mu     sync.Mutex // the keepers write at the same time
@@ -42,7 +43,7 @@ func newRig(t *testing.T, now func() time.Time) *rig {
 	}
 	t.Cleanup(func() { db.Close() })
 	r := &rig{t: t, store: db, seen: func() {}}
-	r.book = docs.New(docs.Config{DB: db, Now: now, Changed: func() {
+	r.book = poll.NewBook(poll.BookConfig{DB: db, Now: now, Changed: func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.frames++
@@ -74,8 +75,8 @@ func (r *rig) ids(kind string) []string {
 	return out
 }
 
-func items(ids ...string) []provider.Item {
-	out := []provider.Item{}
+func items(ids ...string) []source.Item {
+	out := []source.Item{}
 	for _, id := range ids {
 		i := bare
 		i.ID = id
@@ -88,7 +89,7 @@ func TestPutProjectOrder(t *testing.T) {
 	ctx := context.Background()
 	now := at
 	r := newRig(t, func() time.Time { return now })
-	read := poll.TrackerRead{Summary: proj, FetchedAt: at, HasPriority: true, Me: wire.PersonRef{ID: "u1", Name: "ann"}}
+	read := source.TrackerRead{Summary: proj, FetchedAt: at, HasPriority: true, Me: vendors.PersonRef{ID: "u1", Name: "ann"}}
 	for n := range 1200 {
 		read.Items = append(read.Items, items(fmt.Sprintf("i%04d", n))...)
 	}
@@ -105,17 +106,17 @@ func TestPutProjectOrder(t *testing.T) {
 	}
 	var states []state
 	r.seen = func() {
-		s, ok := body[docs.ProjectSnapshot](r, "tracker.project", ref.StoreKey())
+		s, ok := body[source.ProjectSnapshot](r, "tracker.project", ref.StoreKey())
 		states = append(states, state{ok && s.FetchedAt.Equal(read.FetchedAt), len(r.ids("tracker.item"))})
 	}
 	put()
 	if want := []state{{false, 201}, {false, 701}, {true, 1200}}; !slices.Equal(states, want) {
 		t.Fatalf("first read: %v", states)
 	}
-	read.FetchedAt, read.Me = at.Add(time.Minute), wire.PersonRef{}
+	read.FetchedAt, read.Me = at.Add(time.Minute), vendors.PersonRef{}
 	states = nil
 	put()
-	s, _ := body[docs.ProjectSnapshot](r, "tracker.project", ref.StoreKey())
+	s, _ := body[source.ProjectSnapshot](r, "tracker.project", ref.StoreKey())
 	if !slices.Equal(states, []state{{true, 1200}}) {
 		t.Fatalf("a read with no change: %v", states)
 	}
@@ -167,12 +168,12 @@ func TestReadsFollowTheWrites(t *testing.T) {
 	}{
 		{"nothing", func() error { return nil }, "0 0 0 0 "},
 		{"a project", func() error {
-			return r.book.PutProject(ctx, poll.TrackerRead{Summary: proj, FetchedAt: at, Items: items("a")},
-				[]poll.ItemDiff{{ItemID: "a", Change: provider.ItemChange{Kind: "added"}}})
+			return r.book.PutProject(ctx, source.TrackerRead{Summary: proj, FetchedAt: at, Items: items("a")},
+				[]source.ItemDiff{{ItemID: "a", Change: source.ItemChange{Kind: "added"}}})
 		}, "1 1 0 0 "},
-		{"a second project", func() error { return r.book.PutProject(ctx, poll.TrackerRead{Summary: other, FetchedAt: at}, nil) }, "2 1 0 0 "},
-		{"a pull request", func() error { return r.book.PutChanges(ctx, "o/r", []provider.ChangeRequest{{Number: 1}}, nil) }, "2 1 1 0 "},
-		{"a run", func() error { return r.book.PutRuns(ctx, "o/r", []wire.CIRun{{ID: "1"}}) }, "2 1 1 1 "},
+		{"a second project", func() error { return r.book.PutProject(ctx, source.TrackerRead{Summary: other, FetchedAt: at}, nil) }, "2 1 0 0 "},
+		{"a pull request", func() error { return r.book.PutChanges(ctx, "o/r", []code.ChangeRequest{{Number: 1}}, nil) }, "2 1 1 0 "},
+		{"a run", func() error { return r.book.PutRuns(ctx, "o/r", []checks.CIRun{{ID: "1"}}) }, "2 1 1 1 "},
 		{"a catalog", func() error { return r.book.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"ann"}}`)) }, "2 1 1 1 ann"},
 		{"no pull request", func() error { return r.book.PutChanges(ctx, "o/r", nil, nil) }, "2 1 0 1 ann"},
 		{"a change of the home", func() error { _, _, err := r.book.TakeHome(ctx, "", ""); return err }, "0 0 0 0 "},
@@ -203,13 +204,13 @@ func TestPlanDecidesTheWrite(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, nil)
 	plan := poll.Plan{Projects: []poll.Project{{Project: proj}}, Repos: []poll.Repo{{Path: "O/R"}}}
-	r.book = docs.New(docs.Config{DB: r.store, Planned: func() poll.Plan { return plan }})
+	r.book = poll.NewBook(poll.BookConfig{DB: r.store, Planned: func() poll.Plan { return plan }})
 	read := func() {
 		t.Helper()
 		if err := errors.Join(
-			r.book.PutProject(ctx, poll.TrackerRead{Summary: proj, FetchedAt: at, Items: items("a")}, nil),
-			r.book.PutRuns(ctx, "o/r", []wire.CIRun{{ID: "1"}}),
-			r.book.PutChanges(ctx, "o/r", []provider.ChangeRequest{{Number: 1}}, nil),
+			r.book.PutProject(ctx, source.TrackerRead{Summary: proj, FetchedAt: at, Items: items("a")}, nil),
+			r.book.PutRuns(ctx, "o/r", []checks.CIRun{{ID: "1"}}),
+			r.book.PutChanges(ctx, "o/r", []code.ChangeRequest{{Number: 1}}, nil),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +242,7 @@ func TestUnreadDuringWrites(t *testing.T) {
 		if n%5 == 4 {
 			err = r.book.Write(ctx, []ci.Doc{{Kind: ci.RunsKind, ID: repo}})
 		} else {
-			err = r.book.PutRuns(ctx, repo, []wire.CIRun{{ID: fmt.Sprint(n)}})
+			err = r.book.PutRuns(ctx, repo, []checks.CIRun{{ID: fmt.Sprint(n)}})
 		}
 		if err != nil {
 			t.Error(err)
@@ -290,24 +291,24 @@ func TestUnreadDuringWrites(t *testing.T) {
 
 func TestPutChangesEnded(t *testing.T) {
 	ctx := context.Background()
-	change := func(n int, state string, end time.Time) provider.ChangeRequest {
-		return provider.ChangeRequest{Number: n, State: state, UpdatedAt: end.Format(time.RFC3339), Labels: []provider.ChangeLabel{}}
+	change := func(n int, state string, end time.Time) code.ChangeRequest {
+		return code.ChangeRequest{Number: n, State: state, UpdatedAt: end.Format(time.RFC3339), Labels: []code.ChangeLabel{}}
 	}
-	var many []provider.ChangeRequest
+	var many []code.ChangeRequest
 	for n := range 25 {
 		many = append(many, change(n+1, "MERGED", at.Add(time.Duration(n)*time.Minute)))
 	}
 	for _, c := range []struct {
 		name  string
-		first []provider.ChangeRequest // ended at the first read
+		first []code.ChangeRequest // ended at the first read
 		later time.Duration
-		open  []provider.ChangeRequest // of the second read
+		open  []code.ChangeRequest // of the second read
 		want  []int
 	}{
 		{"a merged one stays", many[:1], time.Hour, nil, []int{1}},
 		{"it goes after 24 hours", many[:1], 25 * time.Hour, nil, []int{}},
 		{"at most 20, the newest", many, time.Hour, nil, []int{25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6}},
-		{"a reopened one leaves", many[:2], time.Hour, []provider.ChangeRequest{change(2, "OPEN", at)}, []int{1}},
+		{"a reopened one leaves", many[:2], time.Hour, []code.ChangeRequest{change(2, "OPEN", at)}, []int{1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			now := at
@@ -319,7 +320,7 @@ func TestPutChangesEnded(t *testing.T) {
 			if err := r.book.PutChanges(ctx, "o/r", c.open, nil); err != nil {
 				t.Fatal(err)
 			}
-			d, _ := body[docs.PRs](r, ci.PRsKind, "o/r")
+			d, _ := body[poll.PRs](r, ci.PRsKind, "o/r")
 			got := []int{}
 			for _, e := range d.Ended {
 				got = append(got, e.Number)
@@ -329,7 +330,7 @@ func TestPutChangesEnded(t *testing.T) {
 				t.Fatalf("ended %v, open %d", got, len(open))
 			}
 			// cli/ci reads a part of the fields.
-			if _, ok := body[wire.CIPRsDoc](r, ci.PRsKind, "o/r"); !ok {
+			if _, ok := body[checks.CIPRsDoc](r, ci.PRsKind, "o/r"); !ok {
 				t.Fatal("no doc")
 			}
 		})
@@ -337,33 +338,33 @@ func TestPutChangesEnded(t *testing.T) {
 }
 
 func TestActivity(t *testing.T) {
-	item := provider.Item{ID: "i1", Key: "ENG-1", Title: "Bare", URL: "https://plane.test/i1", Author: "amy", UpdatedBy: "bob",
-		LastComment: &provider.Comment{Author: "cy"}}
-	ch := func(c provider.ItemChange) []poll.ItemDiff { return []poll.ItemDiff{{ItemID: "i1", Change: c}} }
+	item := source.Item{ID: "i1", Key: "ENG-1", Title: "Bare", URL: "https://plane.test/i1", Author: "amy", UpdatedBy: "bob",
+		LastComment: &source.Comment{Author: "cy"}}
+	ch := func(c source.ItemChange) []source.ItemDiff { return []source.ItemDiff{{ItemID: "i1", Change: c}} }
 	for _, c := range []struct {
-		change      provider.ItemChange
+		change      source.ItemChange
 		text, actor string
 	}{
-		{provider.ItemChange{Kind: "added"}, "Added", "amy"},
-		{provider.ItemChange{Kind: "removed"}, "Removed", "bob"},
-		{provider.ItemChange{Kind: "closed"}, "Closed", "bob"},
-		{provider.ItemChange{Kind: "reopened"}, "Reopened", "bob"},
-		{provider.ItemChange{Kind: "mention"}, "Mentioned you", "cy"},
-		{provider.ItemChange{Kind: "status", From: "Todo", To: "Done"}, "Status: Todo → Done", "bob"},
-		{provider.ItemChange{Kind: "field", Name: "Priority", To: "high"}, "Priority: none → high", "bob"},
-		{provider.ItemChange{Kind: "assigned", User: "dee"}, "Assigned dee", "bob"},
-		{provider.ItemChange{Kind: "unassigned", User: "dee"}, "Unassigned dee", "bob"},
-		{provider.ItemChange{Kind: "comments", New: 1, Last: &provider.Comment{Author: "eve"}}, "New comment by eve", "eve"},
+		{source.ItemChange{Kind: "added"}, "Added", "amy"},
+		{source.ItemChange{Kind: "removed"}, "Removed", "bob"},
+		{source.ItemChange{Kind: "closed"}, "Closed", "bob"},
+		{source.ItemChange{Kind: "reopened"}, "Reopened", "bob"},
+		{source.ItemChange{Kind: "mention"}, "Mentioned you", "cy"},
+		{source.ItemChange{Kind: "status", From: "Todo", To: "Done"}, "Status: Todo → Done", "bob"},
+		{source.ItemChange{Kind: "field", Name: "Priority", To: "high"}, "Priority: none → high", "bob"},
+		{source.ItemChange{Kind: "assigned", User: "dee"}, "Assigned dee", "bob"},
+		{source.ItemChange{Kind: "unassigned", User: "dee"}, "Unassigned dee", "bob"},
+		{source.ItemChange{Kind: "comments", New: 1, Last: &source.Comment{Author: "eve"}}, "New comment by eve", "eve"},
 	} {
-		got := docs.Activity(proj, []provider.Item{item}, ch(c.change), nanos, false)
+		got := poll.Activity(proj, []source.Item{item}, ch(c.change), nanos, false)
 		id := fmt.Sprintf("plane/ws/p1|i1|%s|%d", c.text, nanos.Unix())
 		if !strings.HasSuffix(ref.StoreKey(), "p1") || len(got) != 1 || got[0].ID != strings.Replace(id, "plane/ws/p1", ref.StoreKey(), 1) ||
 			got[0].Actor != c.actor || got[0].Text != c.text || !got[0].Unread || got[0].ItemKey != "ENG-1" || got[0].URL != item.URL {
 			t.Errorf("%s: %+v", c.change.Kind, got)
 		}
 	}
-	added := ch(provider.ItemChange{Kind: "added"})
-	away := docs.Activity(proj, nil, append(added, ch(provider.ItemChange{Kind: "mention"})...), at, true)
+	added := ch(source.ItemChange{Kind: "added"})
+	away := poll.Activity(proj, nil, append(added, ch(source.ItemChange{Kind: "mention"})...), at, true)
 	if len(away) != 1 || away[0].Text != "1 item changed while you were away" || away[0].ItemID != "" || away[0].Title != "Engine" {
 		t.Errorf("away: %+v", away)
 	}
@@ -371,7 +372,7 @@ func TestActivity(t *testing.T) {
 	// An activity older than 14 days goes.
 	now := at
 	r := newRig(t, func() time.Time { return now })
-	read := poll.TrackerRead{Summary: proj, FetchedAt: at, Items: items("i1")}
+	read := source.TrackerRead{Summary: proj, FetchedAt: at, Items: items("i1")}
 	if err := r.book.PutProject(context.Background(), read, added); err != nil {
 		t.Fatal(err)
 	}
@@ -397,8 +398,8 @@ func TestPlanOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog, _ := r.book.Catalog()
-	worktrees := []poll.Worktree{{Repo: "acme/app", Branch: "eng-1", Item: "ENG-1"}}
-	all := poll.LinkRules{Card: true, Folder: true, Head: true, Branch: true, Prefix: true, PR: true, Trailer: true}
+	worktrees := []code.Worktree{{Repo: "acme/app", Branch: "eng-1", Item: "ENG-1"}}
+	all := settings.LinkRules{Card: true, Folder: true, Head: true, Branch: true, Prefix: true, PR: true, Trailer: true}
 	noPR := all
 	noPR.PR = false
 	for _, c := range []struct {
@@ -406,14 +407,14 @@ func TestPlanOf(t *testing.T) {
 		repos          []string
 		every          time.Duration
 		items, runs    int
-		rules          poll.LinkRules
-		cats           poll.Categories
+		rules          settings.LinkRules
+		cats           source.Categories
 	}{
 		{"picked repos and orgs, no repeats", `{"repos":{"value":{"repos":["acme/web","o/r"],"orgs":["acme"],"newField":{"x":1}}}}`,
 			[]string{"acme/web", "o/r", "acme/app"}, 5 * time.Minute, 10, 10, all, nil},
 		{"each field", `{"repos":{"value":{"repos":[]}},"ci":{"value":{"runsPerRepo":25}},"linking":{"value":{"pr":false}},
 			"projects":{"value":{"pollMinutes":90,"itemsPerProject":50,"settings":{"ENG":{"categories":{"s1":"done"}}}}}}`,
-			nil, 30 * time.Minute, 50, 25, noPR, poll.Categories{"s1": provider.StatusDone}},
+			nil, 30 * time.Minute, 50, 25, noPR, source.Categories{"s1": source.StatusDone}},
 	} {
 		path := filepath.Join(t.TempDir(), "settings.json")
 		if err := os.WriteFile(path, []byte(`{"v":1,"sections":`+c.settings+`}`), 0o600); err != nil {
@@ -424,7 +425,7 @@ func TestPlanOf(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := book.Now()
-		p := docs.PlanOf(s, catalog, worktrees, func(repo string) bool { return repo == "o/r" })
+		p := poll.PlanOf(s, catalog, worktrees, func(repo string) bool { return repo == "o/r" })
 		var repos []string
 		for _, x := range p.Repos {
 			repos = append(repos, x.Path)

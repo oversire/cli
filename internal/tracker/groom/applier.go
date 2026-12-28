@@ -175,7 +175,7 @@ func (g *Groom) Apply(ctx context.Context, who event.Actor, r ApplyRequest) (Out
 	var review savedReview
 	g.reviews.Body(reviewKind, x.ref.StoreKey(), &review)
 	x.use(review, &r)
-	if err := g.j.begin(x.ref, r.Review, r.Begin); err != nil {
+	if err := g.j.begin(ctx, x.ref, r.Review, r.Begin); err != nil {
 		return out, errNoJournal
 	}
 	x.loadPending(ctx)
@@ -430,14 +430,14 @@ func (x *pass) entry(t target) entry {
 
 // step saves the old values of an item, then writes. With no saved values it writes nothing.
 func (x *pass) step(ctx context.Context, e entry, write func() error, show func(*source.Item)) error {
-	if err := x.g.j.add(x.ref.Key, e); err != nil {
+	if err := x.g.j.add(ctx, x.ref.Key, e); err != nil {
 		return errNoJournal
 	}
 	if err := write(); err != nil {
 		return err
 	}
 	x.follow(func() {
-		_ = x.g.j.written(x.ref.Key, e.Key) // the entry line is enough for Undo
+		_ = x.g.j.written(ctx, x.ref.Key, e.Key) // the entry line is enough for Undo
 		x.wrote(ctx, e.Ref, show)
 	})
 	return nil
@@ -617,7 +617,7 @@ func (g *Groom) Undo(ctx context.Context, who event.Actor, project string) (Undo
 	}
 	defer unlock()
 	ident := p.Summary.Identifier
-	last, err := g.j.read(p.Summary.Ref.Key)
+	last, err := g.j.read(ctx, p.Summary.Ref.Key)
 	if err != nil {
 		return out, err
 	}
@@ -644,7 +644,7 @@ func (g *Groom) Undo(ctx context.Context, who event.Actor, project string) (Undo
 		}
 		out.Undone = append(out.Undone, e.Key)
 	}
-	if err := g.j.remove(p.Summary.Ref.Key); err != nil {
+	if err := g.j.remove(ctx, p.Summary.Ref.Key); err != nil {
 		return out, err
 	}
 	row := &event.Draft{Kind: KindGroomUndone, Project: strings.ToLower(ident),
@@ -762,7 +762,7 @@ func (e entry) show(i *source.Item) {
 // Last gives the projects with a Groom to undo. With a project, it gives that one, with the items that changed after
 // its Groom.
 func (g *Groom) Last(ctx context.Context, project string) ([]Last, error) {
-	journals, err := g.j.all()
+	journals, err := g.j.all(ctx)
 	if err != nil {
 		return nil, err
 	}

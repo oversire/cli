@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // homeAt is a ci.HomeFinder. An empty base means that this machine is home.
@@ -20,24 +21,24 @@ type homeAt string
 
 func (h homeAt) MirrorHome() (string, string, bool) { return string(h), "tok", h == "" }
 func (homeAt) Info() (string, string)               { return "g", "mbp" }
-func (homeAt) Self() wire.GroupMember               { return wire.GroupMember{Machine: "mba"} }
+func (homeAt) Self() fleet.GroupMember              { return fleet.GroupMember{Machine: "mba"} }
 
 func TestVendorDataRoutes(t *testing.T) {
 	bubble(t, "state and refresh", func(t *testing.T, w *world) {
 		w.repo("o/r")
 		w.repo("o/h")
 		w.plan.Repos[1].Hooked = true
-		w.plan.Projects = []poll.Project{{Project: provider.Project{Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}, ID: "p1"}, Identifier: "KEY"}}}
+		w.plan.Projects = []poll.Project{{Project: source.Project{Ref: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "acme"}, ID: "p1"}, Identifier: "KEY"}}}
 		w.build()
 		h := newHand(t)
 		h.noList = true
 		handover := vendors.NewHandover(vendors.HandoverConfig{
-			Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
+			Lease:  func() (fleet.Lease, bool) { return h.book.Last("automations") },
 			IsHome: func() bool { return true }, HasDocs: func() bool { return true }, Current: func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.noList },
-			Logins: func() []wire.AccountID { return nil },
+			Logins: func() []vendors.AccountID { return nil },
 			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
-		list := poll.NewRoutes(w.poller, handover, webserver.NewForward(homeAt(""), http.DefaultClient)).Routes()
+		list := webserver.PollRoutes(w.poller, handover, webserver.NewForward(homeAt(""), http.DefaultClient))
 		if list[1].Access != webserver.HostOnly {
 			t.Fatal("a paired client can refresh")
 		}
@@ -101,7 +102,7 @@ func TestVendorDataRoutes(t *testing.T) {
 			asked = append(asked, req.Method+" "+req.URL.Path)
 		}))
 		defer home.Close()
-		get := poll.NewRoutes(nil, nil, webserver.NewForward(homeAt(home.URL), http.DefaultClient)).Routes()[0]
+		get := webserver.PollRoutes(nil, nil, webserver.NewForward(homeAt(home.URL), http.DefaultClient))[0]
 		rec := httptest.NewRecorder()
 		get.Handle(rec, httptest.NewRequest("GET", "/v1/vendor-data", nil))
 		if rec.Code != 200 || !slices.Equal(asked, []string{"GET /v1/vendor-data"}) {

@@ -16,7 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -67,7 +67,7 @@ func (r *rig) loadClosed(at time.Time, limit int) {
 	index, _ := r.f.Index(ctx, p.Ref)
 	intake, _ := r.f.Intake(ctx, p.Ref)
 	epics, _ := r.f.Epics(ctx, p.Ref)
-	err := r.docs.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Index: index, Intake: intake,
+	err := r.docs.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Index: index, Intake: intake,
 		Epics: epics, FetchedAt: at, Me: wire.PersonRef{ID: "me", Name: "Me"}, HasPriority: true}, nil)
 	if err != nil {
 		r.t.Fatal(err)

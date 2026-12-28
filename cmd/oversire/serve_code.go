@@ -15,12 +15,11 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 )
 
 // buildBindings builds the worktree bindings and the subscriber of the store ops.
@@ -104,7 +103,7 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 // reviewServe is what the pull request actions need from the daemon (OVERSIRE-1269).
 type reviewServe struct {
 	board    *work.Board
-	docs     *docs.Book
+	docs     *poll.Book
 	settings *settings.Book
 	acts     *webserver.ActionBook
 	itemOf   func(repo string, r code.ChangeRequest) string

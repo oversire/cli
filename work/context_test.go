@@ -18,8 +18,8 @@ import (
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -215,7 +215,7 @@ func TestContextOfTheApp(t *testing.T) {
 	run := func(id, branch, conclusion, at string) wire.CIRun { return ciRun(id, "CI", branch, conclusion, at) }
 	err := errors.Join(
 		r.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"ada"}}`)),
-		r.docs.PutProject(ctx, poll.TrackerRead{Summary: project, FetchedAt: now,
+		r.docs.PutProject(ctx, source.TrackerRead{Summary: project, FetchedAt: now,
 			StatusOptions: []provider.StatusOption{{ID: "s1", Name: "Todo", Group: "unstarted"}, {ID: "s2", Name: "Done", Group: "completed"}},
 			Items: []provider.Item{item("s-1", "SLING-1", "Fix the sync", "", "s1"), item("s-2", "SLING-2", "Item 2", "s-1", "s2"),
 				item("s-3", "SLING-3", "Item 3", "", "s1")}}, nil),

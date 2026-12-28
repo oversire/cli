@@ -28,14 +28,14 @@ import (
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -214,9 +214,9 @@ type rig struct {
 	writer           *sessionbook.Writer
 	noPlan           bool
 	tracker          *providertest.FakeTracker
-	docs             *docs.Book
-	read             poll.TrackerRead // the loaded project
-	files            string           // the folder of the uploaded files
+	docs             *poll.Book
+	read             source.TrackerRead // the loaded project
+	files            string             // the folder of the uploaded files
 	desk             *launch.Desk
 	home             provider.Tracker // the built-in tracker
 }
@@ -251,11 +251,11 @@ func newRig(t *testing.T) *rig {
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{DB: m, Now: clock})
+	d := poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	item := func(n, title, epic, parent string) provider.Item {
 		return provider.Item{ID: "i" + n, Key: "FAKE-" + n, Title: title, EpicID: epic, ParentID: parent, URL: "https://x/FAKE-" + n}
 	}
-	read := poll.TrackerRead{Summary: fake, FetchedAt: now, Epics: []provider.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}},
+	read := source.TrackerRead{Summary: fake, FetchedAt: now, Epics: []provider.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}},
 		Items: []provider.Item{item("1", "Fix the door", "e1", ""), item("2", "Oil it", "", "i3"), item("3", "The hinge", "", ""),
 			item("4", "Paint it", "e1", "")}, Intake: []provider.IntakeItem{}}
 	must(d.PutProject(t.Context(), read, nil))

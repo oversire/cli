@@ -33,8 +33,8 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/code/binding"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/cleanup"
@@ -43,6 +43,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/notify/light"
 	"github.com/oversire/cli/internal/notify/needs"
@@ -51,8 +52,6 @@ import (
 	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/app"
@@ -62,7 +61,7 @@ import (
 
 // buildAlerts builds the cloud alerts.
 func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
-	cfg, data, hubToken, book, rows, store := p.cfg, p.data, p.hubToken, p.book, p.rows, p.store
+	cfg, hubToken, book, rows, store := p.cfg, p.hubToken, p.book, p.rows, p.store
 	vledger, web := p.vledger, p.web
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
 	alertBook := alerts.NewBook(time.Now)
@@ -71,7 +70,7 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
-		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
+		DB: p.dbs.core, Log: c.log, Now: time.Now,
 		Runs: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
 	rows.Subscribe(func(e []event.Record) {
 		if alertBook.Apply(e) {
@@ -157,7 +156,7 @@ func (c *cli) buildNeeds(ctx context.Context, p *parts) error {
 
 // buildAutomations builds clean up and the automations.
 func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
-	data, capt, oplog, store, accDesk, device := p.data, p.capt, p.oplog, p.store, p.accDesk, p.device
+	capt, oplog, store, accDesk, device := p.capt, p.oplog, p.store, p.accDesk, p.device
 	bindings, keeper, prefs, web, srv, acts := p.bindings, p.keeper, p.prefs, p.web, p.srv, p.acts
 	feed, binder, starts, itemOf, plan, autopilot := p.feed, p.binder, p.starts, p.itemOf, p.plan, p.autopilot
 	limits, starter, jobOptions, ops, jobsRead, gitRows := p.limits, p.starter, p.jobOptions, p.ops, p.jobsRead, p.gitRows
@@ -174,7 +173,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	var memory *automation.Memory
 	var flaky *automation.Flaky
 	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
-		data, c.paths.Dir, automationParts{
+		p.dbs.core, automationParts{
 			runs:    repoRuns,
 			marks:   fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
@@ -224,7 +223,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	srv, acts, starts, paceReg, workers := p.srv, p.acts, p.starts, p.paceReg, p.workers
 	// The conductor runs live on home; a member forwards the /v1/runs routes.
 	conductRows := conduct.NewRows(capt)
-	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r conduct.ConductRun) {
+	conducts := conduct.NewEngine(conduct.NewStore(p.dbs.core, filepath.Join(data, "conduct-files")), paceBook, func(r conduct.ConductRun) {
 		conductRows.OnChange(r)
 		pageSignals.Changed(webserver.SignalRuns)
 	}, time.Now)
@@ -294,13 +293,9 @@ type automationParts struct {
 }
 
 // openAutomations makes the automatic jobs of the home daemon and their memory. The keeper runs them while this daemon
-// holds the automation lease. appHome is the folder of the daemon in the folder of the app.
-func openAutomations(d automation.Deps, data, appHome string, p automationParts) (*automation.Runner, *automation.Memory, *automation.Flaky, *automation.Pilot) {
-	appDir := filepath.Dir(appHome)
-	if config.Home() != "" {
-		appDir = "" // a test daemon takes no file of the app
-	}
-	d.Memory = automation.NewMemory(filepath.Join(data, "automation"), automation.NewAdopter(appDir, filepath.Join(data, "adopted.json")))
+// holds the automation lease.
+func openAutomations(d automation.Deps, db *corestore.DB, p automationParts) (*automation.Runner, *automation.Memory, *automation.Flaky, *automation.Pilot) {
+	d.Memory = automation.NewMemory(db)
 	var runner *automation.Runner
 	d.Since = func() time.Time { return runner.Since() }
 	d.Now = time.Now
@@ -446,7 +441,7 @@ func (j *queueJob) Run(ctx context.Context) error {
 }
 
 // ciPassed tells that the CI of each open pull request of an item passed, with at least one request.
-func ciPassed(plan func() poll.Plan, feed *docs.Book) func(string) bool {
+func ciPassed(plan func() poll.Plan, feed *poll.Book) func(string) bool {
 	itemOf := reviewItems(plan, feed.Changes)
 	return func(key string) bool {
 		found := false
@@ -489,7 +484,7 @@ type needsServe struct {
 	places  *events.Resolver
 	status  *aijobs.Status
 	board   *work.Board
-	feed    *docs.Book
+	feed    *poll.Book
 	plan    func() poll.Plan
 	oplog   *fleet.Records
 	device  func() string

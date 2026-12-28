@@ -9,11 +9,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/poll"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 // bubble runs f with a fake clock.
@@ -30,19 +33,19 @@ func TestPollerGap(t *testing.T) {
 		docs bool
 		want []string
 	}{
-		{"a run ended", func(r *remote) { r.runs = []wire.CIRun{runOf("1", "in_progress")} },
-			func(r *remote) { r.runs = []wire.CIRun{runOf("1", "completed")} }, true, []string{"gha:1:1:completed"}},
-		{"a new head", func(r *remote) { r.prs = []provider.ChangeRequest{openPR(9, "aaa")} },
-			func(r *remote) { r.prs = []provider.ChangeRequest{openPR(9, "ccc")} }, true, []string{"gh-pr:o/r#9:updated:ccc"}},
-		{"a pull request left", func(r *remote) { r.prs = []provider.ChangeRequest{openPR(9, "aaa")} }, func(r *remote) {
+		{"a run ended", func(r *remote) { r.runs = []checks.CIRun{runOf("1", "in_progress")} },
+			func(r *remote) { r.runs = []checks.CIRun{runOf("1", "completed")} }, true, []string{"gha:1:1:completed"}},
+		{"a new head", func(r *remote) { r.prs = []code.ChangeRequest{openPR(9, "aaa")} },
+			func(r *remote) { r.prs = []code.ChangeRequest{openPR(9, "ccc")} }, true, []string{"gh-pr:o/r#9:updated:ccc"}},
+		{"a pull request left", func(r *remote) { r.prs = []code.ChangeRequest{openPR(9, "aaa")} }, func(r *remote) {
 			gone := openPR(9, "aaa")
 			gone.State = "MERGED"
-			r.prs, r.branch = nil, []provider.ChangeRequest{gone}
+			r.prs, r.branch = nil, []code.ChangeRequest{gone}
 		}, true, []string{"gh-pr:o/r#9:merged"}},
 		{"no docs", func(*remote) {}, func(r *remote) {
 			old := runOf("2", "completed")
 			old.UpdatedAt = ago(100 * time.Hour)
-			r.runs, r.prs = []wire.CIRun{runOf("1", "completed"), old}, []provider.ChangeRequest{openPR(9, "aaa")}
+			r.runs, r.prs = []checks.CIRun{runOf("1", "completed"), old}, []code.ChangeRequest{openPR(9, "aaa")}
 		}, false, []string{"gha:1:1:completed", "gha:1:1:started"}},
 	} {
 		bubble(t, c.name, func(t *testing.T, w *world) {
@@ -65,7 +68,7 @@ func TestPollerCrash(t *testing.T) {
 		w := newWorld(t)
 		r := w.repo("o/r")
 		w.known("o/r")
-		r.runs, r.version = []wire.CIRun{runOf("1", "completed")}, 2
+		r.runs, r.version = []checks.CIRun{runOf("1", "completed")}, 2
 		w.putRunsErr = errors.New("disk full")
 		w.start(t)
 		wait(30 * time.Second)
@@ -93,7 +96,7 @@ func TestPollerNoDoc(t *testing.T) {
 			delete(w.prs, "o/r")
 			place := "o/r"
 			if doc == "project" {
-				place = w.addProject(t, providertest.NewFakeTracker())
+				place = w.addProject(t, adaptertest.NewFakeTracker())
 				_ = w.cursors.Set(t.Context(), "fake-tracker/fake", "9")
 			}
 			w.start(t)
@@ -106,7 +109,7 @@ func TestPollerNoDoc(t *testing.T) {
 }
 
 // addProject puts the project of the fake tracker into the plan and gives its store key.
-func (w *world) addProject(t *testing.T, tracker provider.Tracker) string {
+func (w *world) addProject(t *testing.T, tracker source.Tracker) string {
 	list, err := tracker.Projects(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +120,7 @@ func (w *world) addProject(t *testing.T, tracker provider.Tracker) string {
 }
 
 func TestPollerEnded(t *testing.T) {
-	ended := func(state string) provider.ChangeRequest {
+	ended := func(state string) code.ChangeRequest {
 		c := openPR(9, "aaa")
 		c.State = state
 		return c
@@ -135,9 +138,9 @@ func TestPollerEnded(t *testing.T) {
 	} {
 		bubble(t, c.name, func(t *testing.T, w *world) {
 			r := w.repo("o/r")
-			r.prs = []provider.ChangeRequest{openPR(9, "aaa")}
+			r.prs = []code.ChangeRequest{openPR(9, "aaa")}
 			w.known("o/r")
-			r.prs, r.branch, r.branchErr, r.prVersion = nil, []provider.ChangeRequest{ended(c.state)}, c.err, 2
+			r.prs, r.branch, r.branchErr, r.prVersion = nil, []code.ChangeRequest{ended(c.state)}, c.err, 2
 			w.start(t)
 			wait(25 * time.Second)
 			if c.err != nil {
@@ -167,11 +170,11 @@ func TestPollerEnded(t *testing.T) {
 
 // gated holds Items until the test opens the gate.
 type gated struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	gate chan struct{}
 }
 
-func (g *gated) Items(ctx context.Context, p wire.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
+func (g *gated) Items(ctx context.Context, p session.ProjectRef, since time.Time, limit int) ([]source.Item, error) {
 	if g.gate != nil {
 		select {
 		case <-g.gate:
@@ -186,7 +189,7 @@ func TestPollerStop(t *testing.T) {
 		w := newWorld(t)
 		r := w.repo("o/r")
 		w.known("o/r")
-		r.runs, r.version, w.block = []wire.CIRun{runOf("1", "completed")}, 2, true
+		r.runs, r.version, w.block = []checks.CIRun{runOf("1", "completed")}, 2, true
 		w.start(t)
 		wait(30 * time.Second)
 		w.stop()
@@ -201,7 +204,7 @@ func TestPollerUnauthorized(t *testing.T) {
 		bubble(t, again, func(t *testing.T, w *world) {
 			bad := w.repo("a/x")
 			w.repo("b/y")
-			bad.err = &provider.Error{Kind: provider.ErrUnauthorized}
+			bad.err = &vendors.Error{Kind: vendors.ErrUnauthorized}
 			p := w.start(t)
 			wait(time.Hour)
 			if w.count("poll-ci", "a/x") != 1 || w.count("poll-ci", "b/y") < 10 {
@@ -211,8 +214,8 @@ func TestPollerUnauthorized(t *testing.T) {
 			bad.err = nil
 			w.mu.Unlock()
 			if again == "accounts" {
-				p.AccountsChanged([]wire.AccountID{{Provider: "github-actions", ID: "a"}})
-			} else if _, err := p.Refresh(t.Context(), wire.VendorRefresh{Repos: []string{"a/x"}, Wait: 5}); err != nil {
+				p.AccountsChanged([]vendors.AccountID{{Provider: "github-actions", ID: "a"}})
+			} else if _, err := p.Refresh(t.Context(), vendors.VendorRefresh{Repos: []string{"a/x"}, Wait: 5}); err != nil {
 				t.Fatal(err)
 			}
 			wait(time.Hour)
@@ -226,7 +229,7 @@ func TestPollerUnauthorized(t *testing.T) {
 func TestPollerRepoAccount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.records = []vendors.Record{{Account: wire.AccountID{Provider: "github", ID: "Acme"}, Values: map[string]string{"owner": "Acme", "repos": "Acme/all"}}}
+		w.records = []vendors.Record{{Account: vendors.AccountID{Provider: "github", ID: "Acme"}, Values: map[string]string{"owner": "Acme", "repos": "Acme/all"}}}
 		w.repo("acme/x")
 		w.repo("other/y")
 		w.start(t)
@@ -271,7 +274,7 @@ func TestPollerChangesWithNoEvent(t *testing.T) {
 		bubble(t, fmt.Sprint(open), func(t *testing.T, w *world) {
 			r := w.repo("o/r")
 			if open == 1 {
-				r.prs = []provider.ChangeRequest{openPR(9, "aaa")}
+				r.prs = []code.ChangeRequest{openPR(9, "aaa")}
 			}
 			w.known("o/r")
 			w.plan.Repos[0].Hooked = true
@@ -290,10 +293,10 @@ func TestPollerFilter(t *testing.T) {
 		w.repo("o/r")
 		p := w.start(t)
 		wait(time.Minute)
-		if _, err := p.Refresh(t.Context(), wire.VendorRefresh{Repos: []string{"o/r"}, Wait: 5}); err != nil {
+		if _, err := p.Refresh(t.Context(), vendors.VendorRefresh{Repos: []string{"o/r"}, Wait: 5}); err != nil {
 			t.Fatal(err)
 		}
-		want := provider.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true, Limit: 20}
+		want := code.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true, Limit: 20}
 		if len(w.filters) != 2 || w.filters[0] != want || w.filters[1] != want {
 			t.Error(w.filters)
 		}
@@ -304,7 +307,7 @@ func TestPollerObserve(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
 		r := w.repo("o/r")
-		r.runs = []wire.CIRun{runOf("1", "completed")}
+		r.runs = []checks.CIRun{runOf("1", "completed")}
 		p := w.start(t)
 		wait(25 * time.Second)
 		if len(w.observed) != 2 || w.observed[1] != "o/r 1 0" {
@@ -330,11 +333,11 @@ func TestPollerTrackerDue(t *testing.T) {
 		atStart bool
 	}{{"a fresh read", 3 * time.Minute, false}, {"an old read", 40 * time.Minute, true}, {"no doc", 0, true}} {
 		bubble(t, c.name, func(t *testing.T, w *world) {
-			place := w.addProject(t, providertest.NewFakeTracker())
+			place := w.addProject(t, adaptertest.NewFakeTracker())
 			w.plan.TrackerEvery = 5 * time.Minute
 			if c.age > 0 {
-				list, _ := w.tracker.(provider.Tracker).Projects(t.Context())
-				w.projects[place] = poll.TrackerRead{Summary: list[0], FetchedAt: time.Now().Add(-c.age)}
+				list, _ := w.tracker.(source.Tracker).Projects(t.Context())
+				w.projects[place] = source.TrackerRead{Summary: list[0], FetchedAt: time.Now().Add(-c.age)}
 			}
 			w.start(t)
 			wait(30 * time.Second)
@@ -349,26 +352,26 @@ func TestPollerTrackerDue(t *testing.T) {
 	}
 }
 
-func agentMark(kind, id string) wire.VendorMark {
-	return wire.VendorMark{Kind: kind, ID: id, ActorType: wire.ActorAgent, Actor: "codex"}
+func agentMark(kind, id string) vendors.VendorMark {
+	return vendors.VendorMark{Kind: kind, ID: id, ActorType: event.ActorAgent, Actor: "codex"}
 }
 
 func TestPollerMarks(t *testing.T) {
 	ctx := context.Background()
 	// The fake tracker has the open item i2.
-	setup := func(t *testing.T, w *world) (*gated, wire.ProjectRef, wire.ItemRef, *poll.Poller) {
-		tracker := &gated{FakeTracker: providertest.NewFakeTracker()}
+	setup := func(t *testing.T, w *world) (*gated, session.ProjectRef, session.ItemRef, *poll.Poller) {
+		tracker := &gated{FakeTracker: adaptertest.NewFakeTracker()}
 		w.addProject(t, tracker)
 		ref := w.plan.Projects[0].Ref
 		p := w.start(t)
 		wait(30 * time.Second)
-		return tracker, ref, wire.ItemRef{Project: ref, ID: "i2"}, p
+		return tracker, ref, session.ItemRef{Project: ref, ID: "i2"}, p
 	}
-	move := func(tracker *gated, item wire.ItemRef, to string) {
-		_ = tracker.Update(ctx, item, wire.ItemPatch{Status: &to})
+	move := func(tracker *gated, item session.ItemRef, to string) {
+		_ = tracker.Update(ctx, item, source.ItemPatch{Status: &to})
 	}
-	refresh := func(t *testing.T, p *poll.Poller, ref wire.ProjectRef, wait int, marks ...wire.VendorMark) {
-		if _, err := p.Refresh(t.Context(), wire.VendorRefresh{Projects: []wire.ProjectRef{ref}, Wait: wait, Marks: marks}); err != nil {
+	refresh := func(t *testing.T, p *poll.Poller, ref session.ProjectRef, wait int, marks ...vendors.VendorMark) {
+		if _, err := p.Refresh(t.Context(), vendors.VendorRefresh{Projects: []session.ProjectRef{ref}, Wait: wait, Marks: marks}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -419,14 +422,14 @@ func TestPollerMarks(t *testing.T) {
 			wait(time.Minute)
 			mark := agentMark("run", "7")
 			mark.Attempt = 2
-			if _, err := p.Refresh(t.Context(), wire.VendorRefresh{Repos: []string{"o/r"}, Marks: []wire.VendorMark{mark}, Wait: 5}); err != nil {
+			if _, err := p.Refresh(t.Context(), vendors.VendorRefresh{Repos: []string{"o/r"}, Marks: []vendors.VendorMark{mark}, Wait: 5}); err != nil {
 				t.Fatal(err)
 			}
 			wait(c.after)
 			run := runOf("7", "queued")
 			run.Attempt = 2
 			w.mu.Lock()
-			r.runs, r.version = []wire.CIRun{run}, 2
+			r.runs, r.version = []checks.CIRun{run}, 2
 			w.mu.Unlock()
 			wait(15 * time.Minute)
 			actor(t, w, "gha:7:2:rerun", c.want)
@@ -441,7 +444,7 @@ func TestPollerRefresh(t *testing.T) {
 		p := w.start(t)
 		wait(time.Minute)
 		runs, changes := w.count("runs", ""), w.count("changes", "")
-		refresh := wire.VendorRefresh{Repos: []string{"o/r"}, Wait: 30}
+		refresh := vendors.VendorRefresh{Repos: []string{"o/r"}, Wait: 30}
 		if a, err := p.Refresh(t.Context(), refresh); err != nil || !a.Done || len(a.Failed) != 0 {
 			t.Fatal(a, err)
 		}
@@ -453,7 +456,7 @@ func TestPollerRefresh(t *testing.T) {
 		w.mu.Unlock()
 		runs = w.count("runs", "")
 		a, err := p.Refresh(t.Context(), refresh)
-		if err != nil || !a.Done || len(a.Failed) != 1 || a.Failed[0] != (wire.VendorFailure{Place: "o/r", Error: "down"}) {
+		if err != nil || !a.Done || len(a.Failed) != 1 || a.Failed[0] != (vendors.VendorFailure{Place: "o/r", Error: "down"}) {
 			t.Fatal(a, err)
 		}
 		wait(70 * time.Second)
@@ -468,7 +471,7 @@ func TestPollerRefresh(t *testing.T) {
 		w.calls = nil
 		w.mu.Unlock()
 		for range 20 {
-			if a, err := p.Refresh(t.Context(), wire.VendorRefresh{Repos: []string{"o/r"}, Hint: true}); err != nil || !a.Done {
+			if a, err := p.Refresh(t.Context(), vendors.VendorRefresh{Repos: []string{"o/r"}, Hint: true}); err != nil || !a.Done {
 				t.Fatal(a, err)
 			}
 		}
@@ -482,16 +485,16 @@ func TestPollerRefresh(t *testing.T) {
 func TestPollerBlockedUntil(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.gates = provider.NewGates(provider.GatesOptions{})
+		w.gates = vendors.NewGates(vendors.GatesOptions{})
 		w.repo("a/x")
 		w.repo("b/y")
-		tracker := providertest.NewFakeTracker()
+		tracker := adaptertest.NewFakeTracker()
 		w.addProject(t, tracker)
 		tracker.Err = nil
 		limited := &limitedTracker{FakeTracker: tracker}
 		w.tracker = limited
 		p := w.start(t)
-		w.gates.Get("github.com", provider.Limits{PerMinute: 100, Concurrent: 1}).Block(provider.BlockPrimary, time.Hour, time.Time{})
+		w.gates.Get("github.com", vendors.Limits{PerMinute: 100, Concurrent: 1}).Block(vendors.BlockPrimary, time.Hour, time.Time{})
 		wait(30 * time.Second)
 		got := p.Accounts()
 		if len(got) != 5 {
@@ -505,10 +508,10 @@ func TestPollerBlockedUntil(t *testing.T) {
 	})
 }
 
-type limitedTracker struct{ *providertest.FakeTracker }
+type limitedTracker struct{ *adaptertest.FakeTracker }
 
-func (limitedTracker) Statuses(context.Context, wire.ProjectRef) ([]provider.StatusOption, error) {
-	return nil, provider.RateLimited(time.Hour)
+func (limitedTracker) Statuses(context.Context, session.ProjectRef) ([]source.StatusOption, error) {
+	return nil, vendors.RateLimited(time.Hour)
 }
 
 func TestPollerWatch(t *testing.T) {
@@ -518,14 +521,14 @@ func TestPollerWatch(t *testing.T) {
 		w.known("o/r")
 		p := w.start(t)
 		wait(time.Minute)
-		p.Watch([]wire.CIWatch{{Repo: "o/r", SHA: "abc"}})
+		p.Watch([]checks.CIWatch{{Repo: "o/r", SHA: "abc"}})
 		wait(time.Minute)
 		if n := w.count("commit", ""); n < 6 || n > 7 {
 			t.Error("each 10 s", n)
 		}
 		w.mu.Lock()
-		r.hidden = []wire.CIRun{runOf("77", "completed")}
-		w.commit = []wire.ProviderEvent{{ID: "e", Kind: "run", Subject: wire.RunSubject(wire.RunRef{ID: "77"})}}
+		r.hidden = []checks.CIRun{runOf("77", "completed")}
+		w.commit = []vendors.ProviderEvent{{ID: "e", Kind: "run", Subject: checks.RunSubject(checks.RunRef{ID: "77"})}}
 		w.mu.Unlock()
 		wait(15 * time.Second)
 		if _, ok := w.row("gha:77:1:completed"); !ok {
@@ -536,24 +539,24 @@ func TestPollerWatch(t *testing.T) {
 
 // live is a tracker with a live feed that the test drives.
 type live struct {
-	*providertest.FakeTracker
-	signals  chan provider.LiveSignal
+	*adaptertest.FakeTracker
+	signals  chan vendors.LiveSignal
 	ends     chan error
 	connects []string // the last id of each connect
 	polls    []time.Time
-	cursors  []provider.Cursor
+	cursors  []vendors.Cursor
 	hold     chan struct{}
 }
 
 func newLive() *live {
-	return &live{FakeTracker: providertest.NewFakeTracker(), signals: make(chan provider.LiveSignal), ends: make(chan error)}
+	return &live{FakeTracker: adaptertest.NewFakeTracker(), signals: make(chan vendors.LiveSignal), ends: make(chan error)}
 }
 
 func (l *live) LiveFeedTimeout() time.Duration { return 40 * time.Second }
 
-func (l *live) PollPolicy() provider.PollPolicy { return provider.PollPolicy{MinInterval: time.Minute} }
+func (l *live) PollPolicy() vendors.PollPolicy { return vendors.PollPolicy{MinInterval: time.Minute} }
 
-func (l *live) Poll(ctx context.Context, since provider.Cursor) (provider.EventPage, error) {
+func (l *live) Poll(ctx context.Context, since vendors.Cursor) (vendors.EventPage, error) {
 	l.polls, l.cursors = append(l.polls, time.Now()), append(l.cursors, since)
 	if l.hold != nil {
 		<-l.hold
@@ -561,7 +564,7 @@ func (l *live) Poll(ctx context.Context, since provider.Cursor) (provider.EventP
 	return l.FakeTracker.Poll(ctx, since)
 }
 
-func (l *live) LiveFeed(ctx context.Context, lastID string, got func(provider.LiveSignal)) error {
+func (l *live) LiveFeed(ctx context.Context, lastID string, got func(vendors.LiveSignal)) error {
 	l.connects = append(l.connects, lastID)
 	for {
 		select {
@@ -575,8 +578,8 @@ func (l *live) LiveFeed(ctx context.Context, lastID string, got func(provider.Li
 	}
 }
 
-func (l *live) send(kind provider.LiveKind, id string) {
-	l.signals <- provider.LiveSignal{Kind: kind, ID: id}
+func (l *live) send(kind vendors.LiveKind, id string) {
+	l.signals <- vendors.LiveSignal{Kind: kind, ID: id}
 	synctest.Wait()
 }
 
@@ -588,14 +591,14 @@ func TestPollerLiveFeed(t *testing.T) {
 		wait(time.Second)
 		return l, p, place
 	}
-	account := wire.AccountID{Provider: "fake-tracker", ID: "fake"}
+	account := vendors.AccountID{Provider: "fake-tracker", ID: "fake"}
 	bubble(t, "signals", func(t *testing.T, w *world) {
 		l, p, place := setup(t, w)
 		if p.Live(account) != "connecting" {
 			t.Error(p.Live(account))
 		}
 		start := time.Now()
-		l.send(provider.LiveAlive, "5")
+		l.send(vendors.LiveAlive, "5")
 		wait(2 * time.Second)
 		if len(l.polls) != 0 || p.Live(account) != "live" {
 			t.Fatal("before 3 s", l.polls, p.Live(account))
@@ -607,10 +610,10 @@ func TestPollerLiveFeed(t *testing.T) {
 		// A signal during a poll gives one more; MinInterval does not delay it.
 		hold := make(chan struct{})
 		l.hold = hold
-		l.send(provider.LiveChanged, "6")
+		l.send(vendors.LiveChanged, "6")
 		wait(5 * time.Second)
-		l.send(provider.LiveChanged, "7")
-		l.send(provider.LiveChanged, "8")
+		l.send(vendors.LiveChanged, "7")
+		l.send(vendors.LiveChanged, "8")
 		l.hold = nil
 		close(hold)
 		wait(5 * time.Second)
@@ -619,7 +622,7 @@ func TestPollerLiveFeed(t *testing.T) {
 		}
 		// A resync drops the cursor and reads the projects.
 		reads := w.putsOf("project", place)
-		l.send(provider.LiveResync, "9")
+		l.send(vendors.LiveResync, "9")
 		wait(4 * time.Second)
 		if l.cursors[len(l.cursors)-1] != "" || w.putsOf("project", place) != reads+1 {
 			t.Error("resync", l.cursors, w.putsOf("project", place)-reads)
@@ -632,16 +635,16 @@ func TestPollerLiveFeed(t *testing.T) {
 	})
 	bubble(t, "a mark after the signal", func(t *testing.T, w *world) {
 		l, p, place := setup(t, w)
-		l.send(provider.LiveAlive, "1")
+		l.send(vendors.LiveAlive, "1")
 		wait(10 * time.Second)
 		ref := w.plan.Projects[0].Ref
 		doing := "doing"
-		_ = l.Update(t.Context(), wire.ItemRef{Project: ref, ID: "i2"}, wire.ItemPatch{Status: &doing})
-		l.Emit(wire.ProviderEvent{Subject: wire.ItemSubject(wire.ItemRef{Project: ref, ID: "i2"})})
+		_ = l.Update(t.Context(), session.ItemRef{Project: ref, ID: "i2"}, source.ItemPatch{Status: &doing})
+		l.Emit(vendors.ProviderEvent{Subject: session.ItemSubject(session.ItemRef{Project: ref, ID: "i2"})})
 		reads := w.putsOf("project", place)
-		l.send(provider.LiveChanged, "2")
+		l.send(vendors.LiveChanged, "2")
 		wait(2 * time.Second)
-		if _, err := p.Refresh(t.Context(), wire.VendorRefresh{Projects: []wire.ProjectRef{ref}, Marks: []wire.VendorMark{agentMark("item", "i2")}, Wait: 0}); err != nil {
+		if _, err := p.Refresh(t.Context(), vendors.VendorRefresh{Projects: []session.ProjectRef{ref}, Marks: []vendors.VendorMark{agentMark("item", "i2")}, Wait: 0}); err != nil {
 			t.Fatal(err)
 		}
 		wait(5 * time.Second)
@@ -651,7 +654,7 @@ func TestPollerLiveFeed(t *testing.T) {
 	})
 	bubble(t, "down", func(t *testing.T, w *world) {
 		l, p, _ := setup(t, w)
-		l.send(provider.LiveAlive, "1")
+		l.send(vendors.LiveAlive, "1")
 		wait(10 * time.Second)
 		for range 3 {
 			l.ends <- errors.New("cut")
@@ -677,12 +680,12 @@ func TestPollerLiveFeed(t *testing.T) {
 	})
 	bubble(t, "refused", func(t *testing.T, w *world) {
 		l, p, _ := setup(t, w)
-		l.ends <- &provider.Error{Kind: provider.ErrForbidden}
+		l.ends <- &vendors.Error{Kind: vendors.ErrForbidden}
 		wait(time.Hour)
 		if len(l.connects) != 1 || p.Live(account) != "stopped" {
 			t.Fatal(l.connects, p.Live(account))
 		}
-		p.AccountsChanged([]wire.AccountID{account})
+		p.AccountsChanged([]vendors.AccountID{account})
 		wait(time.Second)
 		if len(l.connects) != 2 {
 			t.Error("no new connect", l.connects)
@@ -700,13 +703,13 @@ func TestPollerCallCount(t *testing.T) {
 			for n := range 62 {
 				path := fmt.Sprintf("o/r%02d", n)
 				r := w.repo(path)
-				r.prs = []provider.ChangeRequest{openPR(1, "aaa")}
+				r.prs = []code.ChangeRequest{openPR(1, "aaa")}
 				if n < 8 {
 					run := runOf("1", "completed")
 					if c.running {
 						run = runOf("1", "in_progress")
 					}
-					r.runs = []wire.CIRun{run}
+					r.runs = []checks.CIRun{run}
 				}
 				w.known(path)
 			}

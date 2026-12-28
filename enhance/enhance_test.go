@@ -21,14 +21,14 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/enhance"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -114,14 +114,14 @@ type rig struct {
 	t        *testing.T
 	f        *providertest.FakeTracker
 	p        provider.Project
-	docs     *docs.Book
+	docs     *poll.Book
 	board    *work.Board
 	settings *settings.Book
 	store    *fleet.Records
 	sessions *session.Book
 	run      *launches
 	root     string
-	path     string
+	db       *corestore.DB // core.db
 	now      time.Time
 	owns     bool
 	made     map[string]time.Time // the creation time of each intake item
@@ -137,13 +137,14 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &rig{t: t, f: providertest.NewFakeTracker(), run: &launches{}, root: filepath.Join(dir, "work"), path: filepath.Join(dir, "enhance.json"),
+	r := &rig{t: t, f: providertest.NewFakeTracker(), run: &launches{}, root: filepath.Join(dir, "work"),
 		now: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC), owns: true, made: map[string]time.Time{}, intake: true}
 	clock := func() time.Time { return r.now }
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	r.store = fleettest.Records(t, dir, webserver.RecordShapes(), clock)
+	r.db = fleettest.DB(t, dir)
+	r.store = fleet.NewRecords(r.db, webserver.RecordShapes(), clock)
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
 	projects, err := r.f.Projects(t.Context())
@@ -151,7 +152,7 @@ func newRig(t *testing.T) *rig {
 	r.p = projects[0]
 	r.sessions = session.NewBook("mbp", nil, clock)
 	r.run.runs = func(key string) { r.session("new-"+key, key, wire.PhaseWorking) }
-	r.docs = docs.New(docs.Config{DB: m, Now: clock})
+	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{desk{r.f, &r.edits}}, Settings: r.settings, Store: r.store, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
@@ -210,7 +211,7 @@ func (r *rig) publish() {
 		}
 	}
 	r.reads++
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: r.p, Items: items, Intake: pending,
+	r.must(r.docs.PutProject(ctx, source.TrackerRead{Summary: r.p, Items: items, Intake: pending,
 		FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
 	r.board.Changed()
 }
@@ -236,7 +237,7 @@ func (r *rig) daemon(polled <-chan struct{}) *enhance.Enhance {
 	return enhance.New(enhance.Options{Board: r.board, Settings: r.settings, Launch: r.run, Runtimes: r.run,
 		Agents: agents.NewCatalog(r.store, nil, nil, device, nil), Sessions: r.sessions, Owns: func() bool { return r.owns },
 		Questions: noQuestions{}, Relations: r.relations, Actions: r.writes, Reviews: r.reviews,
-		Polled: polled, Path: r.path, Now: func() time.Time { return r.now }, Log: slog.New(slog.DiscardHandler)})
+		Polled: polled, DB: r.db, Now: func() time.Time { return r.now }, Log: slog.New(slog.DiscardHandler)})
 }
 
 // poll runs a daemon for one look at the intake.
@@ -292,8 +293,10 @@ func TestAutoStart(t *testing.T) {
 			r.must(err)
 		}, want: 1},
 		{name: "a refusal gets no second try", change: func(r *rig) { r.run.refuse = errors.New("no"); r.add(short) }, want: 1},
-		{name: "the file does not write", change: func(r *rig) {
-			r.must(os.MkdirAll(filepath.Join(r.path+".tmp", "x"), 0o700))
+		{name: "the memory does not write", change: func(r *rig) {
+			_, err := r.db.ExecContext(r.t.Context(), `CREATE TRIGGER stop BEFORE INSERT ON docs
+				WHEN NEW.kind = 'tracker.enhance' BEGIN SELECT RAISE(ABORT, 'stop'); END`)
+			r.must(err)
 			r.add(short)
 		}},
 	} {
@@ -307,6 +310,59 @@ func TestAutoStart(t *testing.T) {
 			r.now = r.now.Add(time.Minute)
 			tc.change(r)
 			r.poll()
+			r.poll()
+			if len(r.run.started) != tc.want {
+				t.Errorf("%d launches, want %d", len(r.run.started), tc.want)
+			}
+		})
+	}
+}
+
+func TestMoveState(t *testing.T) {
+	r := newRig(t)
+	tried := r.add("It is broken.")
+	data := t.TempDir()
+	old := func(tried string) {
+		r.must(os.WriteFile(filepath.Join(data, "enhance.json"), []byte(`{"since":"2026-10-01T11:00:00Z","tried":{`+tried+`}}`), 0o600))
+		r.must(enhance.MoveState(t.Context(), data, r.db))
+	}
+	old(`"` + tried.ID + `":"2026-10-01T12:00:00Z"`)
+	r.poll()
+	if len(r.run.started) != 0 {
+		t.Fatalf("a tried item starts again: %+v", r.run.started)
+	}
+	// The daemon reads the copy: an item that the old file does not name starts.
+	r.add("It is slow.")
+	r.poll()
+	if len(r.run.started) != 1 {
+		t.Fatalf("%d launches", len(r.run.started))
+	}
+	// A second start copies nothing: a change of the old file has no effect.
+	old("")
+	r.poll()
+	if len(r.run.started) != 1 {
+		t.Fatalf("after a second start: %d launches", len(r.run.started))
+	}
+}
+
+// An old file that the daemon cannot use does not stop the start.
+func TestMoveStateBadFile(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		write func(path string) error
+		want  int // launches for a new item
+	}{
+		{"damaged: no automatic start, as before", func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) }, 0},
+		{"it does not read: an empty memory", func(path string) error { return os.Mkdir(path, 0o700) }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			data := t.TempDir()
+			r.must(tc.write(filepath.Join(data, "enhance.json")))
+			r.must(enhance.MoveState(t.Context(), data, r.db))
+			r.poll()
+			r.now = r.now.Add(time.Minute)
+			r.add("It is broken.")
 			r.poll()
 			if len(r.run.started) != tc.want {
 				t.Errorf("%d launches, want %d", len(r.run.started), tc.want)

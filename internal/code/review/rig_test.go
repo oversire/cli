@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	coreapp "github.com/oversire/cli/internal/core/app"
 
@@ -35,6 +36,7 @@ func (r *rig) engine(roots ...string) *Engine {
 		Notify: func(ev ReviewEvent) { r.mu.Lock(); r.events = append(r.events, ev); r.mu.Unlock() }, Clock: r.Clock.Now, Events: r,
 		Bindings: r.Bindings, MergeRows: r.mergeRows})
 	e.Log = slog.New(slog.DiscardHandler)
+	e.cache.readWait = time.Minute // git can be slow on a busy machine
 	return e
 }
 

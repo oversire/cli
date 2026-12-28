@@ -24,17 +24,16 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/queue"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 )
 
 // buildDocs builds the docs of the reads of the vendors. Later builds set the parts that it calls.
 func (c *cli) buildDocs(ctx context.Context, p *parts) error {
-	p.feed = docs.New(docs.Config{DB: p.dbs.telemetry, Changed: func() { p.feedChanged() },
+	p.feed = poll.NewBook(poll.BookConfig{DB: p.dbs.telemetry, Changed: func() { p.feedChanged() },
 		Planned: func() poll.Plan { return p.plan() }, Log: c.log})
 	return nil
 }
@@ -128,13 +127,14 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 		if !ok || !prefs.book.Usable() {
 			return poll.Plan{}
 		}
-		return docs.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
+		return poll.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
 	itemOf := reviewItems(plan, feed.Changes)
 	landing := review.NewLanding(review.LandingOptions{Board: p.board, Docs: feed, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
 	var keepers *ci.Keepers
-	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
-		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(ctx, p.dbs.core), Machine: cfg.Machine,
+	p.poller = poll.NewPoller(poll.PollerConfig{Registry: registry, Gates: providerEnv.Gates, Now: providerEnv.Now,
+		Log: providerEnv.Log, Accounts: vendorAccounts.List, Desk: desk, Plan: plan, Docs: feed, Rows: rows,
+		Cursors: vendors.OpenCursors(ctx, p.dbs.core), Machine: cfg.Machine,
 		Observe: func(repo string, runs []checks.CIRun, open []code.ChangeRequest) {
 			heads := make([]ci.Head, len(open))
 			for i, pr := range open {
@@ -150,11 +150,11 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 		Capabilities: provider.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: c.log})
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
 	hookPlan := func() (poll.Plan, bool) {
-		var lists docs.Catalog
+		var lists poll.Catalog
 		if p.cat == nil || !prefs.book.Usable() || !p.cat.Complete() || json.Unmarshal(p.cat.Doc(), &lists) != nil {
 			return poll.Plan{}, false
 		}
-		return docs.PlanOf(prefs.book.Now(), lists, nil, func(string) bool { return false }), true
+		return poll.PlanOf(prefs.book.Now(), lists, nil, func(string) bool { return false }), true
 	}
 	p.hasDocs, p.cloudHints, p.plan, p.itemOf, p.landing, p.keepers = hasDocs, cloudHints, plan, itemOf, landing, keepers
 	p.hookPlan = hookPlan
@@ -233,7 +233,7 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 			return a.Failed, err
 		}, p.poller.Watch)
 	ciIndex.DaemonReads = p.ciRead.Active
-	srv.Handle(poll.NewRoutes(p.poller, p.handover, ciFwd).Routes()...)
+	srv.Handle(webserver.PollRoutes(p.poller, p.handover, ciFwd)...)
 	acts.Add(webserver.VendorAccountActions(desk)...)
 	acts.Add(webserver.VendorCLIActions(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry,
 		Run: proc.Local{}, Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,

@@ -30,7 +30,7 @@ const (
 	HistoryKind = "checks.history"
 )
 
-// Docs are the stored CI documents. *docs.Book implements it.
+// Docs are the stored CI documents. *poll.Book implements it.
 type Docs interface {
 	// Read decodes the live document kind/id into out.
 	Read(kind, id string, out any) bool

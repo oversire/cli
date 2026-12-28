@@ -43,7 +43,7 @@ func (n *SessionNote) Look(ctx context.Context) error {
 	list := n.sessions()
 	var ended []session.DaemonSession
 	// The memory keeps the sessions at work, so a session that ends while the daemon is stopped gets its comment.
-	mem, err := n.d.Memory.writeBack(n.d.Now(), func(m *writeBackMemory) { ended = m.follow(list, on) })
+	mem, err := n.d.Memory.writeBack(func(m *writeBackMemory) { ended = m.follow(list, on) })
 	if err != nil || len(ended) == 0 {
 		return err
 	}
@@ -102,7 +102,7 @@ func find(snaps []work.Snap, key string) (work.Item, bool) {
 func (n *SessionNote) note(ctx context.Context, s session.DaemonSession, it work.Item, mem writeBackMemory) error {
 	key, ref := it.Item.Key, it.Ref()
 	change := func(f func(*writeBackMemory)) error {
-		_, err := n.d.Memory.writeBack(n.d.Now(), f)
+		_, err := n.d.Memory.writeBack(f)
 		return err
 	}
 	finish := func() error { return change(func(m *writeBackMemory) { delete(m.Active, s.ID) }) }

@@ -34,12 +34,12 @@ import (
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -553,10 +553,10 @@ func newRig(t *testing.T) *rig {
 	m, err := corestore.Open(context.Background(), filepath.Join(root, "state", "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{DB: m})
+	d := poll.NewBook(poll.BookConfig{DB: m})
 	project := provider.Project{Identifier: "FAKE", Title: "Fake project",
 		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
-	read := poll.TrackerRead{Summary: project, FetchedAt: time.Now(), StatusOptions: []provider.StatusOption{
+	read := source.TrackerRead{Summary: project, FetchedAt: time.Now(), StatusOptions: []provider.StatusOption{
 		{ID: "todo", Name: "Todo", Group: "unstarted"}, {ID: "done", Name: "Done", Group: "completed"}}}
 	for n, status := range []string{"done", "todo", "done", "todo", "done"} {
 		id := strconv.Itoa(n + 1)
