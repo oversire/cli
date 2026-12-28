@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"sort"
@@ -14,7 +13,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -99,23 +98,23 @@ type Book struct {
 	byID    map[string]*entry
 	log     Appender
 	clock   func() time.Time
-	path    string
-	dirty   bool
-	saved   time.Time
+	dirty   map[string]bool // the ids of the sessions that changed or left after the last save
+	db      *store.DB       // nil keeps the sessions in memory only
+	savedAt time.Time
+	saveMu  sync.Mutex // one save at a time; apart from mu, so a reader does not wait for the disk
 	watch   watchers
 	onSend  func(s DaemonSession, action string, at time.Time)
 	// kick tells Run that a coalesce window is open.
 	kick chan struct{}
 }
 
-// NewBook reads path when it exists. An empty path keeps the sessions in memory only.
-func NewBook(machine, path string, log Appender, clock func() time.Time) *Book {
+// NewBook keeps the sessions in memory only until Keep.
+func NewBook(machine string, log Appender, clock func() time.Time) *Book {
 	if clock == nil {
 		clock = time.Now
 	}
-	b := &Book{machine: machine, byID: map[string]*entry{}, log: log, clock: clock, path: path, kick: make(chan struct{}, 1)}
-	b.load()
-	return b
+	return &Book{machine: machine, byID: map[string]*entry{}, dirty: map[string]bool{}, log: log, clock: clock,
+		kick: make(chan struct{}, 1)}
 }
 
 // OnSend calls fn after each change that the book sends to the log: action is the new state, "question" or "removed".
@@ -161,7 +160,7 @@ func (b *Book) Apply(p Patch) {
 	}
 	if !reflect.DeepEqual(e.s, before) {
 		e.s.UpdatedAt = p.At
-		b.dirty = true
+		b.dirty[p.ID] = true
 	}
 	// The first change opens the window. The state at its end goes out.
 	if e.differs() && !e.pending {
@@ -182,7 +181,7 @@ func (b *Book) add(p Patch) *entry {
 	}
 	e := &entry{s: DaemonSession{ID: p.ID, Machine: b.machine, State: PhaseStarting, StateSince: p.At, StartedAt: &start,
 		UpdatedAt: p.At, Sources: []string{}}}
-	b.byID[p.ID] = e
+	b.byID[p.ID], b.dirty[p.ID] = e, true
 	return e
 }
 
@@ -336,7 +335,7 @@ func (b *Book) flush(now time.Time) {
 
 func (b *Book) remove(e *entry, now time.Time) {
 	delete(b.byID, e.s.ID)
-	b.dirty = true
+	b.dirty[e.s.ID] = true
 	b.watch.notify(e.s.ID)
 	b.send(e.s, "removed", now)
 }
@@ -430,7 +429,7 @@ func (b *Book) SetAccount(id, account string) bool {
 		return false
 	}
 	e.s.Account = account
-	b.dirty = true
+	b.dirty[id] = true
 	return true
 }
 
@@ -448,7 +447,7 @@ func (b *Book) SetHarnessSession(id, harnessSession string) bool {
 		return false
 	}
 	e.s.HarnessSession = harnessSession
-	b.dirty = true
+	b.dirty[id] = true
 	return true
 }
 
@@ -551,7 +550,7 @@ func (b *Book) UpdateLimit(id string, f func(*SessionLimit)) bool {
 	}
 	now := b.clock()
 	e.s.Limit, e.s.UpdatedAt = l, now
-	b.dirty = true
+	b.dirty[id] = true
 	b.send(e.s, ActionLimit, now)
 	return true
 }
@@ -566,7 +565,7 @@ func (b *Book) ClearLimit(id string) bool {
 	}
 	now := b.clock()
 	e.s.Limit, e.s.UpdatedAt = nil, now
-	b.dirty = true
+	b.dirty[id] = true
 	b.send(e.s, ActionLimit, now)
 	return true
 }
@@ -592,7 +591,7 @@ func (b *Book) UpdateAuto(id string, f func(*SessionAuto)) bool {
 	now := b.clock()
 	e.s.Auto, e.s.UpdatedAt = &auto, now
 	e.sent.Auto = e.s.Auto
-	b.dirty = true
+	b.dirty[id] = true
 	b.send(e.s, ActionAuto, now)
 	return true
 }
@@ -645,15 +644,14 @@ func (b *Book) TakeHarnessSession(id, harnessSession string) (cleared []string) 
 	if !ok {
 		return nil
 	}
-	target.s.HarnessSession = harnessSession
+	target.s.HarnessSession, b.dirty[id] = harnessSession, true
 	for _, o := range b.byID {
 		if o != target && o.s.Runtime == agent.RuntimeOrca && o.s.HarnessSession == harnessSession {
-			o.s.HarnessSession = ""
+			o.s.HarnessSession, b.dirty[o.s.ID] = "", true
 			cleared = append(cleared, o.s.ID)
 		}
 	}
 	sort.Strings(cleared)
-	b.dirty = true
 	return cleared
 }
 
@@ -670,9 +668,8 @@ func (b *Book) ClearHookHarnessSessions() []string {
 		if !slices.Contains(e.s.Sources, string(FromHook)) {
 			continue
 		}
-		e.s.HarnessSession = ""
+		e.s.HarnessSession, b.dirty[e.s.ID] = "", true
 		cleared = append(cleared, e.s.ID)
-		b.dirty = true
 	}
 	sort.Strings(cleared)
 	return cleared
@@ -703,7 +700,7 @@ func (b *Book) Unkey(ref string) {
 	defer b.mu.Unlock()
 	for _, e := range b.byID {
 		if e.s.Key != "" && (e.s.ID == ref || e.s.Terminal == ref) {
-			e.s.Key = ""
+			e.s.Key, b.dirty[e.s.ID] = "", true
 		}
 	}
 }
@@ -735,13 +732,13 @@ func (b *Book) Claim(id, key string) (Claim, error) {
 	c := Claim{Previous: e.s.Key, Changed: true}
 	for _, o := range b.byID {
 		if o != e && o.s.Key == key && o.s.Runtime == e.s.Runtime && o.ended.IsZero() {
-			o.s.Key, o.s.UpdatedAt = "", now
+			o.s.Key, o.s.UpdatedAt, b.dirty[o.s.ID] = "", now, true
 			c.Freed = append(c.Freed, o.s.ID)
 		}
 	}
 	slices.Sort(c.Freed)
 	e.s.Key, e.s.UpdatedAt = key, now
-	b.dirty = true
+	b.dirty[id] = true
 	c.Session = copySession(e.s)
 	return c, nil
 }
@@ -770,7 +767,7 @@ func (b *Book) nextDue() (time.Time, bool) {
 	return next, found
 }
 
-// Run sends each change at the end of its coalesce window. Each houseInterval it prunes and saves the sessions file.
+// Run sends each change at the end of its coalesce window. Each houseInterval it prunes and saves the sessions.
 func (b *Book) Run(ctx context.Context) error {
 	house := time.NewTicker(houseInterval)
 	defer house.Stop()
@@ -787,13 +784,13 @@ func (b *Book) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			_ = b.Save(true) // the daemon stops: there is no later try
+			_ = b.Save(ctx, true) // the daemon stops: there is no later try
 			return nil
 		case <-house.C:
 			now := b.clock()
 			b.Flush(now)
 			b.Prune(now)
-			_ = b.Save(false) // the book stays dirty only until the next change
+			_ = b.Save(ctx, false) // a session that did not save stays dirty
 			rearm()
 		case <-b.kick:
 			rearm()
@@ -804,43 +801,73 @@ func (b *Book) Run(ctx context.Context) error {
 	}
 }
 
-// Save writes the file when the sessions changed. Without force it waits 2 s after the last write.
-func (b *Book) Save(force bool) error {
-	b.mu.Lock()
-	now := b.clock()
-	if b.path == "" || !b.dirty || !force && now.Sub(b.saved) < persistGap {
-		b.mu.Unlock()
+// Save writes the sessions that changed, also when the caller stops. Without force it waits 2 s after the last save.
+func (b *Book) Save(ctx context.Context, force bool) error {
+	b.saveMu.Lock()
+	defer b.saveMu.Unlock()
+	changed := b.takeDirty(force)
+	if len(changed) == 0 {
 		return nil
 	}
-	list := make([]DaemonSession, 0, len(b.byID))
-	for _, e := range b.byID {
-		list = append(list, copySession(e.s))
-	}
-	b.dirty, b.saved = false, now
-	b.mu.Unlock()
-	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
-	data, err := json.Marshal(DaemonSessionsPage{Sessions: list})
+	docs := b.db.Docs(sessionKind)
+	err := b.db.Tx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		for id, s := range changed {
+			var body json.RawMessage // nil removes the document
+			if s != nil {
+				var err error
+				if body, err = json.Marshal(s); err != nil {
+					return fmt.Errorf("session %s: %w", id, err)
+				}
+			}
+			if _, err := docs.SetTx(tx, id, body); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return err
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for id := range changed {
+			b.dirty[id] = true
+		}
 	}
-	return config.WriteFile(b.path, data, 0o600)
+	return err
 }
 
-// load reads the sessions file. The next hook or Orca poll corrects a stale session.
-func (b *Book) load() {
-	if b.path == "" {
-		return
+// takeDirty gives a copy of each dirty session, or nil for one that left the book, when a save is due.
+func (b *Book) takeDirty(force bool) map[string]*DaemonSession {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.clock()
+	if b.db == nil || len(b.dirty) == 0 || !force && now.Sub(b.savedAt) < persistGap {
+		return nil
 	}
-	data, err := os.ReadFile(b.path)
-	if err != nil {
-		return
+	changed := make(map[string]*DaemonSession, len(b.dirty))
+	for id := range b.dirty {
+		changed[id] = nil
+		if e, ok := b.byID[id]; ok {
+			s := copySession(e.s)
+			changed[id] = &s
+		}
 	}
-	var page DaemonSessionsPage
-	if err := json.Unmarshal(data, &page); err != nil {
-		return
-	}
-	for _, s := range page.Sessions {
-		if s.ID == "" {
+	clear(b.dirty)
+	b.savedAt = now
+	return changed
+}
+
+// Keep loads the sessions of db. Save writes their changes there. Call it before the first use.
+// The next hook or Orca poll corrects a stale session.
+func (b *Book) Keep(ctx context.Context, db *store.DB) error {
+	docs, err := db.Docs(sessionKind).All(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.db = db
+	errs := []error{err}
+	for _, d := range docs {
+		var s DaemonSession
+		if err := json.Unmarshal(d.Body, &s); err != nil {
+			errs = append(errs, fmt.Errorf("session %s: %w", d.ID, err))
 			continue
 		}
 		s.Machine = b.machine
@@ -851,6 +878,7 @@ func (b *Book) load() {
 		}
 		b.byID[s.ID] = e
 	}
+	return errors.Join(errs...)
 }
 
 func copySession(s DaemonSession) DaemonSession {

@@ -6,7 +6,7 @@ import (
 )
 
 func TestWatchGetsStateChanges(t *testing.T) {
-	b := NewBook("mbp", "", nil, func() time.Time { return t0 })
+	b := NewBook("mbp", nil, func() time.Time { return t0 })
 	c, cancel := b.Watch()
 	b.Apply(Patch{ID: "s1", Source: FromHook, At: t0, State: ptr(PhaseWorking)})
 	if got := <-c; got != "s1" {
@@ -28,7 +28,7 @@ func TestWatchGetsStateChanges(t *testing.T) {
 }
 
 func TestWatchNeverBlocksTheBook(t *testing.T) {
-	b := NewBook("mbp", "", nil, func() time.Time { return t0 })
+	b := NewBook("mbp", nil, func() time.Time { return t0 })
 	_, cancel := b.Watch()
 	defer cancel()
 	for i := 0; i < 200; i++ {

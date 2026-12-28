@@ -60,7 +60,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 		screen: func() []string { return claudeScreen }}
 	h.reply = func(string) string { return blockedReply }
 	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
-	h.book = session.NewBook("mbp", filepath.Join(dir, "sessions.json"), noHints{}, h.Now)
+	h.book = session.NewBook("mbp", noHints{}, h.Now)
 	rows := eventstest.Open(t, h.Now)
 	telemetry, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	if err != nil {

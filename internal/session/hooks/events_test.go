@@ -16,7 +16,7 @@ import (
 
 func TestRecordedClaudeSession(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(10 * time.Second); return now })
 	f, err := os.Open("testdata/events/claude-session.jsonl")
@@ -193,7 +193,7 @@ func TestAllowedWritesApprovalRow(t *testing.T) {
 func TestParallelCallsHaveTheirOwnRows(t *testing.T) {
 	now := time.Unix(1000, 0)
 	r := &rows{}
-	g := NewIngest(session.NewBook("mbp", "", nil, func() time.Time { return now }), nil).WithEvents(r).
+	g := NewIngest(session.NewBook("mbp", nil, func() time.Time { return now }), nil).WithEvents(r).
 		WithClock(func() time.Time { now = now.Add(100 * time.Microsecond); return now })
 	for range 2 {
 		if _, err := g.Ingest(context.Background(), "claude", permissionCall(t, &session.HookApproval{Verdict: session.VerdictAllowed, Rule: session.RuleWorktreeBash})); err != nil {
@@ -249,7 +249,7 @@ func TestKeepGoingPromptEndsWaitAsSystem(t *testing.T) {
 
 func TestIngestMarksTheOwnPrompt(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	sink := &recordSink{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { return now }).AlsoTo(sink).
@@ -274,7 +274,7 @@ func (s *recordSink) OnHook(ev Event) { s.got = append(s.got, ev) }
 
 func TestSubagentStopRowHasAgentID(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r)
 	for _, body := range []string{
@@ -429,7 +429,7 @@ func bashPayload(event, command string) []byte {
 
 func TestTurnEndedCountsPaceRedirects(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range []session.HookCall{
@@ -454,7 +454,7 @@ func TestTurnEndedCountsPaceRedirects(t *testing.T) {
 
 func TestTurnEndedCountsRedirects(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	ingest := func(payload string, redirect string) {
@@ -482,7 +482,7 @@ func TestTurnEndedCountsRedirects(t *testing.T) {
 
 func TestOldSpoolLineCountsAsCI(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range []session.HookCall{
@@ -507,7 +507,7 @@ func TestOldSpoolLineCountsAsCI(t *testing.T) {
 
 func TestTurnEndedSplitsTestRuns(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range []session.HookCall{
@@ -536,7 +536,7 @@ func TestTurnEndedSplitsTestRuns(t *testing.T) {
 
 func TestHookBypassCounts(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range []session.HookCall{
@@ -573,7 +573,7 @@ func subagentPayload(event, command string) []byte {
 func turnEndedPayloads(t *testing.T, calls ...[]byte) []map[string]any {
 	t.Helper()
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range calls {
@@ -644,7 +644,7 @@ func TestSubagentCallInOpenTurnCounts(t *testing.T) {
 
 func TestIngestOpenCodeRefusalCounts(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range []session.HookCall{

@@ -138,7 +138,7 @@ func newWakeRig(t *testing.T) *wakeRig {
 	g := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), now: t0}
 	g.path = GatePath(g.data)
 	clock := func() time.Time { return g.now }
-	g.book = session.NewBook("mbp", "", nil, clock)
+	g.book = session.NewBook("mbp", nil, clock)
 	g.reg = NewRegistry(g.model, g.data, g.book, e, fakeRuns{"rb_1": "OVERSIRE-1068"}, clock)
 	g.keep = NewKeeper(g.model, g.reg, g.path, g.stop, clock)
 	r := &wakeRig{gateRig: g, t: t, plan: &fakePlanner{book: g.book, wakes: map[string]time.Time{}, texts: map[string]string{}}, sends: &fakeSender{}, engine: e,

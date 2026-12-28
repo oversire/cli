@@ -60,7 +60,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 		t.Fatal(err)
 	}
 	events := vendors.NewHints(10)
-	book := session.NewBook("mbp", "", events, nil)
+	book := session.NewBook("mbp", events, nil)
 	info := func() notify.DaemonInfo {
 		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract, Features: []string{fleet.FeatureLinks}}
 	}

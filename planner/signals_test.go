@@ -101,7 +101,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	feed := poll.NewBook(poll.BookConfig{DB: m, Now: time.Now, Log: quiet})
 	must(feed.PutProject(t.Context(), source.TrackerRead{Summary: provider.Project{Ref: p, Identifier: "FAKE"},
 		Items: []provider.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
-	book := session.NewBook("mbp", "", vendors.NewHints(10), nil)
+	book := session.NewBook("mbp", vendors.NewHints(10), nil)
 	state := wire.PhaseWorking
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Key: &key, Cwd: &cwd, State: &state})
 	bindings := binding.NewIndex("mbp", quiet)

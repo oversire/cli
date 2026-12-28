@@ -88,7 +88,7 @@ func (*journal) MarkSent(string)                {}
 func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessionbook.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), engine.NewHints(10), clock)
+	book := sessionbook.NewBook("mbp", engine.NewHints(10), clock)
 	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()

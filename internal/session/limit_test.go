@@ -16,7 +16,7 @@ func limitedPatch(id string, d time.Duration, resets time.Time) Patch {
 }
 
 func TestLimitedSticksAgainstOrca(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	resets := at(time.Hour)
 	p := limitedPatch("s", 0, resets)
 	p.Runtime = ptr(agent.RuntimeOrca)
@@ -36,7 +36,7 @@ func TestLimitedSticksAgainstOrca(t *testing.T) {
 }
 
 func TestLimitFactsKeepThePlan(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	resets := at(time.Hour)
 	b.Apply(limitedPatch("s", 0, resets))
 	if !b.UpdateLimit("s", func(l *SessionLimit) {
@@ -56,7 +56,7 @@ func TestLimitFactsKeepThePlan(t *testing.T) {
 }
 
 func TestUpdateLimitSends(t *testing.T) {
-	b, l := newBook("")
+	b, l := newBook()
 	if b.UpdateLimit("nope", func(*SessionLimit) { t.Fatal("f ran for an unknown id") }) {
 		t.Fatal("unknown id gave true")
 	}
@@ -90,7 +90,7 @@ func TestUpdateLimitSends(t *testing.T) {
 }
 
 func TestPruneLimitedAfterTheReset(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	resets := at(time.Hour)
 	b.Apply(limitedPatch("s", 0, resets))
 	b.Prune(resets.Add(DoneTTL - time.Second))
@@ -104,7 +104,7 @@ func TestPruneLimitedAfterTheReset(t *testing.T) {
 }
 
 func TestEndClearsLimit(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	b.Apply(limitedPatch("s", 0, at(time.Hour)))
 	b.Apply(Patch{ID: "s", Source: FromHook, At: at(time.Second), End: true})
 	s, ok := b.Get("s")
@@ -121,7 +121,7 @@ func pacePark(id string, d time.Duration) Patch {
 }
 
 func TestPacePatchSetsLimitedOnOversireRuntime(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	working := PhaseWorking
 	b.Apply(Patch{ID: "os1", Source: FromWire, At: at(0), Runtime: ptr(agent.RuntimeOversire), Harness: ptr("claude"), State: &working})
 	b.Apply(pacePark("os1", time.Second))
@@ -143,7 +143,7 @@ func TestPaceLimitedKeepsAgainstLateDone(t *testing.T) {
 		resume LimitResume
 		keeps  bool
 	}{{"a planned resume", LimitPlanned, true}, {"a sent resume", LimitSent, false}} {
-		b, _ := newBook("")
+		b, _ := newBook()
 		b.Apply(Patch{ID: "os1", Source: FromWire, At: at(0), Runtime: ptr(agent.RuntimeOversire), Harness: ptr("claude"), State: &working})
 		b.Apply(pacePark("os1", time.Second))
 		b.UpdateLimit("os1", func(l *SessionLimit) { l.Resume = c.resume })

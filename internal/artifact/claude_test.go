@@ -204,17 +204,17 @@ func TestPutClaudeTierBUsesBuildPortable(t *testing.T) {
 
 func TestPutClaudeUsesDefinedAccount(t *testing.T) {
 	e := newEnv(t, 0)
-	book := session.NewBook("mbp", "", nil, time.Now)
+	book := session.NewBook("mbp", nil, time.Now)
 	harnessSession, account, harness := "h1", "claude:btd", "claude"
 	book.Apply(session.Patch{ID: "s1", HarnessSession: &harnessSession, DefinedAccount: &account, Harness: &harness})
-	path := filepath.Join(t.TempDir(), "session-accounts.json")
-	e.svc.SetAccounts(session.NewAccounts(path, book, time.Now))
+	accounts := session.NewAccounts(book, time.Now)
+	e.svc.SetAccounts(accounts)
 	ans := e.put(artifact.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
 	if ans.Artifact.Target != "claude:btd" || ans.Next.Next != "publish_with_mcp" || ans.Next.Account != "btd" || ans.Next.Unchecked {
 		t.Fatalf("%+v", ans)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a defined account wrote an explicit record: %v", err)
+	if rec, err := accounts.Get("h1"); err != nil || rec.Source != "defined" {
+		t.Fatalf("a defined account wrote an explicit record: %+v %v", rec, err)
 	}
 }
 

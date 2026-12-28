@@ -121,7 +121,7 @@ func (*journal) MarkSent(string) {}
 func serve(t *testing.T, machine string, caller webserver.Caller) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessionbook.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), engine.NewHints(10), clock)
+	book := sessionbook.NewBook(machine, engine.NewHints(10), clock)
 	direct := webserver.NewDirectOrders(orders.NewRunner(d, deny{}, &journal{res: map[string]wire.Result{}}, clock).WithKeys(book).WithEnv(d),
 		clock, func() string { return "mbp" })
 	direct.Log = slog.New(slog.DiscardHandler)

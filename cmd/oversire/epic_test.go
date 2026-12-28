@@ -97,7 +97,7 @@ func appDaemon(t *testing.T, c *cli, extra ...webserver.Route) *fakeApp {
 	info := func() notify.DaemonInfo {
 		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract}
 	}
-	appBook = session.NewBook("mbp", "", events, nil)
+	appBook = session.NewBook("mbp", events, nil)
 	srv := webserver.NewServer(cfg, info, nil, events, appBook, nil)
 	srv.Log = c.log
 	app := &fakeApp{answer: func(c appCall) coreapp.AppCallResult {

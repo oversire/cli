@@ -88,7 +88,7 @@ func TestGroomCommands(t *testing.T) {
 	journal := groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter("", ""), func() time.Time { return now })
 	reviews := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)
-	held := session.NewBook("mbp", "", nil, nil)
+	held := session.NewBook("mbp", nil, nil)
 	launcher := &bookLauncher{book: held}
 	runs := groom.NewRuns(groom.RunOptions{Writes: grooms, Board: board, Settings: set, Launch: launcher, Runtimes: groomRuntimes{},
 		Agents: agents.NewCatalog(oplog, nil, nil, func() string { return "mbp" }, nil), Sessions: held, Questions: noQuestions{},

@@ -26,7 +26,7 @@ const agentPage = `<!doctype html><html><body><h1>Preview</h1></body></html>`
 // (origin null), or its CSP permits no script and no call of an agent.
 func TestNoAgentPageReachesV1(t *testing.T) {
 	const webBase = "http://127.0.0.1:7690"
-	root, book := t.TempDir(), session.NewBook("mbp", "", nil, nil)
+	root, book := t.TempDir(), session.NewBook("mbp", nil, nil)
 	comments, err := artifact.OpenCommentStore(root, time.Now, func(artifact.CommentChange) {})
 	if err != nil {
 		t.Fatal(err)

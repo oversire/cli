@@ -2,15 +2,13 @@ package session
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 type memEvents struct {
@@ -38,14 +36,23 @@ func (m *memEvents) of(kind string) []event.Draft {
 	return out
 }
 
-func accountsBook(t *testing.T, patches ...Patch) (*Book, string) {
+func accountsBook(t *testing.T, patches ...Patch) (*Book, *store.DB) {
 	t.Helper()
-	dir := t.TempDir()
-	book, _ := newBook(filepath.Join(dir, "sessions.json"))
+	book, _ := newBook()
 	for _, p := range patches {
 		book.Apply(p)
 	}
-	return book, filepath.Join(dir, "session-accounts.json")
+	return book, openDB(t)
+}
+
+// keptAccounts gives the accounts on db, as after a start of the daemon.
+func keptAccounts(t *testing.T, db *store.DB, book *Book) *Accounts {
+	t.Helper()
+	a := NewAccounts(book, func() time.Time { return t0 })
+	if err := a.Keep(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 func claudePatch(id, harnessSession, account string) Patch {
@@ -54,8 +61,8 @@ func claudePatch(id, harnessSession, account string) Patch {
 }
 
 func TestAccountsExplicitWins(t *testing.T) {
-	book, path := accountsBook(t, claudePatch("s1", "h1", "claude:btd"))
-	a := NewAccounts(path, book, func() time.Time { return t0 })
+	book, db := accountsBook(t, claudePatch("s1", "h1", "claude:btd"))
+	a := keptAccounts(t, db, book)
 	if acc, src, ok := a.Account("h1"); !ok || acc != "btd" || src != "defined" {
 		t.Fatalf("defined: %q %q %v", acc, src, ok)
 	}
@@ -65,20 +72,20 @@ func TestAccountsExplicitWins(t *testing.T) {
 	if acc, src, ok := a.Account("h1"); !ok || acc != "personal" || src != "cli" {
 		t.Fatalf("explicit: %q %q %v", acc, src, ok)
 	}
-	// The file holds the explicit record, and a new daemon reads it.
-	raw, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(raw), `"account": "personal"`) {
-		t.Fatalf("session-accounts.json %v %s", err, raw)
+	// The document holds the explicit record, and a new daemon reads it.
+	var doc SessionAccount
+	if found, err := db.Docs(accountKind).Get(t.Context(), "h1", &doc); err != nil || !found || doc.Account != "personal" {
+		t.Fatalf("document %v %v %+v", found, err, doc)
 	}
-	again := NewAccounts(path, book, func() time.Time { return t0 })
+	again := keptAccounts(t, db, book)
 	if acc, src, ok := again.Account("h1"); !ok || acc != "personal" || src != "cli" {
 		t.Fatalf("again: %q %q %v", acc, src, ok)
 	}
 }
 
 func TestAccountsFromDefined(t *testing.T) {
-	book, path := accountsBook(t, claudePatch("s1", "h1", "claude:btd"), claudePatch("s2", "h2", "codex:work"))
-	a := NewAccounts(path, book, func() time.Time { return t0 })
+	book, db := accountsBook(t, claudePatch("s1", "h1", "claude:btd"), claudePatch("s2", "h2", "codex:work"))
+	a := keptAccounts(t, db, book)
 	if acc, src, ok := a.Account("h1"); !ok || acc != "btd" || src != "defined" {
 		t.Fatalf("h1: %q %q %v", acc, src, ok)
 	}
@@ -91,30 +98,35 @@ func TestAccountsFromDefined(t *testing.T) {
 }
 
 func TestAccountsPruneOldRecords(t *testing.T) {
-	book, path := accountsBook(t)
-	recs := accountsFile{Records: []SessionAccount{
+	book, db := accountsBook(t)
+	for _, r := range []SessionAccount{
 		{Session: "h1", Account: "btd", Source: "cli", At: t0},
 		{Session: "h2", Account: "personal", Source: "cli", At: t0.Add(-31 * 24 * time.Hour)},
-	}}
-	b, err := json.Marshal(recs)
-	if err != nil {
-		t.Fatal(err)
+	} {
+		if err := db.Docs(accountKind).Put(t.Context(), r.Session, r); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a := NewAccounts(path, book, func() time.Time { return t0 })
+	a := keptAccounts(t, db, book)
 	if acc, src, ok := a.Account("h1"); !ok || acc != "btd" || src != "cli" {
 		t.Fatalf("h1: %q %q %v", acc, src, ok)
 	}
 	if acc, src, ok := a.Account("h2"); ok {
 		t.Fatalf("a record of 31 days stayed: %q %q %v", acc, src, ok)
 	}
+	// The next record removes the old one.
+	if _, err := a.Record(t.Context(), "h3", "btd"); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := db.Docs(accountKind).All(t.Context())
+	if err != nil || len(docs) != 2 || docs[0].ID != "h1" || docs[1].ID != "h3" {
+		t.Fatalf("documents %v %+v", err, docs)
+	}
 }
 
 func TestSessionAccountGetDefined(t *testing.T) {
-	book, path := accountsBook(t, claudePatch("s1", "h1", "claude:btd"))
-	a := NewAccounts(path, book, func() time.Time { return t0 })
+	book, db := accountsBook(t, claudePatch("s1", "h1", "claude:btd"))
+	a := keptAccounts(t, db, book)
 	rec, err := a.Get("h1")
 	if err != nil || rec.Account != "btd" || rec.Source != "defined" || !rec.At.Equal(t0) {
 		t.Fatalf("defined: %v %+v", err, rec)
@@ -125,9 +137,9 @@ func TestSessionAccountGetDefined(t *testing.T) {
 }
 
 func TestAccountsRecordWritesTheEvent(t *testing.T) {
-	book, path := accountsBook(t)
+	book, db := accountsBook(t)
 	events := &memEvents{}
-	a := NewAccounts(path, book, func() time.Time { return t0 }).WithEvents(events)
+	a := keptAccounts(t, db, book).WithEvents(events)
 	if _, err := a.Record(context.Background(), "39b71979-1ce9-402b-8a6e-9d2f4c1b7e03", "btd"); err != nil {
 		t.Fatal(err)
 	}
