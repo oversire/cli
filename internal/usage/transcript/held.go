@@ -173,8 +173,13 @@ func (c *Capture) ownTie(sp usage.AgentSpan, idx ledgerIndex) usage.AgentSpan {
 	return sp
 }
 
-// writeSpans writes the rows that the store takes. A row that NormalizeSpan refuses is dropped with a log line.
+// writeSpans writes the rows that the store takes.
 func (c *Capture) writeSpans(ctx context.Context, rows []usage.AgentSpan) error {
+	return c.appendSpans(ctx, c.validSpans(ctx, rows))
+}
+
+// validSpans gives the rows that the store takes. A row that NormalizeSpan refuses is dropped with a log line.
+func (c *Capture) validSpans(ctx context.Context, rows []usage.AgentSpan) []usage.AgentSpan {
 	good := rows[:0:0]
 	for _, r := range rows {
 		if _, err := usage.NormalizeSpan(r); err != nil {
@@ -183,7 +188,7 @@ func (c *Capture) writeSpans(ctx context.Context, rows []usage.AgentSpan) error 
 		}
 		good = append(good, r)
 	}
-	return c.appendSpans(ctx, good)
+	return good
 }
 
 // closedToolEvents gives the closed tool spans of a read, with the refusals as span ids.
@@ -197,13 +202,8 @@ func closedToolEvents(rows []usage.AgentSpan, refused map[string]bool) []toolSpa
 	return out
 }
 
-// adoptHeld writes the held spans that a closed tool span of a read holds. A store error keeps them held.
-func (c *Capture) adoptHeld(ctx context.Context, closed []toolSpan) {
-	c.hmu.Lock()
-	defer c.hmu.Unlock()
-	c.adoptLocked(ctx, closed)
-}
-
+// adoptLocked writes the held spans that a closed tool span holds. A store error keeps them held. The caller
+// holds hmu.
 func (c *Capture) adoptLocked(ctx context.Context, closed []toolSpan) {
 	if len(closed) == 0 || len(c.held) == 0 {
 		return

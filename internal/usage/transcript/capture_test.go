@@ -3,6 +3,7 @@ package transcript
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
 )
@@ -29,6 +31,20 @@ type memStore struct {
 	spans map[string]usage.AgentSpan
 	n     int
 	nSpan int
+	db    *store.DB
+}
+
+// AppendRead is not atomic here: the tests of a stop use the real store.
+func (m *memStore) AppendRead(ctx context.Context, rows []usage.TokenUsage, spans []usage.AgentSpan, save func(*store.Tx) error) error {
+	if len(rows) > 0 {
+		if _, err := m.AppendUsage(ctx, rows); err != nil {
+			return err
+		}
+	}
+	if _, err := m.AppendSpans(ctx, spans); err != nil {
+		return err
+	}
+	return m.db.Tx(ctx, save)
 }
 
 func (m *memStore) AppendSpans(_ context.Context, rows []usage.AgentSpan) ([]usage.AgentSpan, error) {
@@ -265,17 +281,67 @@ type rig struct {
 	places     *fakePlaces
 	logins     fakeLogins
 	clock      time.Time
-	statePth   string
+	db         *store.DB
 	codexHome  string
 	ompHome    string
 	openCodeDb string
 }
 
 func newRig(t *testing.T) *rig {
-	dir := t.TempDir()
-	return &rig{t: t, root: filepath.Join(dir, "projects"), store: &memStore{}, book: fakeBook{}, ledger: fakeLedger{},
-		places: &fakePlaces{}, logins: fakeLogins{}, clock: now, statePth: filepath.Join(dir, "usage-state.json"),
+	dir, db := t.TempDir(), newDB(t)
+	return &rig{t: t, root: filepath.Join(dir, "projects"), store: &memStore{db: db}, book: fakeBook{}, ledger: fakeLedger{},
+		places: &fakePlaces{}, logins: fakeLogins{}, clock: now, db: db,
 		codexHome: filepath.Join(dir, "codex"), ompHome: filepath.Join(dir, "omp"), openCodeDb: filepath.Join(dir, "opencode")}
+}
+
+func newDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// forget gives the captures that come next an empty state.
+func (r *rig) forget() {
+	r.db = newDB(r.t)
+	r.store.db = r.db
+}
+
+// stored gives a capture that has read the stored state.
+func (r *rig) stored() *Capture {
+	r.t.Helper()
+	c := r.capture()
+	if err := c.load(context.Background()); err != nil {
+		r.t.Fatal(err)
+	}
+	return c
+}
+
+func (r *rig) times() (t backfillTimes) {
+	r.t.Helper()
+	if _, err := r.db.Docs(captureKind).Get(context.Background(), backfillID, &t); err != nil {
+		r.t.Fatal(err)
+	}
+	return t
+}
+
+// stateText gives all state documents.
+func (r *rig) stateText() string {
+	r.t.Helper()
+	var b strings.Builder
+	for _, kind := range []string{transcriptKind, visorSeqKind, captureKind} {
+		docs, err := r.db.Docs(kind).All(context.Background())
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		for _, d := range docs {
+			fmt.Fprintf(&b, "%s %s\n", d.ID, d.Body)
+		}
+	}
+	return b.String()
 }
 
 func (r *rig) transcripts() []TranscriptHome {
@@ -287,7 +353,7 @@ func (r *rig) capture() *Capture { return r.captureWith(r.book) }
 
 func (r *rig) captureWith(sessions SessionLookup) *Capture {
 	return NewCapture(CaptureOptions{Store: r.store, Sessions: sessions, Ledger: r.ledger, Places: r.places, Logins: r.logins,
-		Machine: "mini", Projects: r.root, StatePath: r.statePth, Transcripts: r.transcripts(), Backfill: 30 * 24 * time.Hour,
+		Machine: "mini", Projects: r.root, DB: r.db, Transcripts: r.transcripts(), Backfill: 30 * 24 * time.Hour,
 		Clock: func() time.Time { return r.clock }})
 }
 
@@ -447,7 +513,7 @@ func TestCaptureIdempotent(t *testing.T) {
 	r := newRig(t)
 	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Hour), "/x"))
 	r.scan(r.capture(), false)
-	os.Remove(r.statePth)
+	r.forget()
 	r.scan(r.capture(), false)
 	if len(r.store.rows) != 1 {
 		t.Fatal(len(r.store.rows))
@@ -469,46 +535,9 @@ func TestCaptureResumesFromState(t *testing.T) {
 		t.Fatalf("m2 is complete and m3 is held: %d rows", len(r.store.rows))
 	}
 	st, _ := os.Stat(p)
-	var s captureState
-	b, _ := os.ReadFile(r.statePth)
-	if err := json.Unmarshal(b, &s); err != nil {
-		t.Fatal(err)
-	}
-	got := s.Transcripts["claude:"+sess]
+	got := r.stored().state.Transcripts["claude:"+sess]
 	if got.Size != st.Size() || got.Cursor.Offset == 0 || got.Cursor.Offset > got.Size || len(got.Cursor.State) == 0 {
 		t.Fatalf("%+v", got)
-	}
-}
-
-func TestCaptureMovesOldOffsets(t *testing.T) {
-	r := newRig(t)
-	at := now.Add(-time.Hour)
-	p := r.write("-p/"+sess+".jsonl", at, line(sess, "m1", 5, at, "/x"), line(sess, "m2", 6, at, "/x"))
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	off := int64(len(line(sess, "m1", 5, at, "/x")))
-	old := captureState{Files: map[string]fileState{p: {Offset: off, Size: int64(len(b)), ModTime: at}}, Backfilled: now.Add(-time.Hour)}
-	oldJSON, _ := json.Marshal(old)
-	if err := os.WriteFile(r.statePth, oldJSON, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.ledger[sess] = []session.TicketSession{{Key: "L-1", Session: sess, Role: "work", At: at}}
-	r.scan(r.capture(), false)
-	if len(r.store.rows) != 2 {
-		t.Fatalf("old offsets lost or repeated rows: %d", len(r.store.rows))
-	}
-	if r.store.rows["claude:m1"].Item != "L-1" || r.store.rows["claude:m2"].Item != "L-1" {
-		t.Fatalf("rows %+v", r.store.rows)
-	}
-	var s captureState
-	data, _ := os.ReadFile(r.statePth)
-	if err := json.Unmarshal(data, &s); err != nil {
-		t.Fatal(err)
-	}
-	if len(s.Files) != 0 || len(s.Transcripts) != 1 {
-		t.Fatalf("state was not migrated: files=%d transcripts=%d", len(s.Files), len(s.Transcripts))
 	}
 }
 
@@ -523,9 +552,7 @@ func TestCaptureBackfillSkipsOld(t *testing.T) {
 	go func() { done <- c.Run(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		b, _ := os.ReadFile(r.statePth)
-		var s captureState
-		if json.Unmarshal(b, &s) == nil && !s.Backfilled.IsZero() {
+		if !r.times().Backfilled.IsZero() {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -715,32 +742,23 @@ func TestSpanRowsHoldNoText(t *testing.T) {
 	if strings.Contains(string(b), secret) {
 		t.Fatalf("a span holds the text: %s", b)
 	}
-	state, _ := os.ReadFile(r.statePth)
-	if strings.Contains(string(state), secret) {
-		t.Fatalf("the state file holds the text: %s", state)
+	if state := r.stateText(); strings.Contains(state, secret) {
+		t.Fatalf("the state holds the text: %s", state)
 	}
 }
 
 func TestBackfillSpansOnce(t *testing.T) {
 	r := newRig(t)
 	at := now.Add(-time.Hour)
-	p := copyFixture(t, r, "model_tool.jsonl", "-p/"+sess+".jsonl", at)
+	copyFixture(t, r, "model_tool.jsonl", "-p/"+sess+".jsonl", at)
 	r.scan(r.capture(), true)
 	rows := len(r.store.rows)
 	if rows == 0 || len(r.store.spans) == 0 {
 		t.Fatal(rows, len(r.store.spans))
 	}
-	// The state of a daemon before the spans: the usage backfill ran, and the file has no span state.
-	var s captureState
-	b, _ := os.ReadFile(r.statePth)
-	if err := json.Unmarshal(b, &s); err != nil {
-		t.Fatal(err)
-	}
-	_ = p
-	s.Transcripts = nil
-	s.Backfilled, s.SpansBackfilled = now.Add(-time.Hour), time.Time{}
-	b, _ = json.Marshal(s)
-	if err := os.WriteFile(r.statePth, b, 0o600); err != nil {
+	// The state of a daemon before the spans: the usage backfill ran, and there is no span state.
+	r.forget()
+	if err := r.db.Docs(captureKind).Put(context.Background(), backfillID, backfillTimes{Backfilled: now.Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	r.store.spans = nil
@@ -752,9 +770,7 @@ func TestBackfillSpansOnce(t *testing.T) {
 		go func() { done <- c.Run(ctx) }()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			var st captureState
-			b, _ := os.ReadFile(r.statePth)
-			if json.Unmarshal(b, &st) == nil && !st.SpansBackfilled.IsZero() {
+			if !r.times().SpansBackfilled.IsZero() {
 				break
 			}
 			if time.Now().After(deadline) {

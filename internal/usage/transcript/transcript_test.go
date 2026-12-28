@@ -3,7 +3,6 @@ package transcript
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -186,8 +185,7 @@ func TestCaptureCodexRowsAndSpans(t *testing.T) {
 	if spawn.Kind != usage.SpanSubagent || spawn.WaitsOn != testCodexSub {
 		t.Fatalf("spawn span %+v", spawn)
 	}
-	state, _ := os.ReadFile(r.statePth)
-	if strings.Contains(string(state), "<text>") {
+	if state := r.stateText(); strings.Contains(state, "<text>") {
 		t.Fatalf("the state holds prompt text: %s", state)
 	}
 }
@@ -291,8 +289,7 @@ func TestCaptureTranscriptResume(t *testing.T) {
 	if len(r.store.spans) == 0 {
 		t.Fatal("no spans")
 	}
-	state, _ := os.ReadFile(r.statePth)
-	if !strings.Contains(string(state), `"codex:`+testCodexMain+`"`) && !strings.Contains(string(state), `"session":"`+testCodexMain+`"`) {
+	if state := r.stateText(); !strings.Contains(state, "codex:"+testCodexMain+" ") {
 		t.Fatalf("no transcript state: %s", state)
 	}
 }
@@ -336,13 +333,13 @@ func TestCaptureTranscriptNestedSubagent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			r.clock = fixtureNow
-			state := captureState{Files: map[string]fileState{}, Transcripts: map[string]transcriptState{}}
 			if tc.with {
-				state.Transcripts["codex:"+parentID] = transcriptState{Harness: "codex", Session: parentID, ModTime: fixtureMod,
+				parent := transcriptState{Harness: "codex", Session: parentID, ModTime: fixtureMod,
 					Info: agentwire.TranscriptInfo{ID: parentID, Parent: testCodexMain}}
+				if err := r.db.Docs(transcriptKind).Put(context.Background(), "codex:"+parentID, parent); err != nil {
+					t.Fatal(err)
+				}
 			}
-			b, _ := json.Marshal(state)
-			writeAt(t, r.statePth, string(b), fixtureMod)
 			r.writeCodex(t, "2026-12-17T10-00-00", childID, childData, fixtureMod)
 			r.scan(r.capture(), false)
 			u := r.transcriptRow("codex:resp-nested-1")
@@ -427,9 +424,7 @@ func TestCaptureTranscriptBackfillOnce(t *testing.T) {
 	go func() { done <- c.Run(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		b, _ := os.ReadFile(r.statePth)
-		var st captureState
-		if json.Unmarshal(b, &st) == nil && !st.TranscriptsBackfilled.IsZero() {
+		if !r.times().TranscriptsBackfilled.IsZero() {
 			break
 		}
 		if time.Now().After(deadline) {

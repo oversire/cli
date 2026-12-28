@@ -24,6 +24,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll/docs"
 )
@@ -56,9 +57,12 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err := docs.MoveState(ctx, data, f.telemetry); err != nil {
 		log.Warn("docs: copy of the old feed", "err", err)
 	}
-	// A lost tie state costs one more full pass, so the daemon starts also when the copy fails.
-	if err := usage.MoveState(ctx, data, f.telemetry); err != nil {
-		log.Warn("usage: copy of the old tie state", "err", err)
+	// A lost offset or tie state costs one more read or pass, and the row ids drop the repeats. So the daemon starts
+	// also when a copy fails.
+	for _, move := range []func(context.Context, string, *corestore.DB) error{transcript.MoveState, usage.MoveState} {
+		if err := move(ctx, data, f.telemetry); err != nil {
+			log.Warn("usage: copy of the old state", "err", err)
+		}
 	}
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err
