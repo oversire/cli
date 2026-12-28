@@ -1,4 +1,4 @@
-package hub_test
+package vendors_test
 
 import (
 	"context"

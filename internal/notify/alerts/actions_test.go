@@ -45,7 +45,7 @@ type alertsCloud struct {
 
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("../contract/fixtures", name))
+	b, err := os.ReadFile(filepath.Join("../../../contract/fixtures", name))
 	if err != nil {
 		t.Fatal(err)
 	}
