@@ -195,7 +195,7 @@ func (op RemoveFile) apply(r *run) (Result, error) {
 }
 
 // clean removes the old receipts, the items and the file rows that were deleted 30 days ago, and then the bytes that
-// no row names.
+// no row names and that Held does not give.
 func (s *Store) clean(ctx context.Context) error {
 	if err := s.purge(ctx, millis(s.now().Add(-Retention))); err != nil {
 		return err
@@ -216,6 +216,11 @@ func (s *Store) clean(ctx context.Context) error {
 	}, "SELECT DISTINCT sha256 FROM files")
 	if err != nil {
 		return err
+	}
+	if s.Held != nil {
+		for _, sha := range s.Held() {
+			named[sha] = true
+		}
 	}
 	old := s.now().Add(-orphanAge)
 	err = filepath.WalkDir(s.dir, func(path string, d fs.DirEntry, err error) error {

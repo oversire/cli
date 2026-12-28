@@ -97,6 +97,8 @@ type Store struct {
 	now func() time.Time
 	// reads gives the querier of one read. A test counts the queries with it.
 	reads func(ctx context.Context) querier
+	// Held gives the hashes of bytes with no row that the clean keeps. nil: it keeps none.
+	Held func() []string
 
 	mu   sync.Mutex
 	subs map[chan Change]struct{}
