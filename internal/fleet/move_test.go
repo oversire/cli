@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -187,6 +188,24 @@ func TestMoveState(t *testing.T) {
 			oldDaemon(t, dir, slices.Concat([]string{oldOpsTable, oldRecordsTable, oldMetaTable}, oldPin("1", "a", "100", "old"))...)
 			_, l = mustMove(t, dir)
 			has(t, l, "pins", "a=old", "z=new")
+		},
+		"an older daemon makes a new store.db after the old one went away": func(t *testing.T, dir string) {
+			oldStore(t, dir) // head 9
+			mustMove(t, dir)
+			if err := os.Remove(filepath.Join(dir, "store.db")); err != nil {
+				t.Fatal(err)
+			}
+			mustMove(t, dir)
+			// The new file starts at seq 1 again.
+			now := "UPDATE records SET at = " + strconv.FormatInt(time.Now().UnixMilli(), 10)
+			oldDaemon(t, dir, slices.Concat([]string{oldOpsTable, oldRecordsTable, oldMetaTable},
+				oldPin("1", "d", "500", "old"), oldPin("2", "b", "600", "old"), []string{now})...)
+			_, l := mustMove(t, dir)
+			has(t, l, "pins", "a=one", "b=old", "d=old")
+			head := l.Head()
+			if _, l = mustMove(t, dir); l.Head() != head {
+				t.Fatal("the next start merges again", l.Head(), head)
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) { run(t, t.TempDir()) })
