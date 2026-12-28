@@ -288,7 +288,7 @@ type ItemRow struct {
 	Unsent *Unsent `json:"unsent,omitempty"`
 }
 
-// Go-only: Unsent tells which changes of an item its tracker does not have.
+// Go-only: Unsent tells which changes of an item or an epic its tracker does not have.
 //
 //contract:work
 type Unsent struct {
@@ -296,7 +296,8 @@ type Unsent struct {
 	Tracker string `json:"tracker"`
 	// The changes that wait: each field and each comment is one. 0: there are only refused changes.
 	Count int `json:"count"`
-	// The fields that wait: status, priority, assignees, labels, title, body, parent, startDate, dueDate, estimate.
+	// The fields that wait. Of an item: status, priority, assignees, labels, title, body, parent, startDate, dueDate,
+	// estimate, relations, links, files, epic. Of an epic: title, goal, state, targetDate, startDate, lead, health, note.
 	Fields   []string `json:"fields,omitempty"`
 	Comments int      `json:"comments,omitempty"`
 	// The time of the oldest change that waits.
@@ -307,8 +308,8 @@ type Unsent struct {
 	Refused []RefusedChange `json:"refused,omitempty"`
 }
 
-// Go-only: RefusedChange is a change that the tracker refused after the command gave its answer. The item has the
-// value of the tracker again.
+// Go-only: RefusedChange is a change that the tracker refused after the command gave its answer. The item or the epic
+// has the value of the tracker again.
 //
 //contract:work
 type RefusedChange struct {
@@ -498,6 +499,8 @@ type EpicRow struct {
 	Lead         string   `json:"lead,omitempty"`
 	// You lead it, or an item of it is yours.
 	Mine bool `json:"mine,omitempty"`
+	// The changes that the tracker does not have. Not set: it has them all.
+	Unsent *Unsent `json:"unsent,omitempty"`
 }
 
 // The data of epic.show.
@@ -526,6 +529,8 @@ type EpicView struct {
 	Steps   []EpicStep   `json:"steps"`
 	Members []EpicMember `json:"members"`
 	Next    string       `json:"next,omitempty"`
+	// The changes that the tracker does not have. Not set: it has them all.
+	Unsent *Unsent `json:"unsent,omitempty"`
 }
 
 //contract:work

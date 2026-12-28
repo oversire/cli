@@ -1,0 +1,22 @@
+{
+  "project": "BT",
+  "id": "ep-2",
+  "shortId": "7c21b1",
+  "eventKey": "EPIC-9A40C2D1E7F3",
+  "title": "A faster checkout",
+  "state": "active",
+  "progress": "3 of 5 done",
+  "next": ["BT-12"],
+  "started": 1,
+  "total": 5,
+  "done": 3,
+  "health": "at_risk",
+  "unsent": {
+    "tracker": "Big Timer",
+    "count": 2,
+    "fields": ["health", "note"],
+    "since": "2027-01-12T14:02:00Z",
+    "nextTry": "2027-01-12T14:04:00Z",
+    "reason": "No answer from the vendor"
+  }
+}

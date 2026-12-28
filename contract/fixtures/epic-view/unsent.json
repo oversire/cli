@@ -1,0 +1,28 @@
+{
+  "project": "BT",
+  "id": "ep-2",
+  "shortId": "7c21b1",
+  "eventKey": "EPIC-9A40C2D1E7F3",
+  "title": "A faster checkout",
+  "state": "active",
+  "url": "https://bigtimer.example/BT-20",
+  "targetDate": "2027-02-01",
+  "progress": { "done": 3, "total": 5, "open": 2, "started": 1, "readyToClose": false },
+  "forecast": { "start": "2027-01-12", "end": "2027-01-20", "lateBy": 0 },
+  "relations": { "loaded": 2, "total": 2, "failed": 0 },
+  "done": ["BT-9"],
+  "steps": [],
+  "members": [{ "key": "BT-9", "title": "Cache the prices", "status": "Done", "state": "done" }],
+  "unsent": {
+    "tracker": "Big Timer",
+    "count": 1,
+    "fields": ["targetDate"],
+    "since": "2027-01-12T14:02:00Z",
+    "nextTry": "2027-01-12T14:04:00Z",
+    "reason": "No answer from the vendor",
+    "refused": [
+      { "id": "1800000000000000007", "text": "state to done", "now": "The state is active again.",
+        "reason": "An item is open.", "at": "2027-01-12T14:00:00Z" }
+    ]
+  }
+}

@@ -146,6 +146,7 @@ export type EpicRow = {
   targetDate?: string
   title: string
   total: number
+  unsent?: Unsent
 }
 
 export type EpicStep = {
@@ -182,6 +183,7 @@ export type EpicView = {
   steps: EpicStep[]
   targetDate?: string
   title: string
+  unsent?: Unsent
   url: string
 }
 

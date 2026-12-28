@@ -541,6 +541,10 @@
         },
         "total": {
           "type": "integer"
+        },
+        "unsent": {
+          "$ref": "#/$defs/Unsent",
+          "description": "The changes that the tracker does not have. Not set: it has them all."
         }
       },
       "required": [
@@ -673,6 +677,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "unsent": {
+          "$ref": "#/$defs/Unsent",
+          "description": "The changes that the tracker does not have. Not set: it has them all."
         },
         "url": {
           "type": "string"
@@ -1474,7 +1482,7 @@
           "type": "integer"
         },
         "fields": {
-          "description": "The fields that wait: status, priority, assignees, labels, title, body, parent, startDate, dueDate, estimate.",
+          "description": "The fields that wait. Of an item: status, priority, assignees, labels, title, body, parent, startDate, dueDate, estimate, relations, links, files, epic. Of an epic: title, goal, state, targetDate, startDate, lead, health, note.",
           "items": {
             "type": "string"
           },
