@@ -89,6 +89,8 @@ func broken(files []goFile) []string {
 			// All child processes of an adapter go through the runner of its Env.
 			case from == "adapter" && imp == "os/exec" && !strings.HasSuffix(f.path, "_test.go"):
 				out = append(out, f.path+" imports os/exec: an adapter does not start a process")
+			case local == "internal/adapter/adaptertest" && !strings.HasSuffix(f.path, "_test.go"):
+				out = append(out, f.path+" imports "+local+": only a test imports it")
 			case !ours:
 			case from == "ai" && local == "contract": // the prompts: the package holds only embedded data
 			case inside && to == "":
@@ -99,9 +101,8 @@ func broken(files []goFile) []string {
 			case from != "" && !allows(from, to) && (!f.client || !slices.Contains(edges, to)):
 				out = append(out, f.path+" imports "+local+": "+from+" cannot import "+to)
 			// cmd/plane-move reads the text of Plane. It goes away with the move.
-			case !inside && to == "adapter" && dir != "cmd/oversire" && dir != "cmd/plane-move" && dir != "provider/providertest" &&
-				!strings.HasSuffix(f.path, "_test.go"):
-				out = append(out, f.path+" imports "+local+": only cmd/oversire, cmd/plane-move, providertest and a test import an adapter")
+			case !inside && to == "adapter" && dir != "cmd/oversire" && dir != "cmd/plane-move" && !strings.HasSuffix(f.path, "_test.go"):
+				out = append(out, f.path+" imports "+local+": only cmd/oversire, cmd/plane-move and a test import an adapter")
 			}
 		}
 	}
@@ -158,7 +159,7 @@ func TestImportRules(t *testing.T) {
 		name, file, imports string
 		errors              int
 	}{
-		{"internal imports the old tree", "internal/core/event/log.go", "wire", 1},
+		{"internal imports a package outside it", "internal/core/event/log.go", "cmd/oversire", 1},
 		{"a core package imports a later one", "internal/core/store/store.go", "internal/core/event", 1},
 		{"core imports a module", "internal/core/app/app.go", "internal/settings", 1},
 		{"a base package imports store", "internal/core/proc/proc.go", "internal/core/store", 1},
@@ -169,9 +170,9 @@ func TestImportRules(t *testing.T) {
 		{"a module imports an edge", "internal/notify/notify.go", "internal/server", 1},
 		{"an external test of a module imports a later one", "internal/fleet/sync_test.go", "internal/vendors", 1},
 		{"an edge imports an edge", "internal/server/server.go", "internal/adapter/github", 1},
-		{"the old tree imports an adapter", "server/server.go", "internal/adapter/github", 1},
-		{"providertest imports an adapter", "provider/providertest/alias.go", "internal/adapter/adaptertest", 0},
-		{"a test of the old tree imports an adapter", "vendors/desk_test.go", "internal/adapter/github", 0},
+		{"a different command imports an adapter", "cmd/other/main.go", "internal/adapter/github", 1},
+		{"a test outside internal imports an adapter", "cmd/other/main_test.go", "internal/adapter/github", 0},
+		{"a command imports the adapter tests", "cmd/oversire/providers.go", "internal/adapter/adaptertest", 1},
 		{"a folder with an unknown name", "internal/misc/misc.go", "internal/core/obs", 1},
 		{"a core folder with an unknown name", "internal/core/util/util.go", "internal/core/obs", 1},
 		{"a module that does not exist yet", "internal/flow/flow.go", "internal/tracker", 0},
@@ -180,7 +181,6 @@ func TestImportRules(t *testing.T) {
 		{"cmd/oversire imports an adapter", "cmd/oversire/serve.go", "internal/adapter/github", 0},
 		{"the move tool imports an adapter", "cmd/plane-move/convert.go", "internal/adapter/plane", 0},
 		{"an adapter imports os/exec", "internal/adapter/plane/api.go", "os/exec", 1},
-		{"the old tree imports core", "provider/gate.go", "internal/core/obs", 0},
 		{"an external test of a module imports an edge", "internal/fleet/sync_test.go", "internal/server", 0},
 		{"a test of the commands imports the server", "internal/cli/main_test.go", "internal/server/servertest", 0},
 		{"the commands import the server", "internal/cli/cli.go", "internal/server", 1},

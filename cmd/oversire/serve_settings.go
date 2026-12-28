@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -30,7 +31,6 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 )
 
 // homeSettings keeps the settings book of this machine (OVERSIRE-1253).
@@ -68,7 +68,7 @@ func (dm *daemon) openSettings(machine string, rows settings.Rows, keeper *fleet
 // openCatalog makes the catalog book.
 func (h *homeSettings) openCatalog(path string, put func(context.Context, json.RawMessage) error) *catalog.Book {
 	return catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book,
-		Capabilities: provider.Capabilities, Put: put, Log: h.log})
+		Capabilities: checks.Capabilities, Put: put, Log: h.log})
 }
 
 // changed tells the readers of the docs that the home has other settings or accounts, while the daemon owns.

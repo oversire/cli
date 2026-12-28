@@ -24,12 +24,12 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	usagestore "github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
-	builtinProvider = provider.BuiltinID
-	builtinID       = provider.BuiltinAccount
+	builtinProvider = vendors.BuiltinID
+	builtinID       = vendors.BuiltinAccount
 	builtinAccount  = builtinProvider + ":" + builtinID
 )
 

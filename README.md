@@ -2167,7 +2167,7 @@ The layout:
 | `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
 | `internal/adapter/orca` | The runtime `orca`: the driver of the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. It also has the live terminal view and the watcher that keeps the session book in line with Orca. |
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
-| `internal/adapter/adaptertest` | The replay, the fixed answers and the suites of a code host and a CI. Only tests use it. |
+| `internal/adapter/adaptertest` | The replay, the fixed answers, the fake tracker and code host, and the suites of the three layers. Only tests use it. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
 | `internal/adapter/hub` | The calls to the cloud hub: the WebSocket client of a runner, the journal of finished orders, the hints of the home and the pairing. |
 | `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
@@ -2175,7 +2175,6 @@ The layout:
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
 | `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), the record rules of the home store (`shapes.go`), the outbox of the event rows to the home (`outbox.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |
-| `provider` | The seam of a tracker, the registry and the call gate. It has aliases for the seams of a code host and a CI. |
 | `internal/code` | The types of a code host, the seam `CodeHost`, the event rows of the pull requests and the rules that give the item of a run or a pull request. |
 | `internal/adapter/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
 

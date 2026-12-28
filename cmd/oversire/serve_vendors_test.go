@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
@@ -22,7 +23,6 @@ import (
 	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 )
 
 // vendorRunner is the child process seam: each binary tells version 9.0.0, and each command tells ok.
@@ -67,7 +67,7 @@ func vendorBook(t *testing.T) (book *webserver.ActionBook, rows *vendorRows, bin
 		t.Fatal(err)
 	}
 	rows = &vendorRows{}
-	calls := vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: provider.NewRegistry(plane.Descriptor(plane.Env{}), github.Descriptor(github.Env{})),
+	calls := vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: checks.NewRegistry(plane.Descriptor(plane.Env{}), github.Descriptor(github.Env{})),
 		Run: vendorRunner{}, Install: vendors.NewInstaller(vendors.InstallerOptions{Run: vendorRunner{}, Root: t.TempDir()}),
 		Rows: rows, Machine: "mbp", Environ: func(string) string { return "" }, Paths: []string{dir}, Now: time.Now})
 	book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: log})

@@ -1,4 +1,4 @@
-package providertest_test
+package adaptertest_test
 
 import (
 	"context"
@@ -11,17 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
 )
 
 // rpcTracker is a small HTTP tracker with the base interface only. Each method is one POST.
 type rpcTracker struct {
 	base, token string
-	http        provider.HTTP
+	http        adaptertest.HTTP
 }
 
 type rpcArgs struct {
@@ -29,8 +28,8 @@ type rpcArgs struct {
 	Item    session.ItemRef
 	Since   time.Time
 	Limit   int
-	Cursor  provider.Cursor
-	Draft   provider.ItemDraft
+	Cursor  vendors.Cursor
+	Draft   source.ItemDraft
 	Patch   source.ItemPatch
 	Text    string
 }
@@ -56,38 +55,38 @@ func rpc[T any](ctx context.Context, t rpcTracker, method string, args rpcArgs) 
 	return out, json.NewDecoder(resp.Body).Decode(&out)
 }
 
-func (t rpcTracker) ID() string                   { return "fake-tracker" }
-func (t rpcTracker) Account() vendors.AccountID   { return providertest.NewFakeTracker().Account() }
-func (t rpcTracker) Flags() []provider.Capability { return nil }
-func (t rpcTracker) PollPolicy() provider.PollPolicy {
-	return providertest.NewFakeTracker().PollPolicy()
+func (t rpcTracker) ID() string                  { return "fake-tracker" }
+func (t rpcTracker) Account() vendors.AccountID  { return adaptertest.NewFakeTracker().Account() }
+func (t rpcTracker) Flags() []vendors.Capability { return nil }
+func (t rpcTracker) PollPolicy() vendors.PollPolicy {
+	return adaptertest.NewFakeTracker().PollPolicy()
 }
 
-func (t rpcTracker) Probe(ctx context.Context) (provider.Identity, error) {
-	return rpc[provider.Identity](ctx, t, "probe", rpcArgs{})
+func (t rpcTracker) Probe(ctx context.Context) (vendors.Identity, error) {
+	return rpc[vendors.Identity](ctx, t, "probe", rpcArgs{})
 }
-func (t rpcTracker) Poll(ctx context.Context, c provider.Cursor) (provider.EventPage, error) {
-	return rpc[provider.EventPage](ctx, t, "poll", rpcArgs{Cursor: c})
+func (t rpcTracker) Poll(ctx context.Context, c vendors.Cursor) (vendors.EventPage, error) {
+	return rpc[vendors.EventPage](ctx, t, "poll", rpcArgs{Cursor: c})
 }
-func (t rpcTracker) Projects(ctx context.Context) ([]provider.Project, error) {
-	return rpc[[]provider.Project](ctx, t, "projects", rpcArgs{})
+func (t rpcTracker) Projects(ctx context.Context) ([]source.Project, error) {
+	return rpc[[]source.Project](ctx, t, "projects", rpcArgs{})
 }
-func (t rpcTracker) Statuses(ctx context.Context, p session.ProjectRef) ([]provider.StatusOption, error) {
-	return rpc[[]provider.StatusOption](ctx, t, "statuses", rpcArgs{Project: p})
+func (t rpcTracker) Statuses(ctx context.Context, p session.ProjectRef) ([]source.StatusOption, error) {
+	return rpc[[]source.StatusOption](ctx, t, "statuses", rpcArgs{Project: p})
 }
-func (t rpcTracker) Items(ctx context.Context, p session.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
-	return rpc[[]provider.Item](ctx, t, "items", rpcArgs{Project: p, Since: since, Limit: limit})
+func (t rpcTracker) Items(ctx context.Context, p session.ProjectRef, since time.Time, limit int) ([]source.Item, error) {
+	return rpc[[]source.Item](ctx, t, "items", rpcArgs{Project: p, Since: since, Limit: limit})
 }
-func (t rpcTracker) Index(ctx context.Context, p session.ProjectRef) ([]provider.ItemStub, error) {
-	return rpc[[]provider.ItemStub](ctx, t, "index", rpcArgs{Project: p})
+func (t rpcTracker) Index(ctx context.Context, p session.ProjectRef) ([]source.ItemStub, error) {
+	return rpc[[]source.ItemStub](ctx, t, "index", rpcArgs{Project: p})
 }
-func (t rpcTracker) Item(ctx context.Context, i session.ItemRef) (provider.Item, error) {
-	return rpc[provider.Item](ctx, t, "item", rpcArgs{Item: i})
+func (t rpcTracker) Item(ctx context.Context, i session.ItemRef) (source.Item, error) {
+	return rpc[source.Item](ctx, t, "item", rpcArgs{Item: i})
 }
-func (t rpcTracker) Comments(ctx context.Context, i session.ItemRef) ([]provider.Comment, error) {
-	return rpc[[]provider.Comment](ctx, t, "comments", rpcArgs{Item: i})
+func (t rpcTracker) Comments(ctx context.Context, i session.ItemRef) ([]source.Comment, error) {
+	return rpc[[]source.Comment](ctx, t, "comments", rpcArgs{Item: i})
 }
-func (t rpcTracker) Create(ctx context.Context, p session.ProjectRef, d provider.ItemDraft) (session.ItemRef, error) {
+func (t rpcTracker) Create(ctx context.Context, p session.ProjectRef, d source.ItemDraft) (session.ItemRef, error) {
 	return rpc[session.ItemRef](ctx, t, "create", rpcArgs{Project: p, Draft: d})
 }
 func (t rpcTracker) Update(ctx context.Context, i session.ItemRef, p source.ItemPatch) error {
@@ -103,7 +102,7 @@ const token = "plane_api_abc123"
 
 // serve answers the calls of rpcTracker from a fake. Its answers hold a secret field and the token.
 func serve(t *testing.T) *httptest.Server {
-	f := providertest.NewFakeTracker()
+	f := adaptertest.NewFakeTracker()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -157,22 +156,22 @@ func serve(t *testing.T) *httptest.Server {
 	return s
 }
 
-func suites(t *testing.T, base string, normal, refused *providertest.Replay) {
+func suites(t *testing.T, base string, normal, refused *adaptertest.Replay) {
 	t.Helper()
 	ctx := context.Background()
-	mk := func(s providertest.Scenario) (provider.Provider, error) {
-		if s == providertest.Unauthorized {
+	mk := func(s adaptertest.Scenario) (vendors.Adapter, error) {
+		if s == adaptertest.Unauthorized {
 			return rpcTracker{base: base, token: "wrong", http: refused}, nil
 		}
 		return rpcTracker{base: base, token: token, http: normal}, nil
 	}
-	if err := providertest.Provider(ctx, mk); err != nil {
+	if err := adaptertest.Provider(ctx, mk); err != nil {
 		t.Errorf("Provider:\n%v", err)
 	}
-	if err := providertest.Tracker(ctx, rpcTracker{base: base, token: token, http: normal}); err != nil {
+	if err := adaptertest.Tracker(ctx, rpcTracker{base: base, token: token, http: normal}); err != nil {
 		t.Errorf("Tracker:\n%v", err)
 	}
-	for _, r := range []*providertest.Replay{normal, refused} {
+	for _, r := range []*adaptertest.Replay{normal, refused} {
 		if m := r.Missing(); len(m) > 0 {
 			t.Error("missing", m)
 		}
@@ -183,10 +182,10 @@ func TestReplay(t *testing.T) {
 	dir, refused := t.TempDir(), t.TempDir()
 	server := serve(t)
 	t.Setenv("OVERSIRE_RECORD", "1")
-	suites(t, server.URL, providertest.NewReplay(dir, http.DefaultClient, nil), providertest.NewReplay(refused, http.DefaultClient, nil))
+	suites(t, server.URL, adaptertest.NewReplay(dir, http.DefaultClient, nil), adaptertest.NewReplay(refused, http.DefaultClient, nil))
 	server.Close()
 	t.Setenv("OVERSIRE_RECORD", "")
-	suites(t, server.URL, providertest.NewReplay(dir, nil, nil), providertest.NewReplay(refused, nil, nil))
+	suites(t, server.URL, adaptertest.NewReplay(dir, nil, nil), adaptertest.NewReplay(refused, nil, nil))
 }
 
 type fakeRunner struct {
@@ -202,11 +201,11 @@ func TestReplayRedacts(t *testing.T) {
 	dir := t.TempDir()
 	server := serve(t)
 	t.Setenv("OVERSIRE_RECORD", "1")
-	rec := providertest.NewReplay(dir, http.DefaultClient, fakeRunner{stdout: `{"password":"hidden-value","t":"ghp_012345678901234567890"}`, err: providertest.ExitError(1)})
+	rec := adaptertest.NewReplay(dir, http.DefaultClient, fakeRunner{stdout: `{"password":"hidden-value","t":"ghp_012345678901234567890"}`, err: adaptertest.ExitError(1)})
 	if _, err := (rpcTracker{base: server.URL, token: token, http: rec}).Probe(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := rec.Run(context.Background(), "gh", []string{"api", "-H", "Authorization: Bearer " + token}, nil); err != providertest.ExitError(1) {
+	if _, _, err := rec.Run(context.Background(), "gh", []string{"api", "-H", "Authorization: Bearer " + token}, nil); err != adaptertest.ExitError(1) {
 		t.Fatal(err)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))

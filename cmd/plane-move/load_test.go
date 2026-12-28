@@ -27,10 +27,10 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	oversire "github.com/oversire/cli/internal/tracker/builtin"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 )
 
 const (
@@ -532,7 +532,7 @@ func TestLoadDuplicateWithoutTarget(t *testing.T) {
 func TestLoadEpicEventKey(t *testing.T) {
 	home := testHome(t)
 	fullPulls(t).mustLoad(home, "FRITZ")
-	want := provider.Epic{ID: "m1", Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "acme"}, ID: pidF}}.EventKey()
+	want := source.Epic{ID: "m1", Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "acme"}, ID: pidF}}.EventKey()
 	if got := find(t, rows(t, home, "epics"), "id", "m1")["event_key"]; got != want {
 		t.Errorf("event_key = %v, want %s", got, want)
 	}
@@ -872,15 +872,15 @@ func TestRecordsAfterMove(t *testing.T) {
 	after := records(t, home)
 
 	ctx := context.Background()
-	var adapter provider.Tracker
-	project := session.ProjectRef{Account: vendors.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}, ID: pidF}
+	var adapter source.Tracker
+	project := session.ProjectRef{Account: vendors.AccountID{Provider: vendors.BuiltinID, ID: vendors.BuiltinAccount}, ID: pidF}
 	withStore(t, home, func(d *ticketData) {
 		made, err := oversire.Descriptor(d.tickets, func() string { return "" }).Make(
-			provider.Account{ID: project.Account})
+			vendors.Account{ID: project.Account})
 		if err != nil {
 			t.Fatal(err)
 		}
-		adapter = made.(provider.Tracker)
+		adapter = made.(source.Tracker)
 
 		// opens reads a ref of a record through the built-in tracker.
 		opens := func(name string, data json.RawMessage) {

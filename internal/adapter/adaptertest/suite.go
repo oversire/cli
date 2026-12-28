@@ -1,4 +1,4 @@
-// Package adaptertest checks an adapter with recorded answers. Only test files and providertest import it.
+// Package adaptertest checks an adapter with recorded answers. Only test files import it.
 package adaptertest
 
 import (

@@ -24,8 +24,8 @@ import (
 	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 )
 
 // The rows of the ticket store, by table, in the form of the lines of tracker.Store.Export.
@@ -51,9 +51,9 @@ var (
 		{"OverSire block ▾", "OverSire block ▴"},
 		{"Cat Eye block ▾", "Cat Eye block ▴"},
 	}
-	epicStates = map[string]provider.EpicState{
-		"planned": provider.EpicPlanned, "in-progress": provider.EpicActive, "paused": provider.EpicPaused,
-		"completed": provider.EpicDone, "cancelled": provider.EpicCanceled,
+	epicStates = map[string]source.EpicState{
+		"planned": source.EpicPlanned, "in-progress": source.EpicActive, "paused": source.EpicPaused,
+		"completed": source.EpicDone, "cancelled": source.EpicCanceled,
 	}
 	// lostKinds are kinds of Plane that the store does not have. The second name is the relation as the other item has it.
 	lostKinds = [][2]string{{"start_before", "start_after"}, {"finish_before", "finish_after"}, {"implements", "implemented_by"}}
@@ -693,12 +693,12 @@ func (c *converter) epics(p *rawProject) {
 			continue
 		}
 		rank[id] = len(rank)
-		key := provider.Epic{ID: id, Project: session.ProjectRef{
+		key := source.Epic{ID: id, Project: session.ProjectRef{
 			Account: vendors.AccountID{Provider: planeVendor, ID: c.workspace}, ID: p.id}}.EventKey()
 		created := millisOf(m.CreatedAt)
 		c.sortEnd++
 		c.add("epics", row{"id": id, "project_id": p.id, "title": m.Name, "goal": m.Description,
-			"state": string(cmp.Or(epicStates[m.Status], provider.EpicPlanned)), "lead": c.person(string(cmp.Or(m.LeadID, m.Lead))),
+			"state": string(cmp.Or(epicStates[m.Status], source.EpicPlanned)), "lead": c.person(string(cmp.Or(m.LeadID, m.Lead))),
 			"start_day": m.StartDate, "target_day": m.TargetDate, "health": "", "event_key": key, "sort": c.sortEnd,
 			"created_at": created, "updated_at": cmp.Or(millisOf(m.UpdatedAt), created),
 			"archived_at": millisOf(m.ArchivedAt), "deleted_at": 0})

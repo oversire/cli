@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
@@ -18,8 +19,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
 )
 
 // The daemon of the home "mbp" runs the commands through the action route, with no app.
@@ -27,11 +26,11 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	o, out := testOptions(t, "tok\n")
 	o.ErrOut = &bytes.Buffer{}
 	c := cli.New(o)
-	answers := providertest.NewAnswers()
+	answers := adaptertest.NewAnswers()
 	answers.On("GET", "https://bt.example.com/v1/me",
-		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
-		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
-		providertest.Answer{Status: http.StatusUnauthorized})
+		adaptertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
+		adaptertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
+		adaptertest.Answer{Status: http.StatusUnauthorized})
 	yes := func() bool { return true }
 	_, db := usagetest.OpenCore(t, nil)
 	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{
@@ -41,7 +40,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: o.Log})
-	env := provider.Env{HTTP: answers, Gates: vendors.NewGates(vendors.GatesOptions{}), Now: time.Now, Log: o.Log}
+	env := adapterEnv{HTTP: answers, Gates: vendors.NewGates(vendors.GatesOptions{}), Now: time.Now, Log: o.Log}
 	book.Add(webserver.VendorAccountActions(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
 		Rows: session.NewWriter(nil, nil, nil, "mbp", "", o.Log), Machine: "mbp", Now: time.Now, Log: o.Log,
 		Forget:  func(context.Context, string) error { return nil },

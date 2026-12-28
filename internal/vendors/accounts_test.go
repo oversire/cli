@@ -240,3 +240,16 @@ func TestSaveHidesTheToken(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountPrintsNoToken(t *testing.T) {
+	a := vendors.Account{ID: vendors.AccountID{Provider: "plane", ID: "ocral"}, Token: "s3cret"}
+	var line bytes.Buffer
+	slog.New(slog.NewTextHandler(&line, nil)).Info("login", "account", a)
+	for name, out := range map[string]string{
+		"%v": fmt.Sprintf("%v", a), "%+v": fmt.Sprintf("%+v", a), "slog": line.String(),
+	} {
+		if strings.Contains(out, "s3cret") || !strings.Contains(out, "plane:ocral") {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+}

@@ -37,6 +37,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage/usagetest"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/automation"
@@ -44,7 +45,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider/providertest"
 )
 
 // The daemon with no app: a fake tracker and a fake runtime. An item with autopilot on starts, and a finished item
@@ -135,7 +135,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 
-	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do
+	f := adaptertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do
 	projects, err := f.Projects(ctx)
 	must(err)
 	book := poll.NewBook(poll.BookConfig{DB: m})

@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/cli"
 	"github.com/oversire/cli/internal/code/catalog"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/server/servertest"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
 )
 
 type fakeVendors struct{}
@@ -32,9 +32,9 @@ func (fakeVendors) Layer(id vendors.AccountID) vendors.Layer {
 
 func (fakeVendors) Provider(_ context.Context, id vendors.AccountID) (vendors.Adapter, error) {
 	if id.Provider == "fake-tracker" {
-		return providertest.NewFakeTracker(), nil
+		return adaptertest.NewFakeTracker(), nil
 	}
-	return providertest.NewFakeCodeHost(), nil
+	return adaptertest.NewFakeCodeHost(), nil
 }
 
 // The commands run on a real catalog of the daemon.
@@ -47,7 +47,7 @@ func TestCatalogCommands(t *testing.T) {
 	}
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: o.Log})
 	acts.Add(catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: fakeVendors{}, Settings: set,
-		Capabilities: provider.Capabilities,
+		Capabilities: checks.Capabilities,
 		Put:          func(context.Context, json.RawMessage) error { return nil }, Log: o.Log}).Actions()...)
 	servertest.Serve(t, o.Paths, o.Log, nil, acts.Routes()...)
 	for _, tc := range []struct {

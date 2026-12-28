@@ -4,9 +4,9 @@ A provider is an adapter for one vendor in one layer of the daemon. A new vendor
 
 | Layer | Interface | Fake | Suite |
 |---|---|---|---|
-| Tracker | `provider.Tracker` | `providertest.NewFakeTracker` | `TrackerReads`, `Tracker` |
-| Code host | `code.CodeHost` (alias `provider.CodeHost`) | `providertest.NewFakeCodeHost` | `CodeHost` |
-| CI | `checks.CIProvider` (alias `provider.CIProvider`) | `providertest.NewFakeCI` | `CI` |
+| Tracker | `source.Tracker` | `adaptertest.NewFakeTracker` | `TrackerReads`, `Tracker` |
+| Code host | `code.CodeHost` | `adaptertest.NewFakeCodeHost` | `CodeHost` |
+| CI | `checks.CIProvider` | `checkstest.NewFakeCI` | `CI` |
 
 The agent runtimes are not providers. See `adding-a-runtime.md`.
 
@@ -14,12 +14,12 @@ The agent runtimes are not providers. See `adding-a-runtime.md`.
 
 - An adapter is in `internal/adapter/<vendor>/`. It imports only `internal/core`, the modules and `internal/adapter`.
 - An adapter does not import `os/exec`. All HTTP goes through `Env.HTTP`. All child processes go through `Env.Runner`.
-- Only `cmd/oversire` and test files import an adapter. Only test files import `providertest` and `adaptertest`.
+- Only `cmd/oversire` and test files import an adapter. Only test files import `adaptertest`.
 - A token never goes into a log, a fixture, a gate key or argv.
 - A list or a map that the type calls "never nil" is `[]` or `{}` in JSON, not `null`.
 - Events are hints. An event tells the daemon what to read again.
 
-`TestImports` in `internal` and in `provider` checks the import rules.
+`TestImports` in `internal` checks the import rules.
 
 The ticket store of the daemon is the built-in tracker (`internal/tracker/builtin`). It is a part of the `tracker` module, so it is not in `internal/adapter`. It has no account form and no token, it writes its own event rows, and it does not do the steps 7 and 8. Do not copy it for a vendor.
 
@@ -27,11 +27,9 @@ The ticket store of the daemon is the built-in tracker (`internal/tracker/builti
 
 Make the folder of section 1. The package has one exported `Descriptor(env)` and one type for the adapter. `env` is the `Env` of the package, as `github.Env`.
 
-The next sections use the names of `provider`. An adapter uses the same names of `internal/vendors`, `internal/tracker/source`, `internal/code` and `internal/checks`.
-
 ## 3. Fill in the descriptor
 
-`provider.Descriptor` tells what the vendor is and how to make the adapter.
+`vendors.Descriptor` tells what the vendor is and how to make the adapter.
 
 - `ID` goes into the config and the event ids. Do not change it after a release.
 - `Layer` is `LayerTracker`, `LayerCodeHost` or `LayerCI`.
@@ -44,7 +42,7 @@ A code host or CI adapter accepts `Values["repos"]` with one repo. `Poll` then c
 
 ## 4. Implement the base interface
 
-`provider.Provider` is `vendors.Adapter` in `internal/vendors/adapter.go`. `provider.NewRegistry` also checks the layer interface.
+`vendors.Adapter` in `internal/vendors/adapter.go` is the base interface. `checks.NewRegistry` also checks the layer interface.
 
 - `ID` is the descriptor id. It is equal to `Account().Provider`.
 - `PollPolicy` gives the smallest poll interval and the requests for each hour.
@@ -52,7 +50,7 @@ A code host or CI adapter accepts `Values["repos"]` with one repo. `Poll` then c
 - `Poll` with an empty cursor sets a baseline. The cursor is the data of the adapter. Two polls never give the same event id.
 - Set `Busy`, `RetryAfter` and `Budget` of the page from the answers of the vendor.
 
-Map each failure to `provider.Error`: use `StatusError`, `Transport`, `Decoding`, `Vendor` and `Unsupported`. A refused token is `ErrUnauthorized`.
+Map each failure to `vendors.Error`: use `StatusError`, `Transport`, `Decoding`, `Vendor` and `Unsupported`. A refused token is `ErrUnauthorized`.
 
 ## 5. Implement the layer interface
 
@@ -60,7 +58,7 @@ Implement `Tracker`, `CodeHost` or `CIProvider`. The comments on each method giv
 
 ## 6. Add the capabilities
 
-An optional part is an interface. The type of the adapter gives the capability: add the methods, and `provider.Capabilities` shows it.
+An optional part is an interface. The type of the adapter gives the capability: add the methods, and `checks.Capabilities` shows it.
 
 | Capability | Interface |
 |---|---|
@@ -90,21 +88,20 @@ A capability with no interface is a flag: `priority`, `subItems`, `dates`, `esti
 The gate limits the calls of one login. A block of the vendor stops all of them.
 
 ```go
-gate := env.Gates.Get(key, provider.Limits{PerMinute: 60, Concurrent: 4, Reserved: 1})
-http := provider.GateHTTP(gate, env.HTTP)
+gate := env.Gates.Get(key, vendors.Limits{PerMinute: 60, Concurrent: 4, Reserved: 1})
 ```
 
 - `key` names the login. It holds no token.
-- `GateHTTP` handles a 429. For a `Runner`, call `gate.Enter` before the command and `gate.Block` for a limit.
+- For HTTP, copy `gatedHTTP` of `internal/adapter/plane`: each request enters the gate, and a 429 blocks it. For a `Runner`, call `gate.Enter` before the command and `gate.Block` for a limit.
 - Give the quota of the answers to `gate.Record`.
 
 ## 8. Record fixtures
 
-The tests do not call the vendor. They replay the answers in `testdata/` of the adapter. A test in `internal/` takes the replay, the answers and the suites from `internal/adapter/adaptertest`. `providertest` has aliases for the tests of `provider/`.
+The tests do not call the vendor. They replay the answers in `testdata/` of the adapter. A test in `internal/` takes the replay, the answers and the suites from `internal/adapter/adaptertest`.
 
 ```go
-r := providertest.NewReplay("testdata", http.DefaultClient, nil)
-env := provider.Env{HTTP: r, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: slog.Default()}
+r := adaptertest.NewReplay("testdata", http.DefaultClient, nil)
+env := plane.Env{HTTP: r, Gates: vendors.NewGates(vendors.GatesOptions{}), Now: time.Now, Log: slog.Default()}
 ```
 
 1. Record with a test account: `OVERSIRE_RECORD=1 go test ./<folder of the adapter>/`.
@@ -116,17 +113,17 @@ env := provider.Env{HTTP: r, Gates: provider.NewGates(provider.GatesOptions{}), 
 - The format is that of the old recorder of the app. A fixture from there with no body or stdin keeps its name. Its JSON keys of a body or of stdin are not sorted: rename such a copy to the name in `Missing`.
 - For a refused token, use a second folder. The token is not in the name.
 
-For a small test, `providertest.NewAnswers` gives answers that you write in the test.
+For a small test, `adaptertest.NewAnswers` gives answers that you write in the test.
 
 ## 9. Run the suites
 
-A new adapter passes `providertest.Provider` and the suite of its layer. Each suite gives all problems in one error.
+A new adapter passes `adaptertest.Provider` and the suite of its layer. Each suite gives all problems in one error.
 
 ```go
-err := providertest.Provider(ctx, func(s providertest.Scenario) (provider.Provider, error) {
+err := adaptertest.Provider(ctx, func(s adaptertest.Scenario) (vendors.Adapter, error) {
 	return newAdapter(s) // Unauthorized: a fixture with a 401 answer
 })
-err = providertest.Tracker(ctx, tracker)
+err = adaptertest.Tracker(ctx, tracker)
 ```
 
 - `TrackerReads` writes nothing. `Tracker` writes items into the first open project.
@@ -137,4 +134,4 @@ The suites do not check the event rows, the labels, the links, the assets, the w
 
 ## 10. Add the registry line
 
-Add the descriptor to the `provider.NewRegistry` call of the daemon in `cmd/oversire`. OVERSIRE-1174 adds this call.
+Add the descriptor to the `checks.NewRegistry` call of the daemon in `cmd/oversire`. OVERSIRE-1174 adds this call.

@@ -62,7 +62,6 @@ import (
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 )
 
 // named is a part of the serve role with its name in the order lists.
@@ -218,7 +217,7 @@ type parts struct {
 	registry        *vendors.Registry
 	vendorAccounts  *vendors.Accounts
 	vendorInstaller *vendors.Installer
-	providerEnv     provider.Env
+	providerEnv     adapterEnv
 	desk            *vendors.Desk
 
 	// buildWork

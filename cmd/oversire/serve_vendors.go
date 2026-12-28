@@ -28,7 +28,6 @@ import (
 	"github.com/oversire/cli/internal/flow/queue"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 )
 
 // buildDocs builds the docs of the reads of the vendors. Later builds set the parts that it calls.
@@ -58,7 +57,7 @@ func (dm *daemon) buildVendors(ctx context.Context, p *parts) error {
 	// Not proc.Logged: the args of a vendor command do not go to the log.
 	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
 	// to another host.
-	providerEnv := provider.Env{
+	providerEnv := adapterEnv{
 		HTTP:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Runner: proc.Local{}, Gates: vendors.NewGates(vendors.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
 		Now: time.Now, Log: dm.log,
@@ -147,7 +146,7 @@ func (dm *daemon) buildPoller(ctx context.Context, p *parts) error {
 		},
 		Ended: landing.Ended})
 	keepers = ci.NewKeepers(ci.KeeperConfig{Docs: feed, Source: p.poller, Polls: feed.Polls,
-		Capabilities: provider.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: dm.log})
+		Capabilities: checks.Capabilities, Gates: providerEnv.Gates, Now: time.Now, Log: dm.log})
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
 	hookPlan := func() (poll.Plan, bool) {
 		var lists poll.Catalog
