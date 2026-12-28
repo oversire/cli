@@ -47,6 +47,6 @@ There is no other syntax. A single `{` or `}` is plain text.
 
 ## Rules
 
-- The output of each prompt must not change by accident. `TestRender` in `cli/ai` renders each prompt
-  with fixed inputs and compares the result with `ai/testdata/prompts.json`.
+- The output of each prompt must not change by accident. `TestRender` in `internal/ai` renders each prompt
+  with fixed inputs and compares the result with `internal/ai/testdata/prompts.json`.
 - `cloud/src/contract/prompts/` holds a copy. `scripts/contract-check.sh` in cli compares it.

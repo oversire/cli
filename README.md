@@ -820,7 +820,7 @@ A paired CLI is an `oversire` CLI on another machine with no daemon of its own (
 - the vendor accounts `GET /v1/vendor-accounts` (a new home copies them);
 - the group admin routes: `POST /v1/group/devices`, `DELETE /v1/group/members/{machine}`, `DELETE /v1/group/devices/{id}`, `POST /v1/group/home`, `POST /v1/group/rotate`, `GET /v1/group/peers`, `POST /v1/group/invites`, `POST /v1/group/offers`, `GET /v1/group/requests`, `POST /v1/group/requests/{id}/approve` and `/deny`, `POST /v1/group/enter`, `POST /v1/group/ask` and `POST /v1/group/admit`.
 
-A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. `POST /v1/presence` refuses it with 403. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
+A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
 
 `GET /v1/sessions` and `GET /v1/sessions/{id}` take `?schema=3`. No schema or `2` gives a `limited` session as `done` with `error` and keeps `limit`. `3` gives the state `limited`. Any other value gets 400.
 
@@ -1080,7 +1080,7 @@ The text output is the summary of the result, then a table for `epic list`, `epi
 
 ### Shared settings
 
-The daemon of the home keeps the settings that all clients share, in `settings.json` (OVERSIRE-1253, package `settings`). The sections: `repos`, `ci`, `projects`, `linking`, `agents`, `aiJobs`, `sessions` and `engine`. A new file takes the values of the old Mac app on this Mac, when they are there. While the daemon owns the actions, it writes the mirror doc `settings/home` with all sections except `engine`. A section with no value in the file has no hash in the doc.
+The daemon of the home keeps the settings that all clients share, in `settings.json` (OVERSIRE-1253, package `internal/settings`). The sections: `repos`, `ci`, `projects`, `linking`, `agents`, `aiJobs`, `sessions` and `engine`. A new file takes the values of the old Mac app on this Mac, when they are there.
 
 | Command | What it does |
 |---|---|
@@ -1138,7 +1138,7 @@ The daemon writes these rows itself (`session.Writer`, OVERSIRE-380):
 | Reviews | `review.ready`, `review.submitted`, `review.approved`, `review.unapproved`. A merge gives `git.merge` for each repository (id `git:<sha>:refs/heads/<base>`, the same id as the git watcher) and `item.shipped`. |
 | Claims | `session.claimed` when `oversire ticket new\|plan\|work` sets the key of a session. |
 | Runbooks | `plan.started` for each run, `runbook.step_started` and `runbook.step_ended` for each step round. |
-| Git (package `gitwatch`) | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge` and `git.push`, from the reflogs of the branches. No git hooks. |
+| Git (package `internal/code/gitwatch`) | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge` and `git.push`, from the reflogs of the branches. No git hooks. |
 
 The git watcher reads the repos of the runtimes and the checkouts in the folder roots of the reviews. On macOS, kqueue tells when a ref folder changes; the watcher reads 2 s later, and each minute. On other systems it reads each 2 s. A read only stats the reflog files and reads their new lines. The cursors are in `<data>/core.db`. The first read of a repository writes no rows. The id of a row is `git:<sha>:<ref>`, so a merge of the review engine and the same merge in the reflog give one row. A working session in the worktree makes an agent row. Else the row is human, with the email of the reflog line.
 
@@ -1422,7 +1422,7 @@ The feature is `ci-actions` in `GET /v1/whoami`. The home daemon does each write
 | `POST /v1/ci/dispatch` | `ci.dispatch` | `repo`, `workflow`, `ref` (both required), `inputs` |
 | `POST /v1/ci/runs/{id}/approve` | `ci.approve` | `repo`, `environments`, `comment` |
 
-`from` is this machine on loopback, else the device of the credential. These routes take a daemon credential, so `from.machine` of a forwarded write is the machine of the CLI. After a rerun that is not a `noop`, the run shows as `queued` in `status` and `wait` until the mirror has the next attempt, at most 2 min. Thus a wait does not end on the old attempt. The answers are 200 (also for a `noop`), 400 (a bad body, no `repo`, no `run` for a job, no `workflow` or `ref` for a dispatch), 404 (the repo is not tracked), 422 (the daemon does not allow it, for example "Agents may not cancel runs."), 502 (the provider failed) and 503 (home is offline).
+`from` is this machine on loopback, else the device of the credential. These routes take a daemon credential, so `from.machine` of a forwarded write is the machine of the CLI. After a rerun that is not a `noop`, the run shows as `queued` in `status` and `wait` until the CI data has the next attempt, at most 2 min. Thus a wait does not end on the old attempt. The answers are 200 (also for a `noop`), 400 (a bad body, no `repo`, no `run` for a job, no `workflow` or `ref` for a dispatch), 404 (the repo is not tracked), 422 (the daemon does not allow it, for example "Agents may not cancel runs."), 502 (the provider failed) and 503 (home is offline).
 
 The agent rights are the `ci` keys of the `agents` settings (`/ui/settings/agents`). By default an agent can rerun, cancel and dispatch. It cannot approve a deployment. A human can do all of them.
 
@@ -1767,7 +1767,7 @@ The steps, for a ticket KEY on the machine M:
 1. `oversire worker start KEY --run R --machine M [--root PATH]` on the machine of the run. The run must list M, else exit 1. The command renders the worker prompt again with the paths of M, removes the group of the ticket on this machine (its branch goes too: it holds no commit), then calls `POST /v1/conduct/remote-workers`. `--root` is the workspace root on M; the default is the root of the run. The run then learns the session, the machine and the root (`PATCH /v1/runs/{id}/workers/{key}`).
 2. The daemon of M checks the grant: the caller is the daemon of the machine of the run, the run is open, M is in `workerMachines`, and the ticket is a session worker in the state `starting`. It fetches the run branch from the daemon of the conductor machine into `refs/oversire/conduct/<run>/base` of each repo, makes the mirror run worktree `<root>/.wt/<run branch>/` and the group `<root>/.wt/<key>/`, then starts the session as for a local worker. The root must have a git repo for each repo of the run.
 3. The worker reports on M as today: `oversire worker done --report-file <file>`. The UI shots stay on M. `oversire worker wait --run R` on the conductor machine reads the run until the ticket leaves `working`, then prints its new state.
-4. `oversire conduct merge KEY` on the machine of the run calls `POST /v1/conduct/fetch` first: the daemon copies the branch `<key>` from M into the local branch `<key>`, and checks each head against the report of the worker. The group on M stays; the user removes it with `oversire worktree remove` on M.
+4. `oversire conduct merge KEY` on the machine of the run calls `POST /v1/conduct/fetch` first: the daemon copies the branch `<key>` from M into the local branch `<key>`, and checks each head against the report of the worker. The group on M stays; the user removes it with `oversire worktree rm KEY` on M.
 
 The routes run in each daemon. The daemons talk as daemons of the group, with the group token. Nothing is pushed to a remote host.
 
@@ -2102,68 +2102,34 @@ Set `OVERSIRE_DAEMON_HOME` to use another config folder, for example for a test 
 
 `contract/` owns the wire contract. See [contract/README.md](contract/README.md).
 The tests of each package (`contract_test.go`) decode and encode the fixtures of its types.
-The `digest` tests read each `session-digest/claude/<case>.jsonl` and compare the digest with `session-digest/<case>.json`.
+The `internal/session/digest` tests read each `session-digest/claude/<case>.jsonl` and compare the digest with `session-digest/<case>.json`.
 
 The layout:
 
 | Package | What it holds |
 |---|---|
 | `cmd/oversire` | The `oversire` program: `main`, and the wiring of the commands and the daemon. |
-| `digest` | The transcript readers that make a `SessionDigest`. |
-| `lease` | The leases of the home member: the book in `core.db` and the `/v1/leases` routes. |
-| `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
-| `internal/core/config` | The config folder, `config.json` and `state.json`. |
-| `internal/core/secret` | The token storage, and the Keychain store of one service. |
-| `internal/core/event` | The events table on `core.db`: the log, the item links, the spool and the item resolver. |
-| `internal/session` | The session types, the session book, the account of each session and the event rows of the book. |
-| `internal/session/runtime` | The `Runtime` interface, the registry and the `Source` and `TurnSource` interfaces of the live views. |
-| `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
-| `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings, the watch of the harness settings files and the ingest of the hook calls. |
-| `internal/cli` | The commands. |
-| `internal/cli/hook` | The hook command `oversire hook <harness>`. |
-| `internal/cli/ticket` | The `oversire` agent skill (its body and its install), the sweep of the started tickets and the transcript pack. |
-| `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
-| `internal/agent/agents` | The catalog of the shared agents: their checks, the env of a start and the test of an agent. |
-| `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
-| `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
-| `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
-| `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. `usage.Events` keeps these rows in step with the event rows, and it moves an old `events.db`. |
-| `internal/usage/insights` | The counts of Home and Insights: CI runs, pull requests, the items of the user, the merges and the session hours. |
-| `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
-| `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
-| `internal/flow/poll` | The reads of the vendors on home: the plan, the poller, the event rows of each difference and the documents of the reads. |
-| `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
-| `internal/flow/automation` | The automatic jobs of the home daemon and their memory. |
-| `internal/flow/snap` | The screenshot baskets of the home: their types, their records in `core.db`, their pictures, and the send. |
-| `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
-| `internal/flow/views` | The views of the work that also read CI runs and pull requests: the context of an item, the search and the people. |
-| `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
-| `internal/flow/aijobs` | The AI jobs of the daemon: the digest, the cause of a failed run, the findings rank, the status of a session, and its summary and questions. |
-| `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
-| `internal/code/catalog` | The catalog of the projects and repos that the connected services list, and the actions that track them. |
-| `internal/code/wtgroup` | The folders of a worktree group. |
-| `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
-| `internal/code/review` | The review gate: its engine and types, the pull request actions and the step after the last merge. |
-| `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
-| `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
-| `service` | LaunchAgent, systemd unit and logon task. |
-| `update` | The self-update. |
-| `internal/core/proc` | The child process runner and the git runner. |
-| `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
+| `cmd/plane-move` | The one-time tool that moves the tickets of Plane into OverSire. |
+| `contract` | The wire contract: the schema, the fixtures and the prompts. |
+| `web` | The web UI. See [web/AGENTS.md](web/AGENTS.md). |
+| `internal/core` | The base. `obs` (traces and the log of the daemon), `store` (the SQLite files), `event` (the events table), `app` (modules, refusals, JSON decode), `config`, `secret`, `proc` (child processes and git), `shellcmd` and `gitremote`. |
+| `internal/backup` | The copies of `core.db` and of the ticket files, their check and the restore. |
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
-| `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
-| `internal/adapter/orca` | The runtime `orca`: the driver of the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. It also has the live terminal view and the watcher that keeps the session book in line with Orca. |
-| `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
-| `internal/adapter/adaptertest` | The replay, the fixed answers, the fake tracker and code host, and the suites of the three layers. Only tests use it. |
-| `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
-| `internal/adapter/hub` | The calls to the cloud hub: the WebSocket client of a runner, the journal of finished orders, the hints of the home and the pairing. |
-| `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
-| `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
-| `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
+| `internal/fleet` | The machines of the user: the group and its access, the home store, the leases, the move of the home and the update loop. |
+| `internal/vendors` | The vendor accounts and tokens, the vendor CLIs, the cloud sign-in, the webhooks, the poll schedule and the call budget. |
+| `internal/agent` | The agent definitions. `agents` (the catalog), `agentsecret` (their secret env), `agentaccount` (the accounts and plan limits) and `accountimport` (the import of wrapper scripts). |
+| `internal/session` | The sessions and the session book. `hooks` (install and ingest), `questions`, `approve`, `keepgoing`, `ask`, `runtime` (the `Runtime` interface and the live views), `digest`, `spankind` and `usagelimit`. |
+| `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key. |
+| `internal/tracker` | The built-in ticket store. `builtin` (its adapter), `source` (the seam of a tracker), `work` (items, epics, intake and the plan), `groom`, `enhance` and `icon`. |
+| `internal/code` | The seam of a code host (`CodeHost`). `catalog` (the projects and repos), `wtgroup`, `binding` (items to worktrees), `review` (the review gate), `gitwatch`, `openin` and `arbor`. |
+| `internal/checks` | The types of CI, Verify, test maps and findings, the seam of a CI and the registry of the vendors. `ci`, `verify`, `testmap` and `finding`. |
+| `internal/usage` | The token use, the time and the prices, on `telemetry.db`. `insights`, `prices` and `transcript`. |
+| `internal/artifact` | The artifacts: their bundles, targets, comments and page data. |
+| `internal/flow` | The work that runs on its own. `orders`, `launch`, `runbook`, `worker`, `pace`, `conduct`, `queue`, `automation`, `planner`, `aijobs`, `cleanup`, `views`, `snap` and `poll` (the reads of the vendors). |
+| `internal/notify` | What the shim and the pages show. `notices`, `light` (the status light), `problems`, `needs`, `alerts` and `popover`. |
+| `internal/adapter` | One folder for each outside system: `github` (with `actions`), `plane`, `bigtimer`, `orca`, `visor` (the runtime `oversire`), `hub` (the cloud), `peer` (a different daemon), `aiapi`, `zaiquota`, `releases`, `signedfile`, `webimage`, and the test suites `adaptertest`. |
 | `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), the record rules of the home store (`shapes.go`), the outbox of the event rows to the home (`outbox.go`), and the routes and actions of each module (`routes_<area>.go`). |
-| `internal/fleet` | The access level of a browser. |
-| `internal/code` | The types of a code host, the seam `CodeHost`, the event rows of the pull requests and the rules that give the item of a run or a pull request. |
-| `internal/adapter/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
+| `internal/cli` | The commands. `hook` (`oversire hook <harness>`), `ticket` (the agent skill, the sweep and the transcript pack), `service` (LaunchAgent, systemd unit and logon task) and `selfupdate`. |
 
 ### The GitHub login
 

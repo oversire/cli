@@ -22,7 +22,7 @@ Makers: [1192] = shell ticket OVERSIRE-1192. [1194] = design system ticket OVERS
 
 ```
 cli/web/
-  embed.go  serve.go  serve_test.go  types_test.go (generator)  dist/.gitkeep    [1192]
+  embed.go  embed_test.go  types_test.go (generator)  dist/.gitkeep               [1192]
   index.html  package.json  package-lock.json  tsconfig.json  vite.config.ts  biome.json
   src/main.tsx
   src/api/     client.ts  blobs.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
@@ -274,7 +274,7 @@ Not shared: time bar chart and horizontal bars (1200), map, project timeline (11
 
 ## Browser access (from OVERSIRE-1193, added after the first version)
 
-- `src/api/session.ts` gives `session` (signal of `wire.WebSession`: `local`, `access`, `home`, `name`) and `canWrite` (signal, full access). OVERSIRE-1193 makes the file.
+- `src/api/session.ts` gives `session` (signal of `WebSession` of `api/wire/web.ts`: `local`, `access`, `home`, `name`) and `canWrite` (signal, full access). OVERSIRE-1193 makes the file.
 - Hide or disable each write control when `canWrite` is false. "Read and answer" can only answer questions and permission prompts. The server also refuses the write.
 - When `session.local` is false, a control for a "home machine only" route shows the text "Do this on the home machine". The list is in the spec of OVERSIRE-1193, "What a browser can call".
 - Do not use `<img src="/v1/...">`, `<a href="/v1/...">` or a form to `/v1`. These send no CSRF header and get 403. Read the blob with the client and use an object URL.

@@ -134,4 +134,4 @@ The suites do not check the event rows, the labels, the links, the assets, the w
 
 ## 10. Add the registry line
 
-Add the descriptor to the `checks.NewRegistry` call of the daemon in `cmd/oversire`. OVERSIRE-1174 adds this call.
+Add the descriptor to the `checks.NewRegistry` call in `cmd/oversire/providers.go`.
