@@ -123,7 +123,7 @@ Notes: the service of a user needs `loginctl enable-linger $USER`. `gh` can need
 
 ## Part D: Windows
 
-A Windows machine cannot be the home. The tests check this, and the CI job for Windows runs them: `TestWindowsCannotBeTheHome` (`group`), `TestGroupCommands`, `TestGroupShowPrintsRolesAndAutomations` and `TestGroupRecoverHomeCommand` (`cmd/oversire`).
+A Windows machine cannot be the home. The tests check this, and the CI job for Windows runs them: `TestWindowsCannotBeTheHome` (`internal/fleet`), `TestGroupCommands`, `TestGroupShowPrintsRolesAndAutomations` and `TestGroupRecoverHomeCommand` (`internal/cli`).
 
 On a real Windows machine in a test group (person):
 

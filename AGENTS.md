@@ -16,20 +16,22 @@ Each operation that a user or an agent does must have an `oversire` command. The
 - Each route of the daemon `/v1` API has a command, or it is internal. An internal route is a protocol between the daemons, the hub and the shim: the group handshake, the store, the ledger, the ingest of hooks and events.
 - A new operation is one entry of the action table (`server.ActionBook` in `internal/server`) and one command by hand. The entry has the title, the help, the kind, the args and the command words. HTTP, MCP and `oversire help <command>` come from it. `TestServeFeatures` fails when the command is not in the usage text. An operation that only a person may do has `HumanOnly`: each agent gets a refusal. A route with no entry in the table has its command too.
 - Add the command, its usage line and its test in the same change as the route or the action.
-- `TestRouteParity` (in `cmd/oversire/parity_test.go`) fails when a route has no command and no reason.
+- `TestRouteParity` (in `internal/cli/parity_test.go`) fails when a route has no command and no reason.
 
 ### Add a command
 
-This section holds only for the old tree in `cmd/oversire`. A new area in `internal/cli` has no `init()`.
+The commands are in `internal/cli`. `cmd/oversire` has `main` and the wiring of the daemon and the adapters: do not put a command there. No file has an `init()`.
 
-Each family of commands has its own file in `cmd/oversire/`. A new family adds one row in each of two shared lists.
+Each family of commands has its own file in `internal/cli/`. A new family adds one row in each of two shared lists.
 
-1. Make `<family>.go`. Add a usage const and a method of `*cli`, for example `(*cli).session`. Add one row to `families()` in `main.go`. Take a free `order`. `usageText()` joins the usage of the families by `order`. A new command of the family `agent` is one row in `agentCmds()` in `agent.go`.
+1. Make `<family>.go`. Add a usage const and a method of `*CLI`, for example `(*CLI).session`. Add one row to `families()` in `cli.go`. Take a free `order`. `UsageText()` joins the usage of the families by `order`. A new command of the family `agent` is one row in `agentCmds()` in `agent.go`.
 2. Make `<family>_test.go`. Add each daemon route of the family to `routeCovers` in `parity_test.go`. A route that is a protocol goes in `internalRoutes` with its reason.
 3. Keep `testdata/usage.golden`. Each line of that file must stay in the usage text, in the same order. Change a line there only when you change that line of the usage.
-4. `main()` runs `ticket`, `hook`, `visor` and `digest` before `dispatch`. Their families have no `run`.
+4. `main()` in `cmd/oversire` runs `ticket`, `hook`, `visor` and `digest` before `Dispatch`. Their families have no `run`.
 
-Test a command with `testCLI`, `appDaemon` and `fakeApp`. See `epic_test.go` and `item_test.go`.
+Test a command with `testCLI`, `appDaemon` and `fakeApp`. See `epic_test.go` and `item_test.go`. A test that needs an adapter gets it from `TestAdapters` (see `export_test.go`). A test that starts the real daemon stays in `cmd/oversire`.
+
+A command gets what it cannot import from `cli.Options`: `cmd/oversire` sets the adapters, the daemon and the restore there.
 
 
 
@@ -157,7 +159,7 @@ return fmt.Errorf("save user %s: %w", id, err)
 - In `core`, the order is `obs`, `store`, `event`, `app`. A package imports only the packages before it. `core` imports no module.
 - `core/config`, `core/secret`, `core/proc`, `core/shellcmd` and `core/gitremote` import only `core/obs` and each other. `store`, `event` and `app` do not import them.
 - The order of the modules is `settings`, `fleet`, `vendors`, `agent`, `session`, `ai`, `tracker`, `code`, `checks`, `usage`, `artifact`, `flow`, `notify`. A module imports only `core` and the modules before it.
-- `adapter`, `server` and `cli` import `core` and modules, and not each other.
+- `adapter`, `server` and `cli` import `core` and modules, and not each other. One exception: a test file of `internal/cli` can import `internal/server`.
 - An external test package (`package foo_test`) of a module can also import `adapter` and `server`: it drives the module as a client.
 - From outside `internal/`, only `cmd/oversire`, `provider/providertest` and test files import `internal/adapter/...`.
 - A new folder needs its name in the list of the test.

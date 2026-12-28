@@ -2099,7 +2099,7 @@ The layout:
 
 | Package | What it holds |
 |---|---|
-| `cmd/oversire` | The commands. |
+| `cmd/oversire` | The `oversire` program: `main`, and the wiring of the commands and the daemon. |
 | `wire` | The Go types of the wire contract. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `lease` | The leases of the home member: the book in `core.db` and the `/v1/leases` routes. |
@@ -2111,6 +2111,7 @@ The layout:
 | `internal/session/runtime` | The `Runtime` interface, the registry and the `Source` and `TurnSource` interfaces of the live views. |
 | `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
 | `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings, the watch of the harness settings files and the ingest of the hook calls. |
+| `internal/cli` | The commands. |
 | `internal/cli/hook` | The hook command `oversire hook <harness>`. |
 | `internal/cli/ticket` | The `oversire` agent skill (its body and its install), the sweep of the started tickets and the transcript pack. |
 | `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
