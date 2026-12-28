@@ -185,7 +185,7 @@ func (u *Updater) put(ctx context.Context, bin []byte, exe string) error {
 		return fmt.Errorf("update: %w", err)
 	}
 	if u.goos == "darwin" {
-		if err := SignedByTeam(ctx, u.run, next); err != nil {
+		if err := signedByTeam(ctx, u.run, next); err != nil {
 			_ = os.Remove(next)
 			return err
 		}
@@ -208,8 +208,8 @@ func (u *Updater) put(ctx context.Context, bin []byte, exe string) error {
 	return nil
 }
 
-// SignedByTeam checks the code signature of file and its Team ID (macOS).
-func SignedByTeam(ctx context.Context, run Runner, file string) error {
+// signedByTeam checks the code signature of file and its Team ID (macOS).
+func signedByTeam(ctx context.Context, run Runner, file string) error {
 	if _, stderr, err := run.Run(ctx, "/usr/bin/codesign", []string{"--verify", "--strict", file}, nil); err != nil {
 		return fmt.Errorf("update: the signature is not valid: %s", strings.TrimSpace(string(stderr)))
 	}

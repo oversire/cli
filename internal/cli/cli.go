@@ -153,14 +153,6 @@ func unknownCommand(cmd string) error {
 	return &ExitError{2, fmt.Errorf("unknown command %q\n\n%s", cmd, UsageText())}
 }
 
-// renamed maps the commands of oversire-runner to the new commands.
-var renamed = map[string]string{ //nolint:gochecknoglobals // a constant table
-	"run":       "oversire daemon run",
-	"install":   "oversire daemon install",
-	"uninstall": "oversire daemon uninstall",
-	"pair":      "oversire hub pair",
-}
-
 // ExitError ends the program with a code.
 type ExitError struct {
 	Code int
@@ -210,7 +202,6 @@ type CLI struct {
 	// local: the command uses the local daemon also when this CLI is paired as a client.
 	local   bool
 	service *service.Manager
-	migrate func(context.Context) ([]string, error) // see Options.Migrate
 	exe     string
 	home    string
 	wd      string                                                                // the working folder of the review command; empty is the folder of the process
@@ -255,11 +246,9 @@ type Options struct {
 	Home        string
 	Getenv      func(string) string // nil is os.Getenv
 	Restart     func(exe string) error
-	// Migrate moves an old install before the config loads. It gives the notes for the log. Nil: nothing moves.
-	Migrate  func(context.Context) ([]string, error)
-	FindOrca func() (string, bool)
-	NewPeer  func(*http.Client) fleet.Remote
-	HubPair  func(ctx context.Context, hubURL, code, name string) (vendors.PairResult, error)
+	FindOrca    func() (string, bool)
+	NewPeer     func(*http.Client) fleet.Remote
+	HubPair     func(ctx context.Context, hubURL, code, name string) (vendors.PairResult, error)
 	// RuntimeIDs gives the ids of the runtimes of this machine.
 	RuntimeIDs func() []string
 	// RunDaemon runs the daemon. With ErrMoved, the result tells where the new binary is.
@@ -274,7 +263,7 @@ type Options struct {
 func New(o Options) *CLI {
 	return &CLI{version: o.Version, paths: o.Paths, in: o.In, out: o.Out, errOut: o.ErrOut, log: o.Log, logBook: o.LogBook, level: o.Level,
 		cmds: o.Cmds, secrets: o.Secrets, clientStore: o.ClientStore, service: o.Service, exe: o.Exe, home: o.Home,
-		getenv: o.Getenv, restart: o.Restart, migrate: o.Migrate, findOrca: o.FindOrca, newPeer: o.NewPeer,
+		getenv: o.Getenv, restart: o.Restart, findOrca: o.FindOrca, newPeer: o.NewPeer,
 		hubPair: o.HubPair, runtimeIDs: o.RuntimeIDs, runDaemon: o.RunDaemon, visorHook: o.VisorHook, restore: o.Restore,
 		waits: defaultWaits()}
 }
@@ -399,29 +388,18 @@ func (c *CLI) Dispatch(ctx context.Context, args []string) error {
 		c.local = c.local || f.local
 		return f.run(c, ctx, rest)
 	}
-	switch {
-	case cmd == "version" || cmd == "--version" || cmd == "-v":
+	switch cmd {
+	case "version", "--version", "-v":
 		fmt.Fprintln(c.out, c.version)
 		return nil
-	case cmd == "help" || cmd == "--help" || cmd == "-h":
+	case "help", "--help", "-h":
 		return c.help(ctx, rest)
-	case renamed[cmd] != "":
-		return &ExitError{2, fmt.Errorf("%q is now %q.", cmd, renamed[cmd])}
 	}
 	return unknownCommand(cmd)
 }
 
-// setup migrates an oversire-runner install, then loads the config. A new install gets the role serve.
+// setup loads the config. A new install gets the role serve.
 func (c *CLI) setup(ctx context.Context) (config.Config, error) {
-	if c.migrate != nil {
-		notes, err := c.migrate(ctx)
-		if err != nil {
-			return config.Config{}, err
-		}
-		for _, n := range notes {
-			c.log.Warn(n) //nolint:sloglint // the line of a command has no trace
-		}
-	}
 	cfg, ok, err := c.paths.LoadConfig()
 	if err != nil {
 		return cfg, err

@@ -44,9 +44,6 @@ func Dir() (string, error) {
 	return configRoot("oversire", "daemon")
 }
 
-// LegacyDir is the config folder of oversire-runner.
-func LegacyDir() (string, error) { return configRoot("oversire-runner") }
-
 func configRoot(parts ...string) (string, error) {
 	if runtime.GOOS == "windows" {
 		d, err := os.UserConfigDir()
@@ -73,9 +70,6 @@ func DataDir() (string, error) {
 	}
 	return dataRoot("oversire")
 }
-
-// LegacyDataDir is the data folder of oversire-runner.
-func LegacyDataDir() (string, error) { return dataRoot("oversire-runner") }
 
 func dataRoot(name string) (string, error) {
 	if runtime.GOOS == "windows" {

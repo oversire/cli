@@ -245,18 +245,6 @@ To revoke a paired CLI on the daemon, use `/ui/settings/machines`, or `oversire 
 
 `oversire status` shows the line `client: <target> (device <id>)` when the CLI has a link.
 
-## Migration from oversire-runner
-
-`oversire daemon run`, `daemon status` and `daemon install` move an `oversire-runner` install at the start:
-
-- They copy `config.json`, `allow.json`, `orders.json` and `state.json` from `~/.config/oversire-runner` and rename the old folder to `oversire-runner.migrated`. A migrated runner gets the roles `serve` and `runner`.
-- They move the data folder and repair its git worktrees.
-- They copy the device token from the Keychain service `oversire-runner` to `oversire.daemon` through stdin, then delete the old entry.
-- They replace the old LaunchAgent, unit or task with the new one.
-- They remove `/usr/local/bin/oversire-runner` only if it is a regular file with the OverSire signature. Else they leave it and print a note.
-
-A second run does nothing. The old commands (`run`, `pair`, `install`, `uninstall`) print the new name.
-
 ## Allow list
 
 The "My machines" group is the trust boundary. The allow list applies only to orders from the cloud hub and to daemon callers.
@@ -2160,7 +2148,6 @@ The layout:
 | `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
-| `migrate` | The move from an `oversire-runner` install. |
 | `internal/core/proc` | The child process runner and the git runner. |
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |

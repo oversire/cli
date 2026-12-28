@@ -25,7 +25,6 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/migrate"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -133,23 +132,5 @@ func newCLI() (*cli.CLI, error) {
 		VisorHook: visorHook,
 		Restore:   restorer(log),
 	}
-	if config.Home() != "" {
-		// A home override runs beside the real install. It must not change the machine service.
-		return cli.New(o), os.MkdirAll(dir, 0o700)
-	}
-	o.Migrate = func(ctx context.Context) ([]string, error) {
-		layout, err := migrate.Layouts()
-		if err != nil {
-			return nil, err
-		}
-		legacyDir, _ := config.LegacyDir()
-		old := secret.New(run, goruntime.GOOS, secret.Legacy, filepath.Join(legacyDir, "token"), exec.LookPath)
-		m := migrate.NewMigrator(layout, goruntime.GOOS, o.Service, old, o.Secrets, run, log.Info)
-		r, err := m.Run(ctx)
-		if err == nil {
-			err = os.MkdirAll(dir, 0o700)
-		}
-		return r.Notes, err
-	}
-	return cli.New(o), nil
+	return cli.New(o), os.MkdirAll(dir, 0o700)
 }

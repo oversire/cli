@@ -30,11 +30,6 @@ func Current() Names {
 	return Names{Label: "com.oversire.daemon", Unit: "oversire-daemon.service", Task: "OverSireDaemon", Log: "oversire-daemon.log"}
 }
 
-// Legacy gives the names of the oversire-runner install.
-func Legacy() Names {
-	return Names{Label: "com.oversire.runner", Unit: "oversire-runner.service", Task: "OverSireRunner", Log: "oversire-runner.log"}
-}
-
 // Runner runs one child process.
 type Runner interface {
 	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
@@ -52,13 +47,6 @@ type Manager struct {
 
 func NewManager(goos, home string, uid int, exe string, run Runner) *Manager {
 	return &Manager{names: Current(), goos: goos, home: home, uid: uid, exe: exe, run: run, sleep: time.Sleep}
-}
-
-// Legacy is a manager for the oversire-runner install, to find and remove it.
-func (m *Manager) Legacy() *Manager {
-	l := *m
-	l.names = Legacy()
-	return &l
 }
 
 // At is a manager for another binary.

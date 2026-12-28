@@ -260,12 +260,6 @@ func TestCommandTree(t *testing.T) {
 			t.Errorf("help has no %q", cmd)
 		}
 	}
-	for old, want := range renamed {
-		err := c.Dispatch(context.Background(), []string{old})
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: %v", old, err)
-		}
-	}
 	if err := c.Dispatch(context.Background(), []string{"nope"}); err == nil {
 		t.Fatal("unknown command passed")
 	}
