@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -605,4 +606,38 @@ func TestHistoryStartsFromTheDocs(t *testing.T) {
 			t.Fatal(len(ids))
 		}
 	})
+}
+
+func TestIndexKeepsTheAttemptOfAJobAfterARestart(t *testing.T) {
+	r := newRig(t, nil)
+	now := time.Now()
+	again := run("1", "completed", "success", now)
+	again.Attempt = 2
+	kept, second := job("11", "success"), job("12", "success")
+	second.Attempt = 2
+	jobs := []wire.CIJob{kept, second} // GitHub lists the job of attempt 1 in attempt 2 too
+	day := now.UTC().Format(time.DateOnly)
+	if err := r.book.Write(t.Context(), []ci.Doc{
+		{Kind: ci.HistoryKind, ID: "o/r/" + day, Body: wire.CIHistoryDoc{Repo: "o/r", Day: day, Runs: []wire.CIHistoryEntry{{Run: again, Jobs: jobs}}}},
+		{Kind: ci.JobsKind, ID: "o/r/1/2", Body: wire.CIJobsDoc{Repo: "o/r", Run: "1", Attempt: 2, Jobs: jobs}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ci.Open(filepath.Join(t.TempDir(), "ci.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { history.Close() })
+	ctx, stop := context.WithCancel(t.Context())
+	index := ci.NewIndex(r.book, history, nil, time.Now)
+	done := make(chan struct{})
+	go func() { defer close(done); _ = index.Run(ctx) }()
+	defer func() { stop(); <-done }()
+	for range 200 {
+		if runs, err := history.History(ci.HistoryQuery{WithJobs: true}); err == nil && len(runs) == 1 && len(runs[0].Attempts) == 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the job of attempt 1 moved to attempt 2")
 }
