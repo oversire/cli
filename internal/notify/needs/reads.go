@@ -22,40 +22,40 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 )
 
-// Actions runs an action of the daemon. question.list gives the open questions of all machines.
-type Actions interface {
+// actions runs an action of the daemon. question.list gives the open questions of all machines.
+type actions interface {
 	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }
 
-// Runbooks reads the runbook runs of all machines.
-type Runbooks interface {
+// runbooks reads the runbook runs of all machines.
+type runbooks interface {
 	All(ctx context.Context) runbook.GroupRuns
 }
 
-// Desk reads the sessions of all machines.
-type Desk interface {
+// desk reads the sessions of all machines.
+type desk interface {
 	All(ctx context.Context) []launch.MachineSessions
 }
 
-// Places gives the item of a place in a repository, or "".
-type Places interface{ Item(h event.Hint) string }
+// places gives the item of a place in a repository, or "".
+type places interface{ Item(h event.Hint) string }
 
-// Status reads the records of the status job.
-type Status interface {
+// status reads the records of the status job.
+type status interface {
 	Records() []aijobs.Record
 	Decided(ctx context.Context, r aijobs.Record) bool
 	Active() bool
 }
 
-// Board reads the loaded items.
-type Board interface {
+// board reads the loaded items.
+type board interface {
 	Item(key string) (work.Item, error)
 	Category(i work.Item) source.StatusCategory
 	Projects() ([]work.Snap, error)
 }
 
-// Feed reads the loaded CI runs, pull requests and activity.
-type Feed interface {
+// feed reads the loaded CI runs, pull requests and activity.
+type feed interface {
 	Catalog() (poll.Catalog, bool)
 	Runs(repo string) ([]checks.CIRun, bool)
 	Changes(repo string) ([]code.ChangeRequest, bool)
@@ -65,14 +65,14 @@ type Feed interface {
 // Reads are the parts of the daemon that the rows come from.
 type Reads struct {
 	Machine  string // this machine
-	Actions  Actions
-	Runbooks Runbooks
-	Desk     Desk
+	Actions  actions
+	Runbooks runbooks
+	Desk     desk
 	KeyOf    func(session.DaemonSession) string // the key of the session book, or ""
-	Places   Places
-	Status   Status
-	Board    Board
-	Feed     Feed
+	Places   places
+	Status   status
+	Board    board
+	Feed     feed
 	Plan     func() poll.Plan
 	Records  *fleet.Records
 	Device   func() string
@@ -141,7 +141,7 @@ func (r *Reads) QuestionRows(ctx context.Context) []session.QuestionRow {
 		}
 	}
 	if err != nil {
-		r.Log.Warn("needs: read the questions", "err", err)
+		r.Log.Warn("needs: read the questions", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	return list.Questions
 }

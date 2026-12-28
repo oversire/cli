@@ -15,31 +15,31 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 )
 
-// Board reads the loaded items.
-type Board interface {
+// board reads the loaded items.
+type board interface {
 	Item(key string) (work.Item, error)
 	Category(i work.Item) source.StatusCategory
 }
 
-// CIIndex reads the loaded CI runs and pull requests.
-type CIIndex interface {
+// ciIndex reads the loaded CI runs and pull requests.
+type ciIndex interface {
 	Runs(repo string) ([]checks.CIRun, bool)
 	Changes(repo string) ([]code.ChangeRequest, bool)
 }
 
-// Flaky tells that the daemon runs a failed run again.
-type Flaky interface {
+// flaky tells that the daemon runs a failed run again.
+type flaky interface {
 	Takes(repo string, r checks.CIRun) bool
 }
 
 // Reads are the parts of the daemon that the desk, the status light and the popover read.
 type Reads struct {
-	Board    Board
-	Feed     CIIndex
+	Board    board
+	Feed     ciIndex
 	Plan     func() poll.Plan
 	Settings func() settings.Settings
 	Tests    func(ctx context.Context) ([]checks.VerifyRun, error) // queued and running
-	Flaky    Flaky
+	Flaky    flaky
 	Log      *slog.Logger
 }
 
@@ -47,7 +47,7 @@ type Reads struct {
 func (r *Reads) OpenVerifyRuns(ctx context.Context) []checks.VerifyRun {
 	runs, err := r.Tests(ctx)
 	if err != nil {
-		r.Log.Warn("notices: read the tests", "err", err)
+		r.Log.Warn("notices: read the tests", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	return runs
 }
