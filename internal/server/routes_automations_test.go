@@ -3,7 +3,6 @@ package server_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/oversire/cli/internal/fleet"
@@ -13,8 +12,7 @@ import (
 
 func TestMemory(t *testing.T) {
 	newMemory := func(t *testing.T) *automation.Memory {
-		dir := t.TempDir()
-		return automation.NewMemory(filepath.Join(dir, "automation"), automation.NewAdopter("", filepath.Join(dir, "adopted.json")))
+		return automation.NewMemory(server.NewTestDB(t))
 	}
 	old := newMemory(t)
 	if err := old.Save("guard", map[string]int{"n": 1}); err != nil {

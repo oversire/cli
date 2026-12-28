@@ -458,7 +458,7 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 // OVERSIRE-1156: the bind hook of the pace registry maps each kind of entry to the patch of the ticket of its key.
 func TestPaceBindMapsEachKind(t *testing.T) {
 	at := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
-	store := conduct.NewStore(t.TempDir())
+	store := conduct.NewStore(fleettest.DB(t, t.TempDir()), t.TempDir())
 	if err := store.Save(conduct.ConductRun{ID: "r-1", State: conduct.ConductRunning, Started: at, Updated: at, Log: []conduct.ConductLogLine{}, Tickets: []conduct.ConductWorker{
 		{Key: "OVERSIRE-1", Blockers: []string{}, External: []string{}, Kind: conduct.ConductSubagent, State: conduct.WorkerStarting},
 		{Key: "OVERSIRE-2", Blockers: []string{}, External: []string{}, Kind: conduct.ConductSubagent, State: conduct.WorkerStarting},

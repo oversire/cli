@@ -29,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/conduct"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -68,7 +69,7 @@ func conductRunOf(id string, state conduct.ConductState, session string, n int) 
 func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*events.Store, []webserver.Route) {
 	t.Helper()
 	rows := eventstest.Open(t, time.Now)
-	s := conduct.NewStore(filepath.Join(t.TempDir(), "conduct"))
+	s := conduct.NewStore(fleettest.DB(t, t.TempDir()), t.TempDir())
 	for _, r := range runs {
 		if err := s.Save(r); err != nil {
 			t.Fatal(err)

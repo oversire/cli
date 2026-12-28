@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -66,15 +68,25 @@ type rig struct {
 	hub   *fakeHub
 }
 
+// openCore opens core.db in the folder dir.
+func openCore(t *testing.T, dir string) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 // newRig makes a reporter on mbp, the home, with the local session s1.
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	dir := t.TempDir()
 	st := &fakeRows{}
 	g := &fakeGroup{self: "mbp", home: "mbp"}
 	b := NewBook(clock)
 	r := NewReporter(ReporterConfig{Machine: "mbp", Book: b, Checker: NewChecker(localBook{{ID: "s1"}}, g, nil, clock), Group: g, Rows: st,
-		Web: func() string { return "http://mbp.tail.ts.net:7690" }, StatePath: filepath.Join(dir, "alerts.json"),
+		Web: func() string { return "http://mbp.tail.ts.net:7690" }, DB: openCore(t, t.TempDir()),
 		Log: slog.New(slog.DiscardHandler), Now: clock})
 	h := &fakeHub{answer: onAnswer(false)}
 	r.SetHub(h, "DEV1")
@@ -277,6 +289,60 @@ func TestReporterWritesOneRowForEachOutcome(t *testing.T) {
 	}
 	if e := got[2]; e.Machine != "mbp" || !strings.HasPrefix(e.ID, "cloud-alert:channel:ch_1:paused:") {
 		t.Errorf("paused row %+v", e.EventDraft)
+	}
+}
+
+// The copy of <data>/alerts.json. Each case also has a second start on a changed file.
+func TestMoveState(t *testing.T) {
+	old := "{\n  \"settings\": {\"enabled\": true, \"requests\": [\"verifyQueue\"], \"includeText\": false},\n  \"everySec\": 60,\n  \"cursor\": 4,\n" +
+		"  \"lastReportAt\": \"2026-12-10T14:00:00Z\",\n  \"queues\": [{\"id\": \"verify-queue:mbp:1\", \"session\": \"verify-queue:mbp\", \"machine\": \"mbp\", " +
+		"\"request\": \"verifyQueue\", \"startedAt\": \"2026-12-10T13:00:00Z\"}]\n}\n"
+	for _, c := range []struct {
+		name  string
+		file  string // "": no file; "/": a folder, so the file does not read
+		cur   int64  // the cursor of the first report
+		waits int
+	}{
+		{name: "no file"},
+		{name: "a good file", file: old, cur: 4, waits: 1},
+		{name: "a bad file", file: "{"},
+		{name: "a file that does not read", file: "/"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			data := t.TempDir()
+			db, path := openCore(t, data), filepath.Join(data, "alerts.json")
+			// The second start finds a changed file, as after a downgrade.
+			for _, content := range []string{c.file, strings.Replace(c.file, `"cursor": 4`, `"cursor": 9`, 1)} {
+				var err error
+				switch content {
+				case "":
+				case "/":
+					err = os.MkdirAll(path, 0o700)
+				default:
+					err = os.WriteFile(path, []byte(content), 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := MoveState(t.Context(), data, db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			book := NewBook(clock)
+			g := &fakeGroup{self: "mbp", home: "mbp"}
+			r := NewReporter(ReporterConfig{Machine: "mbp", Book: book, Checker: NewChecker(localBook{}, g, nil, clock), Group: g, Rows: &fakeRows{},
+				Runs: func(context.Context) ([]checks.VerifyRun, error) { return nil, errors.New("no ledger") },
+				DB:   db, Log: slog.New(slog.DiscardHandler), Now: clock})
+			h := &fakeHub{answer: onAnswer(false)}
+			r.SetHub(h, "DEV1")
+			if last := r.Status().LastReportAt; (last != nil) != (c.cur > 0) {
+				t.Errorf("last report %v", last)
+			}
+			r.Tick(t.Context())
+			if rep := h.last(t); rep.Ack != c.cur || len(rep.Waits) != c.waits {
+				t.Errorf("report %+v", rep)
+			}
+		})
 	}
 }
 

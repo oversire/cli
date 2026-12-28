@@ -208,12 +208,13 @@ func TestWriteBack(t *testing.T) {
 					w.t.Errorf("label writes: %d", w.f.writes)
 				}
 			}},
-		{name: "the file of the app", want: "doing [] links=0 blocks=1",
+		{name: "a write of the old daemon does not come again after the copy", want: "doing [] links=0 blocks=1",
 			run: func(w *writeRig) {
-				w.appFile("writeback.json", `{"FAKE-1":{"links":["`+prURL+`","`+runURL+`"],"label":"session:working","block":"old","commented":true}}`, 0)
+				w.oldFile("writeback", `{"items":{"FAKE-1":{"links":["`+prURL+`","`+runURL+`"],"label":"session:working","block":"old",`+
+					`"commented":true,"seen":"2026-10-01T00:00:00Z"}},"active":{},"noted":null}`)
 				w.session("FAKE-1", wire.PhaseWorking)
 				w.look()
-				if !strings.Contains(w.memory("writeback"), `"commented": true`) {
+				if !strings.Contains(w.memory("writeback"), `"commented":true`) {
 					w.t.Errorf("memory: %s", w.memory("writeback"))
 				}
 			}},

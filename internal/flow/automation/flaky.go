@@ -58,8 +58,8 @@ func (m *flakyMemory) retry(url string) {
 
 // Look learns the flaky workflows from the runs, and starts the re-runs.
 func (f *Flaky) Look(ctx context.Context) error {
-	mem, err := f.load()
-	if err != nil || !f.on() {
+	var mem flakyMemory
+	if err := f.d.Memory.Load("flaky", &mem); err != nil || !f.on() {
 		return err
 	}
 	if mem.Failed == nil {
@@ -96,36 +96,6 @@ func (f *Flaky) Look(ctx context.Context) error {
 		}
 	}
 	return errors.Join(append(errs, f.d.Memory.Save("flaky", mem))...)
-}
-
-// load reads the memory, after it took the file of the app.
-func (f *Flaky) load() (flakyMemory, error) {
-	var mem flakyMemory
-	if err := f.d.Memory.Load("flaky", &mem); err != nil {
-		return mem, err
-	}
-	err := f.d.Memory.adopt("flaky", "ci-assist.json", &mem, func(data []byte) error { return f.join(&mem, data) })
-	return mem, err
-}
-
-// join adds the marks of the app.
-func (f *Flaky) join(mem *flakyMemory, data []byte) error {
-	var old struct {
-		Flaky   map[string]appleTime `json:"flaky"`
-		Retried []string             `json:"retried"`
-	}
-	if err := json.Unmarshal(data, &old); err != nil {
-		return err
-	}
-	for _, url := range old.Retried {
-		mem.retry(url)
-	}
-	for subject, at := range old.Flaky {
-		if err := f.mark(subject, at.Time()); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Takes tells that the re-run of a failed run comes or came. Thus no AI reason is paid for this failure.
