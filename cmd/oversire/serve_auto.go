@@ -62,7 +62,7 @@ import (
 
 // buildAlerts builds the cloud alerts.
 func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
-	cfg, data, hubToken, book, rows, store := p.cfg, p.data, p.hubToken, p.book, p.rows, p.store
+	cfg, hubToken, book, rows, store := p.cfg, p.hubToken, p.book, p.rows, p.store
 	vledger, web := p.vledger, p.web
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
 	alertBook := alerts.NewBook(time.Now)
@@ -71,7 +71,7 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
-		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
+		DB: p.dbs.core, Log: c.log, Now: time.Now,
 		Runs: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
 	rows.Subscribe(func(e []event.Record) {
 		if alertBook.Apply(e) {
