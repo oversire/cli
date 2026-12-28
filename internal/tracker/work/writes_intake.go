@@ -117,15 +117,13 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 		if err != nil {
 			return app.Answer{}, err
 		}
-		comment := in.Comment
+		var start *source.ItemPatch
 		if a.Kind == "accept" && in.Queue {
-			// The label goes first, with the comment: the accept is the last write.
-			if err := x.label(ctx, c.Who, p, hit, comment); err != nil {
+			if start, err = x.startLabel(ctx, p, hit); err != nil {
 				return app.Answer{}, err
 			}
-			comment = ""
 		}
-		if err := x.Triage(ctx, c.Who, p, hit, a, comment); err != nil {
+		if err := x.triage(ctx, c.Who, p, hit, a, in.Comment, start); err != nil {
 			return app.Answer{}, err
 		}
 		done := title // title is of all calls of the action
@@ -136,28 +134,21 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 	}
 }
 
-// label adds the start label to the labels of an intake item. It makes the label when the project has none.
-func (x *IntakeWrites) label(ctx context.Context, w event.Actor, p Snap, i IntakeHit, comment string) error {
+// startLabel gives the patch that adds the start label to the labels of an intake item. It makes the label when the
+// project has none.
+func (x *IntakeWrites) startLabel(ctx context.Context, p Snap, i IntakeHit) (*source.ItemPatch, error) {
 	name := x.b.o.Settings.Now().Agents.StartLabel
 	if name == "" {
-		return app.NotAllowed("No start label is set.")
+		return nil, app.NotAllowed("No start label is set.")
 	}
 	project := p.Summary.Ref
-	t, err := x.b.Tracker(ctx, project.Account)
+	labels, all, err := x.labels(ctx, p)
 	if err != nil {
-		return err
-	}
-	labels, err := Need[source.LabelManager](x.b, t, "labels")
-	if err != nil {
-		return err
+		return nil, err
 	}
 	d, _, err := x.b.IntakeText(vendors.WithUser(ctx), p, i.Item)
 	if err != nil {
-		return err
-	}
-	all, err := labels.Labels(vendors.WithUser(ctx), project)
-	if err != nil {
-		return err
+		return nil, err
 	}
 	ids := []string{}
 	for _, word := range d.Labels {
@@ -168,36 +159,42 @@ func (x *IntakeWrites) label(ctx context.Context, w event.Actor, p Snap, i Intak
 	start, ok := findOption(all, name)
 	if !ok {
 		if start.ID, err = labels.CreateLabel(vendors.WithUser(ctx), project, name, labelColor); err != nil {
-			return fmt.Errorf("Could not find or make the label %q in the project: %w", name, err) //nolint:staticcheck // a person reads the text
+			return nil, fmt.Errorf("Could not find or make the label %q in the project: %w", name, err) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if !slices.Contains(ids, start.ID) {
 		ids = append(ids, start.ID)
 	}
-	return x.Triage(ctx, w, p, i, source.IntakeAction{Kind: "update", Patch: source.ItemPatch{Labels: ids}}, comment)
+	return &source.ItemPatch{Labels: ids}, nil
 }
 
-// Triage changes one intake item. A comment goes to the work item first: when it fails, the item stays as it is. The
-// read of the project goes on after the answer.
-func (x *IntakeWrites) Triage(ctx context.Context, w event.Actor, p Snap, i IntakeHit, a source.IntakeAction, comment string) error {
+// triage changes one intake item. A comment goes to the work item first: when it fails, the item stays as it is. start
+// is the patch of a queued accept, which goes before the accept. At a linked tracker the triage can go later, but not a
+// delete. The read of the project goes on after the answer.
+func (x *IntakeWrites) triage(ctx context.Context, w event.Actor, p Snap, i IntakeHit, a source.IntakeAction, comment string,
+	start *source.ItemPatch) error {
 	project := p.Summary.Ref
 	t, err := x.b.Tracker(ctx, project.Account)
 	if err != nil {
 		return err
 	}
-	triager, err := Need[source.IntakeTriager](x.b, t, "intake")
-	if err != nil {
+	if _, err := Need[source.IntakeTriager](x.b, t, "intake"); err != nil {
 		return err
 	}
-	ctx = vendors.WithUser(ctx)
+	ctx = vendors.WithUser(withCommand(ctx))
+	ref := session.ItemRef{Project: project, ID: i.Item.WorkItemID, Key: cmp.Or(i.Key, i.Item.ID), URL: p.Summary.URL}
+	c := &change{Who: w, Op: source.Op{Item: ref, Intake: i.Item, Triage: &a, Patch: start}}
 	if comment = strings.TrimSpace(comment); comment != "" {
-		ref := session.ItemRef{Project: project, ID: i.Item.WorkItemID, Key: i.Key, URL: p.Summary.URL}
-		if err := t.Comment(ctx, ref, comment); err != nil {
-			return fmt.Errorf("Could not comment: %w", err) //nolint:staticcheck // a person reads the text
-		}
+		c.Op.Comment = &comment
 	}
-	if err := triager.Triage(ctx, project, i.Item, a); err != nil {
-		return fmt.Errorf("Could not %s: %w", triageWord(a.Kind), err) //nolint:staticcheck // a person reads the text
+	isHeld := false
+	if a.Kind == "delete" { // it cannot be undone, so it does not wait in the list
+		_, err = apply(ctx, t, &c.Op)
+	} else {
+		isHeld, err = x.b.send(ctx, t, c)
+	}
+	if err != nil {
+		return err
 	}
 	if a.Kind == "accept" && i.Key != "" {
 		subject := Subject{Key: i.Key, Title: i.Item.Name, Project: project}
@@ -205,17 +202,23 @@ func (x *IntakeWrites) Triage(ctx context.Context, w event.Actor, p Snap, i Inta
 			x.b.o.Log.Warn("work: no binding of an accepted item", "item", i.Key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
-	kind, payload := triageEvent(i, a, comment != "")
-	var row *event.Draft
-	if kind != "" { // a put back to pending writes none
-		wr := &write{s: p}
-		row = wr.row(kind, i.Item.Name, payload)
-		row.Item = i.Key
-	}
-	if a.Kind != "update" && a.Kind != "pending" { // these keep the item in the intake
+	if !isHeld && c.triaged() {
 		x.b.HideIntake(project, i.Item.ID)
 	}
-	x.b.Wrote(ctx, w, "intake:"+i.Item.ID, row, vendors.VendorRefresh{Projects: []session.ProjectRef{project}})
+	wrote := func(a source.IntakeAction, commented bool, verb string) {
+		var row *event.Draft
+		if kind, payload := triageEvent(i, a, commented); kind != "" { // a put back to pending writes none
+			row = (&write{s: p}).row(kind, i.Item.Name, payload)
+			row.Item = i.Key
+		}
+		x.b.Wrote(ctx, w, verb, row, vendors.VendorRefresh{Projects: []session.ProjectRef{project}})
+	}
+	commented := comment != ""
+	if start != nil { // the label has its own row, and the comment counts there
+		wrote(source.IntakeAction{Kind: "update", Patch: *start}, commented, "intake:"+i.Item.ID+":labels")
+		commented = false
+	}
+	wrote(a, commented, "intake:"+i.Item.ID)
 	return nil
 }
 
@@ -364,17 +367,24 @@ func (x *IntakeWrites) editPatch(ctx context.Context, p Snap, in intakeEdit) (so
 	return patch, err
 }
 
-// labelIDs gives the id of each label of the project.
-func (x *IntakeWrites) labelIDs(ctx context.Context, p Snap, words []string) ([]string, error) {
+// labels gives the labels of the project, and the tracker that has them.
+func (x *IntakeWrites) labels(ctx context.Context, p Snap) (source.LabelManager, []source.StatusOption, error) {
 	t, err := x.b.Tracker(ctx, p.Summary.Ref.Account)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	lm, err := Need[source.LabelManager](x.b, t, "labels")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	all, err := lm.Labels(ctx, p.Summary.Ref)
+	read := func(ctx context.Context) ([]source.StatusOption, error) { return lm.Labels(ctx, p.Summary.Ref) }
+	all, err := lastList(ctx, x.b, "labels/"+p.Summary.Ref.StoreKey(), read)
+	return lm, all, err
+}
+
+// labelIDs gives the id of each label of the project.
+func (x *IntakeWrites) labelIDs(ctx context.Context, p Snap, words []string) ([]string, error) {
+	_, all, err := x.labels(ctx, p)
 	if err != nil {
 		return nil, err
 	}

@@ -396,15 +396,10 @@ func (w *ItemWrites) setPriority(ctx context.Context, c app.Call) (app.Answer, e
 // patched applies a written patch to a loaded item. The assignees and the labels come apart.
 func patched(p source.ItemPatch) func(*source.Item) {
 	return func(i *source.Item) {
-		set := func(to, from *string) {
-			if from != nil {
-				*to = *from
-			}
-		}
-		set(&i.Title, p.Title)
-		set(&i.Body, p.BodyMarkdown)
-		set(&i.StatusOptionID, p.Status)
-		set(&i.ParentID, p.Parent)
+		put(&i.Title, p.Title)
+		put(&i.Body, p.BodyMarkdown)
+		put(&i.StatusOptionID, p.Status)
+		put(&i.ParentID, p.Parent)
 		field := func(name string, v *string) {
 			switch {
 			case v == nil:
@@ -646,7 +641,7 @@ func relationRefusal(item session.ItemRef, add []source.ItemRelation) error {
 
 // relationCall is the write to the relations of one item at its tracker.
 type relationCall struct {
-	rm    source.RelationManager
+	t     source.Tracker
 	at    session.ItemRef
 	patch source.RelationPatch
 }
@@ -671,11 +666,10 @@ func (w *ItemWrites) relationCalls(ctx context.Context, wr *write, p source.Rela
 					return err
 				}
 			}
-			rm, err := Need[source.RelationManager](w.b, t, "relations")
-			if err != nil {
+			if _, err := Need[source.RelationManager](w.b, t, "relations"); err != nil {
 				return err
 			}
-			n, out = len(out), append(out, relationCall{rm: rm, at: at})
+			n, out = len(out), append(out, relationCall{t: t, at: at})
 		}
 		if remove {
 			out[n].patch.Remove = append(out[n].patch.Remove, r)
@@ -709,8 +703,14 @@ func (w *ItemWrites) apply(ctx context.Context, wr *write, p source.RelationPatc
 	}
 	var err error
 	for _, c := range calls {
-		if err = c.rm.Relate(ctx, c.at, c.patch); err != nil {
+		var held bool
+		held, err = w.b.send(ctx, c.t, &change{Who: wr.who, Op: source.Op{Item: c.at, Relate: &c.patch}})
+		if err != nil {
 			break
+		}
+		if held { // the kept relations stay: the change shows on them
+			of := relationKeys(source.Op{Item: c.at, Relate: &c.patch})
+			keys = slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(of, strings.ToUpper(k)) })
 		}
 	}
 	w.rel.Forget(keys...) // a failed call can leave a part of the change in the tracker
@@ -1077,15 +1077,14 @@ func (w *ItemWrites) link(ctx context.Context, c app.Call) (app.Answer, error) {
 	if u, err := url.Parse(in.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return app.Answer{}, app.NotAllowed("Give an http or https URL.")
 	}
-	lm, err := Need[source.LinkManager](w.b, wr.t, "links")
-	if err != nil {
+	if _, err := Need[source.LinkManager](w.b, wr.t, "links"); err != nil {
 		return app.Answer{}, err
 	}
 	title := in.Title
 	if title == "" {
 		title = in.URL
 	}
-	if err := lm.AddLink(ctx, wr.ref(), in.URL, title); err != nil {
+	if err := wr.send(ctx, change{Op: source.Op{Link: &source.LinkDraft{URL: in.URL, Title: title}}}); err != nil {
 		return app.Answer{}, err
 	}
 	wr.kept(ctx, "link", wr.row("item.link_added", title, map[string]any{"url": in.URL, "title": title}), nil)
@@ -1130,15 +1129,14 @@ func (w *ItemWrites) attach(ctx context.Context, c app.Call) (app.Answer, error)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	au, err := Need[source.AttachmentUploader](w.b, wr.t, "attachments")
-	if err != nil {
+	if _, err := Need[source.AttachmentUploader](w.b, wr.t, "attachments"); err != nil {
 		return app.Answer{}, err
 	}
 	if len(in.Files) > 0 {
 		if in.Name != "" || in.Data != "" {
 			return app.Answer{}, app.NotAllowed("Give name and data, or files, not both.")
 		}
-		return w.attachStored(ctx, wr, au, in.Files)
+		return w.attachStored(ctx, wr, in.Files)
 	}
 	if in.Name == "" {
 		return app.Answer{}, app.NotAllowed("Give the file name.")
@@ -1151,7 +1149,7 @@ func (w *ItemWrites) attach(ctx context.Context, c app.Call) (app.Answer, error)
 		return app.Answer{}, app.NotAllowed("The file has %d MB. The limit is %d MB.", (len(data)+1<<20-1)>>20, maxAttach>>20)
 	}
 	mime := cmp.Or(in.MimeType, "application/octet-stream")
-	id, err := au.Attach(ctx, wr.ref(), source.Upload{Name: in.Name, MimeType: mime, Data: data})
+	id, err := wr.upload(ctx, source.FileDraft{Upload: source.Upload{Name: in.Name, MimeType: mime, Data: data}})
 	if err != nil {
 		return app.Answer{}, err
 	}
@@ -1161,6 +1159,15 @@ func (w *ItemWrites) attach(ctx context.Context, c app.Call) (app.Answer, error)
 
 func tooLarge(name string, size int) error {
 	return app.NotAllowed("%s has %d MB. The limit is %d MB.", name, (size+1<<20-1)>>20, maxAttach>>20)
+}
+
+// upload attaches one file, and gives its id: that of the change while the tracker does not have the file.
+func (w *write) upload(ctx context.Context, f source.FileDraft) (string, error) {
+	c := &change{Who: w.who, Op: source.Op{Item: w.ref(), File: &f}}
+	if _, err := w.b.send(ctx, w.t, c); err != nil {
+		return "", err
+	}
+	return cmp.Or(c.made, c.ID), nil
 }
 
 // attached writes the row of one new file.
@@ -1205,7 +1212,7 @@ func checkStored(ctx context.Context, keeper source.BytesKeeper, files []storedF
 
 // attachStored attaches files whose bytes the store of the home has: all in one step at a BatchWriter, else one upload
 // for each.
-func (w *ItemWrites) attachStored(ctx context.Context, wr *write, au source.AttachmentUploader, files []storedFile) (app.Answer, error) {
+func (w *ItemWrites) attachStored(ctx context.Context, wr *write, files []storedFile) (app.Answer, error) {
 	keeper, err := w.b.Keeper(ctx)
 	if err != nil {
 		return app.Answer{}, err
@@ -1240,7 +1247,7 @@ func (w *ItemWrites) attachStored(ctx context.Context, wr *write, au source.Atta
 			uploads[n] = source.Upload{Name: f.Name, MimeType: f.MimeType, Data: data}
 		}
 		for n, u := range uploads {
-			id, err := au.Attach(ctx, wr.ref(), u)
+			id, err := wr.upload(ctx, source.FileDraft{Upload: u, SHA256: files[n].SHA256})
 			if err != nil {
 				return app.Answer{}, fmt.Errorf("%s did not attach, and %d files before it did: %w", u.Name, n, err)
 			}

@@ -130,16 +130,31 @@ func (w *EpicWrites) target(ctx context.Context, c app.Call, in any, of *epicArg
 }
 
 // CloseEpic sets an epic to done. The poll writes its row with who.
-func (b *Board) CloseEpic(ctx context.Context, who event.Actor, p session.ProjectRef, t source.EpicTracker, e source.Epic) error {
-	ctx = b.caller(ctx, who)
+func (b *Board) CloseEpic(ctx context.Context, who event.Actor, p session.ProjectRef, t source.Tracker, e source.Epic) error {
+	ctx = withCommand(b.caller(ctx, who))
 	done := source.EpicDone
-	e, err := t.UpdateEpic(ctx, e, source.EpicPatch{State: &done})
+	e, err := b.editEpic(ctx, who, p, t, e, source.EpicPatch{State: &done})
 	if err != nil {
 		return err
 	}
-	b.showEpicChange(p, e)
 	b.epicWrote(ctx, who, p, e, nil)
 	return nil
+}
+
+// editEpic writes a patch of an epic, and gives the epic as it is then. At a linked tracker the write can go later.
+func (b *Board) editEpic(ctx context.Context, who event.Actor, p session.ProjectRef, t source.Tracker, e source.Epic,
+	patch source.EpicPatch) (source.Epic, error) {
+	c := &change{Who: who, Op: source.Op{Item: session.ItemRef{Project: p, Key: e.EventKey()}, Epic: e, EditEpic: &patch}}
+	held, err := b.send(ctx, t, c)
+	if err != nil {
+		return e, err
+	}
+	e = c.Op.Epic
+	patchEpic(&e, patch) // a change that went through the list did not get the epic of the tracker
+	if !held {
+		b.showEpicChange(p, e)
+	}
+	return e, nil
 }
 
 // epicWrote follows a write to an epic: it writes the row, and reads the project again with the actor of the change.
@@ -149,21 +164,24 @@ func (b *Board) epicWrote(ctx context.Context, who event.Actor, p session.Projec
 	b.Wrote(ctx, who, "epic-update", row, vendors.VendorRefresh{Projects: []session.ProjectRef{p}, Marks: []vendors.VendorMark{m}})
 }
 
-// move puts the items in the epic, or takes them out with an empty id. A built-in project moves all of them or none.
+// move puts the items in the epic, or takes them out with an empty epic. A built-in project moves all of them or none.
 // Each item gets its mark. The project is read one time, also after a failure.
-func (w *EpicWrites) move(ctx context.Context, who event.Actor, s Snap, t epicTracker, items []source.Item, epicID string) error {
+func (w *EpicWrites) move(ctx context.Context, who event.Actor, s Snap, t epicTracker, items []source.Item, epic source.Epic) error {
 	p := s.Summary.Ref
 	var failed error
 	err := Atomic(ctx, t, func(at source.Tracker, follow func(func())) error {
 		for n, i := range items {
-			if err := at.(source.EpicTracker).SetEpic(ctx, i.Ref(p), epicID); err != nil {
+			held, err := w.b.send(ctx, at, &change{Who: who, Op: source.Op{Item: i.Ref(p), SetEpic: true, Epic: epic}})
+			if err != nil {
 				failed = fmt.Errorf("%s did not move. %w", i.Key, err)
 				if n > 0 {
 					failed = fmt.Errorf("%w %d before it moved.", failed, n) //nolint:staticcheck // a person reads the text
 				}
 				break
 			}
-			follow(func() { w.b.marked(ctx, p, i.Key, mark(who, i.ID, ""), func(i *source.Item) { i.EpicID = epicID }) })
+			if !held {
+				follow(func() { w.b.marked(ctx, p, i.Key, mark(who, i.ID, ""), func(i *source.Item) { i.EpicID = epic.ID }) })
+			}
 		}
 		return nil
 	})
@@ -181,15 +199,15 @@ func (w *EpicWrites) setEpic(ctx context.Context, c app.Call) (app.Answer, error
 	if err != nil {
 		return app.Answer{}, err
 	}
-	id, summary := "", it.Item.Key+" is in no epic."
+	epic, summary := source.Epic{}, it.Item.Key+" is in no epic."
 	if !strings.EqualFold(in.Epic, "none") {
 		hit, err := w.b.Epic(in.Epic, s.Summary.Ref.StoreKey())
 		if err != nil {
 			return app.Answer{}, err
 		}
-		id, summary = hit.Epic.ID, fmt.Sprintf("%s is in %s.", it.Item.Key, hit.Epic.Title)
+		epic, summary = hit.Epic, fmt.Sprintf("%s is in %s.", it.Item.Key, hit.Epic.Title)
 	}
-	if err := w.move(ctx, c.Who, s, t, []source.Item{it.Item}, id); err != nil {
+	if err := w.move(ctx, c.Who, s, t, []source.Item{it.Item}, epic); err != nil {
 		return app.Answer{}, err
 	}
 	return app.Answer{Summary: summary}, nil
@@ -316,22 +334,21 @@ func (u epicUpdate) row(hit EpicHit, e source.Epic, patch source.EpicPatch, heal
 	return row, title
 }
 
-// updater gives the health of the args and, for a call that posts an update, the tracker that takes it.
-func (w *EpicWrites) updater(t epicTracker, u epicUpdate) (to source.EpicUpdater, health source.EpicHealth, err error) {
+// health gives the health of the args. A call that posts an update needs a tracker that takes it.
+func (w *EpicWrites) health(t epicTracker, u epicUpdate) (health source.EpicHealth, err error) {
 	if !u.posts() {
-		return nil, "", nil
+		return "", nil
 	}
-	to, ok := t.(source.EpicUpdater)
-	if !ok || !source.Has(t, source.CapEpicHealth) {
-		return nil, "", app.NotAllowed("%s has no epic health.", w.b.o.Vendors.Name(t.ID()))
+	if _, ok := t.(source.EpicUpdater); !ok || !source.Has(t, source.CapEpicHealth) {
+		return "", app.NotAllowed("%s has no epic health.", w.b.o.Vendors.Name(t.ID()))
 	}
 	if u.Health != nil {
 		health = source.EpicHealth(strings.ToLower(*u.Health))
 		if healthLabel(health) == "" {
-			return nil, "", app.NotAllowed("No health %s. Use: on_track, at_risk, off_track.", *u.Health)
+			return "", app.NotAllowed("No health %s. Use: on_track, at_risk, off_track.", *u.Health)
 		}
 	}
-	return to, health, nil
+	return health, nil
 }
 
 func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -340,7 +357,7 @@ func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	updater, health, err := w.updater(t, in)
+	health, err := w.health(t, in)
 	if err != nil {
 		return app.Answer{}, err
 	}
@@ -348,29 +365,30 @@ func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	change, post := patch != (source.EpicPatch{}), in.posts()
-	if !change && !post {
+	edits, posts := patch != (source.EpicPatch{}), in.posts()
+	if !edits && !posts {
 		return app.Answer{}, app.NotAllowed("Give a field to change.")
 	}
 	p, e := hit.Project.Summary.Ref, hit.Epic
-	if change {
-		if e, err = t.UpdateEpic(ctx, hit.Epic, patch); err != nil {
+	if edits {
+		if e, err = w.b.editEpic(ctx, c.Who, p, t, e, patch); err != nil {
 			return app.Answer{}, err
 		}
-		w.b.showEpicChange(p, e)
 	}
-	if post {
-		note := "Health: " + healthLabel(health)
+	if posts {
+		post := source.EpicPost{Health: health}
 		if in.Note != nil {
-			note = *in.Note
+			post.Body = *in.Note
 		}
-		if err := updater.PostEpicUpdate(ctx, e, health, note); err != nil {
-			if change {
+		held, err := w.b.send(ctx, t, &change{Who: c.Who,
+			Op: source.Op{Item: session.ItemRef{Project: p, Key: e.EventKey()}, Epic: e, Post: &post}})
+		if err != nil {
+			if edits {
 				w.b.epicWrote(ctx, c.Who, p, e, nil)
 			}
 			return app.Answer{}, err
 		}
-		if health != "" {
+		if health != "" && !held {
 			e.Health = health
 			w.b.showEpicChange(p, e)
 		}
@@ -479,7 +497,7 @@ func (w *EpicWrites) addItems(ctx context.Context, c app.Call) (app.Answer, erro
 	if err != nil {
 		return app.Answer{}, err
 	}
-	if err := w.move(ctx, c.Who, hit.Project, t, items, hit.Epic.ID); err != nil {
+	if err := w.move(ctx, c.Who, hit.Project, t, items, hit.Epic); err != nil {
 		return app.Answer{}, err
 	}
 	return app.Answer{Summary: fmt.Sprintf("%s in %s.", areIn(len(items)), hit.Epic.Title)}, nil
@@ -507,7 +525,7 @@ func (w *EpicWrites) removeItems(ctx context.Context, c app.Call) (app.Answer, e
 	}
 	all := len(items)
 	items = slices.DeleteFunc(items, func(i source.Item) bool { return i.EpicID == "" })
-	if err := w.move(ctx, c.Who, s, t, items, ""); err != nil {
+	if err := w.move(ctx, c.Who, s, t, items, source.Epic{}); err != nil {
 		return app.Answer{}, err
 	}
 	summary := areIn(len(items)) + " in no epic."

@@ -173,6 +173,7 @@ func (r *Reads) intakeOf(ctx context.Context, s Snap, id string, statuses []sour
 	} else if items == nil {
 		return nil, vendors.Unsupported(source.CapIntake)
 	}
+	items = r.b.intake(s.Summary.Ref, items)
 	r.b.loadNumbers(ctx, t, s, items)
 	out := make([]intakeFound, len(items))
 	for n, i := range items {

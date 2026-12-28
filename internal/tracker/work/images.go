@@ -56,6 +56,16 @@ func (m *Images) Open(ctx context.Context, key, id string) (io.ReadCloser, strin
 	case !ok:
 		return nil, "", app.NotAllowed("OverSire has no item %s.", key)
 	}
+	for _, c := range m.b.o.Outbox.of(itemKey(it.Project.Summary.Ref, it.Item.ID)) {
+		if c.ID == id && c.Op.File != nil { // the home has the bytes of a file that the tracker does not have
+			keeper, err := m.b.Keeper(ctx)
+			if err != nil {
+				return nil, "", err
+			}
+			body, err := keeper.OpenBytes(ctx, c.Op.File.SHA256)
+			return body, c.Op.File.Name, err
+		}
+	}
 	t, err := m.b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
 		return nil, "", err

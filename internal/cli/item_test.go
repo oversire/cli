@@ -318,6 +318,8 @@ func TestItemStatusStartDoneReopen(t *testing.T) {
 		{[]string{"item", "send", "acme-1"}, "item.sendChanges", map[string]any{"key": "ACME-1"}},
 		{[]string{"item", "send", "acme-1", "1800"}, "item.sendChanges", map[string]any{"key": "ACME-1", "change": "1800"}},
 		{[]string{"item", "drop-change", "acme-1", "1800"}, "item.dropChange", map[string]any{"key": "ACME-1", "change": "1800"}},
+		{[]string{"item", "send", "--epic", "3fa2c1"}, "item.sendChanges", map[string]any{"epic": "3fa2c1"}},
+		{[]string{"item", "drop-change", "--epic", "3fa2c1", "1800"}, "item.dropChange", map[string]any{"epic": "3fa2c1", "change": "1800"}},
 	} {
 		call, got, err := runItem(t, c, app, tc.args...)
 		if err != nil {

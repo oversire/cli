@@ -65,6 +65,7 @@ func NewRelations(b *Board, db *corestore.DB) *Relations {
 	r := &Relations{b: b, db: db, wake: make(chan struct{}, 1), records: map[string]relationRecord{},
 		failed: map[string]failedRead{}, reading: map[string]chan struct{}{}, listed: map[string]time.Time{},
 		dirty: map[string]bool{}}
+	b.rel = r
 	docs, err := db.Docs(relationsKind).All(context.WithoutCancel(b.o.Base))
 	if err != nil {
 		b.o.Log.Warn("work: relations", "err", err) //nolint:sloglint // the start has no caller context
@@ -101,13 +102,75 @@ func MoveState(ctx context.Context, data string, db *corestore.DB) error {
 	})
 }
 
-// Of gives the relations of an item. loaded is false when no read did end yet. An old record counts as loaded.
+// Of gives the relations of an item, with the writes that its tracker does not have. loaded is false when no read did
+// end yet. An old record counts as loaded.
 func (r *Relations) Of(key string) (list []source.ItemRelation, loaded bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key = strings.ToUpper(key)
 	rec, ok := r.records[key]
-	return append(slices.Clone(rec.Relations), r.reversed()[key]...), ok
+	list = append(slices.Clone(rec.Relations), r.reversed()[key]...)
+	for _, c := range r.waiting() {
+		sides(c.Op, func(of string, rel source.ItemRelation, remove bool) {
+			if of == key {
+				list = related(list, rel, remove)
+			}
+		})
+	}
+	return list, ok
+}
+
+// waiting gives the writes of relations that a tracker does not have, oldest first.
+func (r *Relations) waiting() []change {
+	return r.b.o.Outbox.changes(func(c *change) bool { return !c.Refused && c.Op.Relate != nil })
+}
+
+// sides calls edit for each side of each relation of a write: the item of the write, and the other item with the
+// inverse kind. of is an upper-case key.
+func sides(op source.Op, edit func(of string, rel source.ItemRelation, remove bool)) {
+	for _, list := range []struct {
+		relations []source.ItemRelation
+		remove    bool
+	}{{op.Relate.Add, false}, {op.Relate.Remove, true}} {
+		for _, rel := range list.relations {
+			edit(strings.ToUpper(op.Item.Key), rel, list.remove)
+			edit(strings.ToUpper(rel.Item.Key), source.ItemRelation{Kind: rel.Kind.Inverse(), Item: op.Item}, list.remove)
+		}
+	}
+}
+
+// sameRelation tells that two relations of one item are the same.
+func sameRelation(a, b source.ItemRelation) bool {
+	return a.Kind == b.Kind && (a.Item.ID == b.Item.ID || a.Item.Key != "" && strings.EqualFold(a.Item.Key, b.Item.Key))
+}
+
+// related gives a new list with the relation added or removed.
+func related(list []source.ItemRelation, rel source.ItemRelation, remove bool) []source.ItemRelation {
+	out := slices.DeleteFunc(slices.Clone(list), func(x source.ItemRelation) bool { return sameRelation(x, rel) })
+	if !remove {
+		out = append(out, rel)
+	}
+	return out
+}
+
+// relationKeys gives the keys of the items of a write of relations.
+func relationKeys(op source.Op) []string {
+	keys := []string{op.Item.Key}
+	sides(op, func(of string, _ source.ItemRelation, _ bool) { keys = append(keys, of) })
+	return keys
+}
+
+// took puts a write that the tracker took late on the kept records. They are old then, so a new read comes.
+func (r *Relations) took(op source.Op) {
+	defer r.flush() // after the unlock
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sides(op, func(of string, rel source.ItemRelation, remove bool) {
+		if rec, ok := r.records[of]; ok {
+			rec.Relations, rec.At = related(rec.Relations, rel, remove), time.Time{}
+			r.records[of], r.dirty[of] = rec, true
+		}
+	})
 }
 
 // reversed gives the relations that a listed item has with an item of another account, seen from that item: its
@@ -153,6 +216,9 @@ func (r *Relations) all() map[string][]source.ItemRelation {
 	}
 	for k, list := range r.reversed() {
 		out[k] = append(slices.Clone(out[k]), list...)
+	}
+	for _, c := range r.waiting() {
+		sides(c.Op, func(of string, rel source.ItemRelation, remove bool) { out[of] = related(out[of], rel, remove) })
 	}
 	return out
 }

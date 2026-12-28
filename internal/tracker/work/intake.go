@@ -58,7 +58,7 @@ func (b *Board) FindIntake(ctx context.Context, p Snap, id string) (IntakeHit, e
 	if err != nil {
 		return IntakeHit{}, err
 	}
-	if hit, ok := find(rest); ok {
+	if hit, ok := find(b.intake(p.Summary.Ref, rest)); ok {
 		return hit, nil
 	}
 	return IntakeHit{}, vendors.ErrNotFound

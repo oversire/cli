@@ -142,7 +142,8 @@ func (r *Reads) full(x *reading, p *pageData, out *ItemView) {
 	out.Areas = p.areas[strings.ToUpper(it.Item.Key)]
 	out.ParentInfo, out.Siblings = s.family(it.Item, below)
 	out.EpicInfo = s.epicInfo(it.Item.EpicID, out.Epic)
-	out.Links, out.Attachments, out.Notes = x.links, x.files, x.notes
+	out.Links, out.Attachments = r.b.unsentParts(it, x.links, x.files)
+	out.Notes = x.notes
 	if x.tracker == nil {
 		return
 	}

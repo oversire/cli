@@ -185,11 +185,9 @@ type rollup struct {
 	readyToClose                         bool
 }
 
-// rollup counts the members. The counts of the vendor win. Late: the target date is before today, the epic is not
-// closed and an item is open.
-func (s Snap) rollup(e source.Epic, today int) rollup {
-	var r rollup
-	for _, m := range s.members(e.ID) {
+// count counts the loaded and the index-only members of an epic.
+func (s Snap) count(epic string) (r rollup) {
+	for _, m := range s.members(epic) {
 		r.total++
 		if s.Closed(m.status) {
 			r.done++
@@ -200,6 +198,13 @@ func (s Snap) rollup(e source.Epic, today int) rollup {
 			}
 		}
 	}
+	return r
+}
+
+// rollup counts the members. The counts of the vendor win. Late: the target date is before today, the epic is not
+// closed and an item is open.
+func (s Snap) rollup(e source.Epic, today int) rollup {
+	r := s.count(e.ID)
 	if c := e.Counts; c != nil {
 		r.total, r.done, r.started = c.Total, c.Done, c.InProgress+c.Blocked
 	}
@@ -333,6 +338,9 @@ func (r *EpicReads) list(_ context.Context, c app.Call) (app.Answer, error) {
 			if e.Health != "" {
 				row["health"] = e.Health
 			}
+			if u := r.b.unsentOf(s, epicThing(e.ID)); u != nil {
+				row["unsent"] = u
+			}
 			rows = append(rows, row)
 		}
 	}
@@ -341,7 +349,10 @@ func (r *EpicReads) list(_ context.Context, c app.Call) (app.Answer, error) {
 
 // planOf loads the relations of the plan, then builds it.
 func (r *EpicReads) planOf(ctx context.Context, s Snap, scope PlanScope) (Plan, error) {
-	if err := r.rel.Load(ctx, s.planKeys(scope.root())); err != nil {
+	load, cancel := r.b.limited(ctx, s.Summary.Ref.Account)
+	defer cancel()
+	// The relations that did not load in the short wait of a silent tracker stay out.
+	if err := r.rel.Load(load, s.planKeys(scope.root())); err != nil && (ctx.Err() != nil || load.Err() == nil) {
 		return Plan{}, err
 	}
 	return r.b.Plan(s, scope, r.rel, r.sig()), nil
@@ -362,7 +373,11 @@ func (r *EpicReads) show(ctx context.Context, c app.Call) (app.Answer, error) {
 	}
 	data := p.EpicJSON(hit.ShortID)
 	hit.Project.owner(hit.Epic, data)
-	return app.Answer{Summary: p.EpicText(), Data: data}, nil
+	if u := r.b.unsentOf(hit.Project, epicThing(hit.Epic.ID)); u != nil {
+		data["unsent"] = u
+	}
+	unsent := strings.TrimRight(r.b.unsentText(hit.Project, epicThing(hit.Epic.ID)), "\n")
+	return app.Answer{Summary: p.EpicText() + unsent, Data: data}, nil
 }
 
 // owner adds the event key, the lead and mine of an epic. An epic is yours when you lead it or one of its items is yours.

@@ -1,8 +1,11 @@
 package work
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,12 +62,17 @@ func held(ctx context.Context) bool {
 
 func (b *Board) home() bool { return b.o.Home == nil || b.o.Home() }
 
-// send does one write of an item at its tracker. A write of a linked item goes into the list first, and the call waits
-// for it until the time of the command ends. held: the tracker did not answer, and the change stays.
+// send does one write of an item or an epic at its tracker. A write of a linked one goes into the list first, and the
+// call waits for it until the time of the command ends. held: the tracker did not answer, and the change stays. c gets
+// the id of a new file and the epic as the tracker gives it.
 func (b *Board) send(ctx context.Context, t source.Tracker, c *change) (held bool, err error) {
 	_, batch := t.(source.BatchWriter)
 	if b.o.Outbox == nil || b.base != nil || batch || builtin(c.Op.Item.Project.Account) || !b.home() {
-		return false, apply(ctx, t, c.Op)
+		c.made, err = apply(ctx, t, &c.Op)
+		return false, err
+	}
+	if err := b.keepBytes(ctx, c); err != nil {
+		return false, err
 	}
 	ctx = withCommand(ctx)
 	cm := commandOf(ctx)
@@ -90,7 +98,32 @@ func (b *Board) send(ctx context.Context, t source.Tracker, c *change) (held boo
 	if r.held {
 		cm.note = b.saved(c.Op.Item.Project.Account, r)
 	}
+	if !r.held { // the change left the list: no other goroutine reads it
+		c.made = r.made
+	}
 	return r.held, r.err
+}
+
+// keepBytes puts the bytes of a new file in the store of the home. The document of the change holds only their hash.
+func (b *Board) keepBytes(ctx context.Context, c *change) error {
+	if c.Op.File == nil {
+		return nil
+	}
+	f := *c.Op.File
+	if f.SHA256 == "" { // else the store has them
+		sum := sha256.Sum256(f.Data)
+		f.SHA256 = hex.EncodeToString(sum[:])
+		keeper, err := b.Keeper(ctx)
+		if err == nil {
+			err = keeper.PutBytes(ctx, f.SHA256, bytes.NewReader(f.Data))
+		}
+		if err != nil {
+			return fmt.Errorf("work: keep the bytes of %s: %w", f.Name, err)
+		}
+	}
+	c.Size, f.Data = len(f.Data), nil
+	c.Op.File = &f
+	return nil
 }
 
 // notYet is the outcome of a change whose try did not end in the wait.
@@ -98,18 +131,79 @@ func (b *Board) notYet() outcome {
 	return outcome{held: true, reason: vendors.ErrTransport.Error(), next: b.o.Now().Add(backoff(1))}
 }
 
-// apply does the call of a change at the tracker.
-func apply(ctx context.Context, t source.Tracker, op source.Op) error {
+// apply does the call of a change at the tracker. made is the id of a new file.
+func apply(ctx context.Context, t source.Tracker, op *source.Op) (made string, err error) {
+	if op.Comment != nil {
+		switch err := t.Comment(ctx, op.Item, *op.Comment); {
+		case op.Triage == nil:
+			return "", err
+		case err != nil: // the item stays in the intake
+			return "", fmt.Errorf("Could not comment: %w", err) //nolint:staticcheck // a person reads the text
+		}
+	}
 	switch {
+	case op.Triage != nil:
+		if tr, ok := t.(source.IntakeTriager); ok {
+			return "", triage(ctx, tr, op)
+		}
 	case op.Patch != nil:
-		return t.Update(ctx, op.Item, *op.Patch)
-	case op.Comment != nil:
-		return t.Comment(ctx, op.Item, *op.Comment)
+		return "", t.Update(ctx, op.Item, *op.Patch)
+	case op.Relate != nil:
+		if rm, ok := t.(source.RelationManager); ok {
+			return "", rm.Relate(ctx, op.Item, *op.Relate)
+		}
+	case op.Link != nil:
+		if lm, ok := t.(source.LinkManager); ok {
+			return "", lm.AddLink(ctx, op.Item, op.Link.URL, op.Link.Title)
+		}
+	case op.File != nil:
+		if au, ok := t.(source.AttachmentUploader); ok {
+			return au.Attach(ctx, op.Item, op.File.Upload)
+		}
+	case op.SetEpic:
+		if et, ok := t.(source.EpicTracker); ok {
+			return "", et.SetEpic(ctx, op.Item, op.Epic.ID)
+		}
+	case op.EditEpic != nil:
+		if et, ok := t.(source.EpicTracker); ok {
+			e, err := et.UpdateEpic(ctx, op.Epic, *op.EditEpic)
+			if err == nil {
+				op.Epic = e
+			}
+			return "", err
+		}
+	case op.Post != nil:
+		if eu, ok := t.(source.EpicUpdater); ok {
+			return "", eu.PostEpicUpdate(ctx, op.Epic, op.Post.Health, noteOf(*op.Post))
+		}
+	case op.AssignMe:
+		if sa, ok := t.(source.SelfAssigner); ok {
+			return "", sa.AssignMe(ctx, op.Item)
+		}
 	}
-	if sa, ok := t.(source.SelfAssigner); ok && op.AssignMe {
-		return sa.AssignMe(ctx, op.Item)
+	return "", errors.New("work: the tracker has no call for this change")
+}
+
+// triage does the triage of an intake item. The start label of a queued accept goes first.
+func triage(ctx context.Context, t source.IntakeTriager, op *source.Op) error {
+	actions := []source.IntakeAction{*op.Triage}
+	if op.Patch != nil {
+		actions = slices.Insert(actions, 0, source.IntakeAction{Kind: "update", Patch: *op.Patch})
 	}
-	return errors.New("work: the tracker has no call for this change")
+	for _, a := range actions {
+		if err := t.Triage(ctx, op.Item.Project, op.Intake, a); err != nil {
+			return fmt.Errorf("Could not %s: %w", triageWord(a.Kind), err) //nolint:staticcheck // a person reads the text
+		}
+	}
+	return nil
+}
+
+// noteOf gives the text of an epic update. With no note it names the health.
+func noteOf(p source.EpicPost) string {
+	if p.Body == "" && p.Health != "" {
+		return "Health: " + healthLabel(p.Health)
+	}
+	return p.Body
 }
 
 // saved is the answer of a command whose change is not at the tracker yet.
@@ -195,7 +289,7 @@ func (b *Board) try(ctx context.Context, item string) bool {
 	if v.Tries == 0 { // a person waits for a first try
 		call = vendors.WithUser(ctx)
 	}
-	err := b.deliver(call, v)
+	err := b.deliver(call, &v)
 	switch {
 	case ctx.Err() != nil: // a stop of the daemon: the change stays as it is
 		return false
@@ -210,26 +304,106 @@ func (b *Board) try(ctx context.Context, item string) bool {
 	return true
 }
 
-// deliver gives a change to its tracker. A comment of an earlier try does not go two times.
-func (b *Board) deliver(ctx context.Context, v change) error {
+// deliver gives a change to its tracker. A change of an earlier try does not go two times.
+func (b *Board) deliver(ctx context.Context, v *change) error {
 	t, err := b.Tracker(ctx, v.Op.Item.Project.Account)
 	if err != nil {
 		return vendors.Transport(err) // for example, the token cannot be read now: the tracker refused nothing
 	}
-	if v.Op.Comment != nil && (v.loaded || v.Tries > 0) {
-		list, err := t.Comments(ctx, v.Op.Item)
+	if v.loaded || v.Tries > 0 {
+		done, err := v.atTracker(ctx, t)
 		if err != nil {
 			return vendors.Transport(err) // a read that fails counts as no answer
 		}
-		if slices.ContainsFunc(list, v.is) {
+		if done {
 			return nil
 		}
 	}
-	return apply(ctx, t, v.Op)
+	if v.Op.File != nil {
+		keeper, err := b.Keeper(ctx)
+		if err != nil {
+			return vendors.Transport(err)
+		}
+		f := *v.Op.File
+		if f.Data, err = readBytes(ctx, keeper, f.SHA256); err != nil {
+			return err
+		}
+		v.Op.File = &f
+	}
+	v.made, err = apply(ctx, t, &v.Op)
+	return err
 }
 
-// is tells that a comment of the tracker is that of the change.
-func (c change) is(x source.Comment) bool {
+// atTracker tells that an earlier try made the change. It takes the parts that the tracker has out of the change. A
+// write that is harmless a second time has no check.
+func (c *change) atTracker(ctx context.Context, t source.Tracker) (bool, error) {
+	op := &c.Op
+	if op.Comment != nil || op.Post != nil {
+		at, text := op.Item, ""
+		if op.Post != nil {
+			at.ID, text = op.Epic.ID, noteOf(*op.Post)
+		} else {
+			text = *op.Comment
+		}
+		list, err := t.Comments(ctx, at)
+		if err != nil && op.Post != nil && !vendors.NoAnswer(err) {
+			return false, nil // the tracker cannot read the comments of an epic
+		}
+		if err != nil {
+			return false, err
+		}
+		found := slices.ContainsFunc(list, func(x source.Comment) bool { return c.is(x, text) })
+		if op.Triage == nil {
+			return found, nil
+		}
+		if found {
+			op.Comment = nil
+		}
+	}
+	switch {
+	case op.Triage != nil && op.Triage.Kind != "update":
+		tr, ok := t.(source.IntakeTriager)
+		if !ok {
+			return false, nil
+		}
+		list, err := tr.Intake(ctx, op.Item.Project, cmp.Or(op.Intake.Status, source.IntakePending))
+		return err == nil && !slices.ContainsFunc(list, func(i source.IntakeItem) bool { return i.ID == op.Intake.ID }), err
+	case op.Relate != nil:
+		rm, ok := t.(source.RelationManager)
+		if !ok {
+			return false, nil
+		}
+		list, err := rm.Relations(ctx, op.Item)
+		if err != nil {
+			return false, err
+		}
+		has := func(r source.ItemRelation) bool {
+			return slices.ContainsFunc(list, func(x source.ItemRelation) bool { return sameRelation(x, r) })
+		}
+		rest := source.RelationPatch{Add: slices.DeleteFunc(slices.Clone(op.Relate.Add), has),
+			Remove: slices.DeleteFunc(slices.Clone(op.Relate.Remove), func(r source.ItemRelation) bool { return !has(r) })}
+		op.Relate = &rest
+		return len(rest.Add)+len(rest.Remove) == 0, nil
+	case op.Link != nil:
+		lm, ok := t.(source.LinkManager)
+		if !ok {
+			return false, nil
+		}
+		list, err := lm.Links(ctx, op.Item)
+		return slices.Contains(list, op.Link.URL), err
+	case op.File != nil:
+		reader, ok := t.(source.AttachmentReader)
+		if !ok {
+			return false, nil
+		}
+		list, err := reader.Attachments(ctx, op.Item)
+		return slices.ContainsFunc(list, func(a source.Attachment) bool { return c.isFile(a.Name, a.Size, a.CreatedAt) }), err
+	}
+	return false, nil
+}
+
+// is tells that a comment of the tracker is the text of the change.
+func (c change) is(x source.Comment, text string) bool {
 	// A tracker can change the marks of the Markdown, so only the letters and digits count.
 	letters := func(text string) string {
 		return cmp.Or(strings.Map(func(r rune) rune {
@@ -239,8 +413,17 @@ func (c change) is(x source.Comment) bool {
 			return -1
 		}, text), strings.TrimSpace(text))
 	}
-	return !x.CreatedAt.Before(c.At.Add(-2*time.Minute)) && letters(x.Body) == letters(*c.Op.Comment)
+	return !c.after(x.CreatedAt) && letters(x.Body) == letters(text)
 }
+
+// isFile tells that a file of the tracker is that of the change.
+func (c change) isFile(name string, size int, made time.Time) bool {
+	return !c.after(made) && name == c.Op.File.Name && size == c.Size
+}
+
+// after tells that the change is newer than a thing of the tracker, so the thing is not from it. The clocks can
+// differ by 2 minutes.
+func (c change) after(made time.Time) bool { return made.Before(c.At.Add(-2 * time.Minute)) }
 
 // sent removes a change that the tracker has. The change stays in view until a read has it. When its command answered
 // already, the read that names its actor starts here.
@@ -248,18 +431,33 @@ func (b *Board) sent(ctx context.Context, c *change, v change) {
 	ctx = context.WithoutCancel(ctx)
 	caller, watchers := b.o.Outbox.waiters(c)
 	p := v.Op.Item.Project
-	s, _ := b.snapshot(p.StoreKey())
-	b.Show(p, v.Op.Item.ID, v.shown(s.Me))
+	m := mark(v.Who, v.Op.Item.ID, v.Marked)
+	marks := []vendors.VendorMark{m}
+	switch {
+	case v.Op.Triage != nil:
+		if v.triaged() {
+			b.HideIntake(p, v.Op.Intake.ID)
+		}
+		marks = nil
+	case v.Op.EditEpic != nil || v.Op.Post != nil:
+		marks[0].Kind, marks[0].ID = "epic", v.Op.Epic.ID
+		b.keep(p, after, func(s *source.ProjectSnapshot) { v.shownEpic(s) })
+	default:
+		s, _ := b.snapshot(p.StoreKey())
+		b.Show(p, v.Op.Item.ID, v.shown(s.Me))
+	}
 	if err := b.o.Outbox.remove(ctx, c); err != nil {
 		b.o.Log.WarnContext(ctx, "work: a sent change stays in the file", "item", v.Op.Item.Key, "err", err)
 	}
 	b.unsentChanged()
 	if caller == nil {
 		b.o.Log.InfoContext(ctx, "work: sent a change late", "item", v.Op.Item.Key)
-		b.Wrote(ctx, v.Who, "", nil, vendors.VendorRefresh{Projects: []session.ProjectRef{p},
-			Marks: []vendors.VendorMark{mark(v.Who, v.Op.Item.ID, v.Marked)}})
+		if c.Op.Relate != nil {
+			b.rel.took(c.Op) // v lacks the parts that an earlier try made
+		}
+		b.Wrote(ctx, v.Who, "", nil, vendors.VendorRefresh{Projects: []session.ProjectRef{p}, Marks: marks})
 	}
-	tell(outcome{}, caller, watchers)
+	tell(outcome{made: v.made}, caller, watchers)
 }
 
 // unanswered keeps a change for a later try, and tells each call that waits for its item.
@@ -283,18 +481,24 @@ func (b *Board) unanswered(ctx context.Context, c *change, v change, cause error
 }
 
 // refused gives the error to a command that still waits, and the value goes back. After the answer of the command, the
-// change stays as refused, and a row tells it.
+// change stays as refused, and a row tells it. A refused triage does not stay: no page of an item shows it, and the
+// item is in the intake again.
 func (b *Board) refused(ctx context.Context, c *change, v change, cause error) {
 	ctx = context.WithoutCancel(ctx)
 	caller, watchers := b.o.Outbox.waiters(c)
+	if c.Op.Relate != nil {
+		b.rel.Forget(relationKeys(c.Op)...) // a part of the change can be in the tracker
+	}
 	var err error
-	if caller != nil {
+	if caller != nil || v.Op.Triage != nil {
 		err = b.o.Outbox.remove(ctx, c)
 	} else {
 		at := b.o.Now()
 		err = b.o.Outbox.edit(ctx, c, func(c *change) {
 			c.Refused, c.RefusedAt, c.Reason, c.NextTry = true, at, cause.Error(), time.Time{}
 		})
+	}
+	if caller == nil {
 		b.refusedRow(ctx, v, cause)
 		b.o.Log.WarnContext(ctx, "work: the tracker refused a change", "item", v.Op.Item.Key, "code", vendors.Code(cause))
 	}
@@ -360,30 +564,58 @@ func lastList[T any](ctx context.Context, b *Board, name string, read func(conte
 
 // unsentActions gives the entries of the table for the changes that a tracker does not have. key is the arg of the item.
 func (w *ItemWrites) unsentActions(key app.ActionArg) []app.Action {
+	key.Required = false
+	key.Help += " Give key or epic."
+	epic := app.ActionArg{Name: "epic", Type: app.ArgString, Help: "The id or the short ID of an epic, in place of key."}
 	id := app.ActionArg{Name: "change", Type: app.ArgString, Help: "The change id, from item.get."}
 	required := id
 	required.Required = true
 	return []app.Action{
-		{ID: "item.sendChanges", Title: "Send changes", Kind: app.ActionChange, Command: "item send", Args: []app.ActionArg{key, id},
-			Help: "Sends the changes of an item that its tracker does not have yet, and waits as a write does. With `change` it " +
-				"also tries a refused change again.", Run: w.b.whole("", w.sendChanges)},
+		{ID: "item.sendChanges", Title: "Send changes", Kind: app.ActionChange, Command: "item send", Args: []app.ActionArg{key, epic, id},
+			Help: "Sends the changes of an item or an epic that its tracker does not have yet, and waits as a write does. With " +
+				"`change` it also tries a refused change again.", Run: w.b.whole("", w.sendChanges)},
 		{ID: "item.dropChange", Title: "Delete a change", Kind: app.ActionChange, Command: "item drop-change",
-			Args: []app.ActionArg{key, required},
+			Args: []app.ActionArg{key, epic, required},
 			Help: "Deletes a change that the tracker does not have, or that it refused.", Run: w.b.whole("", w.dropChange)},
 	}
 }
 
+// unsentArgs are the args of item.sendChanges and item.dropChange.
+type unsentArgs struct {
+	Key    string `json:"key"`
+	Epic   string `json:"epic"`
+	Change string `json:"change"`
+}
+
+// thing gives the match of the changes of the item or the epic of the args, and its name for a person.
+func (w *ItemWrites) thing(c app.Call) (in unsentArgs, of func(*change) bool, name string, err error) {
+	if err := c.Decode(&in); err != nil {
+		return in, nil, "", err
+	}
+	key, epic := strings.ToUpper(strings.TrimSpace(in.Key)), strings.TrimSpace(in.Epic)
+	switch {
+	case (key == "") == (epic == ""):
+		return in, nil, "", app.NotAllowed("Give key or epic, not both.")
+	case key != "":
+		return in, ofKey(key), key, nil
+	}
+	hit, err := w.b.Epic(epic, "")
+	switch {
+	case err == nil:
+		return in, ofEpic(hit.Epic.ID), hit.Epic.Title, nil
+	case len(w.b.o.Outbox.changes(ofEpic(epic))) > 0: // no loaded project has the epic now
+		return in, ofEpic(epic), epic, nil
+	}
+	return in, nil, "", err
+}
+
 // sendChanges is item.sendChanges.
 func (w *ItemWrites) sendChanges(ctx context.Context, c app.Call) (app.Answer, error) {
-	var in struct {
-		Key    string `json:"key"`
-		Change string `json:"change"`
-	}
-	if err := c.Decode(&in); err != nil {
+	in, of, name, err := w.thing(c)
+	if err != nil {
 		return app.Answer{}, err
 	}
-	key := strings.ToUpper(strings.TrimSpace(in.Key))
-	results, account, err := w.b.o.Outbox.retry(context.WithoutCancel(ctx), key, in.Change)
+	results, account, err := w.b.o.Outbox.retry(context.WithoutCancel(ctx), of, name, in.Change)
 	if err != nil {
 		return app.Answer{}, err
 	}
@@ -404,26 +636,22 @@ func (w *ItemWrites) sendChanges(ctx context.Context, c app.Call) (app.Answer, e
 			return app.Answer{Summary: w.b.saved(account, r)}, nil
 		}
 	}
-	text := fmt.Sprintf("1 change of %s is", key)
+	text := fmt.Sprintf("1 change of %s is", name)
 	if len(results) > 1 {
-		text = fmt.Sprintf("%d changes of %s are", len(results), key)
+		text = fmt.Sprintf("%d changes of %s are", len(results), name)
 	}
 	return app.Answer{Summary: text + " at " + w.b.o.Vendors.Name(account.Provider) + " now."}, nil
 }
 
 // dropChange is item.dropChange.
 func (w *ItemWrites) dropChange(ctx context.Context, c app.Call) (app.Answer, error) {
-	var in struct {
-		Key    string `json:"key"`
-		Change string `json:"change"`
-	}
-	if err := c.Decode(&in); err != nil {
+	in, of, name, err := w.thing(c)
+	if err != nil {
 		return app.Answer{}, err
 	}
-	key := strings.ToUpper(strings.TrimSpace(in.Key))
-	if err := w.b.o.Outbox.drop(context.WithoutCancel(ctx), key, in.Change); err != nil {
+	if err := w.b.o.Outbox.drop(context.WithoutCancel(ctx), of, name, in.Change); err != nil {
 		return app.Answer{}, err
 	}
 	w.b.unsentChanged()
-	return app.Answer{Summary: "Deleted the change of " + key + "."}, nil
+	return app.Answer{Summary: "Deleted the change of " + name + "."}, nil
 }

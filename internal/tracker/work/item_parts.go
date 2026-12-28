@@ -139,12 +139,18 @@ func (p *ItemParts) files(ctx context.Context, c app.Call) (app.Answer, error) {
 		return app.Answer{}, err
 	}
 	var notes []string
-	out := attachments(vendors.WithUser(ctx), reader, w.ref(), func(part string) { notes = append(notes, "The "+part+" did not load.") })
+	ctx, cancel := p.b.limited(vendors.WithUser(ctx), w.project().Account)
+	defer cancel()
+	out := attachments(ctx, reader, w.ref(), func(part string) { notes = append(notes, "The "+part+" did not load.") })
+	_, out = p.b.unsentParts(w.item, nil, out)
 	if len(out) == 0 && len(notes) > 0 {
 		return app.Answer{}, errors.New(notes[0])
 	}
-	return app.Answer{Summary: fmt.Sprintf("Files of %s: %d.", w.key(), len(out)),
-		Data: append([]ItemAttachment{}, out...)}, nil
+	summary := fmt.Sprintf("Files of %s: %d.", w.key(), len(out))
+	if slices.Contains(notes, "The attachments did not load.") {
+		summary += " " + notes[0]
+	}
+	return app.Answer{Summary: summary, Data: append([]ItemAttachment{}, out...)}, nil
 }
 
 func (p *ItemParts) removeFile(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -241,11 +247,19 @@ func (p *ItemParts) links(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	list, err := links.Links(vendors.WithUser(ctx), w.ref())
-	if err != nil {
+	ctx, cancel := p.b.limited(vendors.WithUser(ctx), w.project().Account)
+	defer cancel()
+	list, err := links.Links(ctx, w.ref())
+	list, _ = p.b.unsentParts(w.item, list, nil)
+	summary := fmt.Sprintf("Links of %s: %d.", w.key(), len(list))
+	switch {
+	case err == nil:
+	case vendors.NoAnswer(err) && len(list) > 0:
+		summary = p.b.o.Vendors.Name(w.t.ID()) + " did not answer: the list has only the links that it does not have yet."
+	default:
 		return app.Answer{}, err
 	}
-	return app.Answer{Summary: fmt.Sprintf("Links of %s: %d.", w.key(), len(list)), Data: append([]string{}, list...)}, nil
+	return app.Answer{Summary: summary, Data: append([]string{}, list...)}, nil
 }
 
 func (p *ItemParts) removeLink(ctx context.Context, c app.Call) (app.Answer, error) {

@@ -71,8 +71,8 @@ const itemUsage = `usage:
   oversire item read <KEY>
   oversire item epic <KEY> <EPIC|none>
   oversire item close-sub-items <KEY> [--only KEY]...
-  oversire item send <KEY> [ID]
-  oversire item drop-change <KEY> <ID>
+  oversire item send <KEY>|--epic EPIC [ID]
+  oversire item drop-change <KEY>|--epic EPIC <ID>
 Each command takes --json, --harness H and --session ID, and --project P for a bare item number.
 The status is an id, a name, or one of todo, progress, review, blocked, done. A group is one of the same words.
 --sub-items sets the open sub-items to the same status. --force closes a parent and keeps its sub-items open.
@@ -92,8 +92,8 @@ With more keys, or more relation flags, each run sends one item.batch and prints
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
-A change of a Plane or Big Timer item that the tracker does not have yet shows in item show. send sends such changes
-now. With ID it also tries a refused change again. drop-change deletes such a change.
+A change of a Plane or Big Timer item or epic that the tracker does not have yet shows in item show or epic show. send
+sends such changes now. With ID it also tries a refused change again. drop-change deletes such a change.
 batch reads JSON from a file or stdin: a list of calls, or {"id", "calls"}. A call is {"action", "args", "as"}, and "@name"
 in the args of a later call is what the call with that "as" made. "bodyFile" in the args gives the body from a file,
 and "files" of item.attach can be a list of paths. A path is next to the batch file. With no --id, the id comes from
@@ -206,6 +206,8 @@ func (it *itemFlags) registerContent(fs *flag.FlagSet, sub string) {
 // registerChange adds the flags of the commands that change the state of an item.
 func (it *itemFlags) registerChange(fs *flag.FlagSet, sub string) {
 	switch sub {
+	case "send", "drop-change":
+		fs.StringVar(&it.epic, "epic", "", "the short ID or id of an epic, in place of KEY")
 	case "status", "done":
 		fs.BoolVar(&it.force, "force", false, "close a parent that has open sub-items")
 		fs.BoolVar(&it.subItems, "sub-items", false, "set the open sub-items to the same status")
@@ -691,21 +693,31 @@ func (ic *itemCall) reopen(context.Context) error {
 
 func (ic *itemCall) sendChanges(context.Context) error {
 	ic.action = "item.sendChanges"
-	if err := ic.keyed(1, 2); err != nil {
-		return err
-	}
-	if len(ic.pos) > 1 {
-		ic.a["change"] = ic.pos[1]
-	}
-	return nil
+	return ic.unsent(0)
 }
 
 func (ic *itemCall) dropChange(context.Context) error {
 	ic.action = "item.dropChange"
-	if err := ic.keyed(2, 2); err != nil {
-		return err
+	return ic.unsent(1)
+}
+
+// unsent sets the item or the epic of an unsent change, and the change id. The call needs ids of them.
+func (ic *itemCall) unsent(ids int) error {
+	rest := ic.pos
+	if ic.it.epic != "" {
+		if err := ic.want(ids, 1); err != nil {
+			return err
+		}
+		ic.a["epic"] = ic.it.epic
+	} else {
+		if err := ic.keyed(1+ids, 2); err != nil {
+			return err
+		}
+		rest = rest[1:]
 	}
-	ic.a["change"] = ic.pos[1]
+	if len(rest) > 0 {
+		ic.a["change"] = rest[0]
+	}
 	return nil
 }
 
@@ -1235,6 +1247,6 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item read <KEY>                             clear the unread mark (a human only)
   oversire item epic <KEY> <EPIC|none>                 put the item in an epic, or take it out
   oversire item close-sub-items <KEY> [--only KEY]...  set the open sub-items to done (a human only)
-  oversire item send <KEY> [ID]                        send the changes that the tracker does not have yet
-  oversire item drop-change <KEY> <ID>                 delete a change that the tracker does not have
+  oversire item send <KEY>|--epic EPIC [ID]            send the changes that the tracker does not have yet
+  oversire item drop-change <KEY>|--epic EPIC <ID>     delete a change that the tracker does not have
 `

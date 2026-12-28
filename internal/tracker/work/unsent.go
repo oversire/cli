@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,9 @@ import (
 // unsentKind holds one document for each change that a tracker does not have.
 const unsentKind = "tracker.unsent"
 
-// change is one change of a linked item that its tracker does not have.
+// change is one change of a linked item or epic that its tracker does not have. A triage with a comment or with the
+// start label has Op.Comment or Op.Patch too: they go first, and one refusal takes them all. Op.Item of a change of an
+// epic has no ID.
 type change struct {
 	ID        string      `json:"id"` // sorts by time, and never repeats
 	Op        source.Op   `json:"op"`
@@ -29,6 +32,7 @@ type change struct {
 	Labels    []string    `json:"labels,omitzero"`    // the names of Op.Patch.Labels
 	Assignees []string    `json:"assignees,omitzero"` // the names of Op.Patch.Assignees
 	Marked    string      `json:"marked,omitempty"`   // the status whose row the command wrote
+	Size      int         `json:"size,omitempty"`     // of the bytes of Op.File
 	At        time.Time   `json:"at"`
 	Tries     int         `json:"tries,omitempty"`
 	NextTry   time.Time   `json:"nextTry,omitzero"`
@@ -36,6 +40,7 @@ type change struct {
 	Refused   bool        `json:"refused,omitempty"`
 	RefusedAt time.Time   `json:"refusedAt,omitzero"`
 
+	made     string         // the id of the new file
 	loaded   bool           // from the start of the daemon: an earlier try is possible
 	sending  bool           // a try runs now
 	caller   chan<- outcome // the command that made the change and still waits
@@ -47,13 +52,29 @@ type outcome struct {
 	held   bool // no answer: the change stays
 	reason string
 	next   time.Time
-	err    error // the tracker refused it
+	err    error  // the tracker refused it
+	made   string // the id of the new file
 }
 
-// item names the item of the change: its changes go in order.
-func (c *change) item() string { return itemKey(c.Op.Item.Project, c.Op.Item.ID) }
+// item names the item or the epic of the change: its changes go in order.
+func (c *change) item() string {
+	return itemKey(c.Op.Item.Project, cmp.Or(c.Op.Item.ID, epicThing(c.Op.Epic.ID)))
+}
+
+// epicThing is the id of an epic in the list, where an item has its id.
+func epicThing(epicID string) string { return "epic:" + epicID }
 
 func itemKey(p session.ProjectRef, itemID string) string { return p.StoreKey() + "|" + itemID }
+
+// ofKey matches the changes of the item of the key.
+func ofKey(key string) func(*change) bool {
+	return func(c *change) bool { return strings.EqualFold(c.Op.Item.Key, key) }
+}
+
+// ofEpic matches the changes of an epic.
+func ofEpic(epicID string) func(*change) bool {
+	return func(c *change) bool { return c.Op.Item.ID == "" && c.Op.Epic.ID == epicID }
+}
 
 // Outbox keeps the changes of linked items that their tracker does not have, in core.db. Reads take them from memory.
 type Outbox struct {
@@ -116,6 +137,14 @@ func (o *Outbox) Waiting() string {
 	}
 	return count + " not at the tracker yet (" + strings.Join(ids, ", ") + "). Send with `oversire item send KEY`, " +
 		"or delete with `oversire item drop-change KEY ID`. Then move the home."
+}
+
+// Hashes gives the hashes of the files of the changes. The store keeps their bytes, also those of a refused change.
+func (o *Outbox) Hashes() (out []string) {
+	for _, c := range o.changes(func(c *change) bool { return c.Op.File != nil }) {
+		out = append(out, c.Op.File.SHA256)
+	}
+	return out
 }
 
 func (o *Outbox) poke() {
@@ -265,27 +294,27 @@ func (o *Outbox) answer(item string, r outcome) {
 	}
 }
 
-// find gives the place of the change id of an item key, else -1. The caller holds mu.
-func (o *Outbox) find(key, id string) int {
-	return slices.IndexFunc(o.list, func(c *change) bool { return c.ID == id && strings.EqualFold(c.Op.Item.Key, key) })
+// find gives the place of the change id of a thing, else -1. The caller holds mu.
+func (o *Outbox) find(of func(*change) bool, id string) int {
+	return slices.IndexFunc(o.list, func(c *change) bool { return c.ID == id && of(c) })
 }
 
-// retry tries the changes of an item now, and gives one channel for the outcome of each. With id it tries that change,
-// also a refused one. account is that of the item.
-func (o *Outbox) retry(ctx context.Context, key, id string) (results []<-chan outcome, account vendors.AccountID, err error) {
+// retry tries the changes of an item or an epic now, and gives one channel for the outcome of each. With id it tries
+// that change, also a refused one. account is that of the thing, name its name for a person.
+func (o *Outbox) retry(ctx context.Context, of func(*change) bool, name, id string) (results []<-chan outcome, account vendors.AccountID, err error) {
 	if o == nil {
-		return nil, account, app.NotAllowed("%s has no change to send.", key)
+		return nil, account, app.NotAllowed("%s has no change to send.", name)
 	}
 	if id != "" {
 		o.mu.Lock()
-		n := o.find(key, id)
+		n := o.find(of, id)
 		var c *change
 		if n >= 0 {
 			c = o.list[n]
 		}
 		o.mu.Unlock()
 		if c == nil {
-			return nil, account, app.NotAllowed("%s has no change %s.", key, id)
+			return nil, account, app.NotAllowed("%s has no change %s.", name, id)
 		}
 		if err := o.edit(ctx, c, func(c *change) { c.Refused, c.RefusedAt = false, time.Time{} }); err != nil {
 			return nil, account, fmt.Errorf("work: keep a change: %w", err)
@@ -294,7 +323,7 @@ func (o *Outbox) retry(ctx context.Context, key, id string) (results []<-chan ou
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for _, c := range o.list {
-		if c.Refused || !strings.EqualFold(c.Op.Item.Key, key) {
+		if c.Refused || !of(c) {
 			continue
 		}
 		if head := o.first(c.item()); head != nil {
@@ -307,23 +336,23 @@ func (o *Outbox) retry(ctx context.Context, key, id string) (results []<-chan ou
 		c.watchers, results, account = append(c.watchers, result), append(results, result), c.Op.Item.Project.Account
 	}
 	if len(results) == 0 {
-		return nil, account, app.NotAllowed("%s has no change to send.", key)
+		return nil, account, app.NotAllowed("%s has no change to send.", name)
 	}
 	o.poke()
 	return results, account, nil
 }
 
 // drop deletes a change that is not on its way to the tracker.
-func (o *Outbox) drop(ctx context.Context, key, id string) error {
+func (o *Outbox) drop(ctx context.Context, of func(*change) bool, name, id string) error {
 	if o == nil {
-		return app.NotAllowed("%s has no change %s.", key, id)
+		return app.NotAllowed("%s has no change %s.", name, id)
 	}
 	o.mu.Lock()
-	n := o.find(key, id)
+	n := o.find(of, id)
 	if n < 0 || o.list[n].sending {
 		defer o.mu.Unlock()
 		if n < 0 {
-			return app.NotAllowed("%s has no change %s.", key, id)
+			return app.NotAllowed("%s has no change %s.", name, id)
 		}
 		return app.NotAllowed("OverSire sends this change now. Try again after some seconds.")
 	}

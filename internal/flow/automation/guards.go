@@ -221,8 +221,7 @@ func (c *EpicClose) closeDone(ctx context.Context, s work.Snap, m epicMemory, no
 		if err != nil {
 			return append(failed, err), nil
 		}
-		epics, ok := t.(source.EpicTracker)
-		if !ok || !source.Has(t, source.CapEpics) {
+		if _, ok := t.(source.EpicTracker); !ok || !source.Has(t, source.CapEpics) {
 			break
 		}
 		m.Closed[k] = now
@@ -230,7 +229,7 @@ func (c *EpicClose) closeDone(ctx context.Context, s work.Snap, m epicMemory, no
 			return nil, err
 		}
 		who := event.Actor{Type: event.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
-		if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, epics, e); err != nil {
+		if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, t, e); err != nil {
 			failed = append(failed, fmt.Errorf("Epic auto-close: could not close %s: %w", e.Title, err)) //nolint:staticcheck // a person reads the text
 			if refused(err) {
 				delete(m.Closed, k)

@@ -85,6 +85,7 @@ type Board struct {
 	o       Options
 	changed chan struct{} // a signal for Relations.Run
 	base    *Board        // set: this is the draft of a batch, see Board.draft
+	rel     *Relations    // NewRelations sets it
 
 	mu      sync.Mutex
 	gen     int
@@ -150,6 +151,14 @@ func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 		}
 	}
 	return s, ok
+}
+
+// limited gives ctx the wait of one command, for a read of a tracker that did not answer a write.
+func (b *Board) limited(ctx context.Context, account vendors.AccountID) (context.Context, context.CancelFunc) {
+	if b.o.Outbox.unanswered(account, b.o.Now()) {
+		return context.WithTimeout(ctx, unsentWait)
+	}
+	return ctx, func() {}
 }
 
 // WithCategories adds the categories that the user set for the statuses of the project.

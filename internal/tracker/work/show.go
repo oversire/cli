@@ -50,12 +50,15 @@ func (b *Board) ShowEpic(p session.ProjectRef, e source.Epic) {
 	}, func(s *source.ProjectSnapshot) { s.Epics = append(s.Epics, e) })
 }
 
-// showEpicChange keeps a changed epic in view until a read started after the write.
+// showEpicChange keeps a changed epic in view until a read started after the write. The counts stay: the write does not
+// change them, and e can hold counts with changes that wait.
 func (b *Board) showEpicChange(p session.ProjectRef, e source.Epic) {
 	b.keep(p, after, func(s *source.ProjectSnapshot) {
 		for n := range s.Epics {
 			if s.Epics[n].ID == e.ID {
+				counts := s.Epics[n].Counts
 				s.Epics[n] = e
+				s.Epics[n].Counts = counts
 			}
 		}
 	})

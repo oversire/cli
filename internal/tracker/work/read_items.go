@@ -450,8 +450,8 @@ func (r *Reads) markdown(ctx context.Context, c app.Call) (app.Answer, error) {
 			data["commentsNote"] = r.silent(x.it) + " The comments are missing."
 		}
 		links := ""
-		if len(x.links) > 0 {
-			links = "\n## Links\n- " + strings.Join(x.links, "\n- ") + "\n"
+		if list, _ := r.b.unsentParts(x.it, x.links, nil); len(list) > 0 {
+			links = "\n## Links\n- " + strings.Join(list, "\n- ") + "\n"
 		}
 		// The links always stay.
 		comments := slices.Concat(x.comments, r.b.unsentComments(x.s, x.it.Item))
