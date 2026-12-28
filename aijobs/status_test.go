@@ -15,8 +15,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/poll"
@@ -25,6 +23,8 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -47,7 +47,7 @@ func (noHints) Append(wire.ProviderEvent) {}
 type statusHome struct {
 	*jobsHome
 	book    *session.Book
-	rows    *events.Store
+	rows    *usage.Events
 	job     *aijobs.Status
 	world   aijobs.World
 	screen  func() []string
@@ -61,7 +61,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	h.reply = func(string) string { return blockedReply }
 	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
 	h.book = session.NewBook("mbp", noHints{}, h.Now)
-	rows := eventstest.Open(t, h.Now)
+	rows := usagetest.Open(t, h.Now)
 	telemetry, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	h.world = aijobs.World{Sessions: h.book, Rows: rows.Query,
+	h.world = aijobs.World{Sessions: h.book, Rows: rows.Log().Query,
 		Board: work.NewBoard(work.Options{Docs: feed, Settings: h.Settings, Now: h.Now, Log: quiet}),
 		Links: func(string) (string, string) { return "#7 open", "Passed" },
 		History: func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {

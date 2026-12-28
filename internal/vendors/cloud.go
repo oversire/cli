@@ -35,7 +35,7 @@ type Hub interface {
 	Do(ctx context.Context, hub, token, method, path string, in, out any) error
 }
 
-// CloudRows writes a row of the cloud account at once (events.Store).
+// CloudRows writes a row of the cloud account at once (usage.Events).
 type CloudRows interface {
 	Write(ctx context.Context, d event.Draft) error
 }

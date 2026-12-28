@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
@@ -25,6 +24,7 @@ import (
 	"github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/builtin"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -89,7 +89,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	_, db := eventstest.OpenCore(t, time.Now)
+	_, db := usagetest.OpenCore(t, time.Now)
 	e := &env{t: t, db: db, vault: &fakeVault{values: map[string]string{}}}
 	e.open()
 	return e

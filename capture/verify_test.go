@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -21,7 +22,7 @@ func verifyRun(state wire.VerifyRunState) wire.VerifyRun {
 }
 
 // endRow writes the row of a run that ended. The ledger writes it with the end record, not through the queue.
-func endRow(st *events.Store, w *session.Writer, r wire.VerifyRun, s wire.DaemonSession) {
+func endRow(st *usage.Events, w *session.Writer, r wire.VerifyRun, s wire.DaemonSession) {
 	if d, ok := verify.NewRows(w).EndRow(context.Background(), r, s); ok {
 		st.Append(context.Background(), []wire.EventDraft{d})
 	}
@@ -30,7 +31,7 @@ func endRow(st *events.Store, w *session.Writer, r wire.VerifyRun, s wire.Daemon
 func TestVerifyRowsSummary(t *testing.T) {
 	st, w := open(t)
 	endRow(st, w, verifyRun(wire.VerifyPassed), wire.DaemonSession{})
-	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
@@ -75,7 +76,7 @@ func TestVerifyRowsWaitAndPath(t *testing.T) {
 			r := verifyRun(wire.VerifyPassed)
 			r.QueuedAt, r.StartedAt, r.Path = c.queued, c.started, c.path
 			endRow(st, w, r, wire.DaemonSession{})
-			p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+			p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 			if err != nil || len(p.Events) != 1 {
 				t.Fatalf("rows %+v %v", p.Events, err)
 			}
@@ -99,7 +100,7 @@ func TestVerifyRowsWaitAndPath(t *testing.T) {
 func TestVerifyRowsCancelledNoRow(t *testing.T) {
 	st, w := open(t)
 	endRow(st, w, verifyRun(wire.VerifyCancelled), wire.DaemonSession{})
-	p, _ := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, _ := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if len(p.Events) != 0 {
 		t.Fatalf("rows %+v", p.Events)
 	}
@@ -110,7 +111,7 @@ func TestVerifyRowsAgentActor(t *testing.T) {
 	s := wire.DaemonSession{ID: "s1", Key: "work:OVERSIRE-9", Harness: "claude", Model: "opus", Repo: "oversire/cli", Cwd: "/x"}
 	r := verifyRun(wire.VerifyTimedOut)
 	endRow(st, w, r, s)
-	p, _ := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, _ := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if len(p.Events) != 1 {
 		t.Fatalf("rows %+v", p.Events)
 	}
@@ -126,7 +127,7 @@ func TestVerifyRowsStatus(t *testing.T) {
 		Run: "vr_1", Machine: "mbp", At: time.Now().UTC()}
 	verify.NewRows(w).OnStatus(context.Background(), s)
 	w.Flush(context.Background())
-	p, err := st.Tail(context.Background(), 0, 10)
+	p, err := st.Log().Records(context.Background(), event.Query{Limit: 10})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
@@ -144,7 +145,7 @@ func TestVerifyToolInstalledRow(t *testing.T) {
 	st, w := open(t)
 	verify.NewRows(w).OnToolInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, 34*time.Second)
 	w.Flush(context.Background())
-	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
@@ -175,7 +176,7 @@ func TestVerifyRowsDepsInstalled(t *testing.T) {
 	rows.OnDepsInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", "o/r", "web", "npm", "package-lock.json", 11*time.Second)
 	rows.OnDepsInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", "o/r", "", "prepare", "", 2*time.Second)
 	w.Flush(context.Background())
-	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 2 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
@@ -206,7 +207,7 @@ func TestVerifyToolInstalledSettingsRow(t *testing.T) {
 	st, w := open(t)
 	verify.NewRows(w).OnToolInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", wire.VerifyToolchain{Name: "golangci-lint", Version: "2.14.0", Source: wire.PinSourceSettings}, 12*time.Second)
 	w.Flush(context.Background())
-	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
@@ -229,7 +230,7 @@ func stalledRow(t *testing.T, locked bool) (wire.Event, map[string]any) {
 	r.Exit, r.EndedAt, r.Stall = nil, nil, &wire.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min.", ScreenLocked: locked}
 	verify.NewRows(w).OnStalled(context.Background(), r, wire.DaemonSession{}, 1, 5*time.Minute)
 	w.Flush(context.Background())
-	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}

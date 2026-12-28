@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 )
@@ -45,7 +45,7 @@ func vendorBook(t *testing.T) (book *webserver.ActionBook, rows *vendorRows, bin
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	id := vendors.AccountID{Provider: "plane", ID: "ocral"}
-	_, db := eventstest.OpenCore(t, nil)
+	_, db := usagetest.OpenCore(t, nil)
 	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{Vault: &memSecrets{m: map[string]string{}},
 		DB: db, Home: func() bool { return true },
 		Plan: func() vendors.Plan {

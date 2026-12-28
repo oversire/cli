@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
@@ -117,7 +117,7 @@ type rig struct {
 	db      *store.DB // of the sign-in
 	account *vendors.Cloud
 	vault   *secret.Keychain
-	rows    *events.Store
+	rows    *usage.Events
 	acts    *webserver.ActionBook
 	log     *bytes.Buffer
 	home    string // the home machine; this machine is mbp
@@ -131,8 +131,8 @@ func newRig(t *testing.T) *rig {
 	r.vault = secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(r.dir, "cloud-secrets"),
 		func(string) (string, error) { return "", exec.ErrNotFound })
 	var err error
-	r.rows = eventstest.Open(t, time.Now)
-	_, r.db = eventstest.OpenCore(t, time.Now) // apart from the rows, so a test can close it
+	r.rows = usagetest.Open(t, time.Now)
+	_, r.db = usagetest.OpenCore(t, time.Now) // apart from the rows, so a test can close it
 	log := slog.New(slog.NewTextHandler(r.log, nil))
 	r.account, err = vendors.NewCloud(t.Context(), vendors.CloudOptions{
 		DB: r.db, Vault: r.vault, Hub: hub.Caller{HTTP: r.cloud.Client()}, Name: "mbp", Human: "me@example.com",
@@ -200,7 +200,7 @@ func (r *rig) state() string {
 			tokens = append(tokens, d)
 		}
 	}
-	page, err := r.rows.Tail(context.Background(), 0, 0)
+	page, err := r.rows.Log().Records(context.Background(), event.Query{})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func (r *rig) state() string {
 // noSecrets checks that no token and no code is in a log, a row, the database or an answer.
 func (r *rig) noSecrets() {
 	r.t.Helper()
-	page, err := r.rows.Tail(context.Background(), 0, 0)
+	page, err := r.rows.Log().Records(context.Background(), event.Query{})
 	if err != nil {
 		r.t.Fatal(err)
 	}

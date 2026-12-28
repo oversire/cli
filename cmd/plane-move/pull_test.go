@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/store"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -465,7 +465,7 @@ func eventRows(t *testing.T, rows map[string]time.Time) string {
 		}()
 		files = append(files, db)
 	}
-	s, err := events.New(ctx, files[0], files[1], nil)
+	s, err := usagestore.NewEvents(ctx, files[0], files[1], nil)
 	if err != nil {
 		t.Fatal(err)
 	}

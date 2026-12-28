@@ -21,13 +21,13 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage"
 
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
@@ -65,15 +65,15 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 	vledger, web := p.vledger, p.web
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
 	alertBook := alerts.NewBook(time.Now)
-	if err := alertBook.Load(ctx, rows, time.Now().Add(-24*time.Hour)); err != nil {
+	if err := alertBook.Load(ctx, rows.Log(), time.Now().Add(-24*time.Hour)); err != nil {
 		c.log.Warn("alerts: read the open waits", "err", err)
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
 		DB: p.dbs.core, Log: c.log, Now: time.Now,
 		Runs: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
-	rows.Subscribe(func(e []event.Record) {
-		if alertBook.Apply(e) {
+	rows.Log().OnRows(func(added []event.Row) {
+		if alertBook.Apply(event.Records(added)) {
 			alertReporter.Kick()
 		}
 	})
@@ -378,7 +378,7 @@ func openQueue(o queue.Options) *queue.Queue {
 
 // openAutopilot makes the Autopilot switch over the parts of the queue (OVERSIRE-1273). parts gives what the status
 // reads from the engine of the automations.
-func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine string, parts queue.AutopilotOptions) *queue.Autopilot {
+func openAutopilot(q *queue.Queue, o queue.Options, table *usage.Events, machine string, parts queue.AutopilotOptions) *queue.Autopilot {
 	return queue.NewAutopilot(queue.AutopilotOptions{Queue: q, Board: o.Board, Settings: o.Settings, Books: o.Books, Machine: machine,
 		Holds: parts.Holds, Limits: parts.Limits, Runs: parts.Runs,
 		Records: fleet.NewCollection[queue.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
@@ -387,7 +387,7 @@ func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine
 		Rows: func(ctx context.Context, project string) ([]event.Record, error) {
 			// An item record stays 7 days after its end.
 			now := time.Now()
-			list, err := table.Between(ctx, []string{queue.KindAutopilotItemStarted}, now.Add(-7*24*time.Hour), now.Add(time.Minute), events.MaxLimit)
+			list, err := table.Log().Between(ctx, []string{queue.KindAutopilotItemStarted}, now.Add(-7*24*time.Hour), now.Add(time.Minute), event.MaxLimit)
 			return slices.DeleteFunc(list, func(e event.Record) bool { return !strings.EqualFold(e.Project, project) }), err
 		},
 		Ready: func() bool {
@@ -481,7 +481,7 @@ type needsServe struct {
 	runs    *runbook.Runs
 	starts  *launch.Desk
 	keyOf   func(session.DaemonSession) string
-	places  *events.Resolver
+	places  *event.Resolver
 	status  *aijobs.Status
 	board   *work.Board
 	feed    *poll.Book
@@ -528,7 +528,7 @@ func (d needsServe) sessions(ctx context.Context) (out []session.DaemonSession) 
 }
 
 func (d needsServe) sessionKey(s session.DaemonSession) string {
-	return cmp.Or(d.keyOf(s), d.places.Item(events.Hint{Branch: s.Branch}))
+	return cmp.Or(d.keyOf(s), d.places.Item(event.Hint{Branch: s.Branch}))
 }
 
 // ignored gives the failed runs that the user ignores.
@@ -636,8 +636,8 @@ func onMember(members webserver.Members, routes []webserver.Route, patterns ...s
 }
 
 // catchUps wires the catch-up of the items: the rows, the bases that are not pushed, the status and the AI.
-func catchUps(board *work.Board, rows *events.Store, reviews *review.Engine, status *aijobs.Status, jobs aijobs.Options) *work.CatchUps {
-	return work.NewCatchUps(board, work.CatchUpDeps{Rows: rows.Query, AI: jobs.AI, Outputs: jobs.Out,
+func catchUps(board *work.Board, rows *usage.Events, reviews *review.Engine, status *aijobs.Status, jobs aijobs.Options) *work.CatchUps {
+	return work.NewCatchUps(board, work.CatchUpDeps{Rows: rows.Log().Query, AI: jobs.AI, Outputs: jobs.Out,
 		NotPushed: func(ctx context.Context) []work.NotPushed {
 			// The plan reviews are a short list: the code reviews are not read for this.
 			page, err := reviews.List(ctx, review.ReviewPlan, review.Fold{})
@@ -667,7 +667,7 @@ type noticesServe struct {
 	rows      *needs.Book
 	srv       *webserver.Server
 	store     *fleet.Roster
-	events    *events.Store
+	events    *usage.Events
 	settings  func() settings.Settings
 	problems  *problems.Set
 	state     func() fleet.StateOwner

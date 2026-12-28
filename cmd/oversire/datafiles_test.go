@@ -52,7 +52,7 @@ func TestDaemonMovesTheOldEvents(t *testing.T) {
 	if err := os.Mkdir(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	schema, err := os.ReadFile(filepath.Join("..", "..", "events", "testdata", "old-events.sql"))
+	schema, err := os.ReadFile(filepath.Join("..", "..", "internal", "usage", "testdata", "old-events.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

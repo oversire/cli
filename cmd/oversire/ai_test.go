@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/ai"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 )
 
 func TestAICommand(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAICommand(t *testing.T) {
 
 // The cost of a call with the AI key makes one usage row for each reply.
 func TestAISpendRow(t *testing.T) {
-	rows := eventstest.Open(t, time.Now)
+	rows := usagetest.Open(t, time.Now)
 	spend := aiSpend{rows: rows, machine: func() string { return "mbp" }}
 	in := ai.Spend{ID: "api-key:r9", Harness: "api-key", Session: "ai-jobs", Model: "m-1", Item: "ACME-1", At: time.Now(),
 		Input: 6, Output: 3, CacheRead: 4}

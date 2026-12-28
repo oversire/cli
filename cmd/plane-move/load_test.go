@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
@@ -28,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/tracker"
 	oversire "github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/tracker/work"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -202,7 +202,7 @@ func addEvents(t *testing.T, data string, drafts ...wire.EventDraft) {
 		}()
 		files = append(files, db)
 	}
-	s, err := events.New(ctx, files[0], files[1], nil)
+	s, err := usagestore.NewEvents(ctx, files[0], files[1], nil)
 	if err != nil {
 		t.Fatal(err)
 	}

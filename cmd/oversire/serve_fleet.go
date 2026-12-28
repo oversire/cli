@@ -13,7 +13,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
@@ -105,7 +104,7 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 // buildOutbox builds the event outbox and the retie.
 func (c *cli) buildOutbox(ctx context.Context, p *parts) error {
 	rows, store := p.rows, p.store
-	outbox := events.NewOutbox(rows, store, nil, c.log)
+	outbox := webserver.NewEventOutbox(rows, store, nil, c.log)
 	retier := usagestore.NewRetier(rows.Usage(), outbox.Member, c.log).
 		WithPhases(transcript.PhaseRulesVersion, transcript.SubagentPhase)
 	p.outbox, p.retier = outbox, retier

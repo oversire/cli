@@ -61,7 +61,7 @@ func (c *cli) buildReviews(ctx context.Context, p *parts) error {
 			if p.arborKeeper != nil {
 				p.arborKeeper.Kick()
 			}
-		}, Events: capt, Bindings: bindings, MergeRows: rows})
+		}, Events: capt, Bindings: bindings, MergeRows: rows.Log()})
 	reviews.Log = c.log
 	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
 	roots := func(ctx context.Context) []string {

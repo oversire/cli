@@ -56,22 +56,11 @@ type EventQuery = event.EventQuery
 // EventPage is the answer of GET /v1/items/{key}/events.
 type EventPage = event.EventPage
 
-// The body and the answer of POST /v1/events.
-type (
-	EventAppend       = event.EventAppend
-	EventAppendResult = event.EventAppendResult
-)
+// EventAppend is the body of POST /v1/events.
+type EventAppend = event.EventAppend
 
 // ItemLink is the parent of an item, from the tracker.
 type ItemLink = source.ItemLink
-
-// The body of POST /v1/events/links. The app sends the parent of each item after a tracker poll. The daemon sets
-// parentItem on the old rows again.
-//
-//contract:event
-type ItemLinks struct {
-	Links []ItemLink `json:"links" contract:"maxItems=2000"`
-}
 
 // The kinds of contract/schema/event-kinds.json that the daemon writes.
 const (

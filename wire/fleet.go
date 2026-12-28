@@ -25,7 +25,6 @@ const (
 	OwnerNone    = fleet.OwnerNone
 	DeviceDaemon = fleet.DeviceDaemon
 	DeviceApp    = fleet.DeviceApp
-	DeviceCLI    = fleet.DeviceCLI
 	DeviceWeb    = fleet.DeviceWeb
 )
 

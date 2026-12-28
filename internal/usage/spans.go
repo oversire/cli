@@ -62,7 +62,7 @@ func checkSpan(r AgentSpan) error {
 // AppendSpans writes the new span rows in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A row with an item and no parent gets it from item_links. On a member that is not home, the new rows also go to spans_outbox.
 func (s *Store) AppendSpans(ctx context.Context, rows []AgentSpan) ([]AgentSpan, error) {
-	return s.addSpans(ctx, rows, s.Queued())
+	return s.addSpans(ctx, rows, s.queued())
 }
 
 // CopySpans is AppendSpans for the rows of another daemon: they do not go to the outbox.

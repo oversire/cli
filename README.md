@@ -2123,11 +2123,11 @@ The layout:
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
-| `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `core.db` and the `/v1/leases` routes. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
+| `internal/core/event` | The events table on `core.db`: the log, the item links, the spool and the item resolver. |
 | `internal/session` | The session types, the session book, the account of each session and the event rows of the book. |
 | `internal/session/runtime` | The `Runtime` interface, the registry and the `Source` and `TurnSource` interfaces of the live views. |
 | `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
@@ -2139,7 +2139,7 @@ The layout:
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
-| `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
+| `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. `usage.Events` keeps these rows in step with the event rows, and it moves an old `events.db`. |
 | `internal/usage/insights` | The counts of Home and Insights: CI runs, pull requests, the items of the user, the merges and the session hours. |
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
@@ -2173,7 +2173,7 @@ The layout:
 | `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
 | `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), the record rules of the home store (`shapes.go`), and the routes and actions of each module (`routes_<area>.go`). |
+| `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), the record rules of the home store (`shapes.go`), the outbox of the event rows to the home (`outbox.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seam of a tracker, the registry and the call gate. It has aliases for the seams of a code host and a CI. |
 | `internal/code` | The types of a code host, the seam `CodeHost`, the event rows of the pull requests and the rules that give the item of a run or a pull request. |

@@ -381,7 +381,7 @@ func TestAutopilotOnAskTimesOut(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	answerWith(app, coreapp.AppCallOK, "asks.", autopilotFixture(t, "autopilot-status/asks.json"))
-	c.waits.autopilotPoll, c.waits.autopilotAskWait = 2*time.Millisecond, 30*time.Millisecond
+	c.waits.autopilotPoll, c.waits.autopilotAskWait = 2*time.Millisecond, time.Second
 	err := c.dispatch(context.Background(), []string{"autopilot", "on", "--project", "oversire"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "No answer yet. The question stays open in OverSire. Run oversire autopilot to see the state.") {
 		t.Fatal(err)

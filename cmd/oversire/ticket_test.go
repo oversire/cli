@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/code/review"
@@ -37,6 +36,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -428,7 +428,7 @@ func TestTicketAppliedSpoolsWhenNoDaemon(t *testing.T) {
 			t.Fatalf("%+v", d)
 		}
 	}
-	store := eventstest.Open(t, nil)
+	store := usagetest.Open(t, nil)
 	if n, err := event.NewSpool(event.SpoolPath(dataDir)).Drain(context.Background(), store); n != 2 || err != nil {
 		t.Fatal(n, err)
 	}

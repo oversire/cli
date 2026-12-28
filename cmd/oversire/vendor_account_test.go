@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
@@ -20,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -273,7 +273,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
 		providertest.Answer{Status: http.StatusUnauthorized})
 	yes := func() bool { return true }
-	_, db := eventstest.OpenCore(t, nil)
+	_, db := usagetest.OpenCore(t, nil)
 	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{
 		Vault: secret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
 		DB:    db, Home: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
