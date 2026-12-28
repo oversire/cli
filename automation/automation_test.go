@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -196,6 +197,7 @@ type rig struct {
 	owns     bool
 	oplog    *fleet.Records
 	vendor   *vendors
+	db       *corestore.DB // core.db, with the memory of the jobs
 	bindings *binding.Index
 	binds    *binding.Binder
 }
@@ -210,7 +212,8 @@ func newRig(t *testing.T) *rig {
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), clock)
+	r.db = fleettest.DB(t, dir)
+	oplog := fleet.NewRecords(r.db, webserver.RecordShapes(), clock)
 	r.oplog = oplog
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noSettingsRows{}})
 	r.must(err)
@@ -292,21 +295,31 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 	return home, parent, ids
 }
 
-// deps are new for each call, as after a restart: the memory is in its files.
+// deps are new for each call, as after a restart: the memory is in core.db.
 func (r *rig) deps() automation.Deps {
 	return automation.Deps{Board: r.board, Since: func() time.Time { return r.since }, Settings: r.settings,
-		Memory: automation.NewMemory(filepath.Join(r.data, "automation")),
+		Memory: automation.NewMemory(r.db),
 		Owns:   func() bool { return r.owns }, Now: func() time.Time { return r.now }, Log: slog.Default()}
 }
 
-// lose removes a memory file, as on a new home.
-func (r *rig) lose(name string) error {
-	return os.Remove(filepath.Join(r.data, "automation", name+".json"))
+// lose removes the memory of a job, as on a new home.
+func (r *rig) lose(job string) error {
+	return r.db.Docs("flow.jobs").Delete(r.t.Context(), job)
 }
 
-func (r *rig) memory(name string) string {
-	data, _ := os.ReadFile(filepath.Join(r.data, "automation", name+".json"))
+// memory gives the memory of a job; "" for none and for a damaged one.
+func (r *rig) memory(job string) string {
+	var data json.RawMessage
+	_, _ = r.db.Docs("flow.jobs").Get(r.t.Context(), job, &data)
 	return string(data)
+}
+
+// oldFile writes the memory file of a job as an old daemon did, then starts the daemon of now.
+func (r *rig) oldFile(job, body string) {
+	r.t.Helper()
+	r.must(os.MkdirAll(filepath.Join(r.data, "automation"), 0o700))
+	r.must(os.WriteFile(filepath.Join(r.data, "automation", job+".json"), []byte(body), 0o600))
+	r.must(automation.MoveState(r.t.Context(), r.data, r.db))
 }
 
 func (r *rig) eventRows() []wire.EventDraft {
@@ -388,13 +401,18 @@ func TestParentGuard(t *testing.T) {
 			r.f.fail = provider.Transport(context.DeadlineExceeded)
 			return closeIt(r)
 		}},
+		{name: "a reopen of the old daemon does not come again after the copy", status: "done", marks: []string{"i1"}, run: func(r *rig) error {
+			r.oldFile("guard", "{\n  \"lastOpen\": {\"i1\": \"doing\"},\n  \"reopened\": {\"i1\": \"2026-10-01T10:00:00Z\"}\n}\n")
+			r.status("i1", "done")
+			r.poll()
+			return look(r)
+		}},
 		{name: "a bad memory file stops the job", status: "done", fails: true, run: func(r *rig) error {
-			r.must(os.MkdirAll(filepath.Join(r.data, "automation"), 0o700))
-			r.must(os.WriteFile(filepath.Join(r.data, "automation", "guard.json"), []byte("{"), 0o600))
+			r.oldFile("guard", "{")
 			r.status("i1", "done")
 			r.poll()
 			err := look(r)
-			if err == nil || !strings.Contains(err.Error(), "guard.json") {
+			if err == nil || !strings.Contains(err.Error(), "the job guard") {
 				r.t.Errorf("error: %v", err)
 			}
 			return err
@@ -520,6 +538,10 @@ func TestEpicClose(t *testing.T) {
 		}},
 		{name: "a time-out keeps the mark", state: provider.EpicActive, writes: 1, marked: true, fails: true, run: func(r *rig, _ provider.Epic) error {
 			r.f.fail = provider.Transport(context.DeadlineExceeded)
+			return ready(r)
+		}},
+		{name: "a close of the old daemon does not come again after the copy", state: provider.EpicActive, marked: true, run: func(r *rig, e provider.Epic) error {
+			r.oldFile("epics", `{"closed":{"`+r.p.StoreKey()+`/`+e.ID+`":"2026-10-01T10:00:00Z"}}`)
 			return ready(r)
 		}},
 	} {

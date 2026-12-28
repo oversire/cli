@@ -208,6 +208,16 @@ func TestWriteBack(t *testing.T) {
 					w.t.Errorf("label writes: %d", w.f.writes)
 				}
 			}},
+		{name: "a write of the old daemon does not come again after the copy", want: "doing [] links=0 blocks=1",
+			run: func(w *writeRig) {
+				w.oldFile("writeback", `{"items":{"FAKE-1":{"links":["`+prURL+`","`+runURL+`"],"label":"session:working","block":"old",`+
+					`"commented":true,"seen":"2026-10-01T00:00:00Z"}},"active":{},"noted":null}`)
+				w.session("FAKE-1", wire.PhaseWorking)
+				w.look()
+				if !strings.Contains(w.memory("writeback"), `"commented":true`) {
+					w.t.Errorf("memory: %s", w.memory("writeback"))
+				}
+			}},
 		{name: "a new binding, then the same one", want: "doing [] links=0 blocks=1",
 			has: "- Worktree: `" + abs("/w/fake-1") + "` on mbp\n- Branch: `feat`\n- Open in OverSire: oversire://item/FAKE-1",
 			run: func(w *writeRig) {

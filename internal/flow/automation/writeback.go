@@ -49,7 +49,7 @@ type written struct {
 	Seen      time.Time `json:"seen,omitzero"` // the last day with the item open
 }
 
-// writeBackMemory is writeback.json. The write-back and the session note share it.
+// writeBackMemory is the memory "writeback". The write-back and the session note share it.
 type writeBackMemory struct {
 	Since  time.Time           `json:"since,omitzero"` // a binding that changed before has no block
 	Items  map[string]*written `json:"items"`          // by item key
@@ -64,7 +64,7 @@ func (m *writeBackMemory) item(key string, now time.Time) *written {
 	return m.Items[key]
 }
 
-// writeBack changes writeback.json.
+// writeBack changes the memory "writeback".
 func (m *Memory) writeBack(change func(*writeBackMemory)) (writeBackMemory, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

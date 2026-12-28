@@ -34,6 +34,7 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/proc"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/cleanup"
@@ -156,7 +157,7 @@ func (c *cli) buildNeeds(ctx context.Context, p *parts) error {
 
 // buildAutomations builds clean up and the automations.
 func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
-	data, capt, oplog, store, accDesk, device := p.data, p.capt, p.oplog, p.store, p.accDesk, p.device
+	capt, oplog, store, accDesk, device := p.capt, p.oplog, p.store, p.accDesk, p.device
 	bindings, keeper, prefs, web, srv, acts := p.bindings, p.keeper, p.prefs, p.web, p.srv, p.acts
 	feed, binder, starts, itemOf, plan, autopilot := p.feed, p.binder, p.starts, p.itemOf, p.plan, p.autopilot
 	limits, starter, jobOptions, ops, jobsRead, gitRows := p.limits, p.starter, p.jobOptions, p.ops, p.jobsRead, p.gitRows
@@ -173,7 +174,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	var memory *automation.Memory
 	var flaky *automation.Flaky
 	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
-		data, automationParts{
+		p.dbs.core, automationParts{
 			runs:    repoRuns,
 			marks:   fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
@@ -294,8 +295,8 @@ type automationParts struct {
 
 // openAutomations makes the automatic jobs of the home daemon and their memory. The keeper runs them while this daemon
 // holds the automation lease.
-func openAutomations(d automation.Deps, data string, p automationParts) (*automation.Runner, *automation.Memory, *automation.Flaky, *automation.Pilot) {
-	d.Memory = automation.NewMemory(filepath.Join(data, "automation"))
+func openAutomations(d automation.Deps, db *corestore.DB, p automationParts) (*automation.Runner, *automation.Memory, *automation.Flaky, *automation.Pilot) {
+	d.Memory = automation.NewMemory(db)
 	var runner *automation.Runner
 	d.Since = func() time.Time { return runner.Since() }
 	d.Now = time.Now

@@ -48,7 +48,7 @@ The daemon routes are in the [README](../README.md), sections "Leases" and "Auto
 
 ## Memory
 
-Each job of the daemon keeps what it did in a file of `<data>/automation`: `guard.json` (parent guard), `epics.json` (epic auto-close), `flaky.json` (flaky re-run) and `writeback.json` (write-back and session summary). A job writes its file before it writes to the tracker. Thus a restart does not make a second write.
+Each job of the daemon keeps what it did in `<data>/core.db` (kind `flow.jobs`): `guard` (parent guard), `epics` (epic auto-close), `flaky` (flaky re-run), `writeback` (write-back and session summary), `held` and `pilot` (autopilot). A job writes its memory before it writes to the tracker. Thus a restart does not make a second write.
 
 A new home copies the memory of the old home.
 

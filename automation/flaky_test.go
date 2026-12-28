@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -151,6 +152,15 @@ func TestFlaky(t *testing.T) {
 			r.since = r.now
 			r.learnt(time.Hour)
 			r.run("3", "b", "failure", 1, 9*time.Minute)
+			r.look()
+		}},
+		{name: "a re-run of the old daemon does not come again after the copy", reruns: []string{"4"}, takes: true, marked: true, run: func(r *flakyRig) {
+			// The mark of the workflow is a record of the home store. The re-run is in the old file.
+			r.must(r.marks.Put("ci-flaky:o/app|test", wire.AIOutput{ID: "ci-flaky:o/app|test", Kind: "ci-flaky", Subject: "o/app|test",
+				Body: json.RawMessage("{}"), At: r.now.Add(-time.Hour)}))
+			r.oldFile("flaky", `{"retried":["https://code.fake/runs/3"]}`)
+			r.run("3", "b", "failure", 1, time.Minute)
+			r.run("4", "c", "failure", 1, time.Minute)
 			r.look()
 		}},
 	} {

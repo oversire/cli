@@ -1,75 +1,93 @@
 package automation
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 )
 
-// Memory keeps what each job did, one file for each job.
+// memoryKind is the documents in core.db: one for each job. The id is the job name.
+const memoryKind = "flow.jobs"
+
+// Memory keeps what each job did, one document for each job.
 type Memory struct {
-	mu  sync.Mutex // for a file of two jobs
-	dir string
+	mu   sync.Mutex // for a document of two jobs
+	db   *store.DB
+	docs *store.Docs
 }
 
-// NewMemory keeps the files in dir, <data>/automation.
-func NewMemory(dir string) *Memory { return &Memory{dir: dir} }
+// NewMemory keeps the memory in db.
+func NewMemory(db *store.DB) *Memory { return &Memory{db: db, docs: db.Docs(memoryKind)} }
 
-func (m *Memory) path(name string) string { return filepath.Join(m.dir, name+".json") }
+// MoveState copies each memory of <data>/automation into core.db, one time. A job must not start with an empty
+// memory. Thus a file that does not read gives a document that does not decode, and its job stops. The next start
+// tries the copy again.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	files, err := os.ReadDir(filepath.Join(data, "automation"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("automations: read the old memory: %w", err)
+	}
+	docs := db.Docs(memoryKind)
+	for _, f := range files {
+		job, ok := strings.CutSuffix(f.Name(), ".json")
+		if !ok {
+			continue
+		}
+		set := func(tx *store.Tx, body []byte) error {
+			_, err := docs.SetTx(tx, job, body)
+			return err
+		}
+		err := db.CopyOnce(ctx, data, "automation/"+f.Name(), set)
+		if unread, ok := errors.AsType[*fs.PathError](err); ok {
+			slog.WarnContext(ctx, "automations: copy of a memory", "err", err)
+			err = db.Tx(ctx, func(tx *store.Tx) error { return set(tx, []byte(unread.Error())) })
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-// Load reads the memory of a job into v. With no file, v stays. A file that does not decode is an error: the job must
-// not start with an empty memory.
+// Load reads the memory of a job into v. With no memory, v stays. A memory that does not read is an error: the job
+// must not start with an empty memory.
 func (m *Memory) Load(name string, v any) error {
-	data, err := os.ReadFile(m.path(name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		err = json.Unmarshal(data, v)
-	}
-	if err != nil {
-		return fmt.Errorf("The memory file %s is not valid: %w", m.path(name), err) //nolint:staticcheck // a person reads the text
+	if _, err := m.docs.Get(context.Background(), name, v); err != nil {
+		return fmt.Errorf("The memory of the job %s does not read: %w", name, err) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
 
 // Save writes the memory of a job. A memory with no change makes no write.
 func (m *Memory) Save(name string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+	body, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
-	if old, err := os.ReadFile(m.path(name)); err == nil && bytes.Equal(old, data) {
-		return nil
-	}
-	return config.WriteFile(m.path(name), data, 0o600)
+	return m.set(name, body)
 }
 
-// Files gives the memory of each job, by job name, for the daemon of a new home.
-func (m *Memory) Files() (map[string]json.RawMessage, error) {
-	paths, err := filepath.Glob(m.path("*"))
+// All gives the memory of each job, by job name, for the daemon of a new home.
+func (m *Memory) All() (map[string]json.RawMessage, error) {
+	docs, err := m.docs.All(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]json.RawMessage{}
-	for _, p := range paths {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
+	for _, d := range docs {
+		if !json.Valid(d.Body) {
+			return nil, fmt.Errorf("The memory of the job %s is not valid.", d.ID) //nolint:staticcheck // a person reads the text
 		}
-		if !json.Valid(data) {
-			return nil, fmt.Errorf("The memory file %s is not valid.", p) //nolint:staticcheck // a person reads the text
-		}
-		out[strings.TrimSuffix(filepath.Base(p), ".json")] = data
+		out[d.ID] = d.Body
 	}
 	return out, nil
 }
@@ -79,5 +97,13 @@ func (m *Memory) Put(name string, data []byte) error {
 	if name != filepath.Base(name) {
 		return fmt.Errorf("automations: the old home sent the bad name %q", name)
 	}
-	return config.WriteFile(m.path(name), data, 0o600)
+	return m.set(name, data)
+}
+
+// set has no context of a caller: a mark must be on the disk also when the job stops.
+func (m *Memory) set(name string, body []byte) error {
+	return m.db.Tx(context.Background(), func(tx *store.Tx) error {
+		_, err := m.docs.SetTx(tx, name, body)
+		return err
+	})
 }
