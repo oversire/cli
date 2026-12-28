@@ -10,9 +10,10 @@ import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { Segmented } from '../../ui/Segmented'
 import { Tag } from '../../ui/Tag'
+import { dayTime, duration } from '../work-kit/item'
 import { read } from '../work-kit/reads'
 import { useEvents } from './data'
-import { dayTime, duration, lanes, SOURCES, type Source, sourceOf } from './model'
+import { lanes, SOURCES, type Source, sourceOf } from './model'
 import { CommentBox } from './text'
 
 type History = {

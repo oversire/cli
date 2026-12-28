@@ -16,6 +16,7 @@ import { TextInput } from '../../ui/TextInput'
 import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
 import { write } from '../work-kit/state'
+import { FieldMark } from '../work-kit/UnsentBoxes'
 import { canChange, readAt, run, useItem, writable } from './data'
 import { compact } from './model'
 import { Side } from './side'
@@ -65,7 +66,7 @@ function AddRelation({ item, changed }: Props) {
 function Relations({ item, changed }: Props) {
   if (!item.relations?.length && !writable(item)) return null
   return (
-    <Section title="Relations">
+    <Section title="Relations" mark={<FieldMark unsent={item.unsent} field="relations" />}>
       <ul class="it-list">
         {item.relations?.map((r) => (
           <li key={`${r.kind}:${r.key}`} class="f it-wrap">
@@ -108,7 +109,7 @@ function Links({ item, changed }: Props) {
   const kept = useKeptFocus<HTMLUListElement>('li', 'button')
   if (!item.links?.length && !writable(item)) return null
   return (
-    <Section title="Links">
+    <Section title="Links" mark={<FieldMark unsent={item.unsent} field="links" />}>
       <ul class="it-list" {...kept}>
         {item.links?.map((l) => (
           <li key={l} class="f it-wrap">
@@ -196,7 +197,7 @@ function Attachments({ item, changed }: Props) {
   }, [item])
   if (!files?.length) return null
   return (
-    <Section title="Attachments" count={files.length}>
+    <Section title="Attachments" count={files.length} mark={<FieldMark unsent={item.unsent} field="files" />}>
       <Files item={item} changed={changed} />
     </Section>
   )

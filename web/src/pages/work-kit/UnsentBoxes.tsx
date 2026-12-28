@@ -1,12 +1,10 @@
-// The changes that the tracker does not have yet: the boxes of the head, and the mark of a field.
+// The changes that the tracker does not have yet: the boxes of a page head, and the marks.
 import { useEffect, useState } from 'preact/hooks'
-import type { ItemView, Unsent } from '../../api/wire/work'
+import type { Unsent } from '../../api/wire/work'
 import { announce } from '../../ui/announce'
 import { Button } from '../../ui/Button'
 import { useKeptFocus } from '../../ui/roving'
 import { Status } from '../../ui/Status'
-import { UnsentMark } from '../work-kit/UnsentMark'
-import { run, writable } from './data'
 import {
   refusedLine,
   refusedTitle,
@@ -15,12 +13,22 @@ import {
   unsentNews,
   waitingLine,
   waitingTitle,
-} from './model'
+} from './unsent'
+import './work-kit.css'
 
-type MarkProps = { item: ItemView; field: UnsentField; class?: string }
+// The mark of a value that the tracker does not have yet.
+export function UnsentMark({ tracker, class: more }: { tracker: string; class?: string }) {
+  return (
+    <Status state="queue" class={more ? `s open-mark ${more}` : 's open-mark'}>
+      Not in {tracker} yet
+    </Status>
+  )
+}
 
-export function FieldMark({ item, field, class: more }: MarkProps) {
-  const tracker = unsentAt(item.unsent, field)
+type MarkProps = { unsent: Unsent | undefined; field: UnsentField; class?: string }
+
+export function FieldMark({ unsent, field, class: more }: MarkProps) {
+  const tracker = unsentAt(unsent, field)
   return tracker ? <UnsentMark tracker={tracker} {...(more ? { class: more } : {})} /> : null
 }
 
@@ -38,30 +46,35 @@ function useNow(until: string | undefined): Date {
   return new Date()
 }
 
-// What the live region last knew of each item. A tab of the item makes the head again.
+// What the live region last knew of each item and epic. A tab of the page makes the head again.
 const told = new Map<string, Unsent | undefined>()
 
-export function UnsentBoxes({ item, changed }: { item: ItemView; changed(): void }) {
-  const { key, unsent } = item
+type BoxProps = {
+  unsent: Unsent | undefined
+  of: { key: string } | { project: string; epic: string }
+  act?: (id: string, args: object) => unknown // none: the page takes no write
+}
+
+export function UnsentBoxes({ unsent, of, act }: BoxProps) {
+  const id = JSON.stringify(of)
   const now = useNow(unsent?.nextTry)
   // The focus stays on a button, or goes to the next box or the title, when a box goes.
   const kept = useKeptFocus<HTMLDivElement>('.note', 'button')
   useEffect(() => {
-    const news = unsentNews(told.get(key), unsent)
-    told.set(key, unsent)
+    const news = unsentNews(told.get(id), unsent)
+    told.set(id, unsent)
     if (news) announce(news)
-  }, [key, unsent])
-  const may = writable(item)
+  }, [id, unsent])
   return (
-    <div class="it-unsent" {...kept}>
+    <div class="unsent" {...kept}>
       {!!unsent?.count && (
         <div key="waits" class="note">
           <div class="open-why f wrap">
             <Status state="queue">{waitingTitle(unsent)}</Status>
             <span class="s m">{waitingLine(unsent, now)}</span>
           </div>
-          {may && (
-            <Button small onClick={() => void run('item.sendChanges', { key }, changed)}>
+          {act && (
+            <Button small onClick={() => act('item.sendChanges', of)}>
               Send now
             </Button>
           )}
@@ -76,16 +89,12 @@ export function UnsentBoxes({ item, changed }: { item: ItemView; changed(): void
               {unsent.tracker} says: “{r.reason}”
             </p>
           </div>
-          {may && (
+          {act && (
             <>
-              <Button small onClick={() => void run('item.sendChanges', { key, change: r.id }, changed)}>
+              <Button small onClick={() => act('item.sendChanges', { ...of, change: r.id })}>
                 Try again
               </Button>
-              <Button
-                small
-                kind="ghost"
-                onClick={() => void run('item.dropChange', { key, change: r.id }, changed)}
-              >
+              <Button small kind="ghost" onClick={() => act('item.dropChange', { ...of, change: r.id })}>
                 Drop the change
               </Button>
             </>

@@ -27,3 +27,37 @@
     margin-left: 28px;
   }
 }
+/* A change that the tracker does not have yet: the boxes, and the marks below a title or a field. */
+.unsent {
+  display: contents;
+}
+.open-why {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.open-why > .st {
+  white-space: normal;
+}
+.facts > div:has(.open-mark) {
+  align-items: flex-start;
+}
+.facts > div:has(.open-mark) > dt {
+  margin-top: 8px;
+}
+.facts dd > .open-mark,
+.hd h1 + .open-mark {
+  display: flex;
+  margin-top: 4px;
+}
+.sec:has(.open-mark) {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 32px;
+}
+/* The mark of a heading goes below the title and the buttons. */
+@media (max-width: 760px) {
+  .sec > .open-mark {
+    order: 1;
+    flex-basis: 100%;
+  }
+}

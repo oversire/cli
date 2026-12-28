@@ -12,8 +12,9 @@ import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
 import { Status } from '../../ui/Status'
 import { Switch } from '../../ui/Switch'
+import { dayTime, duration } from '../work-kit/item'
 import { itemPath, pages, post, useItem, useTime } from './data'
-import { active, dayTime, duration, percent, type Turn, timeParts, turnsOf } from './model'
+import { active, percent, type Turn, timeParts, turnsOf } from './model'
 
 const TURNS = 50
 

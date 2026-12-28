@@ -9,9 +9,10 @@ import { Loaded } from '../../ui/Loaded'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
 import { Switch } from '../../ui/Switch'
+import { duration } from '../work-kit/item'
 import { epicList } from '../work-kit/reads'
 import { useEvents, useItem, useTime } from './data'
-import { compact, duration, epicShare, percent, tokenTotal, usageSince } from './model'
+import { compact, epicShare, percent, tokenTotal, usageSince } from './model'
 
 const usage = (query: Query, signal: AbortSignal) => get<TokenUsagePage>('/v1/usage', { query, signal })
 

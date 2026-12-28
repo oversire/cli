@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemRow } from '../../api/wire/work'
-import { age, filterRows, type GroupOptions, groupWork, type Marks, rowNotes, rowState } from './item'
+import {
+  age,
+  duration,
+  filterRows,
+  type GroupOptions,
+  groupWork,
+  type Marks,
+  rowNotes,
+  rowState,
+} from './item'
 
 const now = new Date(2026, 11, 24, 12, 0)
 const day = (ago: number) => new Date(2026, 11, 24 - ago, 9, 0).toISOString()
@@ -82,4 +91,13 @@ describe('the work list', () => {
     expect(marked).toContain('A-7 pass 1 of 3; Done, 2 open; Done, cleanup')
     expect([day(0), day(3), day(30)].map((at) => age(at, now))).toEqual(['3h', '3d', '4w'])
   })
+})
+
+it('formats a duration', () => {
+  expect([duration(0), duration(4000), duration(125_000), duration(11_460_000)]).toEqual([
+    '0 min',
+    '4 s',
+    '2 min',
+    '3 h 11 min',
+  ])
 })

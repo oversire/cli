@@ -5,7 +5,7 @@ import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
 import type { RunbookRun, RunState, StepRun, StepState } from '../../api/wire/runbook'
 import type { TokenCounts } from '../../api/wire/token-usage'
-import type { ItemDeleted, ItemView, NeedsRow, RefusedChange, SubItemRow, Unsent } from '../../api/wire/work'
+import type { ItemDeleted, ItemView, NeedsRow, SubItemRow } from '../../api/wire/work'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 export type MainButton = { label: string } & ({ to: string } | { action: string; args: object })
@@ -84,26 +84,11 @@ export function checkReport(steps: { text: string }[], ticks: ReadonlySet<number
   return lines.join('\n')
 }
 
-export function duration(ms: number): string {
-  const min = Math.round(ms / 60_000)
-  if (min < 1) return ms > 0 ? `${Math.max(1, Math.round(ms / 1000))} s` : '0 min'
-  if (min < 60) return `${min} min`
-  return `${Math.floor(min / 60)} h ${min % 60} min`
-}
-
 export function compact(n: number): string {
   if (n < 1000) return String(n)
   if (n < 999_950) return `${Math.round(n / 100) / 10} k`
   return `${Math.round(n / 100_000) / 10} M`
 }
-
-export const dayTime = (at: string | number): string =>
-  new Date(at).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 
 // Usage
 
@@ -325,61 +310,3 @@ export const newerText = (base: Base, now: Base): boolean =>
   !!base.revision &&
   now.revision !== base.revision &&
   (now.title !== base.title || (now.body ?? '') !== (base.body ?? ''))
-
-// Changes that the tracker does not have yet
-
-export type UnsentField =
-  | 'status'
-  | 'priority'
-  | 'assignees'
-  | 'labels'
-  | 'title'
-  | 'body'
-  | 'parent'
-  | 'startDate'
-  | 'dueDate'
-  | 'estimate'
-
-// The name of the tracker, when it does not have the field yet.
-export const unsentAt = (unsent: Unsent | undefined, field: UnsentField): string | undefined =>
-  unsent?.fields?.includes(field) ? unsent.tracker : undefined
-
-export const waitingTitle = ({ count, tracker }: Unsent): string =>
-  `${count} ${count === 1 ? 'change is' : 'changes are'} not in ${tracker} yet`
-
-// The time of the oldest change, and of the next try. A time of a different day has its date.
-export function waitingLine({ since, nextTry }: Unsent, now: Date): string {
-  const out: string[] = []
-  if (since) {
-    const at = new Date(since)
-    const today = at.toDateString() === now.toDateString()
-    const time = () => at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    out.push(`Since ${today ? time() : dayTime(since)}.`)
-  }
-  if (nextTry) {
-    const left = Date.parse(nextTry) - now.getTime()
-    out.push(left > 0 ? `Next try in ${duration(left)}.` : 'It tries now.')
-  }
-  return out.join(' ')
-}
-
-export const refusedTitle = (tracker: string): string => `${tracker} refused a change`
-
-export const refusedLine = ({ text, now }: RefusedChange): string =>
-  now ? `Change: ${text}. ${now}` : `Change: ${text}.`
-
-// The titles of the boxes. They have no time, so the countdown is silent.
-const boxTitles = (u: Unsent | undefined): string =>
-  u
-    ? [
-        ...(u.count > 0 ? [waitingTitle(u)] : []),
-        ...(u.refused ?? []).map((r) => `${refusedTitle(u.tracker)}: ${r.text}`),
-      ].join('. ')
-    : ''
-
-// What the live region tells when a box comes, changes or goes. Undefined when the boxes are the same.
-export function unsentNews(was: Unsent | undefined, now: Unsent | undefined): string | undefined {
-  const text = boxTitles(now)
-  if (text === boxTitles(was)) return undefined
-  return text || `No change waits for ${was?.tracker}`
-}

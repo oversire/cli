@@ -14,8 +14,9 @@ import { Select } from '../../ui/Select'
 import { Status } from '../../ui/Status'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { TextArea } from '../../ui/TextArea'
+import { dayTime, duration } from '../work-kit/item'
 import { post, run, useRuns } from './data'
-import { dayTime, duration, runActs, STEP_LOOK, type StepAct, sessionPage, stepActs, stepRows } from './model'
+import { runActs, STEP_LOOK, type StepAct, sessionPage, stepActs, stepRows } from './model'
 
 const RUN_LOOK: Record<RunState, { state: StatusKind; word: string }> = {
   running: { state: 'run', word: 'Runs' },
