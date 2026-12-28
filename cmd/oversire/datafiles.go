@@ -56,6 +56,10 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err := docs.MoveState(ctx, data, f.telemetry); err != nil {
 		log.Warn("docs: copy of the old feed", "err", err)
 	}
+	// A lost tie state costs one more full pass, so the daemon starts also when the copy fails.
+	if err := usage.MoveState(ctx, data, f.telemetry); err != nil {
+		log.Warn("usage: copy of the old tie state", "err", err)
+	}
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err
 	}

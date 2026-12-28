@@ -165,25 +165,66 @@ func runRetier(t *testing.T, r *Retier, cond func() bool) {
 	}
 }
 
+// tieState gives the document of the tie state, or "".
+func tieState(t *testing.T, s *Store) string {
+	t.Helper()
+	docs, err := s.telemetry.Docs(retieKind).All(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) == 0 {
+		return ""
+	}
+	return string(docs[0].Body)
+}
+
+func setTieState(t *testing.T, s *Store, body string) {
+	t.Helper()
+	if err := s.telemetry.Docs(retieKind).Put(context.Background(), retieID, json.RawMessage(body)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMoveState(t *testing.T) {
+	s, ctx, data := open(t), context.Background(), t.TempDir()
+	move := func() {
+		t.Helper()
+		if err := MoveState(ctx, data, s.telemetry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move()
+	if got := tieState(t, s); got != "" {
+		t.Fatalf("no old file: %s", got)
+	}
+	for _, body := range []string{`{"rules":1,"phases":2}`, `{"rules":9}`} { // the second start copies nothing
+		if err := os.WriteFile(filepath.Join(data, "retie.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		move()
+		if got := tieState(t, s); got != `{"rules":1,"phases":2}` {
+			t.Fatalf("copy: %s", got)
+		}
+	}
+}
+
 func TestRetierRunsAFullPassOnce(t *testing.T) {
 	s := open(t)
-	state := filepath.Join(t.TempDir(), "retie.json")
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
 	home := func() bool { return false }
-	runRetier(t, NewRetier(s, home, state, nil), func() bool { _, err := os.Stat(state); return err == nil })
+	runRetier(t, NewRetier(s, home, nil), func() bool { return tieState(t, s) != "" })
 	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-900" || sp.Tie != TieAction {
 		t.Fatalf("%+v", sp)
 	}
-	b, _ := os.ReadFile(state)
-	if string(b) != `{"rules":1}` {
-		t.Fatalf("%s", b)
+	if got := tieState(t, s); got != `{"rules":1}` {
+		t.Fatalf("%s", got)
 	}
 	// New rows with no touch: a second Run with the same state runs no full pass.
 	addSpans(t, s, untiedSpan("claude:m2", 2*time.Hour, 2*time.Hour+time.Minute))
 	appendRows(t, s, agentRow("t:2", "comment.created", "OVERSIRE-901", "s1", storeT0.Add(2*time.Hour)))
 	stop := time.Now().Add(100 * time.Millisecond)
-	runRetier(t, NewRetier(s, home, state, nil), func() bool { return time.Now().After(stop) })
+	runRetier(t, NewRetier(s, home, nil), func() bool { return time.Now().After(stop) })
 	if sp := spanByID(t, s, "claude:m2"); sp.Item != "" {
 		t.Fatalf("a second full pass: %+v", sp)
 	}
@@ -191,35 +232,29 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 
 func TestRetierRunsThePhasePassOnce(t *testing.T) {
 	s := open(t)
-	state := filepath.Join(t.TempDir(), "retie.json")
-	if err := os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	setTieState(t, s, `{"rules":2,"phases":1}`)
 	seed(t, s,
 		subUsage("claude:u1", "s1", "a1", "general-purpose", "Plan X-1", "plan", UsageWork),
 	)
-	r := NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc)
+	r := NewRetier(s, func() bool { return false }, nil).WithPhases(2, phaseTestFunc)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	runRetier(t, r, func() bool { return usageByID(t, s, "claude:u1").Phase == UsagePlan })
-	b, _ := os.ReadFile(state)
-	if string(b) != `{"rules":2,"phases":2}` {
-		t.Fatalf("state %s", b)
+	if got := tieState(t, s); got != `{"rules":2,"phases":2}` {
+		t.Fatalf("state %s", got)
 	}
 	// A second start with the same state runs no phase pass.
 	seed(t, s,
 		subUsage("claude:u2", "s1", "a2", "general-purpose", "Plan X-2", "plan", UsageWork),
 	)
 	stop := time.Now().Add(100 * time.Millisecond)
-	runRetier(t, NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc),
+	runRetier(t, NewRetier(s, func() bool { return false }, nil).WithPhases(2, phaseTestFunc),
 		func() bool { return time.Now().After(stop) })
 	if got := usageByID(t, s, "claude:u2"); got.Phase != UsageWork {
 		t.Fatalf("a second phase pass: %+v", got)
 	}
 	// A member does not run the phase pass.
-	if err := os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	member := NewRetier(s, func() bool { return true }, state, nil).WithPhases(2, phaseTestFunc)
+	setTieState(t, s, `{"rules":2,"phases":1}`)
+	member := NewRetier(s, func() bool { return true }, nil).WithPhases(2, phaseTestFunc)
 	member.wait, member.most = time.Millisecond, 10*time.Millisecond
 	runRetier(t, member, func() bool { return false })
 	if got := usageByID(t, s, "claude:u2"); got.Phase != UsageWork {
@@ -229,7 +264,7 @@ func TestRetierRunsThePhasePassOnce(t *testing.T) {
 
 func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
 	s := open(t)
-	r := NewRetier(s, func() bool { return false }, filepath.Join(t.TempDir(), "retie.json"), nil)
+	r := NewRetier(s, func() bool { return false }, nil)
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	u := urow("claude:u1", storeT0)
 	u.Session = "s2"
@@ -247,8 +282,7 @@ func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
 
 func TestRetierSkipsOnAMember(t *testing.T) {
 	s := open(t)
-	state := filepath.Join(t.TempDir(), "retie.json")
-	r := NewRetier(s, func() bool { return true }, state, nil)
+	r := NewRetier(s, func() bool { return true }, nil)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
@@ -260,18 +294,15 @@ func TestRetierSkipsOnAMember(t *testing.T) {
 	if sp := spanByID(t, s, "claude:m1"); sp.Item != "" {
 		t.Fatalf("%+v", sp)
 	}
-	if _, err := os.Stat(state); err == nil {
+	if tieState(t, s) != "" {
 		t.Fatal("a member ran the full pass")
 	}
 }
 
 func TestRetierTiesTheTouchedSessions(t *testing.T) {
 	s := open(t)
-	state := filepath.Join(t.TempDir(), "retie.json")
-	if err := os.WriteFile(state, []byte(`{"rules":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r := NewRetier(s, func() bool { return false }, state, nil)
+	setTieState(t, s, `{"rules":1}`)
+	r := NewRetier(s, func() bool { return false }, nil)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	appendRows(t, s, agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
