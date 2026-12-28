@@ -23,7 +23,9 @@
         "reason": "A time entry is open. Stop it first.", "at": "2027-01-12T14:00:00Z" }
     ]
   },
-  "subItems": [],
+  "subItems": [
+    { "key": "BT-13", "title": "Round the total", "status": "Done", "statusId": "st-4", "done": true, "unsent": "Big Timer" }
+  ],
   "commentCount": 2,
   "comments": [
     { "id": "c1", "author": "Lee", "at": "2027-01-12T13:00:00Z", "body": "Use the same currency as the items.", "url": "https://bigtimer.example/BT-12#c1" },

@@ -380,6 +380,7 @@ type SubItemRow struct {
 	Status   string `json:"status,omitempty"`
 	StatusID string `json:"statusId,omitempty"`
 	Done     bool   `json:"done"`
+	Unsent   string `json:"unsent,omitempty"` // the name of the tracker, when it does not have a change of the item yet
 }
 
 // Go-only: LastComment is the newest comment of an item.

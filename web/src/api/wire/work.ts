@@ -388,6 +388,7 @@ export type SubItemRow = {
   status?: string
   statusId?: string
   title: string
+  unsent?: string
 }
 
 export type Unsent = {
