@@ -32,7 +32,7 @@ type Wait struct {
 	Text   string
 }
 
-// Rows reads the rows of the events table (events.Store).
+// Rows reads the rows of the events table (event.Log).
 type Rows interface {
 	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]event.Record, error)
 }

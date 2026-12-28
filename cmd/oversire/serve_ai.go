@@ -21,7 +21,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
@@ -55,7 +54,7 @@ type aiServe struct {
 	device     func() string // the writer of the store ops
 	settings   *settings.Book
 	oplog      *fleet.Records
-	rows       *events.Store
+	rows       *usage.Events
 	probe      *agentwire.Runtime
 	accounts   *agentaccount.Ledger
 	tokens     *vendors.Accounts
@@ -103,7 +102,7 @@ func (dm *daemon) serveAI(ctx context.Context, d aiServe) (*ai.Client, ci.Causer
 
 // aiSpend writes the cost of a call with the AI key as a usage row (ai.Usage).
 type aiSpend struct {
-	rows    *events.Store
+	rows    *usage.Events
 	machine func() string
 }
 
@@ -127,7 +126,7 @@ type jobsServe struct {
 	changed  func(checks.VerifyFinding)
 	acts     *webserver.ActionBook
 	board    *work.Board
-	rows     *events.Store
+	rows     *usage.Events
 }
 
 // serveJobs adds the jobs of the daemon and their actions. The keeper runs both.
@@ -171,7 +170,7 @@ func (dm *daemon) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aij
 	findings := aijobs.NewFindings(o, d.findings, stats, d.changed)
 	d.acts.Add(findings.Actions()...)
 	status := aijobs.NewStatus(o, aijobs.World{Sessions: d.sessions.book, Others: d.sessions.others, History: d.sessions.history,
-		Screen: d.sessions.screen, Board: d.board, Links: d.links, Rows: d.rows.Query})
+		Screen: d.sessions.screen, Board: d.board, Links: d.links, Rows: d.rows.Log().Query})
 	d.acts.Add(status.Actions()...)
 	return aijobs.NewRunner(o, d.explain, aijobs.NewDigest(o, facts), findings), status
 }

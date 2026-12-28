@@ -39,7 +39,7 @@ func endRow(corr, machine, sid string, min int, payload string) event.Record {
 
 func clock() time.Time { return t0.Add(time.Hour) }
 
-// fakeRows is the events table in memory (Rows, Appender). As events.Store, it keeps one row for each id.
+// fakeRows is the events table in memory (Rows, Appender). As usage.Events, it keeps one row for each id.
 type fakeRows struct {
 	mu   sync.Mutex
 	rows []event.Record

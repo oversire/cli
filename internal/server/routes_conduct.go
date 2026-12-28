@@ -35,7 +35,7 @@ type ConductRoutes struct {
 }
 
 // NewConductRoutes makes the routes. self is the machine of this daemon. tokens sums the usage rows of the
-// events store (events.Store.UsageSum); the reads fill the tokens of the runs with it. nil fills nothing.
+// usage store (usage.Store.UsageSum); the reads fill the tokens of the runs with it. nil fills nothing.
 func NewConductRoutes(e *conduct.Engine, starter *conduct.Starter, fwd *Forward, self string,
 	tokens func(ctx context.Context, f usage.UsageSumFilter) (usage.TokenCounts, int, error)) *ConductRoutes {
 	return &ConductRoutes{e: e, starter: starter, fwd: fwd, self: self, tokens: tokens}

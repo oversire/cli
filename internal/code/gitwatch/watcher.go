@@ -57,7 +57,7 @@ type Adder interface {
 	AddSession(ctx context.Context, id string, d event.Draft)
 }
 
-// Items gives the item key of a place (events.Resolver).
+// Items gives the item key of a place (event.Resolver).
 type Items interface {
 	Item(h event.Hint) string
 }

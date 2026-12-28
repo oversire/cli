@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
@@ -24,6 +23,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage"
 
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/poll"
@@ -56,7 +56,7 @@ type builtinRig struct {
 	*rig
 	tracker builtintest.Tracker
 	rel     *work.Relations
-	events  *events.Store
+	events  *usage.Events
 	frames  atomic.Int64
 	seen    int64         // the last row that changes gave
 	cursor  func() string // of the live feed
@@ -80,7 +80,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	telemetry, err := corestore.Open(ctx, filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { telemetry.Close() })
-	rows, err := events.New(ctx, db, telemetry, time.Now)
+	rows, err := usage.NewEvents(ctx, db, telemetry, time.Now)
 	must(err)
 	accounts, err := vendorbook.NewAccounts(ctx, vendorbook.Options{DB: db, Builtin: registry.Builtin(),
 		Plan: func() vendorbook.Plan { return vendorbook.Plan{} }})

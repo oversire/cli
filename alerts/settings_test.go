@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/notify/alerts"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
@@ -92,7 +92,7 @@ func (f *alertsCloud) serve(t *testing.T) *httptest.Server {
 }
 
 type settingsRig struct {
-	rows  *events.Store
+	rows  *usage.Events
 	cloud *alertsCloud
 	acts  *webserver.ActionBook
 	log   *bytes.Buffer
@@ -118,14 +118,14 @@ func (homeGroup) Self() wire.GroupMember  { return wire.GroupMember{Machine: "mb
 // newSettingsRig makes the settings of a home daemon that reports, with a sign-in when signedIn is true.
 func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	t.Helper()
-	g := &settingsRig{rows: eventstest.Open(t, nil), cloud: &alertsCloud{test: string(fixture(t, "alert-test-result/ok.json"))}, log: &bytes.Buffer{}}
+	g := &settingsRig{rows: usagetest.Open(t, nil), cloud: &alertsCloud{test: string(fixture(t, "alert-test-result/ok.json"))}, log: &bytes.Buffer{}}
 	if err := json.Unmarshal(fixture(t, "alerts-state/paid.json"), &g.cloud.state); err != nil {
 		t.Fatal(err)
 	}
 	srv := g.cloud.serve(t)
 	log := slog.New(slog.NewTextHandler(&lockedWriter{b: g.log}, nil))
 	dir := t.TempDir()
-	_, db := eventstest.OpenCore(t, nil)
+	_, db := usagetest.OpenCore(t, nil)
 	account, err := vendors.NewCloud(t.Context(), vendors.CloudOptions{
 		DB:    db,
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
@@ -164,7 +164,7 @@ func (g *settingsRig) run(t *testing.T, id, args, agent string) wire.AppCallResu
 // written gives the rows of the events table, one line for each.
 func (g *settingsRig) written(t *testing.T) []string {
 	t.Helper()
-	page, err := g.rows.Tail(context.Background(), 0, 100)
+	page, err := g.rows.Log().Records(context.Background(), event.Query{Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}

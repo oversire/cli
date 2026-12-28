@@ -4,20 +4,14 @@ import "github.com/oversire/cli/internal/usage"
 
 // The usage, span and price types are in internal/usage.
 type (
-	TokenCounts            = usage.TokenCounts
-	TokenUsage             = usage.TokenUsage
-	TokenUsageAppend       = usage.TokenUsageAppend
 	TokenUsageAppendResult = usage.TokenUsageAppendResult
-	TokenUsageRowsPage     = usage.TokenUsageRowsPage
 	TokenUsagePage         = usage.TokenUsagePage
 
 	SpanKind              = usage.SpanKind
 	SpanTie               = usage.SpanTie
 	AgentTimeSplit        = usage.AgentTimeSplit
 	AgentSpan             = usage.AgentSpan
-	AgentSpanAppend       = usage.AgentSpanAppend
 	AgentSpanAppendResult = usage.AgentSpanAppendResult
-	AgentSpanRowsPage     = usage.AgentSpanRowsPage
 	AgentSpanReport       = usage.AgentSpanReport
 	AgentSpanPage         = usage.AgentSpanPage
 	AgentSpanTieRequest   = usage.AgentSpanTieRequest
@@ -36,12 +30,7 @@ type (
 )
 
 const (
-	MaxUsageAppend = usage.MaxUsageAppend
-	UsageWork      = usage.UsageWork
-
-	MaxSpanAppend   = usage.MaxSpanAppend
 	SpanModel       = usage.SpanModel
-	SpanMachine     = usage.SpanMachine
 	SpanRemote      = usage.SpanRemote
 	SpanYou         = usage.SpanYou
 	SpanTool        = usage.SpanTool
@@ -54,7 +43,6 @@ const (
 	TieWorktree     = usage.TieWorktree
 	TieParent       = usage.TieParent
 	TieEpic         = usage.TieEpic
-	TieAction       = usage.TieAction
 	TieKeys         = usage.TieKeys
 	TieCreated      = usage.TieCreated
 	TieOrchestrator = usage.TieOrchestrator

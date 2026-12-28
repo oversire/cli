@@ -20,11 +20,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -188,7 +188,7 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 	}
 	dir := t.TempDir()
 	vault := secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
-	_, db := eventstest.OpenCore(t, time.Now)
+	_, db := usagetest.OpenCore(t, time.Now)
 	if file != "" {
 		if err := os.WriteFile(filepath.Join(dir, "cloud.json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)

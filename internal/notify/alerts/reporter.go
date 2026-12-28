@@ -42,7 +42,7 @@ type Hub interface {
 	Report(ctx context.Context, r WaitReport) (WaitReportAnswer, error)
 }
 
-// Appender writes event rows (events.Store).
+// Appender writes event rows (usage.Events).
 type Appender interface {
 	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 }

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -26,7 +26,7 @@ func (dm *daemon) buildSessionBook(ctx context.Context, p *parts) error {
 	cfg, data, dbs, pageSignals, runner, updates := p.cfg, p.data, p.dbs, p.pageSignals, p.runner, p.updates
 	rows := dbs.rows
 	hints := vendors.NewHints(vendors.DefaultHintCapacity)
-	if err := hints.Keep(ctx, rows); err != nil {
+	if err := hints.Keep(ctx, vendors.NewHintStore(dbs.core)); err != nil {
 		dm.log.Warn("events: read the kept hints", "err", err)
 	}
 	book := session.NewBook(cfg.Machine(), sessionHints{hints, pageSignals}, time.Now)
@@ -37,7 +37,7 @@ func (dm *daemon) buildSessionBook(ctx context.Context, p *parts) error {
 		dm.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
 	}
 	runner.WithKeys(book)
-	places := events.NewResolver(rows, func(run string) string {
+	places := event.NewResolver(rows.Log(), func(run string) string {
 		if p.runbooks == nil {
 			return ""
 		}

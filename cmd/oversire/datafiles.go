@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
@@ -44,7 +43,7 @@ import (
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
 type dataFiles struct {
 	core, telemetry *corestore.DB
-	rows            *events.Store
+	rows            *usage.Events
 	tickets         *tracker.Store
 }
 
@@ -59,7 +58,7 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	if f.core, err = corestore.Open(ctx, filepath.Join(data, "core.db")); err != nil {
 		return nil, err
 	}
-	if err = events.Move(ctx, data, f.core, log); err != nil {
+	if err = usage.MoveEvents(ctx, data, f.core, log); err != nil {
 		return nil, err
 	}
 	if f.telemetry, err = corestore.Open(ctx, filepath.Join(data, "telemetry.db")); err != nil {
@@ -79,7 +78,7 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	if err = ci.MoveBook(ctx, data, f.telemetry, log); err != nil {
 		return nil, err
 	}
-	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
+	if f.rows, err = usage.NewEvents(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err
 	}
 	f.tickets = tracker.New(f.core, f.rows.Log(), filepath.Join(data, "tickets", "files"), time.Now)

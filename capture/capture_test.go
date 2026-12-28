@@ -13,14 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -28,26 +29,26 @@ type book map[string]wire.DaemonSession
 
 func (b book) Get(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return s, ok }
 
-func open(t *testing.T) (*events.Store, *session.Writer) {
+func open(t *testing.T) (*usage.Events, *session.Writer) {
 	t.Helper()
 	return openWith(t, nil, "me@example.com")
 }
 
-func openWith(t *testing.T, sessions session.RowSessions, human string) (*events.Store, *session.Writer) {
+func openWith(t *testing.T, sessions session.RowSessions, human string) (*usage.Events, *session.Writer) {
 	t.Helper()
-	st := eventstest.Open(t, time.Now)
+	st := usagetest.Open(t, time.Now)
 	runs := func(run string) string {
 		if run == "r1" {
 			return "OVERSIRE-9"
 		}
 		return ""
 	}
-	return st, session.NewWriter(st, events.NewResolver(st, runs), sessions, "mini", human, nil)
+	return st, session.NewWriter(st, event.NewResolver(st.Log(), runs), sessions, "mini", human, nil)
 }
 
-func item(t *testing.T, st *events.Store, key string) []wire.Event {
+func item(t *testing.T, st *usage.Events, key string) []wire.Event {
 	t.Helper()
-	p, err := st.Query(context.Background(), wire.EventQuery{Item: key, Tree: true})
+	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: key, Tree: true})
 	if err != nil {
 		t.Fatal(err)
 	}

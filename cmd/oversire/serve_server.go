@@ -120,7 +120,7 @@ func (dm *daemon) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(onMember(store, webserver.QuestionRoutes(asks), "GET /v1/questions/{id}/given")...)
 	srv.Handle(onMember(store, webserver.KeepGoingRoutes(kg, res),
 		"POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going", "POST /v1/sessions/{id}/resume")...)
-	approvals := approve.NewDesk(apStore, rows, capt, selfMachine, time.Now)
+	approvals := approve.NewDesk(apStore, rows.Log(), capt, selfMachine, time.Now)
 	srv.Handle(webserver.ApprovalRoutes(approvals, ciFwd, selfMachine, time.Now)...)
 	p.importer, p.alertPairing = importer, alertPairing
 	return nil

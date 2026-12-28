@@ -21,7 +21,8 @@ import (
 
 const (
 	defaultLimit = 500
-	maxLimit     = 1000
+	// MaxLimit is the most rows of one page.
+	MaxLimit = 1000
 	// pruneBatch is the most rows that one transaction of Prune changes.
 	pruneBatch = 500
 	// uplink is the name of the uplink in event_cursors.
@@ -249,7 +250,7 @@ func (l *Log) Page(ctx context.Context, q Query) (Page, error) {
 	if limit <= 0 {
 		limit = defaultLimit
 	}
-	limit = min(limit, maxLimit)
+	limit = min(limit, MaxLimit)
 	from, order := q.After, "seq"
 	if q.Newest {
 		from, order = q.Before, "seq DESC"
@@ -275,6 +276,41 @@ func (l *Log) Page(ctx context.Context, q Query) (Page, error) {
 	return p, err
 }
 
+// Records is Page as the answer of the wire.
+func (l *Log) Records(ctx context.Context, q Query) (EventPage, error) {
+	p, err := l.Page(ctx, q)
+	if err != nil {
+		return EventPage{}, err
+	}
+	return EventPage{Events: Records(p.Rows), Next: p.Next, Head: p.Head, More: p.More}, nil
+}
+
+// Query gives the rows of an item after q.After, in seq order. Tree adds the rows of its sub-items:
+// parent_item is the item, or item_links names the item as the parent.
+func (l *Log) Query(ctx context.Context, q EventQuery) (EventPage, error) {
+	if UpperKey(q.Item) == "" {
+		return EventPage{}, fmt.Errorf("item %q is not a key", q.Item)
+	}
+	return l.Records(ctx, Query{Item: q.Item, Tree: q.Tree, Kinds: q.Kinds, After: q.After, Limit: q.Limit})
+}
+
+// QueryAll gives the rows of all items after q.After, in seq order. Only the rows of q.Kinds come. It ignores q.Item and q.Tree.
+func (l *Log) QueryAll(ctx context.Context, q EventQuery) (EventPage, error) {
+	return l.Records(ctx, Query{WithItem: true, Kinds: q.Kinds, After: q.After, Limit: q.Limit})
+}
+
+// Records gives the rows as the wire gives them.
+func Records(rows []Row) []Record {
+	out := make([]Record, len(rows))
+	for i, r := range rows {
+		out[i] = Record{Seq: r.Seq, SeenAt: r.SeenAt, EventDraft: EventDraft{ID: r.ID, At: r.At, Kind: r.Kind, Item: r.Item,
+			ParentItem: r.Parent, Project: r.Project, Repo: r.Repo, Machine: r.Machine, Provider: r.Provider, Session: r.Session,
+			Corr: r.Corr, ActorType: r.Actor.Type, Actor: r.Actor.Name, OnBehalf: r.Actor.OnBehalf, Via: r.Actor.Via,
+			Summary: r.Summary, Payload: r.Payload, Private: r.Private, Trace: r.Trace, Cause: r.Cause}}
+	}
+	return out
+}
+
 // ByTrace gives the rows whose trace starts with prefix, oldest first. The rows can have more than one trace.
 func (l *Log) ByTrace(ctx context.Context, prefix string, limit int) ([]Row, error) {
 	prefix = strings.ToLower(prefix)
@@ -286,11 +322,11 @@ func (l *Log) ByTrace(ctx context.Context, prefix string, limit int) ([]Row, err
 	}
 	var f filter
 	f.add("trace >= ? AND trace < ?", prefix, prefix+"g") // "g" is after each hex character
-	return l.rows(ctx, f, "at, seq", min(limit, maxLimit))
+	return l.rows(ctx, f, "at, seq", min(limit, MaxLimit))
 }
 
 // Between gives the rows of the kinds with at in [since, until), oldest first, at most limit rows.
-func (l *Log) Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]Row, error) {
+func (l *Log) Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]Record, error) {
 	if len(kinds) == 0 {
 		return nil, errors.New("event: kinds is empty")
 	}
@@ -301,7 +337,11 @@ func (l *Log) Between(ctx context.Context, kinds []string, since, until time.Tim
 	var f filter
 	f.add("kind IN (?"+strings.Repeat(", ?", len(kinds)-1)+")", args...)
 	f.add("at >= ? AND at < ?", since.UnixMilli(), until.UnixMilli())
-	return l.rows(ctx, f, "at, seq", limit)
+	rows, err := l.rows(ctx, f, "at, seq", limit)
+	if err != nil {
+		return nil, err
+	}
+	return Records(rows), nil
 }
 
 // OnRows calls fn with the new rows after each commit, in seq order. One call runs at a time, on the goroutine of
@@ -339,7 +379,7 @@ func (l *Log) deliver() {
 		l.again = false
 		var f filter
 		f.add("seq > ?", l.last)
-		rows, err := l.rows(context.Background(), f, "seq", maxLimit)
+		rows, err := l.rows(context.Background(), f, "seq", MaxLimit)
 		if err != nil {
 			slog.Warn("event: the new rows wait for the next commit", "err", err)
 			return
@@ -348,7 +388,7 @@ func (l *Log) deliver() {
 			continue
 		}
 		l.last = rows[len(rows)-1].Seq
-		l.again = l.again || len(rows) == maxLimit
+		l.again = l.again || len(rows) == MaxLimit
 		l.call(slices.Clone(l.subs), rows)
 	}
 }

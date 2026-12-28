@@ -28,7 +28,7 @@ type Hint struct {
 	Event ProviderEvent
 }
 
-// HintKeeper writes the hints to disk (events.Store).
+// HintKeeper writes the hints to disk (HintStore).
 type HintKeeper interface {
 	SaveHint(ctx context.Context, seq int64, e ProviderEvent) error
 	Hints(ctx context.Context, limit int) ([]Hint, error)

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/webimage"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
@@ -152,14 +151,14 @@ func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.C
 
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
 func itemContext(o views.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(session.DaemonSession) string,
-	places *events.Resolver, members *fleet.Roster) (*views.Context, func(string) []work.SessionFact) {
+	places *event.Resolver, members *fleet.Roster) (*views.Context, func(string) []work.SessionFact) {
 	o.Sessions = func(key string) (out []work.SessionFact) {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
 		defer cancel()
 		here := members.Self().Machine
 		for _, m := range starts.All(ctx) {
 			for _, s := range m.Sessions {
-				if !strings.EqualFold(cmp.Or(keyOf(s), places.Item(events.Hint{Branch: s.Branch})), key) {
+				if !strings.EqualFold(cmp.Or(keyOf(s), places.Item(event.Hint{Branch: s.Branch})), key) {
 					continue
 				}
 				state := string(s.State)

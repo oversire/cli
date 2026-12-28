@@ -17,7 +17,7 @@ const (
 	maxActivityRows = 100000
 )
 
-// ActivityRows reads the rows of the events table (events.Store).
+// ActivityRows reads the rows of the events table (event.Log).
 type ActivityRows interface {
 	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]event.Record, error)
 }

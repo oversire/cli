@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage/insights"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -168,7 +168,7 @@ func TestInsights(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			log := eventstest.Open(t, func() time.Time { return tc.now })
+			log := usagetest.Open(t, func() time.Time { return tc.now })
 			friday := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 			span := func(id string, from, to time.Duration) wire.AgentSpan {
 				return wire.AgentSpan{ID: id, Start: friday.Add(from), End: friday.Add(to), Machine: "mbp", Harness: "claude",

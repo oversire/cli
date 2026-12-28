@@ -18,12 +18,12 @@ const (
 	lastMax   = 1000
 )
 
-// RowStore takes the rows (events.Store).
+// RowStore takes the rows (usage.Events).
 type RowStore interface {
 	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 }
 
-// RowPlaces gives the item of a row (events.Resolver).
+// RowPlaces gives the item of a row (event.Resolver).
 type RowPlaces interface {
 	Fill(ctx context.Context, item, parent *string, h event.Hint)
 }

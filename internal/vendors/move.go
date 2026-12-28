@@ -16,8 +16,12 @@ const (
 	cursorsKind              = "vendors.cursors" // one document for each feed
 )
 
-// MoveState copies the old files of the data folder into core.db, one time for each file.
+// MoveState makes the table of the hints, and copies the old files of the data folder into core.db, one time for
+// each file.
 func MoveState(ctx context.Context, data string, db *store.DB) error {
+	if err := db.Migrate(ctx, "hints", []store.Step{{Name: "tables", SQL: HintsSchema}}); err != nil {
+		return err
+	}
 	if err := db.Docs(accountsKind).Copy(ctx, data, accountsID+".json", nil); err != nil {
 		return err
 	}

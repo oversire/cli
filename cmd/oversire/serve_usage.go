@@ -7,7 +7,6 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
@@ -32,7 +31,7 @@ func (dm *daemon) buildPrices(ctx context.Context, p *parts) error {
 	cfg, capt, rows, oplog, accDefs := p.cfg, p.capt, p.rows, p.oplog, p.accDefs
 	accLedger, agentCatalog, device := p.accLedger, p.agentCatalog, p.device
 	pricesBook := prices.NewBook(oplog, accDefs, agentCatalog, rows.Usage(), accLedger, capt, func() *time.Location { return time.Local }, time.Now, device)
-	p.pricesBook, p.eventRoutes = pricesBook, events.NewRoutes(rows, dm.log)
+	p.pricesBook, p.eventRoutes = pricesBook, webserver.NewEventRoutes(rows, dm.log)
 	p.usageRoutes = webserver.NewUsageRoutes(rows.Usage(), accLedger, pricesBook, cfg.Machine(), capt.Human())
 	return nil
 }

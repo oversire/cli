@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -26,12 +25,6 @@ import (
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 )
-
-// Events gives the event rows and the agent spans.
-type Events interface {
-	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]event.Record, error)
-	Usage() *usage.Store
-}
 
 // Docs gives what the daemon holds of the repos and of the activity of the projects.
 type Docs interface {
@@ -57,7 +50,7 @@ type Insights struct {
 	b        *twork.Board
 	docs     Docs
 	hosts    Hosts
-	events   Events
+	events   *usage.Events // the merge rows and the agent spans
 	sessions *session.Book
 	first    time.Weekday // the first day of a week, from the locale
 
@@ -70,7 +63,7 @@ type mergedList struct {
 	list      []code.ChangeRequest
 }
 
-func New(b *twork.Board, d Docs, hosts Hosts, ev Events, sessions *session.Book) *Insights {
+func New(b *twork.Board, d Docs, hosts Hosts, ev *usage.Events, sessions *session.Book) *Insights {
 	return &Insights{b: b, docs: d, hosts: hosts, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 
@@ -395,7 +388,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 		owners[strings.ToLower(owner)] = r
 	}
 	// The search row has no merge time. The event of the merge gives the day when the daemon saw it.
-	merged, err := in.events.Between(ctx, []string{"pr.merged"}, w[0], w[7], mergeRows)
+	merged, err := in.events.Log().Between(ctx, []string{"pr.merged"}, w[0], w[7], mergeRows)
 	if err != nil {
 		in.b.Options().Log.Warn("insights: no merge events", "err", err) //nolint:sloglint // the line stays as it was
 	}

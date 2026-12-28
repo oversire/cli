@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"context"
@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // oldDaemon writes events.db in dir as a daemon before the move does.
@@ -156,7 +158,8 @@ func state(t *testing.T, dir string) string {
 		t.Cleanup(func() { db.Close() })
 		return db
 	}
-	s, err := New(ctx, file("core.db"), file("telemetry.db"), nil)
+	core := file("core.db")
+	s, err := NewEvents(ctx, core, file("telemetry.db"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +173,7 @@ func state(t *testing.T, dir string) string {
 		b.WriteString("; ")
 	}
 	name := func(id string) string { _, n, _ := strings.Cut(id, ":"); return n }
-	page, err := s.Tail(ctx, 0, 0)
+	page, err := s.Log().Records(ctx, event.Query{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,12 +203,16 @@ func state(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	list("wait", len(spanWaiting), func(i int) string { return name(spanWaiting[i].ID) })
-	hints, err := s.Hints(ctx, 10)
+	hints, err := vendors.NewHintStore(core).Hints(ctx, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	list("hints", len(hints), func(i int) string { return fmt.Sprintf("%d%s", hints[i].Seq, hints[i].Event.ID) })
-	b.WriteString("parent: " + s.Parent(ctx, "X-2"))
+	parents, err := s.Log().Parents(ctx, []string{"X-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.WriteString("parent: " + parents["X-2"])
 	return b.String()
 }
 
@@ -389,7 +396,7 @@ func TestMoveRefusesAFileInUse(t *testing.T) {
 
 // TestMoveMeasured moves a copy of a real events.db and prints the time of each step. It does not change the source.
 //
-//	OVERSIRE_MOVE_FILE=/path/to/events.db go test ./events/ -run 'TestMoveMeasured$' -v -count=1 -timeout 30m
+//	OVERSIRE_MOVE_FILE=/path/to/events.db go test ./internal/usage/ -run 'TestMoveMeasured$' -v -count=1 -timeout 30m
 func TestMoveMeasured(t *testing.T) {
 	source := os.Getenv("OVERSIRE_MOVE_FILE")
 	if source == "" {
@@ -438,12 +445,12 @@ func TestMoveMeasured(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer telemetry.Close()
-	s, err := New(ctx, core, telemetry, nil)
+	s, err := NewEvents(ctx, core, telemetry, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("open the moved files: %s", time.Since(start).Round(time.Millisecond))
-	page, err := s.Tail(ctx, 0, 1)
+	page, err := s.Log().Records(ctx, event.Query{Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

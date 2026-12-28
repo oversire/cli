@@ -22,7 +22,6 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
@@ -102,10 +101,10 @@ type parts struct {
 	pageSignals *webserver.Signals
 
 	// buildSessionBook
-	rows        *events.Store
+	rows        *usagestore.Events
 	hints       *vendors.Hints
 	book        *session.Book
-	places      *events.Resolver
+	places      *event.Resolver
 	capt        *session.Writer
 	accounts    *session.Accounts
 	watch       *sessionhooks.Watch
@@ -161,7 +160,7 @@ type parts struct {
 
 	// buildPrices
 	pricesBook  *prices.Book
-	eventRoutes *events.Routes
+	eventRoutes *webserver.EventRoutes
 	usageRoutes *webserver.UsageRoutes
 
 	// buildBindings
@@ -191,7 +190,7 @@ type parts struct {
 	vledger *verify.Ledger
 
 	// buildOutbox
-	outbox *events.Outbox
+	outbox *webserver.EventOutbox
 	retier *usagestore.Retier
 
 	// buildWebBase

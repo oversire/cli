@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
@@ -30,6 +29,7 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/usage/usagetest"
 
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
@@ -265,7 +265,7 @@ func TestCloudStatus(t *testing.T) {
 func testAccount(t *testing.T, hubURL string, client *http.Client) *vendors.Cloud {
 	t.Helper()
 	dir := t.TempDir()
-	rows, db := eventstest.OpenCore(t, time.Now)
+	rows, db := usagetest.OpenCore(t, time.Now)
 	account, err := vendors.NewCloud(t.Context(), vendors.CloudOptions{
 		DB:    db,
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),

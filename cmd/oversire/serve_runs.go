@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/review"
@@ -49,7 +48,7 @@ func (dm *daemon) buildStarts(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.SnapRoutes(snaps, cfg.Machine(), ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s session.DaemonSession) string {
-		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
+		return cmp.Or(places.Item(event.Hint{SessionKey: s.Key}), starts.KeyOf(s))
 	}
 	asked := questions.NewBoard(store, keyOf, func(ctx context.Context) (out []session.DaemonSession) {
 		for _, m := range starts.All(ctx) {
