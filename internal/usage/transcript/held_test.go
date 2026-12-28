@@ -113,7 +113,9 @@ func TestHeldSpansSurviveARestart(t *testing.T) {
 	r.scan(c, false)
 	n := r.capture()
 	n.mu.Lock()
-	n.load()
+	if err := n.load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	n.mu.Unlock()
 	if len(n.held) != 1 || n.held[0].Span.Sub != "ci" || !n.held[0].Until.Equal(now.Add(heldFor)) {
 		t.Fatalf("held %+v", n.held)

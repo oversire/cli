@@ -79,56 +79,71 @@ func (s *Store) addSpans(ctx context.Context, rows []AgentSpan, queue bool) ([]A
 }
 
 func (s *Store) insertSpans(ctx context.Context, rows []AgentSpan, queue bool) ([]AgentSpan, error) {
-	checked := make([]AgentSpan, len(rows))
-	var orphans []string
+	checked, orphans, err := checkedSpans(rows)
+	if err != nil {
+		return nil, err
+	}
+	var out []AgentSpan
+	err = s.telemetry.Tx(ctx, func(tx *store.Tx) (err error) {
+		out, err = s.insertSpansTx(tx, checked, orphans, queue)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("usage: append spans: %w", err)
+	}
+	return out, nil
+}
+
+// checkedSpans normalizes the rows. orphans are the items of the rows that have no parent.
+func checkedSpans(rows []AgentSpan) (checked []AgentSpan, orphans []string, err error) {
+	checked = make([]AgentSpan, len(rows))
 	for i, raw := range rows {
 		r, err := NormalizeSpan(raw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if r.Item != "" && r.ParentItem == "" {
 			orphans = append(orphans, r.Item)
 		}
 		checked[i] = r
 	}
+	return checked, orphans, nil
+}
+
+// insertSpansTx writes the rows in tx and gives those that were new.
+func (s *Store) insertSpansTx(tx *store.Tx, checked []AgentSpan, orphans []string, queue bool) ([]AgentSpan, error) {
 	now := s.clock().UTC().Truncate(time.Millisecond)
 	out := []AgentSpan{}
-	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
-		// The read is in the transaction: a SetLinks waits for it and then sees the new rows.
-		parents, err := s.log.Parents(tx.Context(), orphans)
-		if err != nil {
-			return err
+	// The read is in the transaction: a SetLinks waits for it and then sees the new rows.
+	parents, err := s.log.Parents(tx.Context(), orphans)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range checked {
+		if r.Item != "" && r.ParentItem == "" {
+			r.ParentItem = parents[r.Item]
 		}
-		for _, r := range checked {
-			if r.Item != "" && r.ParentItem == "" {
-				r.ParentItem = parents[r.Item]
-			}
-			var seq int64
-			err = tx.QueryRowContext(tx.Context(), `INSERT INTO spans (id, start_ms, end_ms, seen_at, machine, harness, session, subagent, subagent_type,
+		var seq int64
+		err = tx.QueryRowContext(tx.Context(), `INSERT INTO spans (id, start_ms, end_ms, seen_at, machine, harness, session, subagent, subagent_type,
 			model, kind, sub, name, host, approx, source, turn, parent, waits_on, output_tokens, phase, runtime, agent, item, parent_item,
 			project, repo, tie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO NOTHING RETURNING seq`,
-				r.ID, r.Start.UnixMilli(), r.End.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, r.Session, null(r.Subagent),
-				null(r.SubagentType), null(r.Model), string(r.Kind), null(r.Sub), null(r.Name), null(r.Host), r.Approx, string(r.Source),
-				nullInt(int64(r.Turn)), null(r.Parent), null(r.WaitsOn), nullInt(r.OutputTokens), null(string(r.Phase)), null(r.Runtime),
-				null(r.Agent), null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), null(string(r.Tie))).Scan(&seq)
-			if err == sql.ErrNoRows {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if queue {
-				if _, err := tx.ExecContext(tx.Context(), "INSERT INTO spans_outbox (seq) VALUES (?)", seq); err != nil {
-					return err
-				}
-			}
-			out = append(out, r)
+			r.ID, r.Start.UnixMilli(), r.End.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, r.Session, null(r.Subagent),
+			null(r.SubagentType), null(r.Model), string(r.Kind), null(r.Sub), null(r.Name), null(r.Host), r.Approx, string(r.Source),
+			nullInt(int64(r.Turn)), null(r.Parent), null(r.WaitsOn), nullInt(r.OutputTokens), null(string(r.Phase)), null(r.Runtime),
+			null(r.Agent), null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), null(string(r.Tie))).Scan(&seq)
+		if err == sql.ErrNoRows {
+			continue
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("usage: append spans: %w", err)
+		if err != nil {
+			return nil, err
+		}
+		if queue {
+			if _, err := tx.ExecContext(tx.Context(), "INSERT INTO spans_outbox (seq) VALUES (?)", seq); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }
