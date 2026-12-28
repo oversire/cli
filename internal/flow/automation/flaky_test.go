@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
@@ -14,14 +16,13 @@ import (
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 type flakyRig struct {
 	*rig
-	list   []wire.CIRun
-	marks  fleet.Collection[wire.AIOutput]
+	list   []checks.CIRun
+	marks  fleet.Collection[ai.AIOutput]
 	reruns []string // the ids of the runs that ran again
 	refuse error    // the answer of each re-run
 	busy   bool     // an agent is on each run
@@ -32,21 +33,21 @@ const flakyRepo = "o/app"
 // run adds a finished run of the workflow "test" that ended ago before now, in place of the run with the same id.
 func (r *flakyRig) run(id, sha, conclusion string, attempt int, ago time.Duration) {
 	at := r.now.Add(-ago).Format(time.RFC3339)
-	r.list = append(slices.DeleteFunc(r.list, func(x wire.CIRun) bool { return x.ID == id }),
-		wire.CIRun{ID: id, Name: "test", Status: "completed", Conclusion: conclusion, HeadSha: sha, Attempt: attempt,
+	r.list = append(slices.DeleteFunc(r.list, func(x checks.CIRun) bool { return x.ID == id }),
+		checks.CIRun{ID: id, Name: "test", Status: "completed", Conclusion: conclusion, HeadSha: sha, Attempt: attempt,
 			URL: "https://code.fake/runs/" + id, CreatedAt: at, UpdatedAt: at})
 }
 
 // job is new for each call, as after a restart.
 func (r *flakyRig) job() *automation.Flaky {
-	return automation.NewFlaky(r.deps(), func() map[string][]wire.CIRun { return map[string][]wire.CIRun{flakyRepo: r.list} }, r.marks,
-		func(string, wire.CIRun) bool { return r.busy },
-		func(_ context.Context, who event.Actor, a ci.RunAsk) (wire.CIActionResult, error) {
-			if who != (event.Actor{Type: wire.ActorSystem, Name: "flaky", Via: "daemon"}) || a.Repo != flakyRepo || !a.Failed {
+	return automation.NewFlaky(r.deps(), func() map[string][]checks.CIRun { return map[string][]checks.CIRun{flakyRepo: r.list} }, r.marks,
+		func(string, checks.CIRun) bool { return r.busy },
+		func(_ context.Context, who event.Actor, a ci.RunAsk) (checks.CIActionResult, error) {
+			if who != (event.Actor{Type: event.ActorSystem, Name: "flaky", Via: "daemon"}) || a.Repo != flakyRepo || !a.Failed {
 				r.t.Errorf("re-run: %+v by %+v", a, who)
 			}
 			r.reruns = append(r.reruns, a.Run)
-			return wire.CIActionResult{}, r.refuse
+			return checks.CIActionResult{}, r.refuse
 		})
 }
 
@@ -104,7 +105,7 @@ func TestFlaky(t *testing.T) {
 		{name: "a refused re-run has no second try", reruns: []string{"3"}, takes: true, marked: true, run: func(r *flakyRig) {
 			r.learnt(time.Hour)
 			r.run("3", "b", "failure", 1, time.Minute)
-			r.refuse = &provider.Error{Kind: provider.ErrForbidden}
+			r.refuse = &vendors.Error{Kind: vendors.ErrForbidden}
 			r.look()
 			r.refuse = nil
 			r.look()
@@ -127,7 +128,7 @@ func TestFlaky(t *testing.T) {
 			r.look()
 		}},
 		{name: "the setting is off", run: func(r *flakyRig) {
-			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.AIJobs, func(v map[string]any) error {
+			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, settings.AIJobs, func(v map[string]any) error {
 				v["flaky"] = false
 				return nil
 			})
@@ -156,7 +157,7 @@ func TestFlaky(t *testing.T) {
 		}},
 		{name: "a re-run of the old daemon does not come again after the copy", reruns: []string{"4"}, takes: true, marked: true, run: func(r *flakyRig) {
 			// The mark of the workflow is a record of the home store. The re-run is in the old file.
-			r.must(r.marks.Put("ci-flaky:o/app|test", wire.AIOutput{ID: "ci-flaky:o/app|test", Kind: "ci-flaky", Subject: "o/app|test",
+			r.must(r.marks.Put("ci-flaky:o/app|test", ai.AIOutput{ID: "ci-flaky:o/app|test", Kind: "ci-flaky", Subject: "o/app|test",
 				Body: json.RawMessage("{}"), At: r.now.Add(-time.Hour)}))
 			r.oldFile("flaky", `{"retried":["https://code.fake/runs/3"]}`)
 			r.run("3", "b", "failure", 1, time.Minute)
@@ -167,12 +168,12 @@ func TestFlaky(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := &flakyRig{rig: newRig(t)}
 			oplog := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), func() time.Time { return r.now })
-			r.marks = fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })
+			r.marks = fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })
 			c.run(r)
 			if !slices.Equal(r.reruns, c.reruns) {
 				t.Errorf("re-runs %v, memory %s", r.reruns, r.memory("flaky"))
 			}
-			i := slices.IndexFunc(r.list, func(x wire.CIRun) bool { return x.ID == "3" })
+			i := slices.IndexFunc(r.list, func(x checks.CIRun) bool { return x.ID == "3" })
 			if got := r.job().Takes(flakyRepo, r.list[i]); got != c.takes {
 				t.Errorf("takes: %v", got)
 			}

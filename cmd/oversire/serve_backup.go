@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,25 +18,26 @@ import (
 )
 
 // openBackup makes the backup of the data folder. db and hasItems are nil for a restore.
-func (c *cli) openBackup(data, machine string, db *corestore.DB, hasItems func(context.Context) (bool, error),
-	book func() settings.Settings) *backup.Backup {
+func openBackup(data, machine string, db *corestore.DB, hasItems func(context.Context) (bool, error),
+	book func() settings.Settings, log *slog.Logger) *backup.Backup {
 	return backup.New(backup.Options{
 		DB: db, Files: filepath.Join(data, "tickets", "files"), State: filepath.Join(data, "backup.json"),
 		Machine: machine, Version: version, HasItems: hasItems,
 		Folder:   func() string { return book().Backup.Folder },
 		KeepDays: func() int { return book().Backup.KeepDays },
-		Read:     tracker.ReadCopy, Schema: c.programSchema, Now: time.Now,
+		Read:     tracker.ReadCopy, Now: time.Now,
+		Schema: func(ctx context.Context) (map[string]int, error) { return programSchema(ctx, log) },
 	})
 }
 
 // programSchema gives the schema steps of this program: those of a new data folder.
-func (c *cli) programSchema(ctx context.Context) (map[string]int, error) {
+func programSchema(ctx context.Context, log *slog.Logger) (map[string]int, error) {
 	dir, err := os.MkdirTemp("", "oversire-schema-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	f, err := openDataFiles(ctx, dir, dir, c.log)
+	f, err := openDataFiles(ctx, dir, dir, log)
 	if err != nil {
 		return nil, err
 	}
@@ -129,14 +131,14 @@ func statusText(s backup.Status) string {
 }
 
 // buildBackup builds the backups.
-func (c *cli) buildBackup(ctx context.Context, p *parts) error {
+func (dm *daemon) buildBackup(ctx context.Context, p *parts) error {
 	cfg, data, dbs, isHome, prefs := p.cfg, p.data, p.dbs, p.isHome, p.prefs
-	backups := c.openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now)
+	backups := openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now, dm.log)
 	prefs.book.Watch(func(changed []settings.Section) {
 		if slices.Contains(changed, settings.Backup) && isHome() {
 			go func() {
 				if err := backups.Daily(ctx); err != nil {
-					c.log.Warn("backup", "err", err)
+					dm.log.Warn("backup", "err", err)
 				}
 			}()
 		}

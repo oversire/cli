@@ -27,13 +27,11 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 type noRows struct{}
 
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
 func device() string { return "mbp" }
 
@@ -71,13 +69,13 @@ func workspace(t *testing.T) (ws, app, tree string) {
 
 type rig struct {
 	signals *planner.Signals
-	paths   fleet.Collection[wire.ChangedPaths]
+	paths   fleet.Collection[session.ChangedPaths]
 	areas   fleet.Collection[planner.Candidate]
 	project string // the store key
 }
 
 // newRig has the loaded item FAKE-2, the project folder app, and one working session in cwd with the start key.
-func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.WorktreeBinding) rig {
+func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *binding.WorktreeBinding) rig {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -92,24 +90,24 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	log := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
-	p := wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ws"}, ID: "p1", Key: "FAKE"}
-	_, err = set.Edit(t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Projects, func(v map[string]any) error {
+	p := session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ws"}, ID: "p1", Key: "FAKE"}
+	_, err = set.Edit(t.Context(), event.Actor{Type: event.ActorHuman}, settings.Projects, func(v map[string]any) error {
 		v["orca"] = map[string]any{"roots": map[string]any{p.StoreKey(): app}}
 		return nil
 	})
 	must(err)
 	feed := poll.NewBook(poll.BookConfig{DB: m, Now: time.Now, Log: quiet})
-	must(feed.PutProject(t.Context(), source.TrackerRead{Summary: provider.Project{Ref: p, Identifier: "FAKE"},
-		Items: []provider.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
+	must(feed.PutProject(t.Context(), source.TrackerRead{Summary: source.Project{Ref: p, Identifier: "FAKE"},
+		Items: []source.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
 	book := session.NewBook("mbp", vendors.NewHints(10), nil)
-	state := wire.PhaseWorking
+	state := session.PhaseWorking
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Key: &key, Cwd: &cwd, State: &state})
 	bindings := binding.NewIndex("mbp", quiet)
 	if bound != nil {
-		must(fleet.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put(bound.Key, *bound))
+		must(fleet.NewCollection[binding.WorktreeBinding](log, binding.CollectionWorktreeBindings, device).Put(bound.Key, *bound))
 		must(bindings.Load(log))
 	}
-	r := rig{project: p.StoreKey(), paths: fleet.NewCollection[wire.ChangedPaths](log, "changed-paths", device),
+	r := rig{project: p.StoreKey(), paths: fleet.NewCollection[session.ChangedPaths](log, "changed-paths", device),
 		areas: fleet.NewCollection[planner.Candidate](log, "area-candidates", device)}
 	r.signals = planner.NewSignals(planner.Options{Sessions: book, Settings: set, Bindings: bindings,
 		Board: work.NewBoard(work.Options{Docs: feed, Settings: set, Log: quiet}), Git: proc.NewGit(proc.Local{}),
@@ -135,7 +133,7 @@ func next() {
 	synctest.Wait()
 }
 
-func (r rig) records(t *testing.T) (map[string]wire.ChangedPaths, map[string]planner.Candidate) {
+func (r rig) records(t *testing.T) (map[string]session.ChangedPaths, map[string]planner.Candidate) {
 	t.Helper()
 	paths, err := r.paths.All()
 	if err != nil {
@@ -154,7 +152,7 @@ func TestSignals(t *testing.T) {
 		ws, app, tree := workspace(t)
 		synctest.Test(t, func(t *testing.T) {
 			r := newRig(t, app, ws, "work:FAKE-2", true, true,
-				&wire.WorktreeBinding{Key: "FAKE-2", Machine: "mbp", Root: ws, Group: ".wt/fake-2", Mode: wire.WorktreeOwn,
+				&binding.WorktreeBinding{Key: "FAKE-2", Machine: "mbp", Root: ws, Group: ".wt/fake-2", Mode: binding.WorktreeOwn,
 					Source: "session", UpdatedAt: time.Now().UTC().Truncate(time.Second)})
 			write(t, filepath.Join(tree, "a.ts"), "x")
 			defer r.run(t)()

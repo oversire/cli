@@ -392,7 +392,7 @@ func TestEndToEndIgnoredGoFiles(t *testing.T) {
 	run := func(script string) string {
 		t.Helper()
 		h := member.request(t, app, true, "sh", "-c", script)
-		r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
+		r, err := waitEnd(ctx, member.b, h.Run.ID)
 		if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" {
 			t.Fatalf("%v %+v", err, r)
 		}
@@ -438,7 +438,7 @@ func TestEndToEndIgnoredGoWork(t *testing.T) {
 	if h.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
-	r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
+	r, err := waitEnd(ctx, member.b, h.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -455,7 +455,7 @@ func TestEndToEndIgnoredGoWork(t *testing.T) {
 	if h2.Run.ID == h.Run.ID || h2.Run.Machine != "mbp" {
 		t.Fatalf("%+v", h2.Run)
 	}
-	r2, err := waitEnd(ctx, member.b, h2.Run.ID, 30*time.Second)
+	r2, err := waitEnd(ctx, member.b, h2.Run.ID)
 	if err != nil || r2.State != checks.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(r2.Dir), "slots/o/app/1") {
 		t.Fatalf("%v %+v", err, r2)
 	}

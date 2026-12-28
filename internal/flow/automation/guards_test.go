@@ -3,17 +3,14 @@ package automation_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
@@ -27,90 +24,8 @@ import (
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	trackersource "github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
-
-// logLines counts the log lines that hold a text.
-type logLines struct {
-	mu  sync.Mutex
-	all []string
-}
-
-func (l *logLines) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.all = append(l.all, string(p))
-	return len(p), nil
-}
-
-func (l *logLines) with(text string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(slices.DeleteFunc(slices.Clone(l.all), func(s string) bool { return !strings.Contains(s, text) }))
-}
-
-func TestRunner(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var mu sync.Mutex
-		looks := map[string]int{}
-		look := func(name string) {
-			mu.Lock()
-			defer mu.Unlock()
-			looks[name]++
-		}
-		check := func(step string, fast, slow int) {
-			t.Helper()
-			synctest.Wait()
-			mu.Lock()
-			defer mu.Unlock()
-			if fast >= 0 && looks["fast"] != fast || looks["slow"] != slow {
-				t.Errorf("%s: fast %d, slow %d", step, looks["fast"], looks["slow"])
-			}
-		}
-		release, lines := make(chan struct{}), &logLines{}
-		r := automation.NewRunner(slog.New(slog.NewTextHandler(lines, nil)),
-			automation.Job{Name: "fast", Look: func(context.Context) error { look("fast"); return errors.New("boom") }},
-			automation.Job{Name: "slow", Look: func(ctx context.Context) error {
-				look("slow")
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-				return nil
-			}})
-		ctx, cancel := context.WithCancel(t.Context())
-		done, start := make(chan error), time.Now()
-		go func() { done <- r.Run(ctx) }()
-		check("start", 1, 1)
-		for range 10 {
-			r.Wake()
-		}
-		release <- struct{}{}
-		check("ten bells in one look", -1, 2)
-		release <- struct{}{}
-		check("no more", -1, 2)
-		synctest.Wait()
-		mu.Lock()
-		before := looks["fast"]
-		mu.Unlock()
-		time.Sleep(3 * time.Minute) // the slow job is in its look
-		check("each minute", before+3, 3)
-		if n := lines.with("boom"); n != 1 {
-			t.Errorf("log lines in the first hour: %d", n)
-		}
-		time.Sleep(time.Hour)
-		synctest.Wait()
-		if n := lines.with("boom"); n != 2 {
-			t.Errorf("log lines after an hour: %d", n)
-		}
-		cancel()
-		if err := <-done; err != nil || !r.Since().Equal(start) {
-			t.Errorf("run: %v, since %v", err, r.Since())
-		}
-	})
-}
 
 // abs makes a Unix path of a test absolute on each system.
 func abs(path string) string {
@@ -118,40 +33,40 @@ func abs(path string) string {
 	return out
 }
 
-type vendors struct{ p provider.Provider }
+type fakeVendors struct{ p vendors.Adapter }
 
-func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (v fakeVendors) Provider(context.Context, vendors.AccountID) (vendors.Adapter, error) {
 	return v.p, nil
 }
-func (vendors) Name(string) string          { return "Fake" }
-func (vendors) Emitted(string, string) bool { return false }
+func (fakeVendors) Name(string) string          { return "Fake" }
+func (fakeVendors) Emitted(string, string) bool { return false }
 
 type noSettingsRows struct{}
 
-func (noSettingsRows) Add(context.Context, wire.EventDraft) {}
+func (noSettingsRows) Add(context.Context, event.Draft) {}
 
-type rows struct{ got []wire.EventDraft }
+type rows struct{ got []event.Draft }
 
-func (r *rows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, error) {
+func (r *rows) Append(_ context.Context, ds []event.Draft) ([]event.Record, error) {
 	r.got = append(r.got, ds...)
 	return nil, nil
 }
 
 // tracker is the fake tracker with a review status. fail is the answer of each status write.
 type tracker struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	fail   error
 	writes int // of items and epics
 	blocks int // the writes that changed a block
-	extra  []provider.StatusOption
+	extra  []trackersource.StatusOption
 }
 
-func (t *tracker) Statuses(ctx context.Context, p wire.ProjectRef) ([]provider.StatusOption, error) {
+func (t *tracker) Statuses(ctx context.Context, p session.ProjectRef) ([]trackersource.StatusOption, error) {
 	list, err := t.FakeTracker.Statuses(ctx, p)
-	return append(append(list, t.extra...), provider.StatusOption{ID: "review", Name: "In Review", Group: "started"}), err
+	return append(append(list, t.extra...), trackersource.StatusOption{ID: "review", Name: "In Review", Group: "started"}), err
 }
 
-func (t *tracker) SetBlock(ctx context.Context, i wire.ItemRef, markdown string) (bool, error) {
+func (t *tracker) SetBlock(ctx context.Context, i session.ItemRef, markdown string) (bool, error) {
 	changed, err := t.FakeTracker.SetBlock(ctx, i, markdown)
 	if changed {
 		t.blocks++
@@ -159,7 +74,7 @@ func (t *tracker) SetBlock(ctx context.Context, i wire.ItemRef, markdown string)
 	return changed, err
 }
 
-func (t *tracker) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) error {
+func (t *tracker) Update(ctx context.Context, i session.ItemRef, p trackersource.ItemPatch) error {
 	t.writes++
 	if t.fail != nil {
 		return t.fail
@@ -167,25 +82,25 @@ func (t *tracker) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) 
 	return t.FakeTracker.Update(ctx, i, p)
 }
 
-func (t *tracker) UpdateEpic(ctx context.Context, e provider.Epic, p provider.EpicPatch) (provider.Epic, error) {
+func (t *tracker) UpdateEpic(ctx context.Context, e trackersource.Epic, p trackersource.EpicPatch) (trackersource.Epic, error) {
 	t.writes++
 	if t.fail != nil {
-		return provider.Epic{}, t.fail
+		return trackersource.Epic{}, t.fail
 	}
 	return t.FakeTracker.UpdateEpic(ctx, e, p)
 }
 
 // source is a tracker that the rig reads into the docs.
 type source interface {
-	provider.Tracker
-	provider.EpicTracker
+	trackersource.Tracker
+	trackersource.EpicTracker
 }
 
 type rig struct {
 	t        *testing.T
 	f        *tracker
 	src      source
-	p        wire.ProjectRef
+	p        session.ProjectRef
 	board    *work.Board
 	docs     *poll.Book
 	settings *settings.Book
@@ -196,7 +111,7 @@ type rig struct {
 	since    time.Time
 	owns     bool
 	oplog    *fleet.Records
-	vendor   *vendors
+	vendor   *fakeVendors
 	db       *corestore.DB // core.db, with the memory of the jobs
 	bindings *binding.Index
 	binds    *binding.Binder
@@ -217,22 +132,22 @@ func newRig(t *testing.T) *rig {
 	r.oplog = oplog
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noSettingsRows{}})
 	r.must(err)
-	r.f = &tracker{FakeTracker: providertest.NewFakeTracker()}
-	r.f.Caps = append(r.f.Caps, provider.CapEpics)
+	r.f = &tracker{FakeTracker: adaptertest.NewFakeTracker()}
+	r.f.Caps = append(r.f.Caps, trackersource.CapEpics)
 	r.src = r.f
 	projects, err := r.f.Projects(t.Context())
 	r.must(err)
 	r.p = projects[0].Ref
 	r.status("i1", "doing")
-	_, err = r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "A part", Status: "todo", Parent: "i1"})
+	_, err = r.f.Create(t.Context(), r.p, trackersource.ItemDraft{Title: "A part", Status: "todo", Parent: "i1"})
 	r.must(err)
 	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
-	r.vendor = &vendors{r.f}
+	r.vendor = &fakeVendors{r.f}
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,
 		Machine: func() string { return "mbp" }, Now: clock,
-		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
-			return wire.VendorRefreshAnswer{}, nil
+		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
+			return vendors.VendorRefreshAnswer{}, nil
 		}})
 	r.poll()
 	return r
@@ -248,7 +163,7 @@ func (r *rig) must(err error) {
 // status writes the status of an item as a person does it in the tracker.
 func (r *rig) status(id, status string) {
 	r.t.Helper()
-	r.must(r.f.FakeTracker.Update(r.t.Context(), wire.ItemRef{Project: r.p, ID: id}, wire.ItemPatch{Status: &status}))
+	r.must(r.f.FakeTracker.Update(r.t.Context(), session.ItemRef{Project: r.p, ID: id}, trackersource.ItemPatch{Status: &status}))
 }
 
 // poll reads the tracker into the docs, one minute later.
@@ -273,7 +188,7 @@ func (r *rig) poll() {
 
 // builtin moves the rig to the built-in tracker with the project APP. It gives APP-1, which has the open sub-item APP-2,
 // and the status ids by name.
-func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
+func (r *rig) builtin() (builtintest.Tracker, session.ItemRef, map[string]string) {
 	r.t.Helper()
 	ctx := r.t.Context()
 	home, _, _, _ := builtintest.Open(r.t, "APP")
@@ -281,9 +196,9 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 	projects, err := home.Projects(ctx)
 	r.must(err)
 	r.p = projects[0].Ref
-	parent, err := home.Create(ctx, r.p, provider.ItemDraft{Title: "A door", BodyMarkdown: "The text."})
+	parent, err := home.Create(ctx, r.p, trackersource.ItemDraft{Title: "A door", BodyMarkdown: "The text."})
 	r.must(err)
-	_, err = home.Create(ctx, r.p, provider.ItemDraft{Title: "A part", Parent: parent.ID})
+	_, err = home.Create(ctx, r.p, trackersource.ItemDraft{Title: "A part", Parent: parent.ID})
 	r.must(err)
 	list, err := home.Statuses(ctx, r.p)
 	r.must(err)
@@ -317,15 +232,14 @@ func (r *rig) memory(job string) string {
 // oldFile writes the memory file of a job as an old daemon did, then starts the daemon of now.
 func (r *rig) oldFile(job, body string) {
 	r.t.Helper()
-	r.must(os.MkdirAll(filepath.Join(r.data, "automation"), 0o700))
-	r.must(os.WriteFile(filepath.Join(r.data, "automation", job+".json"), []byte(body), 0o600))
+	writeMemoryFile(r.t, r.data, job, body)
 	r.must(automation.MoveState(r.t.Context(), r.data, r.db))
 }
 
-func (r *rig) eventRows() []wire.EventDraft {
+func (r *rig) eventRows() []event.Draft {
 	r.t.Helper()
 	r.writer.Flush(r.t.Context())
-	r.must(providertest.EventRows(r.rows.got))
+	r.must(adaptertest.EventRows(r.rows.got))
 	return r.rows.got
 }
 
@@ -367,7 +281,7 @@ func TestParentGuard(t *testing.T) {
 			return look(r)
 		}},
 		{name: "the setting is off", status: "done", run: func(r *rig) error {
-			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Projects, func(v map[string]any) error {
+			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, settings.Projects, func(v map[string]any) error {
 				v["reopenOpenParents"] = false
 				return nil
 			})
@@ -394,11 +308,11 @@ func TestParentGuard(t *testing.T) {
 			return look(r)
 		}},
 		{name: "a refusal of the tracker removes the mark", status: "done", writes: 1, fails: true, run: func(r *rig) error {
-			r.f.fail = &provider.Error{Kind: provider.ErrForbidden}
+			r.f.fail = &vendors.Error{Kind: vendors.ErrForbidden}
 			return closeIt(r)
 		}},
 		{name: "a time-out keeps the mark", status: "done", writes: 1, marks: []string{"i1"}, fails: true, run: func(r *rig) error {
-			r.f.fail = provider.Transport(context.DeadlineExceeded)
+			r.f.fail = vendors.Transport(context.DeadlineExceeded)
 			return closeIt(r)
 		}},
 		{name: "a reopen of the old daemon does not come again after the copy", status: "done", marks: []string{"i1"}, run: func(r *rig) error {
@@ -423,7 +337,7 @@ func TestParentGuard(t *testing.T) {
 			if err := c.run(r); (err != nil) != c.fails {
 				t.Errorf("error: %v", err)
 			}
-			ref := wire.ItemRef{Project: r.p, ID: "i1"}
+			ref := session.ItemRef{Project: r.p, ID: "i1"}
 			item, err := r.f.Item(t.Context(), ref)
 			r.must(err)
 			comments, err := r.f.Comments(t.Context(), ref)
@@ -437,7 +351,7 @@ func TestParentGuard(t *testing.T) {
 					t.Errorf("mark of %s: %v in %s", id, got, r.memory("guard"))
 				}
 			}
-			var reopens []wire.EventDraft
+			var reopens []event.Draft
 			for _, row := range r.eventRows() {
 				if row.Actor == "parent-guard" {
 					reopens = append(reopens, row)
@@ -454,7 +368,7 @@ func TestParentGuard(t *testing.T) {
 			if c.status == "todo" {
 				name = "Todo"
 			}
-			if row.Kind != "item.state_changed" || row.ActorType != wire.ActorSystem || row.Item != "FAKE-1" ||
+			if row.Kind != "item.state_changed" || row.ActorType != event.ActorSystem || row.Item != "FAKE-1" ||
 				row.Summary != "Done → "+name+": 1 sub-item is open" || !strings.Contains(string(row.Payload), `"reason":"open-sub-items"`) {
 				t.Errorf("row: %+v %s", row, row.Payload)
 			}
@@ -472,7 +386,7 @@ func TestParentGuardBuiltin(t *testing.T) {
 	home, parent, ids := r.builtin()
 	for _, name := range []string{"In Progress", "Done"} {
 		id := ids[name]
-		r.must(home.Update(t.Context(), parent, wire.ItemPatch{Status: &id}))
+		r.must(home.Update(t.Context(), parent, trackersource.ItemPatch{Status: &id}))
 		r.poll()
 		r.must(automation.NewParentGuard(r.deps()).Look(t.Context()))
 	}
@@ -492,32 +406,32 @@ func TestEpicClose(t *testing.T) {
 		r.poll()
 		return look(r)
 	}
-	openAgain := func(r *rig, epic provider.Epic) { // a person opens the epic
-		state := provider.EpicActive
-		_, err := r.f.FakeTracker.UpdateEpic(r.t.Context(), epic, provider.EpicPatch{State: &state})
+	openAgain := func(r *rig, epic trackersource.Epic) { // a person opens the epic
+		state := trackersource.EpicActive
+		_, err := r.f.FakeTracker.UpdateEpic(r.t.Context(), epic, trackersource.EpicPatch{State: &state})
 		r.must(err)
 		r.poll()
 	}
 	for _, c := range []struct {
 		name   string
-		run    func(r *rig, epic provider.Epic) error
-		state  provider.EpicState
+		run    func(r *rig, epic trackersource.Epic) error
+		state  trackersource.EpicState
 		writes int
 		marked bool
 		fails  bool
 	}{
-		{name: "an epic with all items done", run: func(r *rig, _ provider.Epic) error { return ready(r) }, state: provider.EpicDone, writes: 1, marked: true},
-		{name: "one item open", run: func(r *rig, _ provider.Epic) error { return look(r) }, state: provider.EpicActive},
-		{name: "no items", state: provider.EpicActive, run: func(r *rig, _ provider.Epic) error {
-			r.must(r.f.SetEpic(r.t.Context(), wire.ItemRef{Project: r.p, ID: "i3"}, ""))
+		{name: "an epic with all items done", run: func(r *rig, _ trackersource.Epic) error { return ready(r) }, state: trackersource.EpicDone, writes: 1, marked: true},
+		{name: "one item open", run: func(r *rig, _ trackersource.Epic) error { return look(r) }, state: trackersource.EpicActive},
+		{name: "no items", state: trackersource.EpicActive, run: func(r *rig, _ trackersource.Epic) error {
+			r.must(r.f.SetEpic(r.t.Context(), session.ItemRef{Project: r.p, ID: "i3"}, ""))
 			return ready(r)
 		}},
-		{name: "a person opened it again, also after a restart", state: provider.EpicActive, writes: 1, marked: true, run: func(r *rig, e provider.Epic) error {
+		{name: "a person opened it again, also after a restart", state: trackersource.EpicActive, writes: 1, marked: true, run: func(r *rig, e trackersource.Epic) error {
 			r.must(ready(r))
 			openAgain(r, e)
 			return look(r)
 		}},
-		{name: "an item opens and closes again", state: provider.EpicDone, writes: 2, marked: true, run: func(r *rig, e provider.Epic) error {
+		{name: "an item opens and closes again", state: trackersource.EpicDone, writes: 2, marked: true, run: func(r *rig, e trackersource.Epic) error {
 			r.must(ready(r))
 			openAgain(r, e)
 			r.status("i3", "todo")
@@ -525,31 +439,31 @@ func TestEpicClose(t *testing.T) {
 			r.must(look(r))
 			return ready(r)
 		}},
-		{name: "the switch of the project is off", state: provider.EpicActive, run: func(r *rig, _ provider.Epic) error {
-			r.must(r.settings.EditProject(r.t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+		{name: "the switch of the project is off", state: trackersource.EpicActive, run: func(r *rig, _ trackersource.Epic) error {
+			r.must(r.settings.EditProject(r.t.Context(), event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 				project["closeDoneEpics"] = false
 				return []string{"epicAutoClose"}, nil
 			}))
 			return ready(r)
 		}},
-		{name: "a refusal of the tracker removes the mark", state: provider.EpicActive, writes: 1, fails: true, run: func(r *rig, _ provider.Epic) error {
-			r.f.fail = &provider.Error{Kind: provider.ErrForbidden}
+		{name: "a refusal of the tracker removes the mark", state: trackersource.EpicActive, writes: 1, fails: true, run: func(r *rig, _ trackersource.Epic) error {
+			r.f.fail = &vendors.Error{Kind: vendors.ErrForbidden}
 			return ready(r)
 		}},
-		{name: "a time-out keeps the mark", state: provider.EpicActive, writes: 1, marked: true, fails: true, run: func(r *rig, _ provider.Epic) error {
-			r.f.fail = provider.Transport(context.DeadlineExceeded)
+		{name: "a time-out keeps the mark", state: trackersource.EpicActive, writes: 1, marked: true, fails: true, run: func(r *rig, _ trackersource.Epic) error {
+			r.f.fail = vendors.Transport(context.DeadlineExceeded)
 			return ready(r)
 		}},
-		{name: "a close of the old daemon does not come again after the copy", state: provider.EpicActive, marked: true, run: func(r *rig, e provider.Epic) error {
+		{name: "a close of the old daemon does not come again after the copy", state: trackersource.EpicActive, marked: true, run: func(r *rig, e trackersource.Epic) error {
 			r.oldFile("epics", `{"closed":{"`+r.p.StoreKey()+`/`+e.ID+`":"2026-10-01T10:00:00Z"}}`)
 			return ready(r)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
-			epic, err := r.f.CreateEpic(t.Context(), r.p, provider.EpicDraft{Title: "The door", State: provider.EpicActive})
+			epic, err := r.f.CreateEpic(t.Context(), r.p, trackersource.EpicDraft{Title: "The door", State: trackersource.EpicActive})
 			r.must(err)
-			r.must(r.f.SetEpic(t.Context(), wire.ItemRef{Project: r.p, ID: "i3"}, epic.ID))
+			r.must(r.f.SetEpic(t.Context(), session.ItemRef{Project: r.p, ID: "i3"}, epic.ID))
 			r.poll()
 			if err := c.run(r, epic); (err != nil) != c.fails {
 				t.Errorf("error: %v", err)

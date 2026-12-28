@@ -20,51 +20,51 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
-	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/internal/usage/usagetest"
-
-	"github.com/oversire/cli/internal/adapter/peer"
-	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	trackersource "github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage/usagetest"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var (
-	pilotWho = event.Actor{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}
-	person   = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+	pilotWho = event.Actor{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"}
+	person   = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
 )
 
 type folderRepos string
 
-func (f folderRepos) Repos(context.Context) wire.DaemonReposPage {
-	return wire.DaemonReposPage{Repos: []wire.DaemonRepo{{ID: string(f), Runtime: wire.RuntimeOrca, Path: string(f), Folder: true}}}
+func (f folderRepos) Repos(context.Context) session.DaemonReposPage {
+	return session.DaemonReposPage{Repos: []session.DaemonRepo{{ID: string(f), Runtime: agent.RuntimeOrca, Path: string(f), Folder: true}}}
 }
 
 type noAccounts struct{}
 
-func (noAccounts) Account(string) (wire.AgentAccountDef, bool, error) {
-	return wire.AgentAccountDef{}, false, nil
+func (noAccounts) Account(string) (agent.AgentAccountDef, bool, error) {
+	return agent.AgentAccountDef{}, false, nil
 }
 
 // sessionBook is the empty session book of a runbook engine.
 type sessionBook struct{ noSessions }
 
-func (sessionBook) ByKey(string, string) (wire.DaemonSession, bool) {
-	return wire.DaemonSession{}, false
+func (sessionBook) ByKey(string, string) (session.DaemonSession, bool) {
+	return session.DaemonSession{}, false
 }
 
 // sessionsMachine is one daemon with sessions: the real runbook and review engines behind httptest, and a runtime
@@ -82,18 +82,20 @@ type sessionsMachine struct {
 	merges   int  // the merge calls
 }
 
-func (m *sessionsMachine) Pick(context.Context, string) (string, error) { return wire.RuntimeOrca, nil }
+func (m *sessionsMachine) Pick(context.Context, string) (string, error) {
+	return agent.RuntimeOrca, nil
+}
 
-func (m *sessionsMachine) Launch(_ context.Context, rt string, _ runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+func (m *sessionsMachine) Launch(_ context.Context, rt string, _ runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.launches++
 	n := strconv.Itoa(m.launches)
-	return runtime.Started{Session: wire.SessionRef{ID: "term-" + n, Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: rt, ID: "local"}, ID: "w" + n}},
+	return runtime.Started{Session: session.SessionRef{ID: "term-" + n, Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: rt, ID: "local"}, ID: "w" + n}},
 		PaneKey: "pane-" + n, TurnStarted: true}, nil
 }
 
-func (m *sessionsMachine) Stop(context.Context, string, runtime.Order, wire.SessionRef) error {
+func (m *sessionsMachine) Stop(context.Context, string, runtime.Order, session.SessionRef) error {
 	return nil
 }
 
@@ -144,7 +146,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		t.Skip("no git")
 	}
 	r := &pilotRig{rig: newRig(t)}
-	r.f.extra = []provider.StatusOption{{ID: "backlog", Name: "Backlog", Group: "backlog"}}
+	r.f.extra = []trackersource.StatusOption{{ID: "backlog", Name: "Backlog", Group: "backlog"}}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	r.must(err)
 	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -157,29 +159,29 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	r.commit(main, "README.md", "# fake\n")
 
 	for _, status := range []string{"backlog", "todo", "todo", "todo"} { // FAKE-4 to FAKE-7
-		_, err = r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "Item", Status: status})
+		_, err = r.f.Create(t.Context(), r.p, trackersource.ItemDraft{Title: "Item", Status: status})
 		r.must(err)
 	}
-	epic, err := r.f.CreateEpic(t.Context(), r.p, provider.EpicDraft{Title: "Doors"})
+	epic, err := r.f.CreateEpic(t.Context(), r.p, trackersource.EpicDraft{Title: "Doors"})
 	r.must(err)
-	r.must(r.f.SetEpic(t.Context(), wire.ItemRef{Project: r.p, ID: "i4", Key: "FAKE-4"}, epic.ID))
+	r.must(r.f.SetEpic(t.Context(), session.ItemRef{Project: r.p, ID: "i4", Key: "FAKE-4"}, epic.ID))
 	r.poll()
 
-	book := func(id, name string) wire.Runbook {
-		return wire.Runbook{ID: id, Name: name, Steps: []wire.RunbookStep{{ID: id, Name: name, Agent: "claude", Prompt: name + " {key}. {done}"}}}
+	book := func(id, name string) settings.Runbook {
+		return settings.Runbook{ID: id, Name: name, Steps: []settings.RunbookStep{{ID: id, Name: name, Agent: "claude", Prompt: name + " {key}. {done}"}}}
 	}
 	r.set(settings.Projects, func(v map[string]any) {
 		v["orca"] = map[string]any{"roots": map[string]any{r.p.StoreKey(): root}}
 		var books []any
-		raw, err := json.Marshal([]wire.Runbook{book("plan", "Plan"), book("ship", "Ship")})
+		raw, err := json.Marshal([]settings.Runbook{book("plan", "Plan"), book("ship", "Ship")})
 		r.must(err)
 		r.must(json.Unmarshal(raw, &books))
 		v["runtime"] = map[string]any{"agent": "claude", "runbooks": books}
 	})
 
-	members := []wire.GroupMember{{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}}
+	members := []fleet.GroupMember{{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}}
 	if other {
-		members = append(members, wire.GroupMember{Machine: "mba", Host: "mba", Roles: []string{"serve"}})
+		members = append(members, fleet.GroupMember{Machine: "mba", Host: "mba", Roles: []string{"serve"}})
 	}
 	index := binding.NewIndex("mbp", nil)
 	clock := func() time.Time { return r.now }
@@ -189,15 +191,15 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	for i, member := range members {
 		m := &sessionsMachine{}
 		_, db := usagetest.OpenCore(t, nil)
-		m.engine = runbook.NewEngine(db, m, m, sessionBook{}, member.Machine, func(context.Context, wire.RunbookRun) {}, clock)
+		m.engine = runbook.NewEngine(db, m, m, sessionBook{}, member.Machine, func(context.Context, runbook.RunbookRun) {}, clock)
 		m.reviews = review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 			Repos: folderRepos(root), Sessions: noSessions{}, Machine: member.Machine, Clock: clock, Bindings: index})
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-			webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
+			webserver.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: []session.DaemonSession{}})
 		})
 		mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-			webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
+			webserver.WriteJSON(w, http.StatusOK, session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{{ID: "orca", Reachable: true}}})
 		})
 		for _, route := range append(webserver.NewRunbookRuns(m.engine, home).Routes(), webserver.NewReviewRoutes(m.reviews, webserver.ReviewDeps{Machines: views}).Routes()...) {
 			mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
@@ -245,18 +247,18 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	group := fleet.NewRoster(filepath.Join(r.data, "group.json"), secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(group.EnsureCreated(members[0]))
 	if other {
-		r.must(group.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-			Members: members, Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
+		r.must(group.Adopt(fleet.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: fleet.Group{ID: "g1", Home: "mbp",
+			Members: members, Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}))
 		r.set(settings.Sessions, func(v map[string]any) { v["sessions"] = "mba" })
 	}
 
 	device := func() string { return "mbp" }
 	catalog := agents.NewCatalog(r.oplog, noAccounts{}, r.writer, device, clock)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.settings, Now: clock,
-		Records: fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
+		Records: fleet.NewCollection[binding.WorktreeBinding](r.oplog, binding.CollectionWorktreeBindings, device),
+		Rows:    func(context.Context, event.Actor, event.Draft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Agents: catalog, Binder: binder, Bindings: index, Group: group,
-		Links: fleet.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, device), Now: clock})
+		Links: fleet.NewCollection[launch.AgentLink](r.oplog, "agent-links", device), Now: clock})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project { return nil }}
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: r.settings, Projects: webserver.NewProjectActions(r.settings, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noSettingsRows{}, Agents: func() []string { return []string{"claude"} }})
@@ -268,26 +270,26 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		Books: books, Runs: starter, CIPassed: func(string) bool { return false }, AreaHolds: func() bool { return false },
 		Cloud: func(context.Context) (string, bool) { return "", false }, Now: clock, Log: slog.New(slog.DiscardHandler)})
 	r.ap = queue.NewAutopilot(queue.AutopilotOptions{Queue: r.queue, Board: r.board, Settings: r.settings, Books: books, Machine: "mbp",
-		Records: fleet.NewCollection[wire.QueueAutopilot](r.oplog, "queue-autopilot", device),
-		Items:   fleet.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
-		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
-		Rows:    func(context.Context, string) ([]wire.Event, error) { return nil, nil }, Now: clock})
+		Records: fleet.NewCollection[queue.QueueAutopilot](r.oplog, "queue-autopilot", device),
+		Items:   fleet.NewCollection[queue.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
+		Global:  fleet.NewCollection[queue.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
+		Rows:    func(context.Context, string) ([]event.Record, error) { return nil, nil }, Now: clock})
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.ap.Actions()...)
 	r.acts.Add(r.queue.Actions()...)
 
 	r.parts = automation.PilotDeps{Queue: r.queue, Switch: r.ap, Runs: runbook.NewRuns(group, starter, books), Books: books, Bindings: index,
 		Group: group, Machine: desk.Machine, Rows: r.writer,
-		Sessions: func(context.Context) []wire.DaemonSession { return nil },
+		Sessions: func(context.Context) []session.DaemonSession { return nil },
 		Limits:   func() []automation.Limit { return r.limits },
 		Refresh:  func(context.Context) { r.refreshs++ },
-		Start: func(ctx context.Context, key string, step queue.Step) (wire.RunbookRun, error) {
+		Start: func(ctx context.Context, key string, step queue.Step) (runbook.RunbookRun, error) {
 			if r.noStart {
-				return wire.RunbookRun{}, context.Canceled
+				return runbook.RunbookRun{}, context.Canceled
 			}
-			run, err := starter.Start(ctx, pilotWho, key, runbook.RunAsk{Runbook: string(step), Origin: wire.RunOriginAutopilot})
+			run, err := starter.Start(ctx, pilotWho, key, runbook.RunAsk{Runbook: string(step), Origin: runbook.RunOriginAutopilot})
 			if r.lose && err == nil {
-				return wire.RunbookRun{}, context.Canceled
+				return runbook.RunbookRun{}, context.Canceled
 			}
 			return run, err
 		}}
@@ -331,7 +333,7 @@ func (r *pilotRig) settle() {
 		for _, run := range m.engine.List("") {
 			for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 				now, _ := m.engine.Get(run.ID)
-				if now.State != wire.RunRunning || len(now.Steps) > 0 && now.Steps[len(now.Steps)-1].Session != nil {
+				if now.State != runbook.RunRunning || len(now.Steps) > 0 && now.Steps[len(now.Steps)-1].Session != nil {
 					break
 				}
 				if time.Now().After(end) {
@@ -343,11 +345,11 @@ func (r *pilotRig) settle() {
 }
 
 // finish is the verdict of the agent of the open run of key.
-func (r *pilotRig) finish(key string, v wire.Verdict) {
+func (r *pilotRig) finish(key string, v runbook.Verdict) {
 	r.t.Helper()
 	for _, run := range r.on.engine.List(key) {
 		if run.State.Open() {
-			_, err := r.on.engine.Done(context.Background(), run.ID, run.Current, wire.StepDone{Verdict: v})
+			_, err := r.on.engine.Done(context.Background(), run.ID, run.Current, runbook.StepDone{Verdict: v})
 			r.must(err)
 			return
 		}
@@ -358,11 +360,11 @@ func (r *pilotRig) finish(key string, v wire.Verdict) {
 // planned is what the agent of Plan does: it stores the plan, hands it off and ends its step.
 func (r *pilotRig) planned(key string) {
 	r.t.Helper()
-	_, err := r.on.reviews.PutPlan(key, wire.PlanDoc{Root: r.ws, Blocks: []wire.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "Do it."}}})
+	_, err := r.on.reviews.PutPlan(key, review.PlanDoc{Root: r.ws, Blocks: []review.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "Do it."}}})
 	r.must(err)
-	_, err = r.on.reviews.Ready(r.t.Context(), key, wire.ReviewReady{Kind: wire.ReviewPlan})
+	_, err = r.on.reviews.Ready(r.t.Context(), key, review.ReviewReady{Kind: review.ReviewPlan})
 	r.must(err)
-	r.finish(key, wire.VerdictDone)
+	r.finish(key, runbook.VerdictDone)
 }
 
 // code commits file in the worktree group of key and hands the code off.
@@ -374,14 +376,14 @@ func (r *pilotRig) code(key, file string) {
 		r.git(filepath.Join(r.ws, "fake"), "worktree", "add", "-q", "-b", low, dir, "main")
 	}
 	r.commit(dir, file, key+"\n")
-	_, err := r.on.reviews.Ready(r.t.Context(), key, wire.ReviewReady{Kind: wire.ReviewCode, Root: r.ws})
+	_, err := r.on.reviews.Ready(r.t.Context(), key, review.ReviewReady{Kind: review.ReviewCode, Root: r.ws})
 	r.must(err)
 }
 
 func (r *pilotRig) shipped(key string) {
 	r.t.Helper()
 	r.code(key, strings.ToLower(key)+".txt")
-	r.finish(key, wire.VerdictDone)
+	r.finish(key, runbook.VerdictDone)
 }
 
 // records gives "step state stop" of each item record.
@@ -403,14 +405,14 @@ func (r *pilotRig) rowIDs() []string {
 	r.writer.Flush(r.t.Context())
 	var ids []string
 	seen := map[string]bool{} // the events table keeps one row of an id
-	var rows []wire.EventDraft
+	var rows []event.Draft
 	for _, row := range r.rows.got {
 		if !seen[row.ID] && (strings.HasPrefix(row.ID, "autopilot:") || strings.HasPrefix(row.ID, "pace:")) {
 			seen[row.ID], rows = true, append(rows, row)
 			ids = append(ids, strings.TrimPrefix(row.ID[:strings.LastIndex(row.ID, ":")], "autopilot:"))
 		}
 	}
-	r.must(providertest.EventRows(rows))
+	r.must(adaptertest.EventRows(rows))
 	slices.Sort(ids)
 	return ids
 }
@@ -447,13 +449,13 @@ func (r *pilotRig) state(key string) string {
 
 func TestAutopilotHoldsOnOtherProject(t *testing.T) {
 	r := newPilotRig(t, false)
-	app := provider.Project{Identifier: "APP", Title: "App", Ref: wire.ProjectRef{Account: r.p.Account, ID: "p2", Key: "APP"}}
+	app := trackersource.Project{Identifier: "APP", Title: "App", Ref: session.ProjectRef{Account: r.p.Account, ID: "p2", Key: "APP"}}
 	r.must(r.docs.PutProject(t.Context(), trackersource.TrackerRead{Summary: app, FetchedAt: r.now,
-		StatusOptions: []provider.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}},
-		Items:         []provider.Item{{ID: "a1", Key: "APP-1", Title: "Blocker", StatusOptionID: "todo"}}}, nil))
+		StatusOptions: []trackersource.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}},
+		Items:         []trackersource.Item{{ID: "a1", Key: "APP-1", Title: "Blocker", StatusOptionID: "todo"}}}, nil))
 	r.board.Changed()
-	r.must(r.f.Relate(t.Context(), wire.ItemRef{Project: r.p, ID: "i5", Key: "FAKE-5"}, wire.RelationPatch{Add: []wire.ItemRelation{
-		{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: app.Ref, ID: "a1", Key: "APP-1"}}}}))
+	r.must(r.f.Relate(t.Context(), session.ItemRef{Project: r.p, ID: "i5", Key: "FAKE-5"}, trackersource.RelationPatch{Add: []trackersource.ItemRelation{
+		{Kind: trackersource.RelBlockedBy, Item: session.ItemRef{Project: app.Ref, ID: "a1", Key: "APP-1"}}}}))
 	r.rel.Forget("FAKE-5")
 	r.must(r.rel.Load(t.Context(), []string{"FAKE-5"}))
 	r.turnOn(queue.Scope{Keys: []string{"FAKE-5", "FAKE-6"}})
@@ -497,7 +499,7 @@ func TestPilot(t *testing.T) {
 			r.look()
 			var rows []string
 			for _, row := range r.eventRows() {
-				if row.Kind == wire.KindQueueHeld {
+				if row.Kind == queue.KindQueueHeld {
 					rows = append(rows, row.Actor+" "+row.Item+" "+row.Summary)
 				}
 			}
@@ -551,7 +553,7 @@ func TestPilot(t *testing.T) {
 			r.look()
 			r.code("FAKE-5", "README.md")
 			r.commit(filepath.Join(r.ws, "fake"), "README.md", "other\n")
-			r.finish("FAKE-5", wire.VerdictDone)
+			r.finish("FAKE-5", runbook.VerdictDone)
 			r.look()
 			r.look()
 			r.check(recs("FAKE-5", "merge stopped merge-conflict"), []string{"FAKE-5:started:ship", "FAKE-5:stopped:merge-conflict"}, 1)
@@ -582,9 +584,9 @@ func TestPilot(t *testing.T) {
 			r.check(recs(), []string{"pace:held:FAKE-5:claude-1"}, 0)
 		}},
 		{"an epic scope that ends", func(r *pilotRig) {
-			e, err := r.f.CreateEpic(r.t.Context(), r.p, provider.EpicDraft{Title: "Doors"})
+			e, err := r.f.CreateEpic(r.t.Context(), r.p, trackersource.EpicDraft{Title: "Doors"})
 			r.must(err)
-			r.must(r.f.SetEpic(r.t.Context(), wire.ItemRef{Project: r.p, ID: "i5", Key: "FAKE-5"}, e.ID))
+			r.must(r.f.SetEpic(r.t.Context(), session.ItemRef{Project: r.p, ID: "i5", Key: "FAKE-5"}, e.ID))
 			r.poll()
 			r.turnOn(queue.Scope{Epic: e.ID})
 			r.look()
@@ -627,8 +629,8 @@ func TestPilot(t *testing.T) {
 			r.check(recs(), nil, 0)
 		}},
 		{"old data", func(r *pilotRig) {
-			r.must(r.ap.EditItem("FAKE-6", func(i *wire.QueueAutopilotItem, _ bool) bool {
-				*i = wire.QueueAutopilotItem{Key: "FAKE-6", Project: r.p.StoreKey(), Step: "merge", State: "merged"}
+			r.must(r.ap.EditItem("FAKE-6", func(i *queue.QueueAutopilotItem, _ bool) bool {
+				*i = queue.QueueAutopilotItem{Key: "FAKE-6", Project: r.p.StoreKey(), Step: "merge", State: "merged"}
 				return true
 			}))
 			r.turnOn(keys("FAKE-5"))
@@ -650,7 +652,7 @@ func TestPilot(t *testing.T) {
 			r.restart()
 			r.look()
 			r.check(recs("FAKE-5", "merge merged"), []string{"FAKE-5:started:ship", "FAKE-5:merged"}, 1)
-			r.must(r.ap.EditItem("FAKE-5", func(i *wire.QueueAutopilotItem, ok bool) bool {
+			r.must(r.ap.EditItem("FAKE-5", func(i *queue.QueueAutopilotItem, ok bool) bool {
 				i.State = "running"
 				return ok
 			}))
@@ -663,13 +665,13 @@ func TestPilot(t *testing.T) {
 			r.look()
 			r.code("FAKE-5", "README.md")
 			r.commit(filepath.Join(r.ws, "fake"), "README.md", "other\n")
-			r.finish("FAKE-5", wire.VerdictDone)
+			r.finish("FAKE-5", runbook.VerdictDone)
 			r.look()
 			dir := filepath.Join(r.ws, ".wt", "fake-5", "fake")
 			r.git(dir, "merge", "-q", "-X", "ours", "--no-edit", "main")
-			_, err := r.on.reviews.Ready(r.t.Context(), "FAKE-5", wire.ReviewReady{Kind: wire.ReviewCode, Root: r.ws})
+			_, err := r.on.reviews.Ready(r.t.Context(), "FAKE-5", review.ReviewReady{Kind: review.ReviewCode, Root: r.ws})
 			r.must(err)
-			res, err := r.on.reviews.Merge(r.t.Context(), "FAKE-5", wire.MergeRequest{RemoveGroup: true})
+			res, err := r.on.reviews.Merge(r.t.Context(), "FAKE-5", review.MergeRequest{RemoveGroup: true})
 			r.must(err)
 			if !res.Merged {
 				r.t.Fatalf("merge %+v", res)

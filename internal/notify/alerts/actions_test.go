@@ -20,14 +20,16 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify/alerts"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const webhook = "https://discord.com/api/webhooks/1/s3cret"
@@ -35,7 +37,7 @@ const webhook = "https://discord.com/api/webhooks/1/s3cret"
 // alertsCloud answers the alert routes of the cloud. It starts with the state of the paid fixture.
 type alertsCloud struct {
 	mu      sync.Mutex
-	state   wire.AlertsState
+	state   alerts.AlertsState
 	status  int    // a status other than 2xx for each route but GET /v1/alerts
 	get     int    // the same for GET /v1/alerts
 	errText string // the {error} of a refusal
@@ -45,7 +47,7 @@ type alertsCloud struct {
 
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("../contract/fixtures", name))
+	b, err := os.ReadFile(filepath.Join("../../../contract/fixtures", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,20 +69,20 @@ func (f *alertsCloud) serve(t *testing.T) *httptest.Server {
 		}
 		if status != 0 {
 			w.WriteHeader(status)
-			json.NewEncoder(w).Encode(map[string]string{"error": f.errText})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.errText})
 			return
 		}
 		switch {
 		case read:
-			json.NewEncoder(w).Encode(f.state)
+			_ = json.NewEncoder(w).Encode(f.state)
 		case r.URL.Path == "/v1/alerts/settings":
-			json.Unmarshal(body, &f.state.Settings)
-			json.NewEncoder(w).Encode(f.state)
+			_ = json.Unmarshal(body, &f.state.Settings)
+			_ = json.NewEncoder(w).Encode(f.state)
 		case r.URL.Path == "/v1/alerts/history":
-			w.Write(history)
+			_, _ = w.Write(history)
 		case r.URL.Path == "/v1/alerts/channels":
 			w.WriteHeader(http.StatusCreated)
-			w.Write(channel)
+			_, _ = w.Write(channel)
 		case strings.HasSuffix(r.URL.Path, "/test"):
 			fmt.Fprint(w, f.test)
 		default:
@@ -113,7 +115,7 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 type homeGroup struct{}
 
 func (homeGroup) Info() (id, home string) { return "g1", "mbp" }
-func (homeGroup) Self() wire.GroupMember  { return wire.GroupMember{Machine: "mbp"} }
+func (homeGroup) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
 // newSettingsRig makes the settings of a home daemon that reports, with a sign-in when signedIn is true.
 func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
@@ -137,7 +139,7 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 		t.Fatal(err)
 	}
 	if signedIn {
-		if _, err := account.Take(context.Background(), wire.CloudHandover{Hub: srv.URL, Device: "A", Token: "account-token", On: true}); err != nil {
+		if _, err := account.Take(context.Background(), vendors.CloudHandover{Hub: srv.URL, Device: "A", Token: "account-token", On: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -152,9 +154,9 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	return g
 }
 
-func (g *settingsRig) run(t *testing.T, id, args, agent string) wire.AppCallResult {
+func (g *settingsRig) run(t *testing.T, id, args, agent string) app.AppCallResult {
 	t.Helper()
-	res, err := g.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+	res, err := g.acts.Command(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +172,7 @@ func (g *settingsRig) written(t *testing.T) []string {
 	}
 	var out []string
 	for _, e := range page.Events {
-		if e.Kind == wire.KindAccountChanged || e.Kind == wire.KindSettingsChanged && e.Via == "" {
+		if e.Kind == vendors.KindAccountChanged || e.Kind == settings.KindSettingsChanged && e.Via == "" {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s %s %s: %s %s", e.Kind, e.ActorType, e.Actor, e.Summary, e.Payload))
@@ -180,14 +182,14 @@ func (g *settingsRig) written(t *testing.T) []string {
 
 func TestSettings(t *testing.T) {
 	const (
-		ok     = wire.AppCallOK
-		failed = wire.AppCallFailed
-		no     = wire.AppCallNotAllowed
+		ok     = app.AppCallOK
+		failed = app.AppCallFailed
+		no     = app.AppCallNotAllowed
 		agent  = "claude s1"
 		paid   = "Cloud alerts are in the paid plans. Your plan: Free."
 	)
 	free := func(c *alertsCloud) { c.state.Access, c.state.Plan = "plan", "free" }
-	empty := func(c *alertsCloud) { c.state.Channels, c.state.Settings.Enabled = []wire.AlertChannel{}, false }
+	empty := func(c *alertsCloud) { c.state.Channels, c.state.Settings.Enabled = []alerts.AlertChannel{}, false }
 	refuse := func(status int, text string) func(*alertsCloud) {
 		return func(c *alertsCloud) { c.status, c.errText = status, text }
 	}
@@ -197,7 +199,7 @@ func TestSettings(t *testing.T) {
 		name, id, args, agent string
 		cloud                 func(*alertsCloud)
 		signedOut             bool
-		status                wire.AppCallStatus
+		status                app.AppCallStatus
 		summary               string
 		data                  string   // a part of the data
 		calls                 []string // without GET /v1/alerts

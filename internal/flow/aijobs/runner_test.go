@@ -18,16 +18,19 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/finding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // The texts that tell the tasks apart.
@@ -75,7 +78,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	client := ai.New(t.Context(), ai.Options{DB: db, Settings: book,
 		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: engine(h.serve).key,
 		Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: now, Log: slog.New(slog.DiscardHandler)})
-	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
+	if err := client.SetKey(context.Background(), ai.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := finding.MoveState(t.Context(), dir, db); err != nil {
@@ -85,13 +88,13 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	h.found = finding.NewStore(db, now)
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
-	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
+	h.Out = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
 	return h
 }
 
 func (h *jobsHome) edit(section settings.Section, values map[string]any) {
 	h.t.Helper()
-	if _, err := h.Settings.Edit(context.Background(), event.Actor{Type: wire.ActorHuman}, section, func(m map[string]any) error {
+	if _, err := h.Settings.Edit(context.Background(), event.Actor{Type: event.ActorHuman}, section, func(m map[string]any) error {
 		for k, v := range values {
 			m[k] = v
 		}
@@ -135,10 +138,10 @@ func (h *jobsHome) count(part string) (n int) {
 
 func TestDigestRoute(t *testing.T) {
 	h := newJobsHome(t, time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC), 0)
-	get := func() (rec wire.CIDigest) {
+	get := func() (rec work.CIDigest) {
 		w := httptest.NewRecorder()
 		webserver.DigestRoutes(h.Options, func(f http.HandlerFunc) http.HandlerFunc { return f })[0].Handle(w, httptest.NewRequest("GET", "/v1/ci/digest", nil))
-		if err := wire.Decode(w.Body.Bytes(), &rec); err != nil {
+		if err := app.Decode(w.Body.Bytes(), &rec); err != nil {
 			t.Fatal(err)
 		}
 		return rec
@@ -146,7 +149,7 @@ func TestDigestRoute(t *testing.T) {
 	if rec := get(); rec.Day != "" || rec.Facts == nil {
 		t.Errorf("no record: %+v", rec)
 	}
-	saved := wire.CIDigest{Day: "2026-10-01", Facts: []string{"1 runs."}, Summary: "Fine."}
+	saved := work.CIDigest{Day: "2026-10-01", Facts: []string{"1 runs."}, Summary: "Fine."}
 	if err := h.Out.Put("ci-digest", "today", saved.Day, saved, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -167,14 +170,14 @@ func (h *jobsHome) digest() (digestRecord, bool) {
 }
 
 // runner makes a runner as at a start of the daemon.
-func (h *jobsHome) runner(explain func(context.Context, string, wire.CIRun) error) *aijobs.Runner {
-	facts := aijobs.Facts{Runs: func(time.Time) []ci.HistoryRun { return nil }, Sessions: func() []wire.DaemonSession { return nil },
+func (h *jobsHome) runner(explain func(context.Context, string, checks.CIRun) error) *aijobs.Runner {
+	facts := aijobs.Facts{Runs: func(time.Time) []ci.HistoryRun { return nil }, Sessions: func() []session.DaemonSession { return nil },
 		Queued: func() int { return 0 }, Intake: func() int { return 0 }}
-	stats := func(context.Context, int) (cur, prev wire.CITotals, since, until time.Time, err error) {
+	stats := func(context.Context, int) (cur, prev checks.CITotals, since, until time.Time, err error) {
 		return cur, prev, h.Now().Add(-7 * 24 * time.Hour), h.Now(), nil
 	}
 	return aijobs.NewRunner(h.Options, explain, aijobs.NewDigest(h.Options, facts),
-		aijobs.NewFindings(h.Options, h.found, stats, func(wire.VerifyFinding) {}))
+		aijobs.NewFindings(h.Options, h.found, stats, func(checks.VerifyFinding) {}))
 }
 
 // live runs one life of the daemon for d.
@@ -225,7 +228,7 @@ func TestRunner(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newJobsHome(t, tc.at, 0)
 				f, _, err := h.found.Upsert(finding.Candidate{Detector: "noTimeout", Repo: "o/r", Subject: "ci.yml", Title: "No timeout",
-					Severity: wire.SeverityHigh, Fix: wire.FixWorkOrder})
+					Severity: checks.SeverityHigh, Fix: checks.FixWorkOrder})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -264,12 +267,12 @@ func TestRunner(t *testing.T) {
 
 func TestFailedRun(t *testing.T) {
 	at := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
-	failure := func(updated time.Time) wire.CIRun {
-		return wire.CIRun{ID: "9", WorkflowName: "test", Status: "completed", Conclusion: "failure", URL: runURL, UpdatedAt: updated.Format(time.RFC3339)}
+	failure := func(updated time.Time) checks.CIRun {
+		return checks.CIRun{ID: "9", WorkflowName: "test", Status: "completed", Conclusion: "failure", URL: runURL, UpdatedAt: updated.Format(time.RFC3339)}
 	}
 	for _, tc := range []struct {
 		name    string
-		run     func(*wire.CIRun)
+		run     func(*checks.CIRun)
 		watched bool
 		saved   bool
 		used    int
@@ -282,8 +285,8 @@ func TestFailedRun(t *testing.T) {
 	}{
 		{name: "a new failure", calls: 1},
 		{name: "a watched run", watched: true},
-		{name: "an old failure", run: func(r *wire.CIRun) { r.UpdatedAt = at.Add(-time.Minute).Format(time.RFC3339) }},
-		{name: "a second attempt that passed", run: func(r *wire.CIRun) { r.Attempt, r.Conclusion = 2, "success" }},
+		{name: "an old failure", run: func(r *checks.CIRun) { r.UpdatedAt = at.Add(-time.Minute).Format(time.RFC3339) }},
+		{name: "a second attempt that passed", run: func(r *checks.CIRun) { r.Attempt, r.Conclusion = 2, "success" }},
 		{name: "a run with a record", saved: true},
 		{name: "the last call of the day", used: 299, calls: 1},
 		{name: "the call limit of the day", used: 300, nextDay: 1},
@@ -316,8 +319,8 @@ func TestFailedRun(t *testing.T) {
 				if tc.request {
 					h.hold = make(chan struct{})
 				}
-				read := func(run wire.CIRun) {
-					r.Failed("o/r", []wire.CIRun{run}, func(wire.CIRun) bool { return tc.watched })
+				read := func(run checks.CIRun) {
+					r.Failed("o/r", []checks.CIRun{run}, func(checks.CIRun) bool { return tc.watched })
 					synctest.Wait()
 				}
 				for range max(tc.reads, 1) {
@@ -325,7 +328,7 @@ func TestFailedRun(t *testing.T) {
 				}
 				if tc.request {
 					go func() {
-						if res, err := explainer.Explain(context.Background(), "9", wire.CIExplainRequest{Repo: "o/r"}); err != nil || res.Cause == "" {
+						if res, err := explainer.Explain(context.Background(), "9", checks.CIExplainRequest{Repo: "o/r"}); err != nil || res.Cause == "" {
 							t.Error(res, err)
 						}
 					}()
@@ -357,7 +360,7 @@ func TestFailedRun(t *testing.T) {
 func TestDigestFacts(t *testing.T) {
 	now := time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC)
 	run := func(name, id, conclusion, sha, workflow string, at time.Time) ci.HistoryRun {
-		return ci.HistoryRun{Repo: name, Run: wire.CIRun{ID: id, Status: "completed", Conclusion: conclusion, HeadSha: sha,
+		return ci.HistoryRun{Repo: name, Run: checks.CIRun{ID: id, Status: "completed", Conclusion: conclusion, HeadSha: sha,
 			WorkflowName: workflow, CreatedAt: at.Format(time.RFC3339)}}
 	}
 	day := func(hour, minute int) time.Time { return time.Date(2026, 10, 1, hour, minute, 0, 0, time.UTC) }
@@ -367,20 +370,20 @@ func TestDigestFacts(t *testing.T) {
 		run("o/r", "5", "failure", "c", "ci", day(12, 0)), run("o/r", "6", "success", "c", "lint", day(12, 5)),
 		run("o/old", "7", "failure", "d", "ci", time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)),
 	}
-	session := func(key string, state wire.SessionPhase) wire.DaemonSession {
-		return wire.DaemonSession{Key: key, State: state}
+	daemonSession := func(key string, state session.SessionPhase) session.DaemonSession {
+		return session.DaemonSession{Key: key, State: state}
 	}
 	for _, tc := range []struct {
 		name           string
-		sessions       []wire.DaemonSession
+		sessions       []session.DaemonSession
 		queued, intake int
 		want           []string
 	}{
 		{name: "runs and queue", queued: 2,
 			want: []string{"6 runs in the last 24 h: 3 passed, 3 failed.", "Failures: r 3.", "2 items wait in the queue."}},
-		{name: "sessions and intake", intake: 3, sessions: []wire.DaemonSession{
-			session("work:A-1", wire.PhaseWorking), session("work:A-1", wire.PhaseWaiting), session("work:A-2", wire.PhaseDone),
-			session("plan:A-3+A-4", wire.PhaseWorking), session("enhance:A-5", wire.PhaseWorking)},
+		{name: "sessions and intake", intake: 3, sessions: []session.DaemonSession{
+			daemonSession("work:A-1", session.PhaseWorking), daemonSession("work:A-1", session.PhaseWaiting), daemonSession("work:A-2", session.PhaseDone),
+			daemonSession("plan:A-3+A-4", session.PhaseWorking), daemonSession("enhance:A-5", session.PhaseWorking)},
 			want: []string{"6 runs in the last 24 h: 3 passed, 3 failed.", "Failures: r 3.",
 				"Sessions: 2 work, 1 wait for you, 1 are done.", "3 intake items wait for triage."}},
 	} {
@@ -392,7 +395,7 @@ func TestDigestFacts(t *testing.T) {
 					Runs: func(since time.Time) []ci.HistoryRun {
 						return slices.DeleteFunc(slices.Clone(history), func(r ci.HistoryRun) bool { return r.Created().Before(since) })
 					},
-					Sessions: func() []wire.DaemonSession { return tc.sessions },
+					Sessions: func() []session.DaemonSession { return tc.sessions },
 					Queued:   func() int { return tc.queued }, Intake: func() int { return tc.intake },
 				}
 				if err := aijobs.NewDigest(h.Options, facts).Make(context.Background(), now); err != nil {

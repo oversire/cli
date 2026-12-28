@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/code/review"
@@ -28,10 +29,9 @@ import (
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/usage/usagetest"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // runtimeFake is the daemon of this machine with one Orca worktree of FAKE-2.
@@ -45,16 +45,16 @@ type runtimeFake struct {
 func (d *runtimeFake) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case req.URL.Path == "/v1/sessions":
-		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
+		webserver.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: []session.DaemonSession{}})
 	case req.URL.Path == "/v1/workspaces":
-		page := wire.DaemonWorkspacesPage{}
+		page := session.DaemonWorkspacesPage{}
 		if _, err := os.Stat(d.worktree); err == nil {
-			page.Workspaces = []wire.DaemonWorkspace{{ID: "w-fake-2", Runtime: "orca", Repo: "fake", Path: d.worktree,
-				Name: "fake-2", Kind: wire.KindWorktree, Branch: "fake-2/door"}}
+			page.Workspaces = []session.DaemonWorkspace{{ID: "w-fake-2", Runtime: "orca", Repo: "fake", Path: d.worktree,
+				Name: "fake-2", Kind: session.KindWorktree, Branch: "fake-2/door"}}
 		}
 		webserver.WriteJSON(w, http.StatusOK, page)
 	case req.URL.Path == "/v1/runbook-runs":
-		webserver.WriteJSON(w, http.StatusOK, []wire.RunbookRun{})
+		webserver.WriteJSON(w, http.StatusOK, []runbook.RunbookRun{})
 	case req.Method == http.MethodDelete:
 		d.removes++
 		if d.refuse {
@@ -62,15 +62,15 @@ func (d *runtimeFake) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		d.git("worktree", "remove", d.worktree)
-		webserver.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
+		webserver.WriteJSON(w, http.StatusOK, session.WorkspaceRemoval{})
 	default:
 		http.NotFound(w, req)
 	}
 }
 
-type gitRows struct{ got []wire.EventDraft }
+type gitRows struct{ got []event.Draft }
 
-func (g *gitRows) AddSession(_ context.Context, _ string, d wire.EventDraft) {
+func (g *gitRows) AddSession(_ context.Context, _ string, d event.Draft) {
 	g.got = append(g.got, d)
 }
 
@@ -84,9 +84,9 @@ func (s secrets) Delete(_ context.Context, account string) { delete(s, account) 
 
 type noSessions struct{}
 
-func (noSessions) Get(string) (wire.DaemonSession, bool) { return wire.DaemonSession{}, false }
-func (noSessions) All() []wire.DaemonSession             { return nil }
-func (noSessions) Watch() (<-chan string, func())        { return nil, func() {} }
+func (noSessions) Get(string) (session.DaemonSession, bool) { return session.DaemonSession{}, false }
+func (noSessions) All() []session.DaemonSession             { return nil }
+func (noSessions) Watch() (<-chan string, func())           { return nil, func() {} }
 
 // sweepRig is the automation rig with a finished FAKE-2, its checkout and its clean worktree.
 type sweepRig struct {
@@ -130,7 +130,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	t.Cleanup(s.Close)
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(s.URL, "http://"))
 	r.must(err)
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
 	group := fleet.NewRoster(filepath.Join(root, "group.json"), secrets{}, peer.New(http.DefaultClient), nil)
@@ -141,12 +141,12 @@ func newSweepRig(t *testing.T) *sweepRig {
 	})
 	index := binding.NewIndex("mbp", nil)
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Bindings: index, Group: group,
-		Links: fleet.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
+		Links: fleet.NewCollection[launch.AgentLink](r.oplog, "agent-links", func() string { return "mbp" }), Now: time.Now})
 	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: r.board, Docs: r.docs, Settings: r.settings, Bindings: index, Desk: desk,
 		Runs:  runbook.NewRuns(group, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board}), nil),
 		Group: group, Cmds: proc.Local{}, Watch: r.watch,
 		Scanner: binding.NewScanner(r.watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),
-		ItemOf:  func(string, provider.ChangeRequest) string { return "" },
+		ItemOf:  func(string, code.ChangeRequest) string { return "" },
 		Log:     slog.New(slog.DiscardHandler)})
 	r.status("i2", "done")
 	r.poll()
@@ -155,7 +155,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 
 func (r *rig) set(section settings.Section, change func(map[string]any)) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, section, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, section, func(v map[string]any) error {
 		change(v)
 		return nil
 	})
@@ -234,7 +234,7 @@ func TestSweep(t *testing.T) {
 			r.watch.Scan(t.Context())
 			var rows []string
 			for _, d := range r.got.got {
-				if d.Kind == wire.KindWorktreeRemoved {
+				if d.Kind == gitwatch.KindWorktreeRemoved {
 					data, _ := json.Marshal([]any{d.ActorType, d.Actor})
 					rows = append(rows, string(data))
 				}

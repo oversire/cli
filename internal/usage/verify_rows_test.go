@@ -1,4 +1,4 @@
-package capture
+package usage_test
 
 import (
 	"context"
@@ -7,39 +7,40 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage/usagetest"
 )
 
-func verifyRun(state wire.VerifyRunState) wire.VerifyRun {
+func verifyRun(state checks.VerifyRunState) checks.VerifyRun {
 	exit, end := 0, time.Now()
-	return wire.VerifyRun{ID: "vr_1", Key: "0123456789abcdef0123", Repo: "oversire/cli", Item: "OVERSIRE-9", Command: "go test ./... -run Secret",
+	return checks.VerifyRun{ID: "vr_1", Key: "0123456789abcdef0123", Repo: "oversire/cli", Item: "OVERSIRE-9", Command: "go test ./... -run Secret",
 		Tool: "go test", Full: true, Clean: true, Machine: "mbp", Requester: "me", State: state, DurationMs: 130000, Exit: &exit,
-		EndedAt: &end, FailedTests: []string{"TestA"}, Answers: &wire.VerifyAnswers{Ran: 1, Shared: 2, Cached: 3}}
+		EndedAt: &end, FailedTests: []string{"TestA"}, Answers: &checks.VerifyAnswers{Ran: 1, Shared: 2, Cached: 3}}
 }
 
-// endRow writes the row of a run that ended. The ledger writes it with the end record, not through the queue.
-func endRow(st *usage.Events, w *session.Writer, r wire.VerifyRun, s wire.DaemonSession) {
+// endVerifyRow writes the row of a run that ended. The ledger writes it with the end record, not through the queue.
+func endVerifyRow(st *usage.Events, w *session.Writer, r checks.VerifyRun, s session.DaemonSession) {
 	if d, ok := verify.NewRows(w).EndRow(context.Background(), r, s); ok {
-		st.Append(context.Background(), []wire.EventDraft{d})
+		_, _ = st.Append(context.Background(), []event.Draft{d})
 	}
 }
 
 func TestVerifyRowsSummary(t *testing.T) {
-	st, w := open(t)
-	endRow(st, w, verifyRun(wire.VerifyPassed), wire.DaemonSession{})
-	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	endVerifyRow(st, w, verifyRun(checks.VerifyPassed), session.DaemonSession{})
+	p, err := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
 	e := p.Events[0]
-	if e.ID != "verify:vr_1:ended" || e.Summary != "Verify passed: go test in 2m 10s on mbp" || e.ActorType != wire.ActorHuman {
+	if e.ID != "verify:vr_1:ended" || e.Summary != "Verify passed: go test in 2m 10s on mbp" || e.ActorType != event.ActorHuman {
 		t.Fatalf("row %+v", e)
 	}
-	cat, _ := wire.LoadEventCatalog()
+	cat, _ := event.LoadCatalog()
 	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
 		t.Fatalf("problems %v", pr)
 	}
@@ -72,16 +73,16 @@ func TestVerifyRowsWaitAndPath(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			st, w := open(t)
-			r := verifyRun(wire.VerifyPassed)
+			st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+			r := verifyRun(checks.VerifyPassed)
 			r.QueuedAt, r.StartedAt, r.Path = c.queued, c.started, c.path
-			endRow(st, w, r, wire.DaemonSession{})
-			p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+			endVerifyRow(st, w, r, session.DaemonSession{})
+			p, err := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 			if err != nil || len(p.Events) != 1 {
 				t.Fatalf("rows %+v %v", p.Events, err)
 			}
 			e := p.Events[0]
-			cat, _ := wire.LoadEventCatalog()
+			cat, _ := event.LoadCatalog()
 			if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
 				t.Fatalf("problems %v", pr)
 			}
@@ -98,32 +99,32 @@ func TestVerifyRowsWaitAndPath(t *testing.T) {
 }
 
 func TestVerifyRowsCancelledNoRow(t *testing.T) {
-	st, w := open(t)
-	endRow(st, w, verifyRun(wire.VerifyCancelled), wire.DaemonSession{})
-	p, _ := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	endVerifyRow(st, w, verifyRun(checks.VerifyCancelled), session.DaemonSession{})
+	p, _ := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if len(p.Events) != 0 {
 		t.Fatalf("rows %+v", p.Events)
 	}
 }
 
 func TestVerifyRowsAgentActor(t *testing.T) {
-	st, w := open(t)
-	s := wire.DaemonSession{ID: "s1", Key: "work:OVERSIRE-9", Harness: "claude", Model: "opus", Repo: "oversire/cli", Cwd: "/x"}
-	r := verifyRun(wire.VerifyTimedOut)
-	endRow(st, w, r, s)
-	p, _ := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	s := session.DaemonSession{ID: "s1", Key: "work:OVERSIRE-9", Harness: "claude", Model: "opus", Repo: "oversire/cli", Cwd: "/x"}
+	r := verifyRun(checks.VerifyTimedOut)
+	endVerifyRow(st, w, r, s)
+	p, _ := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if len(p.Events) != 1 {
 		t.Fatalf("rows %+v", p.Events)
 	}
 	e := p.Events[0]
-	if e.ActorType != wire.ActorAgent || e.Actor != "claude/opus" || e.Summary != "Verify timed out: go test in 2m 10s on mbp" {
+	if e.ActorType != event.ActorAgent || e.Actor != "claude/opus" || e.Summary != "Verify timed out: go test in 2m 10s on mbp" {
 		t.Fatalf("row %+v", e)
 	}
 }
 
 func TestVerifyRowsStatus(t *testing.T) {
-	st, w := open(t)
-	s := wire.VerifyStatus{Repo: "oversire/cli", SHA: "7c3d55b1e2f4a6081c9d3e5f7a0b2c4d6e8f1a3b", Tree: "9c1d", Job: "test", State: "success",
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	s := checks.VerifyStatus{Repo: "oversire/cli", SHA: "7c3d55b1e2f4a6081c9d3e5f7a0b2c4d6e8f1a3b", Tree: "9c1d", Job: "test", State: "success",
 		Run: "vr_1", Machine: "mbp", At: time.Now().UTC()}
 	verify.NewRows(w).OnStatus(context.Background(), s)
 	w.Flush(context.Background())
@@ -132,31 +133,31 @@ func TestVerifyRowsStatus(t *testing.T) {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
 	e := p.Events[0]
-	if e.ID != "verify:"+s.SHA+":test:status" || e.Summary != "Posted oversire/verify/test on 7c3d55b" || e.ActorType != wire.ActorSystem {
+	if e.ID != "verify:"+s.SHA+":test:status" || e.Summary != "Posted oversire/verify/test on 7c3d55b" || e.ActorType != event.ActorSystem {
 		t.Fatalf("row %+v", e)
 	}
-	cat, _ := wire.LoadEventCatalog()
+	cat, _ := event.LoadCatalog()
 	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
 		t.Fatalf("problems %v", pr)
 	}
 }
 
 func TestVerifyToolInstalledRow(t *testing.T) {
-	st, w := open(t)
-	verify.NewRows(w).OnToolInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, 34*time.Second)
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	verify.NewRows(w).OnToolInstalled(context.Background(), verifyRun(checks.VerifyPassed), "mini", checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, 34*time.Second)
 	w.Flush(context.Background())
-	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
 	e := p.Events[0]
-	if e.ID != "verify:vr_1:node:installed" || e.Kind != wire.KindVerifyToolchainInstalled || e.ActorType != wire.ActorSystem || e.Actor != "verify" || e.Machine != "mini" {
+	if e.ID != "verify:vr_1:node:installed" || e.Kind != checks.KindVerifyToolchainInstalled || e.ActorType != event.ActorSystem || e.Actor != "verify" || e.Machine != "mini" {
 		t.Fatalf("row %+v", e)
 	}
 	if e.Summary != "Installed node 22.19.0 (mise) on mini in 34s" {
 		t.Fatalf("summary %q", e.Summary)
 	}
-	cat, _ := wire.LoadEventCatalog()
+	cat, _ := event.LoadCatalog()
 	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
 		t.Fatalf("problems %v", pr)
 	}
@@ -171,17 +172,17 @@ func TestVerifyToolInstalledRow(t *testing.T) {
 }
 
 func TestVerifyRowsDepsInstalled(t *testing.T) {
-	st, w := open(t)
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
 	rows := verify.NewRows(w)
-	rows.OnDepsInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", "o/r", "web", "npm", "package-lock.json", 11*time.Second)
-	rows.OnDepsInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", "o/r", "", "prepare", "", 2*time.Second)
+	rows.OnDepsInstalled(context.Background(), verifyRun(checks.VerifyPassed), "mini", "o/r", "web", "npm", "package-lock.json", 11*time.Second)
+	rows.OnDepsInstalled(context.Background(), verifyRun(checks.VerifyPassed), "mini", "o/r", "", "prepare", "", 2*time.Second)
 	w.Flush(context.Background())
-	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 2 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
-	cat, _ := wire.LoadEventCatalog()
-	byID := map[string]wire.Event{}
+	cat, _ := event.LoadCatalog()
+	byID := map[string]event.Record{}
 	for _, e := range p.Events {
 		byID[e.ID] = e
 		if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
@@ -189,7 +190,7 @@ func TestVerifyRowsDepsInstalled(t *testing.T) {
 		}
 	}
 	e := byID["verify:vr_1:o/r:web:npm:deps"]
-	if e.Kind != wire.KindVerifyDepsInstalled || e.ActorType != wire.ActorSystem || e.Actor != "verify" || e.Machine != "mini" ||
+	if e.Kind != checks.KindVerifyDepsInstalled || e.ActorType != event.ActorSystem || e.Actor != "verify" || e.Machine != "mini" ||
 		e.Summary != "Installed the npm packages of o/r on mini in 11s" {
 		t.Fatalf("row %+v", e)
 	}
@@ -204,10 +205,10 @@ func TestVerifyRowsDepsInstalled(t *testing.T) {
 }
 
 func TestVerifyToolInstalledSettingsRow(t *testing.T) {
-	st, w := open(t)
-	verify.NewRows(w).OnToolInstalled(context.Background(), verifyRun(wire.VerifyPassed), "mini", wire.VerifyToolchain{Name: "golangci-lint", Version: "2.14.0", Source: wire.PinSourceSettings}, 12*time.Second)
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	verify.NewRows(w).OnToolInstalled(context.Background(), verifyRun(checks.VerifyPassed), "mini", checks.VerifyToolchain{Name: "golangci-lint", Version: "2.14.0", Source: checks.PinSourceSettings}, 12*time.Second)
 	w.Flush(context.Background())
-	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
@@ -222,20 +223,20 @@ func TestVerifyToolInstalledSettingsRow(t *testing.T) {
 	}
 }
 
-func stalledRow(t *testing.T, locked bool) (wire.Event, map[string]any) {
+func stalledRow(t *testing.T, locked bool) (event.Record, map[string]any) {
 	t.Helper()
-	st, w := open(t)
-	r := verifyRun(wire.VerifyRunning)
+	st, w := usagetest.OpenWriter(t, nil, "me@example.com")
+	r := verifyRun(checks.VerifyRunning)
 	since := time.Date(2026, 12, 3, 10, 0, 1, 0, time.UTC)
-	r.Exit, r.EndedAt, r.Stall = nil, nil, &wire.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min.", ScreenLocked: locked}
-	verify.NewRows(w).OnStalled(context.Background(), r, wire.DaemonSession{}, 1, 5*time.Minute)
+	r.Exit, r.EndedAt, r.Stall = nil, nil, &checks.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min.", ScreenLocked: locked}
+	verify.NewRows(w).OnStalled(context.Background(), r, session.DaemonSession{}, 1, 5*time.Minute)
 	w.Flush(context.Background())
-	p, err := st.Log().Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	p, err := st.Log().Query(context.Background(), event.EventQuery{Item: "OVERSIRE-9"})
 	if err != nil || len(p.Events) != 1 {
 		t.Fatalf("rows %+v %v", p.Events, err)
 	}
 	e := p.Events[0]
-	cat, _ := wire.LoadEventCatalog()
+	cat, _ := event.LoadCatalog()
 	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
 		t.Fatalf("problems %v", pr)
 	}
@@ -252,7 +253,7 @@ func stalledRow(t *testing.T, locked bool) (wire.Event, map[string]any) {
 
 func TestVerifyRowsStalled(t *testing.T) {
 	e, pl := stalledRow(t, false)
-	if e.ID != "verify:vr_1:stalled:1" || e.Kind != wire.KindVerifyRunStalled || e.ActorType != wire.ActorSystem || e.Actor != "verify" ||
+	if e.ID != "verify:vr_1:stalled:1" || e.Kind != checks.KindVerifyRunStalled || e.ActorType != event.ActorSystem || e.Actor != "verify" ||
 		e.Summary != "Verify stalled: go test on mbp for 5m 0s" {
 		t.Fatalf("row %+v", e)
 	}

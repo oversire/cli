@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/poll"
@@ -25,8 +26,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/usagetest"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -41,7 +41,7 @@ var claudeScreen = []string{"❯ tune the engine", "⏺ The tests run.", "✻ Co
 
 type noHints struct{}
 
-func (noHints) Append(wire.ProviderEvent) {}
+func (noHints) Append(vendors.ProviderEvent) {}
 
 // statusHome is a jobsHome with the sessions, the events and the project A: A-1 is open and A-2 is done.
 type statusHome struct {
@@ -69,14 +69,14 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	t.Cleanup(func() { telemetry.Close() })
 	h.rows = rows
 	feed := poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func() {}, Log: quiet})
-	item := func(id, key, status string) provider.Item {
-		return provider.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
+	item := func(id, key, status string) source.Item {
+		return source.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
 	}
-	ref := wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ws"}, ID: "p1"}
+	ref := session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ws"}, ID: "p1"}
 	if err := feed.PutProject(context.Background(), source.TrackerRead{
-		Summary:       provider.Project{Ref: ref, Identifier: "A", Title: "A"},
-		StatusOptions: []provider.StatusOption{{ID: "doing", Name: "In Progress", Group: "started"}, {ID: "done", Name: "Done", Group: "completed"}},
-		Items:         []provider.Item{item("i1", "A-1", "doing"), item("i2", "A-2", "done")},
+		Summary:       source.Project{Ref: ref, Identifier: "A", Title: "A"},
+		StatusOptions: []source.StatusOption{{ID: "doing", Name: "In Progress", Group: "started"}, {ID: "done", Name: "Done", Group: "completed"}},
+		Items:         []source.Item{item("i1", "A-1", "doing"), item("i2", "A-2", "done")},
 		FetchedAt:     h.Now(),
 	}, nil); err != nil {
 		t.Fatal(err)
@@ -84,16 +84,16 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	h.world = aijobs.World{Sessions: h.book, Rows: rows.Log().Query,
 		Board: work.NewBoard(work.Options{Docs: feed, Settings: h.Settings, Now: h.Now, Log: quiet}),
 		Links: func(string) (string, string) { return "#7 open", "Passed" },
-		History: func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {
-			return wire.SessionDigest{Turns: 1, Last: []wire.LastTurn{{Prompt: "Tune it", Text: "It is fast.", Tools: 3}}}, h.history
+		History: func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error) {
+			return session.SessionDigest{Turns: 1, Last: []session.LastTurn{{Prompt: "Tune it", Text: "It is fast.", Tools: 3}}}, h.history
 		},
-		Screen: func(context.Context, wire.DaemonSession) ([]string, error) { return h.screen(), nil },
+		Screen: func(context.Context, session.DaemonSession) ([]string, error) { return h.screen(), nil },
 	}
 	h.job = aijobs.NewStatus(h.Options, h.world)
 	return h
 }
 
-func (h *statusHome) session(key string, state wire.SessionPhase, message string) {
+func (h *statusHome) session(key string, state session.SessionPhase, message string) {
 	runtime, start := "orca", "work:"+key
 	h.book.Apply(session.Patch{ID: "t:" + key, Source: session.FromHook, Runtime: &runtime, Key: &start, State: &state, LastMessage: &message})
 }
@@ -134,11 +134,11 @@ func (h *statusHome) calls(want int) {
 	}
 }
 
-func (h *statusHome) decide(actor wire.ActorType) {
+func (h *statusHome) decide(actor event.ActorType) {
 	h.t.Helper()
 	time.Sleep(time.Second)
 	now := h.Now()
-	if _, err := h.rows.Append(context.Background(), []wire.EventDraft{{ID: "test:" + string(actor), At: now, Kind: wire.KindQuestionAnswered,
+	if _, err := h.rows.Append(context.Background(), []event.Draft{{ID: "test:" + string(actor), At: now, Kind: session.KindQuestionAnswered,
 		Item: "A-1", ActorType: actor, Actor: "x", Via: "app", Machine: "mbp", Summary: "Answered the question"}}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestStatus(t *testing.T) {
 			h.reply = func(string) string { return "```json\n" + `{"state":"Done","headline":"Shipped."}` + "\n```" }
 			var got []string
 			h.job.WithHooks(aijobs.Hooks{Release: func(key string) { got = append(got, key) }})
-			h.session("A-1", wire.PhaseWorking, "")
+			h.session("A-1", session.PhaseWorking, "")
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error)
 			go func() { done <- h.job.Run(ctx) }()
@@ -172,7 +172,7 @@ func TestStatus(t *testing.T) {
 		run  func(t *testing.T, h *statusHome)
 	}{
 		{name: "a turn end writes one record, the same message has no second call, also after a restart", run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
 			h.live(5 * time.Minute)
 			h.calls(1)
 			r := h.record()
@@ -192,17 +192,17 @@ func TestStatus(t *testing.T) {
 			}
 			h.live(5 * time.Minute)
 			h.calls(1)
-			h.session("A-1", wire.PhaseWaiting, "Another message.")
+			h.session("A-1", session.PhaseWaiting, "Another message.")
 			h.live(time.Minute)
 			h.calls(2)
 		}},
 		{name: "a decision of a person after the status gives one call", run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseWaiting, asks)
+			h.session("A-1", session.PhaseWaiting, asks)
 			h.live(time.Minute)
-			h.decide(wire.ActorAgent)
+			h.decide(event.ActorAgent)
 			h.live(time.Minute)
 			h.calls(1)
-			h.decide(wire.ActorHuman)
+			h.decide(event.ActorHuman)
 			h.live(5 * time.Minute)
 			h.calls(2)
 			if r := h.record(); r.Trigger != "decision" || r.Phase != "needsInput" || h.count("Answered the question") != 1 {
@@ -210,7 +210,7 @@ func TestStatus(t *testing.T) {
 			}
 		}},
 		{name: "a quiet screen gives one call", run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseWorking, "")
+			h.session("A-1", session.PhaseWorking, "")
 			h.live(10*time.Minute + 30*time.Second)
 			h.calls(0)
 			h.live(30 * time.Minute)
@@ -226,23 +226,23 @@ func TestStatus(t *testing.T) {
 		{name: "a screen that changes gives none", run: func(t *testing.T, h *statusHome) {
 			n := 0
 			h.screen = func() []string { n++; return []string{"line " + strconv.Itoa(n)} }
-			h.session("A-1", wire.PhaseWorking, "")
+			h.session("A-1", session.PhaseWorking, "")
 			h.live(30 * time.Minute)
 			h.calls(0)
 		}},
 		{name: "a limited session has none", run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseLimited, asks)
+			h.session("A-1", session.PhaseLimited, asks)
 			h.live(30 * time.Minute)
 			h.calls(0)
 		}},
 		{name: "a done item has none", run: func(t *testing.T, h *statusHome) {
-			h.session("A-2", wire.PhaseDone, asks)
+			h.session("A-2", session.PhaseDone, asks)
 			h.live(30 * time.Minute)
 			h.calls(0)
 		}},
 		{name: "no status with AI mode off", run: func(t *testing.T, h *statusHome) {
 			h.edit(settings.Agents, map[string]any{"aiMode": "off"})
-			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
 			h.live(30 * time.Minute)
 			h.calls(0)
 			if _, err := h.job.Read(context.Background(), "A-1"); err == nil || !strings.Contains(err.Error(), "needs AI") {
@@ -251,18 +251,18 @@ func TestStatus(t *testing.T) {
 		}},
 		{name: "a client daemon has none", run: func(t *testing.T, h *statusHome) {
 			h.owns = false
-			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
 			h.live(30 * time.Minute)
 			h.calls(0)
 		}},
 		{name: "call 201 of the day does not start", used: 200, run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
 			h.live(30 * time.Minute)
 			h.calls(0)
 		}},
 		{name: "a failed history read gives a partial status from the screen", run: func(t *testing.T, h *statusHome) {
 			h.history = errors.New("no transcript")
-			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
 			h.live(time.Minute)
 			if r := h.record(); r.Partial != "The history read failed: no transcript" || r.Read != "Read the screen and the description" ||
 				h.count("The tests run.") != 1 {
@@ -270,8 +270,8 @@ func TestStatus(t *testing.T) {
 			}
 		}},
 		{name: "a refresh keeps the ticks of the same steps and the snooze of the same message", run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseDone, asks)
-			h.session("A-2", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
+			h.session("A-2", session.PhaseDone, asks)
 			h.live(time.Minute)
 			until := h.Now().Add(time.Hour).UTC().Truncate(time.Second)
 			r := h.record()
@@ -291,7 +291,7 @@ func TestStatus(t *testing.T) {
 				got.SnoozedUntil == nil || !got.SnoozedUntil.Equal(until) {
 				t.Fatalf("%+v", got)
 			}
-			h.session("A-1", wire.PhaseWorking, "Another message.")
+			h.session("A-1", session.PhaseWorking, "Another message.")
 			if got := refresh(`{"all":true}`); got.Phase != "working" || !reflect.DeepEqual(got.Ticks, r.Ticks) || got.SnoozedUntil != nil {
 				t.Fatalf("%+v", got)
 			}
@@ -301,7 +301,7 @@ func TestStatus(t *testing.T) {
 			}
 		}},
 		{name: "a decision of the user during the read stays", run: func(t *testing.T, h *statusHome) {
-			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-1", session.PhaseDone, asks)
 			h.live(time.Minute)
 			h.hold = make(chan struct{})
 			done := make(chan aijobs.Record)
@@ -331,7 +331,7 @@ func TestStatus(t *testing.T) {
 func TestStatusReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newStatusHome(t, 0)
-		h.session("A-1", wire.PhaseDone, asks)
+		h.session("A-1", session.PhaseDone, asks)
 		for _, tc := range []struct{ reply, state string }{
 			{reply: `Here it is: {"state":"STUCK","needsYou":[{"text":""},7]} Done.`, state: "stuck"},
 			{reply: `{"state":"maybe"}`},
@@ -354,7 +354,7 @@ func TestStatusReply(t *testing.T) {
 
 // The fixture holds the field names that the app reads.
 func TestRecordFixture(t *testing.T) {
-	b, err := os.ReadFile("../contract/fixtures/session-status/blocked.json")
+	b, err := os.ReadFile("../../../contract/fixtures/session-status/blocked.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestMessageHash(t *testing.T) {
 		h := newStatusHome(t, 0)
 		for message, want := range map[string]string{"": "cbf29ce484222325", asks: asksHash,
 			"Fertig: café déjà vu 🚀": "57c29d9c98784b0b"} {
-			h.session("A-1", wire.PhaseDone, message)
+			h.session("A-1", session.PhaseDone, message)
 			if r, err := h.job.Read(context.Background(), "A-1"); err != nil || r.Message != want {
 				t.Errorf("%q: %s %v", message, r.Message, err)
 			}

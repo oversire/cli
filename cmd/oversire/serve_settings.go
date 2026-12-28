@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -33,7 +34,7 @@ import (
 
 // homeSettings keeps the settings book of this machine (OVERSIRE-1253).
 type homeSettings struct {
-	c      *cli
+	log    *slog.Logger
 	book   *settings.Book
 	keeper *fleet.Keeper
 	// serve sets these parts before the daemon runs.
@@ -42,23 +43,23 @@ type homeSettings struct {
 }
 
 // openSettings opens the book. A new book takes the values that the app has on this machine.
-func (c *cli) openSettings(machine string, rows settings.Rows, keeper *fleet.Keeper) *homeSettings {
-	book, err := settings.Open(settings.Options{Path: c.paths.Settings(), Machine: machine, Rows: rows,
-		Peers: peer.New(http.DefaultClient), Log: c.log})
+func (dm *daemon) openSettings(machine string, rows settings.Rows, keeper *fleet.Keeper) *homeSettings {
+	book, err := settings.Open(settings.Options{Path: dm.paths.Settings(), Machine: machine, Rows: rows,
+		Peers: peer.New(http.DefaultClient), Log: dm.log})
 	if err != nil {
-		c.log.Warn("settings: the daemon keeps the file and refuses each change", "err", err)
+		dm.log.Warn("settings: the daemon keeps the file and refuses each change", "err", err)
 	}
-	h := &homeSettings{c: c, book: book, keeper: keeper}
+	h := &homeSettings{log: dm.log, book: book, keeper: keeper}
 	// A daemon with a home override (a test or a second daemon) does not read the config of the app.
 	app := ""
 	if config.Home() == "" {
-		app = filepath.Join(filepath.Dir(c.paths.Dir), "config.json")
+		app = filepath.Join(filepath.Dir(dm.paths.Dir), "config.json")
 	}
 	if err := book.ImportEngine(app); err != nil {
-		c.log.Warn("settings: import the AI engine", "err", err)
+		dm.log.Warn("settings: import the AI engine", "err", err)
 	}
 	if err := book.ImportNotices(app); err != nil {
-		c.log.Warn("settings: import the notification settings", "err", err)
+		dm.log.Warn("settings: import the notification settings", "err", err)
 	}
 	return h
 }
@@ -66,7 +67,7 @@ func (c *cli) openSettings(machine string, rows settings.Rows, keeper *fleet.Kee
 // openCatalog makes the catalog book.
 func (h *homeSettings) openCatalog(path string, put func(context.Context, json.RawMessage) error) *catalog.Book {
 	return catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book,
-		Capabilities: provider.Capabilities, Put: put, Log: h.c.log})
+		Capabilities: provider.Capabilities, Put: put, Log: h.log})
 }
 
 // changed tells the readers of the docs that the home has other settings or accounts, while the daemon owns.
@@ -133,7 +134,7 @@ func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog,
 			added = append(added, rt.Agent)
 			views, err := shared.List()
 			if err != nil {
-				h.c.log.Warn("settings: list the shared agents", "err", err)
+				h.log.Warn("settings: list the shared agents", "err", err)
 			}
 			for _, v := range views {
 				added = append(added, v.Def.Name)
@@ -171,7 +172,7 @@ func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog,
 		Accounts: func() []webserver.AccountLabel {
 			views, err := defs.List()
 			if err != nil {
-				h.c.log.Warn("settings: list the agent accounts", "err", err)
+				h.log.Warn("settings: list the agent accounts", "err", err)
 			}
 			var out []webserver.AccountLabel
 			for _, v := range views {
@@ -225,7 +226,7 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *fleet.Syncer)
 			}
 		}
 		if err := svc.SetTargets(targets); err != nil {
-			h.c.log.Warn("settings: keep the artifact targets", "err", err)
+			h.log.Warn("settings: keep the artifact targets", "err", err)
 		}
 		changed()
 	}
@@ -238,15 +239,15 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *fleet.Syncer)
 }
 
 // buildSettings builds the settings of the home.
-func (c *cli) buildSettings(ctx context.Context, p *parts) error {
+func (dm *daemon) buildSettings(ctx context.Context, p *parts) error {
 	cfg, capt, keeper := p.cfg, p.capt, p.keeper
-	prefs := c.openSettings(cfg.Machine(), capt, keeper)
+	prefs := dm.openSettings(cfg.Machine(), capt, keeper)
 	p.prefs = prefs
 	return nil
 }
 
 // buildCatalog builds the catalog of the home.
-func (c *cli) buildCatalog(ctx context.Context, p *parts) error {
+func (dm *daemon) buildCatalog(ctx context.Context, p *parts) error {
 	data, keeper, prefs, acts, feed, planMoved := p.data, p.keeper, p.prefs, p.acts, p.feed, p.planMoved
 	p.cat = prefs.openCatalog(filepath.Join(data, "catalog.json"), func(ctx context.Context, body json.RawMessage) error {
 		if !keeper.Owns() {
@@ -261,7 +262,7 @@ func (c *cli) buildCatalog(ctx context.Context, p *parts) error {
 }
 
 // watchSettings adds the watcher that sends a change of the settings to the parts.
-func (c *cli) watchSettings(ctx context.Context, p *parts) error {
+func (dm *daemon) watchSettings(ctx context.Context, p *parts) error {
 	prefs, planMoved := p.prefs, p.planMoved
 	prefs.book.Watch(func(s []settings.Section) {
 		prefs.changed()

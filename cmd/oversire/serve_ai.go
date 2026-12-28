@@ -68,13 +68,13 @@ type aiServe struct {
 
 // serveAI adds the AI engine, its actions and its route. It gives the cause job of a failed run, and what the
 // other jobs of the daemon need.
-func (c *cli) serveAI(ctx context.Context, d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
+func (dm *daemon) serveAI(ctx context.Context, d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	client := ai.New(ctx, ai.Options{
 		DB: d.db, Settings: d.settings,
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
 		// A redirect can take the key to another host.
 		Key:   aiapi.New(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}),
-		Start: d.probe, Limits: d.accounts, Usage: aiSpend{rows: d.rows, machine: d.machine}, Machine: d.machine, Now: time.Now, Log: c.log,
+		Start: d.probe, Limits: d.accounts, Usage: aiSpend{rows: d.rows, machine: d.machine}, Machine: d.machine, Now: time.Now, Log: dm.log,
 		Secrets: func() []string {
 			var out []string
 			for _, r := range d.tokens.List() {
@@ -97,7 +97,7 @@ func (c *cli) serveAI(ctx context.Context, d aiServe) (*ai.Client, ci.Causer, ai
 	d.srv.Handle(webserver.AIRoutes(client, d.machine)...)
 	out := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
 	return client, ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
-		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: c.log}
+		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: dm.log}
 }
 
 // aiSpend writes the cost of a call with the AI key as a usage row (ai.Usage).
@@ -130,13 +130,13 @@ type jobsServe struct {
 }
 
 // serveJobs adds the jobs of the daemon and their actions. The keeper runs both.
-func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.Status) {
+func (dm *daemon) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.Status) {
 	lanes := fleet.NewCollection[struct{ Entries []json.RawMessage }](d.oplog, "queue-lanes", d.device)
 	facts := aijobs.Facts{
 		Runs: func(since time.Time) []ci.HistoryRun {
 			runs, err := d.ci.History(ci.HistoryQuery{Since: since})
 			if err != nil {
-				c.log.Warn("ai: digest: runs", "err", err)
+				dm.log.Warn("ai: digest: runs", "err", err)
 			}
 			return runs
 		},
@@ -144,7 +144,7 @@ func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.
 		Queued: func() (n int) {
 			all, err := lanes.All()
 			if err != nil {
-				c.log.Warn("ai: digest: queue", "err", err)
+				dm.log.Warn("ai: digest: queue", "err", err)
 			}
 			for _, l := range all {
 				n += len(l.Entries)
@@ -154,7 +154,7 @@ func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.
 		Intake: func() (n int) {
 			refs, err := d.feed.ProjectRefs()
 			if err != nil {
-				c.log.Warn("ai: digest: intake", "err", err)
+				dm.log.Warn("ai: digest: intake", "err", err)
 			}
 			for _, ref := range refs {
 				p, _ := d.feed.Snapshot(ref.StoreKey())
@@ -357,11 +357,11 @@ func (f commitFiles) CommitFiles(ctx context.Context, repo, sha string) ([]strin
 }
 
 // buildAI builds the AI engine.
-func (c *cli) buildAI(ctx context.Context, p *parts) error {
+func (dm *daemon) buildAI(ctx context.Context, p *parts) error {
 	cfg, data, probe, rows, goos, oplog := p.cfg, p.data, p.probe, p.rows, p.goos, p.oplog
 	accLedger, device, keeper, prefs, srv, acts := p.accLedger, p.device, p.keeper, p.prefs, p.srv, p.acts
 	vendorAccounts, ciLogs := p.vendorAccounts, p.ciLogs
-	aiClient, cause, jobOptions := c.serveAI(ctx, aiServe{data: data, goos: goos, db: p.dbs.core, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+	aiClient, cause, jobOptions := dm.serveAI(ctx, aiServe{data: data, goos: goos, db: p.dbs.core, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: p.poller, jobs: p.ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
 	acts.Add(work.NewDrafts(p.board, jobOptions.AI).Actions()...)
@@ -370,18 +370,18 @@ func (c *cli) buildAI(ctx context.Context, p *parts) error {
 }
 
 // buildJobs builds the AI jobs.
-func (c *cli) buildJobs(ctx context.Context, p *parts) error {
+func (dm *daemon) buildJobs(ctx context.Context, p *parts) error {
 	cfg, pageSignals, reg, book, rows, ciFwd := p.cfg, p.pageSignals, p.reg, p.book, p.rows, p.ciFwd
 	oplog, store, device, prefs, ciBook, srv := p.oplog, p.store, p.device, p.prefs, p.ciBook, p.srv
 	acts, feed, starts, plan, findings, jobOptions := p.acts, p.feed, p.starts, p.plan, p.findings, p.jobOptions
 	explainer := p.explainer
 	findingNotify := func(checks.VerifyFinding) { pageSignals.Changed(webserver.SignalFindings) }
-	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
+	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: dm.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: p.board, rows: rows}
 	srv.Handle(webserver.DigestRoutes(jobOptions, ciFwd.Wrap)...)
 	var status *aijobs.Status
-	p.jobs, status = c.serveJobs(jobOptions, jobsRead)
+	p.jobs, status = dm.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: p.works.Release})
 	p.findingNotify, p.jobsRead, p.status = findingNotify, jobsRead, status
 	return nil
