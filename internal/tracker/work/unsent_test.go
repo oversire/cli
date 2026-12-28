@@ -411,12 +411,12 @@ func TestUnsentNoAnswer(t *testing.T) {
 		d.does("item.setStatus", args{"key": "FAKE-3", "status": "progress"}, noAnswer)
 
 		start = time.Now()
-		v, row := d.view("FAKE-2"), d.listed("FAKE-2")
+		d.view("FAKE-2")
 		if waited := time.Since(start); waited != 2*time.Second {
 			t.Errorf("the read waited %s", waited)
 		}
 		time.Sleep(30 * time.Second) // the try ends
-		v, row = d.view("FAKE-2"), d.listed("FAKE-2")
+		v, row := d.view("FAKE-2"), d.listed("FAKE-2")
 		for name, got := range map[string]work.ItemRow{"item.get": v.ItemRow, "item.list": row} {
 			u := got.Unsent
 			if got.Status != "In Progress" || got.Priority != "High" || !slices.Equal(got.Labels, []string{"api", "web"}) ||
