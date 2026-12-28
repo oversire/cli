@@ -1,27 +1,22 @@
 package artifact
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
-
-// errOldBook says that the records file is still the v1 book of the old daemon. NewService
-// migrates it before it opens the book.
-var errOldBook = errors.New("the artifact book is still in the v1 format")
 
 // Record is one artifact of the book: the versions, the target, the copies, the ticket links,
 // the systems that its draft holds, the stable link token, the link to one agent session and
@@ -115,41 +110,33 @@ type ClaudeOffer struct {
 	Static      bool           `json:"static,omitempty"`
 }
 
-// bookFile is the JSON shape of the records file: v2 has the version and the records by id.
+// bookFile is the JSON shape of the old records file: v2 has the version and the records by id.
 type bookFile struct {
 	V       int               `json:"v"`
 	Records map[string]Record `json:"records"`
 }
 
-// Book is the records of the artifacts of a daemon, in one JSON file.
+// Book is the records of the artifacts of a daemon: in memory, with one document of core.db for each artifact.
 type Book struct {
+	db      *store.DB
+	docs    *store.Docs
 	mu      sync.Mutex
-	path    string
 	records map[string]Record
 }
 
-// OpenBook reads the book at path. A missing file is an empty book. A v1 file (a bare map)
-// gives errOldBook: the caller migrates it first.
-func OpenBook(path string) (*Book, error) {
-	b := &Book{path: path, records: map[string]Record{}}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return b, nil
-	}
+// OpenBook reads the book of db. MoveState made its tables.
+func OpenBook(db *store.DB) (*Book, error) {
+	b := &Book{db: db, docs: db.Docs(recordsKind), records: map[string]Record{}}
+	list, err := b.docs.All(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	var file bookFile
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if file.V == 0 {
-		// A bare map is the v1 book. The migration reads it and writes the v2 file.
-		return nil, errOldBook
-	}
-	b.records = file.Records
-	if b.records == nil {
-		b.records = map[string]Record{}
+	for _, d := range list {
+		var r Record
+		if err := json.Unmarshal(d.Body, &r); err != nil {
+			return nil, fmt.Errorf("artifact: the record %s: %w", d.ID, err)
+		}
+		b.records[d.ID] = r
 	}
 	return b, nil
 }
@@ -182,22 +169,12 @@ func (b *Book) Resolve(ref string) (Record, bool) {
 	return b.ByName(ref)
 }
 
-// Put keeps a record and writes the book through a temp file and a rename.
+// Put keeps a record and writes its document. It writes no other record.
 func (b *Book) Put(r Record) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.records == nil {
-		b.records = map[string]Record{}
-	}
 	b.records[r.ID] = r
-	return b.save()
-}
-
-// Save writes the records that the caller changed, through a temp file and a rename.
-func (b *Book) Save() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.save()
+	return putChanged(b.db, b.docs, r.ID, r)
 }
 
 // IDs gives the set of the ids of the book, for NewID.
@@ -209,14 +186,6 @@ func (b *Book) IDs() map[string]bool {
 		out[id] = true
 	}
 	return out
-}
-
-func (b *Book) save() error {
-	raw, err := json.MarshalIndent(bookFile{V: 2, Records: b.records}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return config.WriteFile(b.path, raw, 0o600)
 }
 
 // Filter selects the rows of List.

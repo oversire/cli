@@ -27,21 +27,10 @@ var cta = artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "cta-start", T
 // review is the artifact of the store tests.
 const review = "ui-preview-7k2q"
 
-// openComments opens a comment store under root. It closes at the end of the test.
-func openComments(t *testing.T, root string) *artifact.CommentStore {
-	t.Helper()
-	c, err := artifact.OpenCommentStore(root, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
-	return c
-}
-
-// commentStore opens a comment store in a temporary folder.
+// commentStore gives a comment store on a new core.db.
 func commentStore(t *testing.T) *artifact.CommentStore {
 	t.Helper()
-	return openComments(t, t.TempDir())
+	return artifact.NewCommentStore(openState(t, t.TempDir()), nil, nil)
 }
 
 // writeComment keeps a pending comment of a person on v1 of the artifact id.
@@ -65,10 +54,10 @@ func listComments(t *testing.T, c *artifact.CommentStore, id string) []artifacts
 }
 
 // TestCommentStorePending: a person writes a pending comment and an agent an open one, each with
-// its author. The file keeps them, so a new store reads them.
+// its author. The database keeps them, so a new store reads them.
 func TestCommentStorePending(t *testing.T) {
-	root := t.TempDir()
-	c := openComments(t, root)
+	db := openState(t, t.TempDir())
+	c := artifact.NewCommentStore(db, nil, nil)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
@@ -89,8 +78,8 @@ func TestCommentStorePending(t *testing.T) {
 			}
 		})
 	}
-	// A new store reads the file, with the times to the millisecond.
-	again := openComments(t, root)
+	// A new store reads the tables, with the times to the millisecond.
+	again := artifact.NewCommentStore(db, nil, nil)
 	first, _ := c.Get(ctx, "c1")
 	got, err := again.Get(ctx, "c1")
 	if err != nil || got.Text != first.Text || got.State != artifacts.CommentPending || !got.CreatedAt.Equal(first.CreatedAt.Truncate(time.Millisecond)) || c.Count(review) != 1 {
@@ -182,11 +171,7 @@ func TestCommentStoreSubmit(t *testing.T) {
 func TestClaimCompareAndSet(t *testing.T) {
 	at := time.Date(2026, 12, 21, 12, 31, 5, 0, time.UTC)
 	var changes []artifact.CommentChange
-	c, err := artifact.OpenCommentStore(t.TempDir(), func() time.Time { return at }, func(ch artifact.CommentChange) { changes = append(changes, ch) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
+	c := artifact.NewCommentStore(openState(t, t.TempDir()), func() time.Time { return at }, func(ch artifact.CommentChange) { changes = append(changes, ch) })
 	ctx := context.Background()
 	writeComment(t, c, review, "One")
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
@@ -298,10 +283,13 @@ func TestStoreBatches(t *testing.T) {
 }
 
 // TestStoreAddsColumns: a file of the first store has no column of the delivery and no column of the crop. It
-// opens, gets the columns, its batches are queued and its comments have no crop. A second open changes nothing.
+// copies, its batches are queued and its comments have no crop.
 func TestStoreAddsColumns(t *testing.T) {
-	root := t.TempDir()
-	old, err := sql.Open("sqlite", filepath.Join(root, "comments.db"))
+	data := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(data, "artifacts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(data, "artifacts", "comments.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,16 +306,13 @@ func TestStoreAddsColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		c := openComments(t, root)
-		b, err := c.Batch(context.Background(), "b1")
-		if err != nil || b.ArtifactID != review || b.Delivery == nil || b.Delivery.State != artifacts.DeliveryQueued || b.Delivery.Label != "" {
-			t.Fatalf("batch %+v %v", b, err)
-		}
-		if com, err := c.Get(context.Background(), "c1"); err != nil || com.Text != "Old" || com.Crop != nil {
-			t.Fatalf("comment %+v %v", com, err)
-		}
-		c.Close()
+	c := artifact.NewCommentStore(openState(t, data), nil, nil)
+	b, err := c.Batch(context.Background(), "b1")
+	if err != nil || b.ArtifactID != review || b.Delivery == nil || b.Delivery.State != artifacts.DeliveryQueued || b.Delivery.Label != "" {
+		t.Fatalf("batch %+v %v", b, err)
+	}
+	if com, err := c.Get(context.Background(), "c1"); err != nil || com.Text != "Old" || com.Crop != nil {
+		t.Fatalf("comment %+v %v", com, err)
 	}
 }
 
@@ -435,12 +420,15 @@ func TestCommentStoreLimits(t *testing.T) {
 	}
 }
 
-// TestCommentStoreImportJSON: the file of the old store moves into the store one time. Open and
-// sent become open, and a reply points at the new id of its root. The file is renamed. A file
-// that does not decode stays, and gives an error.
+// TestCommentStoreImportJSON: the file of the first store moves into the store one time. Open and
+// sent become open, and a reply points at the new id of its root. A file that does not decode stays,
+// and the daemon starts. The next start copies it when a person repaired it.
 func TestCommentStoreImportJSON(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "comments.json")
+	data := t.TempDir()
+	path := filepath.Join(data, "artifacts", "comments.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	com := func(id, state string) artifacts.Comment {
 		return artifacts.Comment{ID: id, ArtifactID: review, Version: 1, Anchor: cta, AuthorKind: artifacts.AuthorUser, Author: "you", State: artifacts.CommentState(state), Revision: 1, CreatedAt: at, UpdatedAt: at}
@@ -458,10 +446,8 @@ func TestCommentStoreImportJSON(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := openComments(t, root)
-	if n, err := c.ImportJSON(path); err != nil || n != 5 {
-		t.Fatalf("%d %v", n, err)
-	}
+	db := openState(t, data)
+	c := artifact.NewCommentStore(db, nil, nil)
 	// The comments of aaa-1111 come first, so the ids of the review move by one.
 	list := listComments(t, c, review)
 	if len(list) != 4 || list[0].ID != "c2" || list[0].Text != "First" || list[0].State != artifacts.CommentOpen || !list[0].CreatedAt.Equal(at) ||
@@ -469,29 +455,31 @@ func TestCommentStoreImportJSON(t *testing.T) {
 		list[2].ID != "c4" || list[2].State != artifacts.CommentResolved || list[3].ID != "c5" || list[3].ParentID != "c4" || c.Count(review) != 3 {
 		t.Fatalf("%+v count %d", list, c.Count(review))
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("the old file stays: %v", err)
+	if got := listComments(t, c, "aaa-1111"); len(got) != 1 || got[0].ID != "c1" || got[0].Text != "Other artifact" {
+		t.Fatalf("%+v", got)
 	}
-	if _, err := os.Stat(path + ".imported"); err != nil {
-		t.Errorf("the renamed file is not there: %v", err)
+	if kept, err := os.ReadFile(path); err != nil || string(kept) != string(raw) {
+		t.Errorf("the old file changed: %v", err)
 	}
-	if n, err := c.ImportJSON(path); err != nil || n != 0 {
-		t.Errorf("the second import gave %d %v", n, err)
+	if err := artifact.MoveState(context.Background(), data, db); err != nil || len(listComments(t, c, review)) != 4 {
+		t.Errorf("the second start copied again: %v", err)
 	}
-	// A file that does not decode stays, and gives an error. A missing file imports 0.
-	bad := filepath.Join(t.TempDir(), "comments.json")
-	if err := os.WriteFile(bad, []byte("{bad"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	other2 := openComments(t, t.TempDir())
-	if n, err := other2.ImportJSON(bad); err == nil || n != 0 {
-		t.Errorf("a bad file gave %d %v", n, err)
+	broken := openState(t, data)
+	fixed := artifact.NewCommentStore(broken, nil, nil)
+	if got := listComments(t, fixed, review); len(got) != 0 {
+		t.Errorf("a bad file gave %+v", got)
 	}
-	if _, err := os.Stat(bad); err != nil {
+	if kept, err := os.ReadFile(path); err != nil || string(kept) != "{bad" {
 		t.Errorf("the bad file is gone: %v", err)
 	}
-	if n, err := other2.ImportJSON(filepath.Join(t.TempDir(), "comments.json")); err != nil || n != 0 {
-		t.Errorf("a missing file gave %d %v", n, err)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := artifact.MoveState(context.Background(), data, broken); err != nil || len(listComments(t, fixed, review)) != 4 {
+		t.Errorf("the repaired file: %v %+v", err, listComments(t, fixed, review))
 	}
 }
 
@@ -587,11 +575,7 @@ func TestCommentStoreAnchored(t *testing.T) {
 // list by version keeps the order of the ids. The list of the bridge takes the version of the page.
 func TestCommentsListAllVersions(t *testing.T) {
 	n := 0
-	c, err := artifact.OpenCommentStore(t.TempDir(), func() time.Time { n++; return time.Unix(int64(n), 0).UTC() }, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
+	c := artifact.NewCommentStore(openState(t, t.TempDir()), func() time.Time { n++; return time.Unix(int64(n), 0).UTC() }, nil)
 	ctx := context.Background()
 	a := agentThread(t, c, review, 1, elementWith("a", "Alpha"))
 	b := agentThread(t, c, review, 1, elementWith("b", "Alpha"))

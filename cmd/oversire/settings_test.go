@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
@@ -94,16 +95,20 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	}).Actions()...)
 	appDaemon(t, c, acts.Routes()...)
 
-	comments, err := artifact.OpenCommentStore(dir, nil, func(artifact.CommentChange) {})
+	db, err := corestore.Open(context.Background(), filepath.Join(dir, "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = comments.Close() })
+	t.Cleanup(func() { _ = db.Close() })
+	if err := artifact.MoveState(context.Background(), dir, db); err != nil {
+		t.Fatal(err)
+	}
+	comments := artifact.NewCommentStore(db, nil, func(artifact.CommentChange) {})
 	host, drafts, err := artifact.NewHost(dir, artifact.HostParts{Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := artifact.NewService(artifact.Deps{Root: dir, Machine: "mbp", Store: drafts, Host: host, Comments: comments})
+	svc, err := artifact.NewService(artifact.Deps{DB: db, Root: dir, Machine: "mbp", Store: drafts, Host: host, Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}

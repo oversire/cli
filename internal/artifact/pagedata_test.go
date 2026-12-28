@@ -16,6 +16,8 @@ import (
 	"time"
 
 	artifacts "github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // pngBytes is the head of a PNG file.
@@ -28,11 +30,18 @@ var pngB64 = base64.StdEncoding.EncodeToString(pngBytes)
 func openPageData(t *testing.T) *PageData {
 	t.Helper()
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	d, err := OpenPageData(t.TempDir(), func() time.Time { return now })
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.Close() })
+	t.Cleanup(func() { _ = db.Close() })
+	if err := MoveState(context.Background(), t.TempDir(), db); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewPageData(db, t.TempDir(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
 	return d
 }
 
@@ -241,7 +250,7 @@ func TestDBDelete(t *testing.T) {
 	// The usage follows the delete.
 	var docs int
 	var bytes int64
-	if err := d.db.QueryRow(`SELECT docs, bytes FROM usage WHERE artifact = 'checklist'`).Scan(&docs, &bytes); err != nil || docs != 0 || bytes != 0 {
+	if err := d.db.Read(context.Background()).QueryRow(`SELECT docs, bytes FROM artifact_usage WHERE artifact = 'checklist'`).Scan(&docs, &bytes); err != nil || docs != 0 || bytes != 0 {
 		t.Fatalf("the usage is %d docs and %d bytes, %v", docs, bytes, err)
 	}
 }
@@ -254,20 +263,17 @@ func TestDBLimits(t *testing.T) {
 	call(t, d, p, putDoc("notes", "full", string(pad(MaxDocBytes-10)), nil))
 	wantCode(t, refuse(t, d, p, putDoc("notes", "big", string(pad(MaxDocBytes-9)), nil)), artifacts.CodeTooLarge)
 	// The 10,001st document is too large.
-	tx, err := d.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range MaxDocs - 1 {
-		if _, err := tx.Exec(`INSERT INTO docs (artifact, collection, viewer, key, doc, revision, updated_at) VALUES ('checklist', 'notes', '', ?, ?, 1, 0)`,
-			"k"+strconv.Itoa(i), []byte(`{}`)); err != nil {
-			t.Fatal(err)
+	if err := d.db.Tx(context.Background(), func(tx *store.Tx) error {
+		ctx := context.Background()
+		for i := range MaxDocs - 1 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO artifact_docs (artifact, collection, viewer, key, doc, revision, updated_at) VALUES ('checklist', 'notes', '', ?, ?, 1, 0)`,
+				"k"+strconv.Itoa(i), []byte(`{}`)); err != nil {
+				return err
+			}
 		}
-	}
-	if _, err := tx.Exec(`UPDATE usage SET docs = ? WHERE artifact = 'checklist'`, MaxDocs); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
+		_, err := tx.ExecContext(ctx, `UPDATE artifact_usage SET docs = ? WHERE artifact = 'checklist'`, MaxDocs)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	wantCode(t, refuse(t, d, p, putDoc("notes", "more", `{}`, nil)), artifacts.CodeTooLarge)
@@ -276,7 +282,7 @@ func TestDBLimits(t *testing.T) {
 		t.Fatalf("the replace gave %+v", rec)
 	}
 	// The documents of the artifact are at most 16 MiB.
-	if _, err := d.db.Exec(`UPDATE usage SET bytes = ? WHERE artifact = 'checklist'`, MaxPageDataBytes); err != nil {
+	if _, err := d.db.ExecContext(context.Background(), `UPDATE artifact_usage SET bytes = ? WHERE artifact = 'checklist'`, MaxPageDataBytes); err != nil {
 		t.Fatal(err)
 	}
 	wantCode(t, refuse(t, d, p, putDoc("notes", "k1", `{"a":12}`, nil)), artifacts.CodeTooLarge)
