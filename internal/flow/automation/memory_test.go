@@ -23,12 +23,18 @@ func oldData(t *testing.T) (data string, db *store.DB, write func(job, body stri
 	t.Cleanup(func() { _ = db.Close() })
 	return data, db, func(job, body string) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Join(data, "automation"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(data, "automation", job+".json"), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeMemoryFile(t, data, job, body)
+	}
+}
+
+// writeMemoryFile writes the memory file of a job as an old daemon did.
+func writeMemoryFile(t *testing.T, data, job, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(data, "automation"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "automation", job+".json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
