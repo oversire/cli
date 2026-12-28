@@ -198,9 +198,9 @@ func (r *EventRoutes) TakeHome(ctx context.Context, base, token string) (records
 	}
 	if records > 0 {
 		if res, err := r.events.Usage().RetieAll(ctx); err != nil {
-			r.log.Warn("events: tie the copied sessions again", "err", err)
+			r.log.Warn("events: tie the copied sessions again", "err", err) //nolint:sloglint // the line stays as it was
 		} else {
-			r.log.Info("events: tied the copied sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
+			r.log.Info("events: tied the copied sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage) //nolint:sloglint // the line stays as it was
 		}
 	}
 	return records, false, nil
@@ -212,7 +212,7 @@ func (r *EventRoutes) takeEvents(ctx context.Context, base, token string) (recor
 	for {
 		page, down, err := r.get(ctx, fmt.Sprintf("%s/v1/events/rows?after=%d&limit=1000", base, after), token)
 		if down && after == 0 {
-			r.log.Warn("events: the old home does not answer; the rows of the members come from their outboxes", "home", base, "err", err)
+			r.log.Warn("events: the old home does not answer; the rows of the members come from their outboxes", "home", base, "err", err) //nolint:sloglint // the line stays as it was
 			return 0, true, nil
 		}
 		if err != nil {

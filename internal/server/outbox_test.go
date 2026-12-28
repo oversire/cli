@@ -1,3 +1,4 @@
+//nolint:errcheck // a test ignores a failed write; it sees what arrives
 package server_test
 
 import (

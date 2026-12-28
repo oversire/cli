@@ -42,7 +42,7 @@ func pageIDs(p event.EventPage) string {
 func TestResolver(t *testing.T) {
 	_, log := open(t)
 	ctx := context.Background()
-	log.SetLinks(ctx, []event.Link{{Item: "OVERSIRE-374", Parent: "OVERSIRE-371"}})
+	log.SetLinks(ctx, []event.Link{{Item: "OVERSIRE-374", Parent: "OVERSIRE-371"}}) //nolint:errcheck // the check of Fill sees it
 	r := event.NewResolver(log, func(run string) string {
 		if run == "r1" {
 			return "oversire-374"

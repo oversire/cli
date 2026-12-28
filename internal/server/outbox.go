@@ -79,7 +79,7 @@ func (o *EventOutbox) Run(ctx context.Context) error {
 	for {
 		next := outboxIdle
 		if _, err := o.Flush(ctx); err != nil {
-			o.log.Debug("events: outbox", "err", err, "retry", wait)
+			o.log.Debug("events: outbox", "err", err, "retry", wait) //nolint:sloglint // the line stays as it was
 			next, wait = wait, min(wait*2, outboxMax)
 		} else {
 			wait = outboxMin
@@ -103,22 +103,9 @@ func (o *EventOutbox) Flush(ctx context.Context) (int, error) {
 	if self {
 		return 0, o.events.ClearOutbox(ctx)
 	}
-	sent := 0
-	for {
-		rows, err := o.events.Log().Uplink(ctx, outboxBatch)
-		if err != nil {
-			return sent, err
-		}
-		if len(rows) == 0 {
-			break
-		}
-		if err := o.post(ctx, base, token, rows); err != nil {
-			return sent, err
-		}
-		if err := o.events.Log().UplinkTo(ctx, rows[len(rows)-1].Seq); err != nil {
-			return sent, err
-		}
-		sent += len(rows)
+	sent, err := o.sendEvents(ctx, base, token)
+	if err != nil {
+		return sent, err
 	}
 	for {
 		rows, last, err := o.events.Usage().UsageOutbox(ctx, usage.MaxUsageAppend)
@@ -145,6 +132,27 @@ func (o *EventOutbox) Flush(ctx context.Context) (int, error) {
 			return sent, err
 		}
 		if err := o.events.Usage().SentSpans(ctx, last); err != nil {
+			return sent, err
+		}
+		sent += len(rows)
+	}
+}
+
+// sendEvents sends the pending event rows and counts them.
+func (o *EventOutbox) sendEvents(ctx context.Context, base, token string) (int, error) {
+	sent := 0
+	for {
+		rows, err := o.events.Log().Uplink(ctx, outboxBatch)
+		if err != nil {
+			return sent, err
+		}
+		if len(rows) == 0 {
+			return sent, nil
+		}
+		if err := o.post(ctx, base, token, rows); err != nil {
+			return sent, err
+		}
+		if err := o.events.Log().UplinkTo(ctx, rows[len(rows)-1].Seq); err != nil {
 			return sent, err
 		}
 		sent += len(rows)

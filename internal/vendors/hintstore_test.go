@@ -60,7 +60,7 @@ func TestAppendDoesNotWaitForTheStore(t *testing.T) {
 	}
 	stopped := make(chan struct{})
 	go func() {
-		a.Run(ctx)
+		a.Run(ctx) //nolint:errcheck // Run returns nil
 		close(stopped)
 	}()
 	// Another transaction holds the writer of core.db.

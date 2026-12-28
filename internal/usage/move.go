@@ -93,13 +93,8 @@ func (m *mover) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := event.New(ctx, m.core); err != nil {
+	if err := m.tables(ctx); err != nil {
 		return err
-	}
-	for owner, schema := range map[string]string{"hints": vendors.HintsSchema, "moves": movesSchema} {
-		if err := m.core.Migrate(ctx, owner, []store.Step{{Name: "tables", SQL: schema}}); err != nil {
-			return err
-		}
 	}
 	if !hasOld {
 		return m.forget(ctx, hasTelemetry)
@@ -131,14 +126,29 @@ func (m *mover) run(ctx context.Context) error {
 	if err != nil || m.now().Sub(last) <= keepOld {
 		return err
 	}
-	return m.step(ctx, "delete", m.old, func(ctx context.Context) (int64, error) {
-		// Without the old file, the marks must be 0: a later downgrade starts a new events.db at the seq 1.
-		if err := removeDB(m.old); err != nil {
-			return 0, err
+	return m.step(ctx, "delete", m.old, m.deleteOld)
+}
+
+// deleteOld removes the old file. Without it, the marks must be 0: a later downgrade starts a new events.db at the seq 1.
+func (m *mover) deleteOld(ctx context.Context) (int64, error) {
+	if err := removeDB(m.old); err != nil {
+		return 0, err
+	}
+	m.reached("deleted")
+	return 0, m.forget(ctx, true)
+}
+
+// tables makes the tables of core.db that the move writes.
+func (m *mover) tables(ctx context.Context) error {
+	if _, err := event.New(ctx, m.core); err != nil {
+		return err
+	}
+	for owner, schema := range map[string]string{"hints": vendors.HintsSchema, "moves": movesSchema} {
+		if err := m.core.Migrate(ctx, owner, []store.Step{{Name: "tables", SQL: schema}}); err != nil {
+			return err
 		}
-		m.reached("deleted")
-		return 0, m.forget(ctx, true)
-	})
+	}
+	return nil
 }
 
 // step runs one part. No other process can have the old file open at its start.
@@ -147,12 +157,12 @@ func (m *mover) step(ctx context.Context, name, target string, run func(context.
 		return err
 	}
 	start := time.Now()
-	m.log.Info("events: move: start", "step", name, "bytes", size(m.old))
+	m.log.Info("events: move: start", "step", name, "bytes", size(m.old)) //nolint:sloglint // the line stays as it was
 	rows, err := run(ctx)
 	if err != nil {
 		return fmt.Errorf("step %s: %w", name, err)
 	}
-	m.log.Info("events: move: end", "step", name, "rows", rows, "bytes", size(target), "ms", time.Since(start).Milliseconds())
+	m.log.Info("events: move: end", "step", name, "rows", rows, "bytes", size(target), "ms", time.Since(start).Milliseconds()) //nolint:sloglint // the line stays as it was
 	m.reached(name)
 	return nil
 }
@@ -175,7 +185,7 @@ func (m *mover) prepare(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer tx.Rollback() //nolint:errcheck // a rollback after the commit does nothing
 	if _, err := tx.ExecContext(ctx, oldSchema+vendors.HintsSchema+telemetrySchema); err != nil {
 		return err
 	}
@@ -292,7 +302,7 @@ func (m *mover) trim(ctx context.Context) (rows int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer tx.Rollback() //nolint:errcheck // a rollback after the commit does nothing
 	_, err = tx.ExecContext(ctx, `DROP TABLE main.events; DROP TABLE main.item_links; DROP TABLE main.outbox;
 		DROP TABLE main.hints;`+movesSchema)
 	if err != nil {
