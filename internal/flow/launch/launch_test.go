@@ -112,7 +112,7 @@ func serve(t *testing.T, machine string, caller webserver.Caller) *daemon {
 	})
 	mux.HandleFunc("POST /v1/files", func(w http.ResponseWriter, req *http.Request) {
 		var body session.WorkspaceFiles
-		json.NewDecoder(req.Body).Decode(&body)
+		_ = json.NewDecoder(req.Body).Decode(&body) // a bad body shows in the recorded call
 		d.did("file %s %s", body.Files[0].Name, body.Files[0].Data)
 		webserver.WriteJSON(w, http.StatusOK, session.WorkspaceFilesResult{Paths: []string{"/up/" + body.Files[0].Name}})
 	})

@@ -110,7 +110,7 @@ func (Executor) Fill(_ context.Context, _ string, r session.LaunchRequest) (sess
 	return r, nil
 }
 
-func (Executor) Check(orders.WorkOrder) error { return errors.New("The allow list refuses the order.") }
+func (Executor) Check(orders.WorkOrder) error { return errors.New("the allow list refuses the order") }
 
 // Started is the result of the start number n.
 func (Executor) Started(n int) *session.WorkOrderResult {

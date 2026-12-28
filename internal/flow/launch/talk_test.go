@@ -30,7 +30,7 @@ func (d *daemon) talk(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /v1/sessions/{id}/ask", func(w http.ResponseWriter, r *http.Request) {
 		var a session.SessionAsk
-		json.NewDecoder(r.Body).Decode(&a)
+		_ = json.NewDecoder(r.Body).Decode(&a) // a bad body shows in the recorded call
 		d.did("ask %s %s %d %v", r.PathValue("id"), a.Text, a.TimeoutSec, a.ReadOnly == nil || *a.ReadOnly)
 		if a.Text == "slow" {
 			webserver.WriteJSON(w, http.StatusGatewayTimeout, session.SessionAskReply{Error: "timeout", Message: "No reply in time.", ScreenTail: "busy"})
@@ -49,7 +49,7 @@ func (d *daemon) talk(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /v1/questions/{id}/answer", func(w http.ResponseWriter, r *http.Request) {
 		var a session.QuestionAnswer
-		json.NewDecoder(r.Body).Decode(&a)
+		_ = json.NewDecoder(r.Body).Decode(&a) // a bad body shows in the recorded call
 		b, _ := json.Marshal(a.Items)
 		d.did("answer %s %s %s", r.PathValue("id"), b, a.Note)
 		if a.ID == "gone" {
@@ -64,7 +64,7 @@ func (d *daemon) talk(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /v1/reveal", func(w http.ResponseWriter, r *http.Request) {
 		var ref session.SessionRef
-		json.NewDecoder(r.Body).Decode(&ref)
+		_ = json.NewDecoder(r.Body).Decode(&ref) // a bad body shows in the recorded call
 		if !d.screen {
 			webserver.WriteError(w, http.StatusNotImplemented, "not supported")
 			return

@@ -232,8 +232,9 @@ func TestAutopilotStatus(t *testing.T) {
 		put(r, "queue-autopilot-items", i.Key, i)
 	}
 	payload := json.RawMessage(`{"project":"FAKE","step":"plan","runbook":"plan"}`)
-	r.rows.Append(t.Context(), []event.Draft{{Kind: queue.KindAutopilotItemStarted, Item: "FAKE-3", Payload: payload},
-		{Kind: queue.KindAutopilotItemStarted, Item: "FAKE-4", Payload: payload}})
+	for _, key := range []string{"FAKE-3", "FAKE-4"} {
+		r.rows.Add(t.Context(), event.Draft{Kind: queue.KindAutopilotItemStarted, Item: key, Payload: payload})
+	}
 	st = status[queue.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`)
 	since := now.Add(-time.Hour)
 	running := []queue.AutopilotRunning{
