@@ -46,7 +46,7 @@ type Reads struct {
 // OpenVerifyRuns gives the tests that wait or run.
 func (r *Reads) OpenVerifyRuns(ctx context.Context) []checks.VerifyRun {
 	runs, err := r.Tests(ctx)
-	if err != nil {
+	if err != nil && ctx.Err() == nil { // a client that closes its request is no problem
 		r.Log.Warn("notices: read the tests", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	return runs
