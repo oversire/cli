@@ -1,9 +1,8 @@
 package pace
 
 import (
+	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -11,16 +10,25 @@ import (
 	"time"
 )
 
-func newStore(t *testing.T) (*Store, string) {
+func newStore(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pace.json")
-	return NewStore(path, func() time.Time { return t0 }), path
+	return NewStore(testDB(t), func() time.Time { return t0 })
+}
+
+// saved gives the document of the settings, or "" when there is none.
+func saved(t *testing.T, s *Store) string {
+	t.Helper()
+	var raw json.RawMessage
+	if _, err := s.docs.Get(t.Context(), settingsID, &raw); err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func TestSettingsPutChecksTheRevision(t *testing.T) {
-	s, path := newStore(t)
-	if got, err := Load(filepath.Join(t.TempDir(), "none.json")); err != nil || !reflect.DeepEqual(got, DefaultPaceSettings()) {
-		t.Fatalf("a missing file gives the defaults: %+v, %v", got, err)
+	s := newStore(t)
+	if got := s.Get(); !reflect.DeepEqual(got, DefaultPaceSettings()) {
+		t.Fatalf("no document gives the defaults: %+v", got)
 	}
 	next := s.Get()
 	next.On = false
@@ -28,25 +36,25 @@ func TestSettingsPutChecksTheRevision(t *testing.T) {
 	if err != nil || out.Revision != 1 || out.On || out.UpdatedBy != "cli@mbp" || out.UpdatedAt == nil || !out.UpdatedAt.Equal(t0) {
 		t.Fatalf("out %+v, %v", out, err)
 	}
-	if disk, err := Load(path); err != nil || !reflect.DeepEqual(disk, out) {
-		t.Fatalf("disk %+v, %v", disk, err)
+	if disk := s.Get(); !reflect.DeepEqual(disk, out) {
+		t.Fatalf("saved %+v", disk)
 	}
 	var stale *StaleError
 	if _, err := s.Put(next, "cli"); !errors.Is(err, ErrStale) || !errors.As(err, &stale) || stale.Current.Revision != 1 {
 		t.Fatalf("stale: %v", err)
 	}
-	// via is only in the PUT body: the file keeps none.
+	// via is only in the PUT body: the document keeps none.
 	out.Via = "cli"
 	if out, _ = s.Put(out, "cli"); out.Via != "" {
 		t.Fatalf("via %q", out.Via)
 	}
-	if b, _ := os.ReadFile(path); strings.Contains(string(b), "via") {
-		t.Fatalf("the file holds via: %s", b)
+	if b := saved(t, s); b == "" || strings.Contains(b, "via") {
+		t.Fatalf("the document holds via: %s", b)
 	}
 }
 
 func TestSettingsValidate(t *testing.T) {
-	s, path := newStore(t)
+	s := newStore(t)
 	many := make([]PaceAccountSetting, MaxPaceAccounts+1)
 	for i := range many {
 		many[i] = PaceAccountSetting{Account: "codex-" + strconv.Itoa(i)}
@@ -70,7 +78,7 @@ func TestSettingsValidate(t *testing.T) {
 			t.Errorf("%s: err %v", name, err)
 		}
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("an invalid Put wrote the file")
+	if b := saved(t, s); b != "" {
+		t.Fatalf("an invalid Put saved the settings: %s", b)
 	}
 }

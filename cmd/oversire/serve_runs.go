@@ -115,7 +115,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	workers.Log = c.log
 	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
-	paceReg := pace.NewRegistry(paceBook, data, book, paceRecords{workerStore}, paceRuns{p.runbooks}, time.Now)
+	paceReg := pace.NewRegistry(paceBook, p.dbs.core, book, paceRecords{workerStore}, paceRuns{p.runbooks}, time.Now)
 	paceReg.Log = c.log
 	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
 	paceGate.Log = c.log

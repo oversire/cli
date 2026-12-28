@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/worker"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -37,8 +38,8 @@ type dataFiles struct {
 	tickets         *tracker.Store
 }
 
-// openDataFiles first moves an old events.db to the two files.
-func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataFiles, err error) {
+// openDataFiles first moves an old events.db to the two files. config is the config folder of the daemon.
+func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (_ *dataFiles, err error) {
 	f := &dataFiles{}
 	defer func() {
 		if err != nil {
@@ -67,11 +68,15 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
 	}
+	// The settings of the pace were in the config folder.
+	paceState := func(ctx context.Context, data string, db *corestore.DB) error {
+		return pace.MoveState(ctx, data, config, db)
+	}
 	// Each module makes its tables and copies its old state before the daemon builds anything.
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
 		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
-		session.MoveState, worker.MoveState,
+		session.MoveState, worker.MoveState, paceState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err
