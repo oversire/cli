@@ -2124,7 +2124,7 @@ The layout:
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
 | `internal/flow/automation` | The automatic jobs of the home daemon, their memory files and the take of the memory files of the app. |
-| `internal/flow/snap` | The screenshot baskets of the home: their types, their folder, the pictures of a send and the send. |
+| `internal/flow/snap` | The screenshot baskets of the home: their types, their records in `core.db`, their pictures, and the send. |
 | `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
 | `internal/flow/views` | The views of the work that also read CI runs and pull requests: the context of an item, the search and the people. |
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
