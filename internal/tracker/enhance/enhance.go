@@ -445,13 +445,11 @@ func (e *Enhance) memory(ctx context.Context, change func(*memory)) (memory, err
 	ctx = context.WithoutCancel(ctx)
 	m := memory{Tried: map[string]time.Time{}}
 	found, err := e.docs.Get(ctx, memoryID, &m)
-	switch {
-	case err != nil:
+	if err != nil || found && change == nil {
 		return m, err
-	case !found:
+	}
+	if !found {
 		m.Since = e.o.Now()
-	case change == nil:
-		return m, nil
 	}
 	if change != nil {
 		change(&m)
