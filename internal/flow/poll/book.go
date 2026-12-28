@@ -41,7 +41,9 @@ const (
 )
 
 // ciKinds are the kinds of Unread, in the order of its first call: the current runs come after the older ones.
-var ciKinds = []string{ci.HistoryKind, ci.JobsKind, ci.ChecksKind, ci.PRsKind, ci.StateKind, ci.RunsKind}
+func ciKinds() []string {
+	return []string{ci.HistoryKind, ci.JobsKind, ci.ChecksKind, ci.PRsKind, ci.StateKind, ci.RunsKind}
+}
 
 // BookConfig is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
 // Changed must be safe for concurrent calls.
@@ -309,7 +311,7 @@ func (b *Book) apply(ctx context.Context, docs []doc) (bool, error) {
 	defer b.mu.Unlock()
 	for _, k := range changed {
 		b.gens[k.kind]++
-		if b.unread != nil && slices.Contains(ciKinds, k.kind) {
+		if b.unread != nil && slices.Contains(ciKinds(), k.kind) {
 			b.order++
 			b.unread[k] = b.order
 		}
@@ -350,7 +352,7 @@ func (b *Book) Unread() (out []checks.FeedDoc, err error) {
 	}()
 	ctx := context.Background()
 	if changed == nil {
-		for _, kind := range ciKinds {
+		for _, kind := range ciKinds() {
 			list, err := b.c.DB.Docs(kind).All(ctx)
 			if err != nil {
 				return nil, err
@@ -540,7 +542,7 @@ func (b *Book) Keep(ctx context.Context, p Plan) error {
 
 // TakeHome drops all docs: a new home reads the vendors itself (fleet.HomeTaker).
 func (b *Book) TakeHome(ctx context.Context, _, _ string) (int, bool, error) {
-	kinds := append([]string{kindItem, kindProject, kindActivity, kindCatalog}, ciKinds...)
+	kinds := append([]string{kindItem, kindProject, kindActivity, kindCatalog}, ciKinds()...)
 	_, err := b.drop(ctx, kinds, func(string, string) bool { return true })
 	return 0, false, err
 }

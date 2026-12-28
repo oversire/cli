@@ -215,12 +215,25 @@ func (r *reading) runs(ctx context.Context) error {
 	}
 	start := r.p.now()
 	ref := ci.RepoRef(repo)
-	runs, err := ci.Runs(ctx, checks.RunQuery{Repo: ref, Limit: limit})
+	runs, err := r.list(ctx, ci, ref, limit)
 	if err != nil {
 		return err
 	}
-	runRef := func(run checks.CIRun) checks.RunRef {
-		return checks.RunRef{Account: r.account, Repo: &ref, ID: run.ID, Attempt: max(run.Attempt, 1)}
+	if err := r.write(ctx, r.runRows(ctx, ci, ref, old, runs, start)); err != nil {
+		return err
+	}
+	if err := r.p.c.Docs.PutRuns(ctx, repo, runs[:min(len(runs), keep)]); err != nil {
+		return err
+	}
+	r.observe()
+	return r.keep(ctx, key)
+}
+
+// list reads the newest runs of a repo, and each run of extra that the list does not have.
+func (r *reading) list(ctx context.Context, ci checks.CIProvider, ref vendors.RepoRef, limit int) ([]checks.CIRun, error) {
+	runs, err := ci.Runs(ctx, checks.RunQuery{Repo: ref, Limit: limit})
+	if err != nil {
+		return nil, err
 	}
 	for _, id := range r.extra {
 		if slices.ContainsFunc(runs, func(x checks.CIRun) bool { return x.ID == id }) {
@@ -228,10 +241,17 @@ func (r *reading) runs(ctx context.Context) error {
 		}
 		run, err := ci.Run(ctx, checks.RunRef{Account: r.account, Repo: &ref, ID: id, Attempt: 1})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		runs = append(runs, run)
 	}
+	return runs, nil
+}
+
+// runRows gives the rows of a read that started at start. The row of a new failure has its failed steps.
+func (r *reading) runRows(ctx context.Context, ci checks.CIProvider, ref vendors.RepoRef, old, runs []checks.CIRun,
+	start time.Time) []event.Draft {
+	repo := r.f.repo
 	prs, _ := r.p.c.Docs.Changes(repo)
 	links := r.links(repo, prs)
 	marks, _ := r.p.marksOf(repo, start)
@@ -247,21 +267,12 @@ func (r *reading) runs(ctx context.Context) error {
 		})
 		if i >= 0 {
 			// A row without the failed steps is better than no row.
-			failed, _ := ci.Failures(ctx, runRef(run), nil)
+			failed, _ := ci.Failures(ctx, checks.RunRef{Account: r.account, Repo: &ref, ID: run.ID, Attempt: max(run.Attempt, 1)}, nil)
 			rows[i] = checks.WithFailures(rows[i], failed)
 		}
 	}
-	if err := r.write(ctx, rows); err != nil {
-		return err
-	}
-	if err := r.p.c.Docs.PutRuns(ctx, repo, runs[:min(len(runs), keep)]); err != nil {
-		return err
-	}
-	r.observe()
-	return r.keep(ctx, key)
+	return rows
 }
-
-var openFilter = code.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true, Limit: 20}
 
 func (r *reading) changes(ctx context.Context) error {
 	host, repo := r.adapter.(code.CodeHost), r.f.repo // Registry.Make checked it
@@ -276,29 +287,13 @@ func (r *reading) changes(ctx context.Context) error {
 	}
 	at := r.p.now()
 	ref := host.RepoRef(repo)
-	open, err := host.Changes(ctx, ref, openFilter)
+	open, err := host.Changes(ctx, ref, code.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true, Limit: 20})
 	if err != nil {
 		return err
 	}
-	var ended []code.ChangeRequest
-	if branches, ok := host.(code.BranchDeleter); ok {
-		for _, gone := range old {
-			same := func(c code.ChangeRequest) bool { return c.Number == gone.Number }
-			if slices.ContainsFunc(open, same) {
-				continue
-			}
-			list, err := branches.ChangesOfBranch(ctx, ref, gone.HeadRefName)
-			if err != nil {
-				return err
-			}
-			switch i := slices.IndexFunc(list, same); {
-			case i < 0:
-			case strings.EqualFold(list[i].State, "open"):
-				open = append(open, list[i])
-			default:
-				ended = append(ended, list[i])
-			}
-		}
+	open, ended, err := r.findEnded(ctx, host, ref, old, open)
+	if err != nil {
+		return err
 	}
 	var rows []event.Draft
 	if have {
@@ -322,6 +317,33 @@ func (r *reading) changes(ctx context.Context) error {
 	r.changed = at
 	r.observe()
 	return r.keep(ctx, key)
+}
+
+// findEnded looks for the pull requests of old that open does not have. It adds one that is still open to still.
+func (r *reading) findEnded(ctx context.Context, host code.CodeHost, ref vendors.RepoRef, old, open []code.ChangeRequest) (
+	still, ended []code.ChangeRequest, err error) {
+	branches, ok := host.(code.BranchDeleter)
+	if !ok {
+		return open, nil, nil
+	}
+	for _, pr := range old {
+		same := func(c code.ChangeRequest) bool { return c.Number == pr.Number }
+		if slices.ContainsFunc(open, same) {
+			continue
+		}
+		list, err := branches.ChangesOfBranch(ctx, ref, pr.HeadRefName)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch i := slices.IndexFunc(list, same); {
+		case i < 0:
+		case strings.EqualFold(list[i].State, "open"):
+			open = append(open, list[i])
+		default:
+			ended = append(ended, list[i])
+		}
+	}
+	return open, ended, nil
 }
 
 // desk takes the adapter of a tracker account. me is the name of the user.

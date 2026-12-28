@@ -84,6 +84,16 @@ func (p Plan) Logins(records []vendors.Record) []vendors.AccountID {
 	return out
 }
 
+// project gives the index of the project of ref, or -1. A ref with no id is found by its key.
+func (p Plan) project(ref session.ProjectRef) int {
+	return slices.IndexFunc(p.Projects, func(x Project) bool {
+		if ref.ID == "" {
+			return strings.EqualFold(x.Identifier, ref.Key)
+		}
+		return x.Ref.Account == ref.Account && x.Ref.ID == ref.ID
+	})
+}
+
 // Desk gives the adapter of a tracker account. *engine.Desk is one.
 type Desk interface {
 	Provider(ctx context.Context, id vendors.AccountID) (vendors.Adapter, error)
@@ -557,19 +567,14 @@ func (p *Poller) Resolve(in *vendors.VendorRefresh) error {
 		return nil
 	}
 	for i, ref := range in.Projects {
-		j := slices.IndexFunc(plan.Projects, func(p Project) bool {
-			if ref.ID == "" {
-				return strings.EqualFold(p.Identifier, ref.Key)
-			}
-			return p.Ref.Account == ref.Account && p.Ref.ID == ref.ID
-		})
+		j := plan.project(ref)
 		if j < 0 {
 			return errors.New("The plan does not have the project " + strings.TrimSpace(ref.Key+" "+ref.ID) + ".")
 		}
 		in.Projects[i] = plan.Projects[j].Ref
 	}
 	for _, repo := range in.Repos {
-		if !slices.ContainsFunc(plan.Repos, func(p Repo) bool { return strings.EqualFold(p.Path, repo) }) {
+		if !hasRepo(plan, repo) {
 			return errors.New("The plan does not have the repo " + repo + ".")
 		}
 	}
