@@ -106,7 +106,6 @@ const (
 	KindRunbookStepStarted     = runbook.KindRunbookStepStarted
 	KindRunbookStepEnded       = runbook.KindRunbookStepEnded
 	KindRunbookChanged         = runbook.KindRunbookChanged
-	KindAutomationRan          = "automation.ran"
 	KindGroomApplied           = groom.KindGroomApplied
 	KindGroomUndone            = groom.KindGroomUndone
 	KindGroupHomeChanged       = fleet.KindGroupHomeChanged
@@ -124,7 +123,6 @@ const (
 	KindConductResumed         = conduct.KindConductResumed
 	KindConductFinished        = conduct.KindConductFinished
 	KindLinkOpened             = fleet.KindLinkOpened
-	KindAppOpened              = "app.opened"
 	KindDevicePaired           = fleet.KindDevicePaired
 	KindDeviceRevoked          = fleet.KindDeviceRevoked
 	KindDeviceAccessChanged    = fleet.KindDeviceAccessChanged

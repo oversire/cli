@@ -3,6 +3,7 @@ package wire
 import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/tracker/work"
 )
@@ -10,7 +11,7 @@ import (
 const (
 	CollectionReadMarks      = work.CollectionReadMarks
 	CollectionQueueLaneState = queue.CollectionQueueLaneState
-	CollectionAgentLinks     = "agent-links"
+	CollectionAgentLinks     = launch.CollectionAgentLinks
 )
 
 // ReadMark is what the user saw of one item.

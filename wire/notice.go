@@ -26,18 +26,10 @@ const (
 	FrameNoticeRemoved  = notices.FrameNoticeRemoved
 )
 
-// The body of POST /v1/handoff and the answer of GET /v1/handoff/{id}: a text that the shim gives to a page. The
-// daemon keeps it in memory for one read or 10 minutes.
-//
-//contract:notice
-type Handoff struct {
-	Text string `json:"text" contract:"maxLength=65536"`
-}
-
-//contract:notice
-type HandoffRef struct {
-	ID string `json:"id" contract:"minLength=1"`
-}
+type (
+	Handoff    = notify.Handoff
+	HandoffRef = notify.HandoffRef
+)
 
 type (
 	NoticeSettings = settings.NoticeSettings

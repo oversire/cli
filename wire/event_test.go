@@ -48,9 +48,9 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 		KindWaitStarted, KindWaitEnded, KindContextCompacted, KindSubagentEnded, KindReviewReady, KindPromptSubmitted,
 		KindQuestionAnswered, KindReviewSubmitted, KindReviewApproved, KindReviewUnapproved, KindWorktreeAdded, KindWorktreeRemoved, KindGitCommit,
 		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindQueueAdded, KindQueuePinned, KindRunbookStepStarted,
-		KindRunbookStepEnded, KindRunbookChanged, KindAutomationRan, KindGroupHomeChanged, KindGroupHomeRecovered, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
+		KindRunbookStepEnded, KindRunbookChanged, KindGroupHomeChanged, KindGroupHomeRecovered, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
 		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyToolchainInstalled, KindVerifyDepsInstalled, KindVerifyFindingOpened,
-		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindDevicePaired, KindDeviceRevoked, KindDeviceAccessChanged, KindSettingsChanged, KindArborStarted, KindArborWorkspaceAdded,
+		KindVerifyFindingChanged, KindVerifyMapChanged, KindDevicePaired, KindDeviceRevoked, KindDeviceAccessChanged, KindSettingsChanged, KindArborStarted, KindArborWorkspaceAdded,
 		KindAlertSent, KindAlertSkipped, KindAlertChannelAdded, KindAlertChannelRemoved, KindAlertChannelTested, KindAlertChannelPaused,
 		KindLimitsWarned, KindLimitsReached, KindLimitsReset, KindLimitsAcknowledged, KindPriceChanged} {
 		if _, ok := cat[k]; !ok {

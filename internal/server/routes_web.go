@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 )
 
 const (
@@ -33,11 +34,6 @@ type handoff struct {
 	at       time.Time
 }
 
-// handoffText is the Handoff of notice.json.
-type handoffText struct {
-	Text string `json:"text"`
-}
-
 func NewHandoffs(now func() time.Time) *Handoffs { return &Handoffs{now: now} }
 
 // Routes gives POST /v1/handoff and GET /v1/handoff/{id}. The text is for this daemon only.
@@ -49,13 +45,13 @@ func (h *Handoffs) Routes() []Route {
 }
 
 func (h *Handoffs) post(w http.ResponseWriter, r *http.Request) {
-	var body handoffText
+	var body notify.Handoff
 	// The JSON of a text has more bytes than the text.
 	if err := ReadJSON(r, 8*maxHandoff, &body); err != nil || body.Text == "" || len(body.Text) > maxHandoff {
 		WriteError(w, http.StatusBadRequest, "The body needs a text of 64 KB or less.")
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]string{"id": h.put(body.Text)})
+	WriteJSON(w, http.StatusOK, notify.HandoffRef{ID: h.put(body.Text)})
 }
 
 func (h *Handoffs) get(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +61,7 @@ func (h *Handoffs) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	WriteJSON(w, http.StatusOK, handoffText{text})
+	WriteJSON(w, http.StatusOK, notify.Handoff{Text: text})
 }
 
 // drop removes the texts that are too old. The caller holds the lock.

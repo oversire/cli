@@ -54,6 +54,9 @@ type SessionMachine struct {
 	Online bool   `json:"online"`
 }
 
+// CollectionAgentLinks is the store collection of AgentLink.
+const CollectionAgentLinks = "agent-links"
+
 // Collection agent-links. The id is the key.
 //
 //contract:store
