@@ -1397,7 +1397,7 @@ A log, the jobs of a run and the workflows are the actions `ci.log`, `ci.jobs` a
 - 503: the daemon has no CI data.
 - 504: the daemon did not answer in time. For `explain` the text is "The AI did not answer in 60 s. Ask again in a minute. The answer is then in the cache."
 
-Which sessions get the message: an `oversire` session takes it as a steer turn. An Orca session gets it as typed text, after the session is not `working` (at most 10 min). A plain `cli` session cannot take input. The jobs live in `<data>/ci/notify.json` and start again after a restart of the daemon. A job that ends in the time to live without an end of the runs sends a timeout message.
+Which sessions get the message: an `oversire` session takes it as a steer turn. An Orca session gets it as typed text, after the session is not `working` (at most 10 min). A plain `cli` session cannot take input. The jobs are in `<data>/core.db` (the document kind `checks.notify`) and start again after a restart of the daemon. The first start after an update copies `<data>/ci/notify.json` one time. A job that ends in the time to live without an end of the runs sends a timeout message.
 
 A member daemon sends each `/v1/ci` request to home with the group token and the header `X-OverSire-Forwarded`. A POST keeps its body and its `Content-Type`. Home answers a forwarded request that it cannot serve with 409 `{"error":"<machine> is home","home":"<machine>"}`. A group with a cloud still has a mirror home, so a member forwards also then.
 

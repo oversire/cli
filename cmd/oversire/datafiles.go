@@ -91,7 +91,7 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
 		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
-		artifact.MoveState, session.MoveState, worker.MoveState, paceState, enhance.MoveState, groom.MoveState,
+		artifact.MoveState, session.MoveState, worker.MoveState, paceState, enhance.MoveState, groom.MoveState, ci.MoveState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err
