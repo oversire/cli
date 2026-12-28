@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/checks/verify"
@@ -69,6 +70,9 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 		if err := move(ctx, data, f.telemetry); err != nil {
 			log.Warn("usage: copy of the old state", "err", err)
 		}
+	}
+	if err = ci.MoveBook(ctx, data, f.telemetry, log); err != nil {
+		return nil, err
 	}
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err

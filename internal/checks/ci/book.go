@@ -1,18 +1,16 @@
 package ci
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-
-	_ "modernc.org/sqlite"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 const (
@@ -25,10 +23,10 @@ const (
 	workflowsKeep = 24 * time.Hour
 )
 
-// Book keeps what the documents do not keep: the runs history with the jobs, the logs and the workflows (<data>/ci.db).
-// The documents hold only the last runs of each repo.
+// Book keeps what the documents do not keep: the runs history with the jobs, the logs and the workflows, in
+// telemetry.db (ci_*). The documents hold only the last runs of each repo.
 type Book struct {
-	db  *sql.DB
+	db  *store.DB
 	now func() time.Time
 }
 
@@ -54,95 +52,67 @@ type RunQuery struct {
 	Limit                       int
 }
 
-// Open opens or makes the book at path.
-func Open(path string, now func() time.Time) (*Book, error) {
+const schema = `
+	CREATE TABLE ci_runs (repo TEXT NOT NULL, id TEXT NOT NULL, attempt INTEGER NOT NULL, body TEXT NOT NULL,
+		updated INTEGER NOT NULL, created INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0,
+		tree TEXT NOT NULL DEFAULT '', workflow TEXT NOT NULL DEFAULT '', workflow_path TEXT NOT NULL DEFAULT '',
+		workflow_id TEXT NOT NULL DEFAULT '', event TEXT NOT NULL DEFAULT '', PRIMARY KEY (repo, id));
+	CREATE INDEX ci_runs_updated ON ci_runs(repo, updated);
+	CREATE INDEX ci_runs_created ON ci_runs(repo, created);
+	CREATE TABLE ci_jobs (repo TEXT NOT NULL, id TEXT NOT NULL, run TEXT NOT NULL, attempt INTEGER NOT NULL,
+		name TEXT NOT NULL, status TEXT NOT NULL, conclusion TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL,
+		completed INTEGER NOT NULL, runner TEXT NOT NULL, labels TEXT NOT NULL, steps_json TEXT NOT NULL, seen INTEGER NOT NULL,
+		PRIMARY KEY (repo, id));
+	CREATE INDEX ci_jobs_run ON ci_jobs(repo, run, attempt);
+	CREATE TABLE ci_history_days (repo TEXT NOT NULL, day TEXT NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (repo, day));
+	CREATE TABLE ci_logs (repo TEXT NOT NULL, job TEXT NOT NULL, run TEXT NOT NULL, lines TEXT NOT NULL,
+		complete INTEGER NOT NULL, fetched INTEGER NOT NULL, PRIMARY KEY (repo, job));
+	CREATE TABLE ci_workflows (repo TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);`
+
+// MoveBook makes the tables of the Book in db and copies the old ci.db of the folder data one time, without the logs:
+// they are a cache. The old file is a copy of vendor data, so a failed copy only gives a warning.
+func MoveBook(ctx context.Context, data string, db *store.DB, log *slog.Logger) error {
+	if err := db.Migrate(ctx, "checks.ci", []store.Step{{Name: "tables", SQL: schema}}); err != nil {
+		return err
+	}
+	if err := db.ImportOnce(ctx, data, "ci.db", func(tx *store.Tx) error {
+		// The index can write rows before a copy that failed runs again. Those rows are newer, so they stay.
+		for _, table := range []string{"runs", "jobs", "history_days", "workflows"} {
+			if err := tx.MergeTable("ci_"+table, table); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		log.WarnContext(ctx, "ci: the history has only what the CI documents hold until the copy of ci.db works", "err", err)
+	}
+	return nil
+}
+
+// NewBook gives the book on db. MoveBook made its tables.
+func NewBook(db *store.DB, now func() time.Time) *Book {
 	if now == nil {
 		now = time.Now
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS runs (repo TEXT NOT NULL, id TEXT NOT NULL, attempt INTEGER NOT NULL, body TEXT NOT NULL,
-			updated INTEGER NOT NULL, PRIMARY KEY (repo, id));
-		CREATE INDEX IF NOT EXISTS runs_updated ON runs(repo, updated);
-		CREATE TABLE IF NOT EXISTS jobs (repo TEXT NOT NULL, id TEXT NOT NULL, run TEXT NOT NULL, attempt INTEGER NOT NULL,
-			name TEXT NOT NULL, status TEXT NOT NULL, conclusion TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL,
-			completed INTEGER NOT NULL, runner TEXT NOT NULL, labels TEXT NOT NULL, steps_json TEXT NOT NULL, seen INTEGER NOT NULL,
-			PRIMARY KEY (repo, id));
-		CREATE INDEX IF NOT EXISTS jobs_run ON jobs(repo, run, attempt);
-		CREATE TABLE IF NOT EXISTS history_days (repo TEXT NOT NULL, day TEXT NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (repo, day));
-		CREATE TABLE IF NOT EXISTS logs (repo TEXT NOT NULL, job TEXT NOT NULL, run TEXT NOT NULL, lines TEXT NOT NULL,
-			complete INTEGER NOT NULL, fetched INTEGER NOT NULL, PRIMARY KEY (repo, job));
-		CREATE TABLE IF NOT EXISTS workflows (repo TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);`)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("ci: open %s: %w", path, err)
-	}
-	if err := migrateRuns(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("ci: migrate %s: %w", path, err)
-	}
-	return &Book{db: db, now: now}, nil
+	return &Book{db: db, now: now}
 }
 
-// runColumns are the columns that the history reads without the body. A Book of an older daemon lacks them.
-func runColumns() []struct{ name, ddl string } {
-	return []struct{ name, ddl string }{
-		{"created", "INTEGER NOT NULL DEFAULT 0"},
-		{"started", "INTEGER NOT NULL DEFAULT 0"},
-		{"tree", "TEXT NOT NULL DEFAULT ''"},
-		{"workflow", "TEXT NOT NULL DEFAULT ''"},
-		{"workflow_path", "TEXT NOT NULL DEFAULT ''"},
-		{"workflow_id", "TEXT NOT NULL DEFAULT ''"},
-		{"event", "TEXT NOT NULL DEFAULT ''"},
-	}
-}
+func (b *Book) read() *sql.DB { return b.db.Read(context.Background()) }
 
-// migrateRuns adds the missing columns of `runs`. The old rows keep empty values.
-func migrateRuns(db *sql.DB) error {
-	rows, err := db.Query("SELECT name FROM pragma_table_info('runs')")
-	if err != nil {
-		return err
-	}
-	have := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			return err
-		}
-		have[n] = true
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for _, c := range runColumns() {
-		if have[c.name] {
-			continue
-		}
-		if _, err := db.Exec("ALTER TABLE runs ADD COLUMN " + c.name + " " + c.ddl); err != nil {
-			return err
-		}
-	}
-	_, err = db.Exec("CREATE INDEX IF NOT EXISTS runs_created ON runs(repo, created)")
+// write runs fn in one transaction.
+func (b *Book) write(fn func(tx *store.Tx) error) error { return b.db.Tx(context.Background(), fn) }
+
+func (b *Book) exec(q string, args ...any) error {
+	_, err := b.db.ExecContext(context.Background(), q, args...)
 	return err
 }
 
-func (b *Book) Close() error { return b.db.Close() }
-
 // PutRuns stores the runs of a repo. A run replaces the stored run with the same id unless the stored attempt is newer.
 func (b *Book) PutRuns(repo string, runs []checks.CIRun) error {
-	tx, err := b.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
+	return b.write(func(tx *store.Tx) error { return b.putRuns(tx, repo, runs) })
+}
+
+func (b *Book) putRuns(tx *store.Tx, repo string, runs []checks.CIRun) error {
 	for _, r := range runs {
 		updated := parseTime(r.UpdatedAt)
 		if updated.IsZero() {
@@ -152,17 +122,17 @@ func (b *Book) PutRuns(repo string, runs []checks.CIRun) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO runs (repo, id, attempt, body, updated, created, started, tree, workflow, workflow_path, workflow_id, event)
+		if _, err := tx.ExecContext(tx.Context(), `INSERT INTO ci_runs (repo, id, attempt, body, updated, created, started, tree, workflow, workflow_path, workflow_id, event)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(repo, id) DO UPDATE SET attempt = excluded.attempt, body = excluded.body, updated = excluded.updated,
 				created = excluded.created, started = excluded.started, tree = excluded.tree, workflow = excluded.workflow,
 				workflow_path = excluded.workflow_path, workflow_id = excluded.workflow_id, event = excluded.event
-			WHERE excluded.attempt >= runs.attempt`, repo, r.ID, max(r.Attempt, 1), string(body), updated.UnixMilli(),
+			WHERE excluded.attempt >= ci_runs.attempt`, repo, r.ID, max(r.Attempt, 1), string(body), updated.UnixMilli(),
 			millis(parseTime(r.CreatedAt)), millis(parseTime(r.StartedAt)), r.HeadTreeID, workflowOf(r), r.WorkflowPath, r.WorkflowID, r.Event); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // millis is the Unix time in ms, or 0 for a zero time.
@@ -192,7 +162,7 @@ func scanRuns(rows *sql.Rows) ([]checks.CIRun, error) {
 
 // Runs gives the runs of the last 7 days that match q, newest first by updatedAt.
 func (b *Book) Runs(q RunQuery) ([]checks.CIRun, error) {
-	rows, err := b.db.Query("SELECT body FROM runs WHERE repo = ? AND updated >= ? ORDER BY updated DESC, id DESC", q.Repo,
+	rows, err := b.read().Query("SELECT body FROM ci_runs WHERE repo = ? AND updated >= ? ORDER BY updated DESC, id DESC", q.Repo,
 		b.now().Add(-runsRecent).UnixMilli())
 	if err != nil {
 		return nil, err
@@ -229,7 +199,7 @@ func (q RunQuery) matches(r checks.CIRun) bool {
 
 // Run gives one run by id.
 func (b *Book) Run(repo, id string) (checks.CIRun, bool, error) {
-	rows, err := b.db.Query("SELECT body FROM runs WHERE repo = ? AND id = ?", repo, id)
+	rows, err := b.read().Query("SELECT body FROM ci_runs WHERE repo = ? AND id = ?", repo, id)
 	if err != nil {
 		return checks.CIRun{}, false, err
 	}
@@ -245,7 +215,7 @@ func (b *Book) Log(repo, job string) (CachedLog, bool, error) {
 	l := CachedLog{Repo: repo, Job: job}
 	var lines string
 	var fetched int64
-	err := b.db.QueryRow("SELECT run, lines, complete, fetched FROM logs WHERE repo = ? AND job = ?", repo, job).
+	err := b.read().QueryRow("SELECT run, lines, complete, fetched FROM ci_logs WHERE repo = ? AND job = ?", repo, job).
 		Scan(&l.Run, &lines, &l.Complete, &fetched)
 	if err == sql.ErrNoRows {
 		return CachedLog{}, false, nil
@@ -265,16 +235,15 @@ func (b *Book) PutLog(l CachedLog) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.db.Exec(`INSERT INTO logs (repo, job, run, lines, complete, fetched) VALUES (?, ?, ?, ?, ?, ?)
+	return b.exec(`INSERT INTO ci_logs (repo, job, run, lines, complete, fetched) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(repo, job) DO UPDATE SET run = excluded.run, lines = excluded.lines, complete = excluded.complete, fetched = excluded.fetched`,
 		l.Repo, l.Job, l.Run, string(lines), l.Complete, l.Fetched.UnixMilli())
-	return err
 }
 
 // Workflows gives the cached workflows of a repo.
 func (b *Book) Workflows(repo string) (checks.CIWorkflows, bool, error) {
 	var body string
-	err := b.db.QueryRow("SELECT body FROM workflows WHERE repo = ?", repo).Scan(&body)
+	err := b.read().QueryRow("SELECT body FROM ci_workflows WHERE repo = ?", repo).Scan(&body)
 	if err == sql.ErrNoRows {
 		return checks.CIWorkflows{}, false, nil
 	}
@@ -293,9 +262,8 @@ func (b *Book) PutWorkflows(w checks.CIWorkflows) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.db.Exec(`INSERT INTO workflows (repo, body, fetched) VALUES (?, ?, ?)
+	return b.exec(`INSERT INTO ci_workflows (repo, body, fetched) VALUES (?, ?, ?)
 		ON CONFLICT(repo) DO UPDATE SET body = excluded.body, fetched = excluded.fetched`, w.Repo, string(body), b.now().UnixMilli())
-	return err
 }
 
 // Prune drops the runs, the jobs of these runs and the history days that are older than 35 days, the complete logs that are
@@ -305,17 +273,16 @@ func (b *Book) Prune(now time.Time) error {
 		sql string
 		age time.Duration
 	}{
-		{"DELETE FROM jobs WHERE EXISTS (SELECT 1 FROM runs WHERE runs.repo = jobs.repo AND runs.id = jobs.run AND runs.updated < ?1)", runsKeep},
-		{"DELETE FROM runs WHERE updated < ?", runsKeep},
-		{"DELETE FROM jobs WHERE seen < ?1 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.repo = jobs.repo AND runs.id = jobs.run)", runsKeep},
-		{"DELETE FROM logs WHERE complete = 1 AND fetched < ?", logsKeep},
-		{"DELETE FROM logs WHERE complete = 0 AND fetched < ?", logOpenKeep},
-		{"DELETE FROM workflows WHERE fetched < ?", workflowsKeep},
+		{"DELETE FROM ci_jobs WHERE EXISTS (SELECT 1 FROM ci_runs r WHERE r.repo = ci_jobs.repo AND r.id = ci_jobs.run AND r.updated < ?1)", runsKeep},
+		{"DELETE FROM ci_runs WHERE updated < ?", runsKeep},
+		{"DELETE FROM ci_jobs WHERE seen < ?1 AND NOT EXISTS (SELECT 1 FROM ci_runs r WHERE r.repo = ci_jobs.repo AND r.id = ci_jobs.run)", runsKeep},
+		{"DELETE FROM ci_logs WHERE complete = 1 AND fetched < ?", logsKeep},
+		{"DELETE FROM ci_logs WHERE complete = 0 AND fetched < ?", logOpenKeep},
+		{"DELETE FROM ci_workflows WHERE fetched < ?", workflowsKeep},
 	} {
-		if _, err := b.db.Exec(q.sql, now.Add(-q.age).UnixMilli()); err != nil {
+		if err := b.exec(q.sql, now.Add(-q.age).UnixMilli()); err != nil {
 			return err
 		}
 	}
-	_, err := b.db.Exec("DELETE FROM history_days WHERE day < ?", now.Add(-runsKeep).UTC().Format(time.DateOnly))
-	return err
+	return b.exec("DELETE FROM ci_history_days WHERE day < ?", now.Add(-runsKeep).UTC().Format(time.DateOnly))
 }

@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"log/slog"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/checkstest"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 type clock struct {
@@ -30,6 +32,20 @@ func (c *clock) add(d time.Duration) {
 var t0 = checkstest.T0()
 
 const sha1 = checkstest.SHA1
+
+// testDB gives telemetry.db with the tables of the book, and the copy of the old ci.db of data.
+func testDB(t *testing.T, data string) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := MoveBook(t.Context(), data, db, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
 
 // env is a feed, a book and an index on them. online is the answer of the online func.
 type env struct {
@@ -57,11 +73,7 @@ func (e *env) setOnline(v bool) {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{t: t, feed: checkstest.NewFeed(), clk: &clock{t: t0}, online: true}
-	var err error
-	if e.book, err = Open(filepath.Join(t.TempDir(), "ci.db"), e.clk.now); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.book.Close() })
+	e.book = NewBook(testDB(t, t.TempDir()), e.clk.now)
 	e.x = NewIndex(e.feed, e.book, e.isOnline, e.clk.now)
 	return e
 }

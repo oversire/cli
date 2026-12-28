@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/server"
 )
 
@@ -47,15 +48,16 @@ func (e *ciEnv) setOnline(v bool) {
 func newCIEnv(t *testing.T) *ciEnv {
 	t.Helper()
 	e := &ciEnv{t: t, feed: checkstest.NewFeed(), clk: &clock{t: ciT0}, online: true}
-	var err error
-	if e.book, err = ci.Open(filepath.Join(t.TempDir(), "ci.db"), e.clk.now); err != nil {
+	db := fleettest.DB(t, t.TempDir())
+	if err := ci.MoveBook(t.Context(), t.TempDir(), db, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
+	e.book = ci.NewBook(db, e.clk.now)
 	e.x = ci.NewIndex(e.feed, e.book, e.isOnline, e.clk.now)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = e.x.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done; _ = e.book.Close() })
+	t.Cleanup(func() { cancel(); <-done })
 	return e
 }
 

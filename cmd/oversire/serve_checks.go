@@ -49,11 +49,7 @@ func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string,
 
 // buildCI builds the CI book and index, and the Verify ledger.
 func (c *cli) buildCI(ctx context.Context, p *parts) error {
-	data := p.data
-	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
-	if err != nil {
-		return err
-	}
+	ciBook := ci.NewBook(p.dbs.telemetry, time.Now)
 	ciIndex := ci.NewIndex(p.feed, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
 	ciIndex.Log = c.log
 	p.ciBook, p.ciIndex, p.vledger = ciBook, ciIndex, verify.NewLedger(p.dbs.core, time.Now)

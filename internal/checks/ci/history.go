@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // HistoryQuery picks runs by the time they were created. Empty fields match all.
@@ -78,13 +79,12 @@ func JobMinutes(j checks.CIJob) float64 {
 
 // PutJobs replaces the jobs of one attempt of a run. A job with no attempt gets this one.
 func (b *Book) PutJobs(repo, run string, attempt int, jobs []checks.CIJob) error {
+	return b.write(func(tx *store.Tx) error { return b.putJobs(tx, repo, run, attempt, jobs) })
+}
+
+func (b *Book) putJobs(tx *store.Tx, repo, run string, attempt int, jobs []checks.CIJob) error {
 	attempt = max(attempt, 1)
-	tx, err := b.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
-	if _, err := tx.Exec("DELETE FROM jobs WHERE repo = ? AND run = ? AND attempt = ?", repo, run, attempt); err != nil {
+	if _, err := tx.ExecContext(tx.Context(), "DELETE FROM ci_jobs WHERE repo = ? AND run = ? AND attempt = ?", repo, run, attempt); err != nil {
 		return err
 	}
 	seen := b.now().UnixMilli()
@@ -97,23 +97,27 @@ func (b *Book) PutJobs(repo, run string, attempt int, jobs []checks.CIJob) error
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO jobs (repo, id, run, attempt, name, status, conclusion, created, started, completed, runner, labels, steps_json, seen)
+		if _, err := tx.ExecContext(tx.Context(), `INSERT OR REPLACE INTO ci_jobs (repo, id, run, attempt, name, status, conclusion, created, started, completed, runner, labels, steps_json, seen)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, repo, j.ID, run, attempt, j.Name, j.Status, j.Conclusion,
 			millis(parseTime(j.CreatedAt)), millis(parseTime(j.StartedAt)), millis(parseTime(j.CompletedAt)), j.RunnerName,
 			string(labels), string(steps), seen); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // PutHistoryDay notes that a `checks.history` doc of the day exists. A day is final when all its docs are final.
 func (b *Book) PutHistoryDay(repo, day string, final bool, part int) error {
+	return b.write(func(tx *store.Tx) error { return b.putHistoryDay(tx, repo, day, final, part) })
+}
+
+func (b *Book) putHistoryDay(tx *store.Tx, repo, day string, final bool, part int) error {
 	if part > 0 {
-		_, err := b.db.Exec(`UPDATE history_days SET final = final AND ? WHERE repo = ? AND day = ?`, final, repo, day)
+		_, err := tx.ExecContext(tx.Context(), `UPDATE ci_history_days SET final = final AND ? WHERE repo = ? AND day = ?`, final, repo, day)
 		return err
 	}
-	_, err := b.db.Exec(`INSERT INTO history_days (repo, day, final) VALUES (?, ?, ?)
+	_, err := tx.ExecContext(tx.Context(), `INSERT INTO ci_history_days (repo, day, final) VALUES (?, ?, ?)
 		ON CONFLICT(repo, day) DO UPDATE SET final = excluded.final`, repo, day, final)
 	return err
 }
@@ -121,7 +125,7 @@ func (b *Book) PutHistoryDay(repo, day string, final bool, part int) error {
 // Covered gives the first day with a final history doc of the repo. ok is false when the repo has none.
 func (b *Book) Covered(repo string) (since time.Time, ok bool) {
 	var day sql.NullString
-	if err := b.db.QueryRow("SELECT MIN(day) FROM history_days WHERE repo = ? AND final = 1", repo).Scan(&day); err != nil || !day.Valid {
+	if err := b.read().QueryRow("SELECT MIN(day) FROM ci_history_days WHERE repo = ? AND final = 1", repo).Scan(&day); err != nil || !day.Valid {
 		return time.Time{}, false
 	}
 	t, err := time.Parse(time.DateOnly, day.String)
@@ -159,11 +163,11 @@ func (b *Book) History(q HistoryQuery) ([]HistoryRun, error) {
 			args = append(args, e)
 		}
 	}
-	sel := "SELECT repo, body FROM runs"
+	sel := "SELECT repo, body FROM ci_runs"
 	if len(where) > 0 {
 		sel += " WHERE " + strings.Join(where, " AND ")
 	}
-	rows, err := b.db.Query(sel+" ORDER BY "+created+", repo, id", args...)
+	rows, err := b.read().Query(sel+" ORDER BY "+created+", repo, id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +210,7 @@ func (b *Book) attach(runs []HistoryRun, q HistoryQuery) error {
 		cols += ", ''"
 	}
 	for repo := range repos {
-		rows, err := b.db.Query("SELECT "+cols+" FROM jobs WHERE repo = ? ORDER BY run, attempt, started, id", repo)
+		rows, err := b.read().Query("SELECT "+cols+" FROM ci_jobs WHERE repo = ? ORDER BY run, attempt, started, id", repo)
 		if err != nil {
 			return err
 		}

@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,15 +12,16 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 )
 
 func TestBookInputReadsWindowAndCoverage(t *testing.T) {
 	now := t0.AddDate(0, 0, 40)
-	book, err := ci.Open(filepath.Join(t.TempDir(), "ci.db"), func() time.Time { return now })
-	if err != nil {
+	db := fleettest.DB(t, t.TempDir())
+	if err := ci.MoveBook(t.Context(), t.TempDir(), db, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { book.Close() })
+	book := ci.NewBook(db, func() time.Time { return now })
 	var runs []checks.CIRun
 	for _, h := range history(spec{at: 40 * 24 * 60, minutes: 5}, spec{at: 5 * 24 * 60, minutes: 5}, spec{at: 20 * 24 * 60, minutes: 5}) {
 		runs = append(runs, h.Run)
