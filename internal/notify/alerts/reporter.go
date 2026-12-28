@@ -260,7 +260,7 @@ func (r *Reporter) save(ctx context.Context, st saved) {
 		return
 	}
 	if err := r.docs.Put(context.WithoutCancel(ctx), stateID, st); err != nil {
-		r.cfg.Log.Warn("alerts: write the state", "err", err)
+		r.cfg.Log.WarnContext(ctx, "alerts: write the state", "err", err)
 	}
 }
 
