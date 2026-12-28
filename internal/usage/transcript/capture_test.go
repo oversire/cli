@@ -551,10 +551,7 @@ func TestCaptureBackfillSkipsOld(t *testing.T) {
 	done := make(chan error)
 	go func() { done <- c.Run(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if !r.times().Backfilled.IsZero() {
-			break
-		}
+	for r.times().Backfilled.IsZero() {
 		if time.Now().After(deadline) {
 			t.Fatal("no backfill mark")
 		}
@@ -769,10 +766,7 @@ func TestBackfillSpansOnce(t *testing.T) {
 		done := make(chan error)
 		go func() { done <- c.Run(ctx) }()
 		deadline := time.Now().Add(5 * time.Second)
-		for {
-			if !r.times().SpansBackfilled.IsZero() {
-				break
-			}
+		for r.times().SpansBackfilled.IsZero() {
 			if time.Now().After(deadline) {
 				t.Fatal("no spans backfill mark")
 			}

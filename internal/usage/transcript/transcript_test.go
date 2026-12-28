@@ -423,10 +423,7 @@ func TestCaptureTranscriptBackfillOnce(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if !r.times().TranscriptsBackfilled.IsZero() {
-			break
-		}
+	for r.times().TranscriptsBackfilled.IsZero() {
 		if time.Now().After(deadline) {
 			t.Fatal("no transcripts backfill mark")
 		}
