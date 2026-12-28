@@ -293,7 +293,7 @@ func TestMembersFail(t *testing.T) {
 		ref  vendors.ItemRef
 		want string // the assignee, or the code of the error
 	}{
-		{"the first read fails", true, gone, "boom"},
+		{"the first read fails", true, gone, "500"},
 		{"a deactivated person has a name", false, gone, "Bob"},
 		{"an invited one has none", false, invited, "Unknown"},
 		{"a later read fails", true, gone, "Bob"},
