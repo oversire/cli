@@ -1,0 +1,19 @@
+{
+  "seq": 136,
+  "id": "app:mba:BT-12:refused:1800000000000000001",
+  "at": "2027-01-12T14:05:00Z",
+  "seenAt": "2027-01-12T14:05:00Z",
+  "kind": "item.change_refused",
+  "item": "BT-12",
+  "project": "bt",
+  "machine": "mba",
+  "provider": "bigtimer",
+  "actorType": "provider",
+  "actor": "Big Timer",
+  "via": "daemon",
+  "summary": "Refused: state to Done. A time entry is open. Stop it first.",
+  "payload": {
+    "change": "state to Done",
+    "reason": "A time entry is open. Stop it first."
+  }
+}

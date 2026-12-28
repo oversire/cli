@@ -201,6 +201,7 @@ export type ItemComment = {
   body: string
   edited?: boolean
   id: string
+  unsent?: boolean
   url: string
 }
 
@@ -253,6 +254,7 @@ export type ItemRow = {
   subTotal?: number
   title: string
   unread?: boolean
+  unsent?: Unsent
   updatedAt: string
   url: string
 }
@@ -296,6 +298,7 @@ export type ItemView = {
   subTotal?: number
   title: string
   unread?: boolean
+  unsent?: Unsent
   updatedAt: string
   url: string
 }
@@ -365,6 +368,14 @@ export type ProjectRow = {
   vendor: string
 }
 
+export type RefusedChange = {
+  at: string
+  id: string
+  now?: string
+  reason: string
+  text: string
+}
+
 export type RelationCounts = {
   failed: number
   loaded: number
@@ -377,4 +388,15 @@ export type SubItemRow = {
   status?: string
   statusId?: string
   title: string
+}
+
+export type Unsent = {
+  comments?: number
+  count: number
+  fields?: string[]
+  nextTry?: string
+  reason?: string
+  refused?: RefusedChange[]
+  since?: string
+  tracker: string
 }

@@ -746,6 +746,10 @@
         "id": {
           "type": "string"
         },
+        "unsent": {
+          "description": "The tracker does not have it yet. The id is that of the change.",
+          "type": "boolean"
+        },
         "url": {
           "type": "string"
         }
@@ -929,6 +933,10 @@
         "unread": {
           "type": "boolean"
         },
+        "unsent": {
+          "$ref": "#/$defs/Unsent",
+          "description": "The changes that the tracker does not have. Not set: it has them all."
+        },
         "updatedAt": {
           "type": "string"
         },
@@ -1105,6 +1113,10 @@
         },
         "unread": {
           "type": "boolean"
+        },
+        "unsent": {
+          "$ref": "#/$defs/Unsent",
+          "description": "The changes that the tracker does not have. Not set: it has them all."
         },
         "updatedAt": {
           "type": "string"
@@ -1372,6 +1384,36 @@
       ],
       "type": "object"
     },
+    "RefusedChange": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "now": {
+          "description": "What the item has now, for example: The state is In Review again.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "The words of the tracker.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The change, for example: state to Done.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "reason",
+        "at"
+      ],
+      "type": "object"
+    },
     "RelationCounts": {
       "additionalProperties": false,
       "properties": {
@@ -1415,6 +1457,51 @@
         "key",
         "title",
         "done"
+      ],
+      "type": "object"
+    },
+    "Unsent": {
+      "additionalProperties": false,
+      "properties": {
+        "comments": {
+          "type": "integer"
+        },
+        "count": {
+          "description": "The changes that wait: each field and each comment is one. 0: there are only refused changes.",
+          "type": "integer"
+        },
+        "fields": {
+          "description": "The fields that wait: status, priority, assignees, labels, title, body, parent, startDate, dueDate, estimate.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nextTry": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the last try failed.",
+          "type": "string"
+        },
+        "refused": {
+          "items": {
+            "$ref": "#/$defs/RefusedChange"
+          },
+          "type": "array"
+        },
+        "since": {
+          "description": "The time of the oldest change that waits.",
+          "type": "string"
+        },
+        "tracker": {
+          "description": "The name of the tracker, for example Big Timer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tracker",
+        "count"
       ],
       "type": "object"
     }
