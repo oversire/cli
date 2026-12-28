@@ -62,7 +62,7 @@ func TestNewMakesDraftAndRecord(t *testing.T) {
 	if len(e.events.of("artifact.created")) != 1 {
 		t.Fatal("no artifact.created event")
 	}
-	// The daemon drops a row that events.Normalize refuses: the id must be <source>:<native id>.
+	// The daemon drops a row that event.Normalize refuses: the id must be <source>:<native id>.
 	if bad := e.events.badRows(); len(bad) != 0 {
 		t.Fatalf("the daemon would drop the row: %v", bad)
 	}

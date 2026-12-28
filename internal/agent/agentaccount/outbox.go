@@ -20,7 +20,7 @@ const (
 	reportPath = "/v1/agent-accounts/report"
 )
 
-// Home tells where the home daemon is (*group.Store). self is true on home, without a group and with a cloud home.
+// Home tells where the home daemon is (*fleet.Roster). self is true on home, without a group and with a cloud home.
 type Home interface {
 	HomeEndpoint() (base, token string, self bool)
 }

@@ -35,7 +35,7 @@ type daemonInfo struct {
 	Features []string `json:"features,omitempty"`
 }
 
-// featureTickets is featureTickets: a fleet test imports no package of the old tree.
+// featureTickets is the text of fleet.FeatureTickets.
 const featureTickets = "tickets"
 
 var peerDo = fleet.PeerDo(peer.New(http.DefaultClient))

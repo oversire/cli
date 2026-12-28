@@ -16,7 +16,7 @@ type SessionBook interface {
 	SetAccount(id, account string) bool
 }
 
-// VisorSessions gives the own account of an oversire session: a token or an API key (*oversire.Runtime).
+// VisorSessions gives the own account of an oversire session: a token or an API key (*visor.Runtime).
 // It is nil on Windows.
 type VisorSessions interface {
 	SessionAccount(ctx context.Context, id string) (string, bool)

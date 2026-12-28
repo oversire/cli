@@ -14,7 +14,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// Homes is the group as Forward uses it (group.Store). The mirror home is the home of the group also when the group
+// Homes is the group as Forward uses it (fleet.Roster). The mirror home is the home of the group also when the group
 // has a cloud.
 type Homes interface {
 	MirrorHome() (base, token string, self bool)

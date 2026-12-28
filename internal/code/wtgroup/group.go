@@ -91,7 +91,7 @@ func (m *Maker) undo(ctx context.Context, root, dir string, repos map[string]boo
 	_ = os.Remove(dir)
 }
 
-// RemoveMixed removes the mixed group dir of root, as rmgroup.sh does: the worktree of each repo of repos, the
+// RemoveMixed removes the mixed group dir of root: the worktree of each repo of repos, the
 // branch in a repo only when into holds it (the branch is merged), the links and the empty folder; then it prunes
 // the worktrees. It gives the repos whose branch stays. Errors: the git failure text.
 func (m *Maker) RemoveMixed(ctx context.Context, root, dir string, repos []string, branch, into string) ([]string, error) {

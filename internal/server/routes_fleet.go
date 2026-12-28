@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// Joins runs the join flows of the group (group.Joins).
+// Joins runs the join flows of the group (fleet.Joins).
 type Joins interface {
 	Invite() (fleet.GroupInvite, error)
 	Offer() (fleet.GroupInvite, error)
@@ -167,7 +167,7 @@ func Limited(allow func(addr string) bool, h http.HandlerFunc) http.HandlerFunc 
 	}
 }
 
-// Roster is the group of this machine (group.Store).
+// Roster is the group of this machine (fleet.Roster).
 type Roster interface {
 	Snapshot() (fleet.Group, bool)
 	Self() fleet.GroupMember
@@ -179,7 +179,7 @@ type Roster interface {
 	Rotate() error
 }
 
-// Syncer changes the group on the calls of the roster routes (group.Syncer).
+// Syncer changes the group on the calls of the roster routes (fleet.Syncer).
 type Syncer interface {
 	LeaveDevice(ctx context.Context, id string, who event.Actor) error
 	RemovedDevice(ctx context.Context, d fleet.GroupDevice, who event.Actor)
@@ -461,14 +461,14 @@ func readGroupBody(r *http.Request, v any) error {
 	return nil
 }
 
-// LeaseBook is the leases of the home (lease.Book).
+// LeaseBook is the leases of the home (fleet.LeaseBook).
 type LeaseBook interface {
 	Acquire(name string, r fleet.LeaseRequest) (fleet.Lease, error)
 	Release(name, holder string) error
 	Get(name string) (fleet.Lease, bool)
 }
 
-// HomeGroup is the group as the routes of the home read it (group.Store).
+// HomeGroup is the group as the routes of the home read it (fleet.Roster).
 type HomeGroup interface {
 	Snapshot() (fleet.Group, bool)
 	Self() fleet.GroupMember
@@ -569,7 +569,7 @@ func (rt leaseRoutes) get(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, l)
 }
 
-// StateKeeper keeps who has the state of the automatic work (lease.Keeper).
+// StateKeeper keeps who has the state of the automatic work (fleet.Keeper).
 type StateKeeper interface {
 	State() fleet.StateOwner
 	HandOver(who event.Actor) error
@@ -601,7 +601,7 @@ func StateOwnerRoutes(k StateKeeper, self string, g HomeGroup) []Route {
 	}
 }
 
-// StoreRecords is the op log of the home store (store.OpLog).
+// StoreRecords is the op log of the home store (fleet.Records).
 type StoreRecords interface {
 	Pull(after, limit int) (fleet.StorePull, error)
 	DecodeOps(body []byte) ([]fleet.StoreOp, error)

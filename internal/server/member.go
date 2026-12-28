@@ -15,7 +15,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// Members gives the members of the group (group.Store).
+// Members gives the members of the group (fleet.Roster).
 type Members interface {
 	Self() fleet.GroupMember
 	// MemberEndpoint gives the address of a member from the roster, and the credential of this daemon.

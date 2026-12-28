@@ -329,7 +329,7 @@ func TestPutChangesEnded(t *testing.T) {
 			if !slices.Equal(got, c.want) || !ok || len(open) != len(c.open) {
 				t.Fatalf("ended %v, open %d", got, len(open))
 			}
-			// cli/ci reads a part of the fields.
+			// internal/checks/ci reads a part of the fields.
 			if _, ok := body[checks.CIPRsDoc](r, ci.PRsKind, "o/r"); !ok {
 				t.Fatal("no doc")
 			}

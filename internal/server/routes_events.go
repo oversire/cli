@@ -177,7 +177,7 @@ func (r *EventRoutes) trace(w http.ResponseWriter, req *http.Request) {
 	WriteJSON(w, http.StatusOK, event.EventPage{Events: event.Records(rows), Head: head})
 }
 
-// TakeHome copies all rows of the old home at base (GET /v1/events/rows until more is false). It implements group.HomeTaker.
+// TakeHome copies all rows of the old home at base (GET /v1/events/rows until more is false). It implements fleet.HomeTaker.
 // It copies the usage rows, then the span rows, after the event rows. The copied rows do not go to the outbox.
 // When rows came, it ties all sessions again (RetieAll). A tie error goes to the log and does not stop the move.
 // When the old home does not answer, offline is true and the move goes on.

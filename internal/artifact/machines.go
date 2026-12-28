@@ -14,7 +14,7 @@ import (
 
 // An artifact lives on the machine of its agent. The home reads and writes the artifacts of each member.
 
-// Group gives the members of the group and calls them (group.Store).
+// Group gives the members of the group and calls them (fleet.Roster).
 type Group interface {
 	Self() fleet.GroupMember
 	// MemberEndpoint gives the address of a member from the roster, and the credential of this daemon.

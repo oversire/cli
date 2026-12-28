@@ -274,7 +274,7 @@ func (s *Roster) Self() GroupMember {
 	return s.self
 }
 
-// HomeEndpoint gives the base URL of the home daemon and the token to call it (events.Home).
+// HomeEndpoint gives the base URL of the home daemon and the token to call it (server.OutboxHome).
 // self is true when this machine is home, has no group, or the cloud holds the group.
 func (s *Roster) HomeEndpoint() (base, token string, self bool) {
 	if g, ok := s.Snapshot(); ok && g.Cloud != nil {

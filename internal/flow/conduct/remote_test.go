@@ -26,7 +26,7 @@ import (
 )
 
 // fakeMembers is the group of the tests: self is the machine of this daemon, home is the machine of home, and eps
-// gives the daemon of each machine (its base and its token), as group.Store does.
+// gives the daemon of each machine (its base and its token), as fleet.Roster does.
 type fakeMembers struct {
 	self, home string
 	eps        map[string][2]string
@@ -49,7 +49,7 @@ func (g fakeMembers) Self() fleet.GroupMember { return fleet.GroupMember{Machine
 
 func (g fakeMembers) Info() (string, string) { return "g1", g.home }
 
-// Call is the call of group.Store to the daemon of eps: an answer that is not 2xx gives a group.RemoteError.
+// Call is the call of fleet.Roster to the daemon of eps: an answer that is not 2xx gives a fleet.RemoteError.
 func (g fakeMembers) Call(ctx context.Context, machine, method, path string, body, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {

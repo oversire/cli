@@ -261,7 +261,7 @@ func TestOpenTool(t *testing.T) {
 	}
 }
 
-// The cases of TurnQuestionTests in the app. sessions.TestTurnQuestion has the full table.
+// TestTurnQuestion of internal/session has the full table.
 func TestTurnQuestion(t *testing.T) {
 	for in, want := range map[string]string{
 		"I fixed the test.\n\nShould I push the branch?\n": "Should I push the branch?",

@@ -19,7 +19,7 @@ import (
 // visorQueue is the most turns that wait for the next flush.
 const visorQueue = 1024
 
-// VisorUsageReader gives the token totals and the spans of an oversire session (*oversire.Runtime).
+// VisorUsageReader gives the token totals and the spans of an oversire session (*visor.Runtime).
 type VisorUsageReader interface {
 	SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, bool)
 	SessionSpans(ctx context.Context, id string, after uint64) (agentvisor.SessionSpans, bool)

@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 )
 
-// machines are the daemons of the group (*group.Store).
+// machines are the daemons of the group (*fleet.Roster).
 type machines interface {
 	Self() fleet.GroupMember
 	Members() []fleet.GroupMember

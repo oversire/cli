@@ -22,7 +22,7 @@ const (
 	outboxMax   = 5 * time.Minute
 )
 
-// OutboxHome tells where the home daemon is (group.Store). self is true when this daemon is home, or has no other home.
+// OutboxHome tells where the home daemon is (fleet.Roster). self is true when this daemon is home, or has no other home.
 type OutboxHome interface {
 	HomeEndpoint() (base, token string, self bool)
 }

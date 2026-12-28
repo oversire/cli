@@ -76,7 +76,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p session.Payload, wai
 	return res, nil
 }
 
-// reach calls the /v1 API of machine within limit. The error of a machine that does not answer has group.ErrOffline.
+// reach calls the /v1 API of machine within limit. The error of a machine that does not answer has fleet.ErrDown.
 func (d *Desk) reach(ctx context.Context, machine string, limit time.Duration, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

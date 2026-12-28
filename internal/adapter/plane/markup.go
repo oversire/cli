@@ -10,8 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-// This is a port of PlaneMarkup.swift. The app and the daemon write the same docs, so the output is byte-equal.
-
 // Markdown is markdown for cmd/plane-move, and goes away with that tool. Its text does not go back to Plane, so it
 // keeps each line that Plane shows: a break is a hard break, and a paragraph of a list item stays a paragraph.
 func Markdown(html string, name func(id string) string) string {
@@ -831,7 +829,7 @@ func ReplaceCode(line string, f func(span, code string) string) string {
 				continue
 			}
 			code := line[start+mark : end-mark]
-			// The spaces of "` a `" stay: the writer gives this form for a code with no backtick, as PlaneMarkup.swift does.
+			// The spaces of "` a `" stay: the writer gives this form for a code with no backtick.
 			if padded(code) && (mark > 1 || strings.Contains(code, "`")) {
 				code = code[1 : len(code)-1]
 			}

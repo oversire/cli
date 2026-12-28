@@ -866,7 +866,6 @@ func TestMembers(t *testing.T) {
 	}
 }
 
-// The wanted values follow PlaneMarkup.swift. They are not compared with its output.
 func TestBody(t *testing.T) {
 	s, _, p := start(t)
 	for _, c := range []struct{ name, html, want string }{

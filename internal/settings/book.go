@@ -1,5 +1,5 @@
-// Package settings holds the shared settings of the home daemon (OVERSIRE-1253). The keys and the bytes of a section
-// are those of HomeSettings in the app, so the app and the daemon give one hash for one value.
+// Package settings holds the shared settings of the home daemon (OVERSIRE-1253). Each section has one byte form, so
+// one value gives one hash.
 package settings
 
 import (
@@ -591,7 +591,7 @@ func (b *Book) Stored() (Stored, error) {
 	return out, nil
 }
 
-// TakeHome copies the settings of the old home (group.HomeTaker). An old daemon has none.
+// TakeHome copies the settings of the old home (fleet.HomeTaker). An old daemon has none.
 func (b *Book) TakeHome(ctx context.Context, base, token string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

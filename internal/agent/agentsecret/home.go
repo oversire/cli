@@ -311,7 +311,7 @@ func (h *Home) runsOn(name string) ([]string, error) {
 	return def.RunsOn, nil
 }
 
-// Forget removes the secrets of each agent and each account that the home store deleted (store.OpLog.OnApply).
+// Forget removes the secrets of each agent and each account that the home store deleted (fleet.Records.OnApply).
 func (h *Home) Forget(accepted []fleet.StoreOp) {
 	changed := false
 	defer func() {

@@ -1,4 +1,4 @@
-// Package needs gives the things that wait for the user (OVERSIRE-1304). The rules are those of needs_you.swift.
+// Package needs gives the things that wait for the user (OVERSIRE-1304).
 package needs
 
 import (

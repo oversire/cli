@@ -12,8 +12,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// The rows of the provider events. The ids are those of ProviderEvents.swift, so a webhook, the app and the daemon
-// give the same id for the same change.
+// The rows of the provider events. A webhook and a poll give the same id for the same change.
 
 type payload = map[string]any
 

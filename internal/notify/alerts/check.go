@@ -15,7 +15,7 @@ type Local interface {
 	All() []session.DaemonSession
 }
 
-// Members gives the endpoints of the other machines of the group (group.Store).
+// Members gives the endpoints of the other machines of the group (fleet.Roster).
 type Members interface {
 	MemberEndpoint(machine string) (base, token string, ok bool)
 	Self() fleet.GroupMember

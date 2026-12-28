@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// HomeFinder is the group (group.Store).
+// HomeFinder is the group (fleet.Roster).
 type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
 	Info() (id, home string)

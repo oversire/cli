@@ -223,7 +223,7 @@ func TestEventPayloadKeys(t *testing.T) {
 		must(t, json.Unmarshal(r.Payload, &payload))
 		got[r.Kind] = strings.Join(slices.Sorted(maps.Keys(payload)), ",")
 	}
-	// The keys of poll/rows.go. The url of comment.created is not here: the store has no address of a page.
+	// The keys of internal/tracker/source/rows.go. The url of comment.created is not here: the store has no address of a page.
 	for kind, keys := range map[string]string{
 		"item.created":       "state,title",
 		"item.state_changed": "from,group,to",

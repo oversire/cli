@@ -78,7 +78,7 @@ func (r *Runner) Since() time.Time {
 	return time.Time{}
 }
 
-// Run is for lease.NewKeeper. It returns when each job ended.
+// Run is for fleet.NewKeeper. It returns when each job ended.
 func (r *Runner) Run(ctx context.Context) error {
 	start := time.Now()
 	r.since.Store(&start)

@@ -535,7 +535,6 @@ func sent(t *testing.T, markdown string) string {
 
 const asset = "0b9f7c1e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 
-// The wanted values are the output of PlaneMarkup.swift.
 func TestHTML(t *testing.T) {
 	for _, c := range []struct{ markdown, want string }{
 		{"**b**", "<p><strong>b</strong></p>"},

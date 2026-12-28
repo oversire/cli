@@ -12,7 +12,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// TakeHome copies the acks and the levels of the old home (group.HomeTaker). The history and the snapshots
+// TakeHome copies the acks and the levels of the old home (fleet.HomeTaker). The history and the snapshots
 // come again from the members. An old home that does not answer gives offline.
 func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	// The raw answer: a 2xx answer with no body leaves it empty, and that is not a page.

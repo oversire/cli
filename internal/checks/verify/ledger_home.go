@@ -319,7 +319,7 @@ func median(d []int64) int64 {
 // takeTimeout is the limit of one read of the old home.
 const takeTimeout = 30 * time.Second
 
-// TakeHome copies the runs and the placement of the old home to this ledger (group.HomeTaker).
+// TakeHome copies the runs and the placement of the old home to this ledger (fleet.HomeTaker).
 // It reads the pages of the old home and merges them. offline is true when the old home gives no usable answer; the move then goes on.
 func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	after := ""

@@ -192,7 +192,7 @@ func fixedClock(t time.Time) (func() time.Time, func(time.Duration)) {
 		func(d time.Duration) { mu.Lock(); t = t.Add(d); mu.Unlock() }
 }
 
-// testPeer is internal/adapter/peer for these tests: the old tree cannot import an adapter. Verify gives Do only a
+// testPeer stands for internal/adapter/peer: a module cannot import an adapter. Verify gives Do only a
 // *[]byte out.
 type testPeer struct {
 	client    *http.Client // nil is http.DefaultClient

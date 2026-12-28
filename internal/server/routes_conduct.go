@@ -41,7 +41,7 @@ func NewConductRoutes(e *conduct.Engine, starter *conduct.Starter, fwd *Forward,
 	return &ConductRoutes{e: e, starter: starter, fwd: fwd, self: self, tokens: tokens}
 }
 
-// WithHome names home (group.Store): home sends the launch of a run whose conductor is on this machine.
+// WithHome names home (fleet.Roster): home sends the launch of a run whose conductor is on this machine.
 func (rt *ConductRoutes) WithHome(group interface{ Info() (id, home string) }) *ConductRoutes {
 	rt.group = group
 	return rt

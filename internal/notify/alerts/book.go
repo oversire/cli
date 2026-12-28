@@ -20,7 +20,6 @@ import (
 // maxEnded is the most ends that wait for the next report. The older ones drop.
 const maxEnded = 500
 
-// The app has the same limits and rule (stuckQueues in verify_book.swift).
 const (
 	queueStuck = 15 * time.Minute
 	queueClear = 5 * time.Minute

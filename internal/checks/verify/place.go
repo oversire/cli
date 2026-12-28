@@ -15,7 +15,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// Members is the group (group.Store).
+// Members is the group (fleet.Roster).
 type Members interface {
 	Members() []fleet.GroupMember
 	MemberEndpoint(machine string) (base, token string, ok bool)

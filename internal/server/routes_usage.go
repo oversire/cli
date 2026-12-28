@@ -18,7 +18,7 @@ const (
 	maxRowsPage = 1000
 )
 
-// RowHomes is the group as the usage routes use it (group.Store). A group with a cloud has no home for the rows:
+// RowHomes is the group as the usage routes use it (fleet.Roster). A group with a cloud has no home for the rows:
 // each daemon keeps its own.
 type RowHomes interface {
 	HomeEndpoint() (base, token string, self bool)

@@ -12,7 +12,7 @@ export type PaneOptions = {
   onDraw(): void // one time, after the first draw: the size of a character is then known
 }
 
-// The 16 ANSI colors on a dark and on a light background: live_terminal.swift.
+// The 16 ANSI colors on a dark and on a light background.
 const NAMES = [
   'black',
   'red',

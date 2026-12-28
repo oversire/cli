@@ -14,8 +14,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// The rows of the CI runs. The ids are those of ProviderEvents.swift, so a webhook, the app and the daemon give the
-// same id for the same change.
+// The rows of the CI runs. A webhook and a poll give the same id for the same change.
 
 // runHorizon: on the first sight of a run, an older run gives no row.
 const runHorizon = 72 * time.Hour

@@ -44,7 +44,7 @@ func MoveState(ctx context.Context, data string, db *store.DB) error {
 	return err
 }
 
-// Records reads all records of one collection (store.OpLog).
+// Records reads all records of one collection (fleet.Records).
 type Records interface {
 	Records(collection string) (map[string]json.RawMessage, error)
 }

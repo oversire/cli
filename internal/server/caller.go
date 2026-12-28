@@ -31,7 +31,7 @@ type Route struct {
 // Peer is one node of `tailscale status --json`.
 type Peer = fleet.Peer
 
-// DeviceRoster is the group as the check of a credential uses it (group.Store).
+// DeviceRoster is the group as the check of a credential uses it (fleet.Roster).
 type DeviceRoster interface {
 	Verify(token string) (fleet.GroupDevice, bool)
 	Revoked() <-chan string

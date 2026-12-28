@@ -47,7 +47,7 @@ type Appender interface {
 	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 }
 
-// Group tells the home of the group (group.Store). No home means no group: this daemon is home.
+// Group tells the home of the group (fleet.Roster). No home means no group: this daemon is home.
 type Group interface {
 	Info() (id, home string)
 	Self() fleet.GroupMember

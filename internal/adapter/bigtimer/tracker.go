@@ -41,7 +41,7 @@ type knownIssue struct {
 	epic         bool
 }
 
-// The bodies of the server (api/openapi.yaml). A JSON null gives the zero value.
+// The bodies of the Big Timer server. A JSON null gives the zero value.
 
 type member struct {
 	UUID   string `json:"uuid"`

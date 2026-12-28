@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/core/store"
 )
 
-// Home finds the home of the group. group.Store implements it.
+// Home finds the home of the group. fleet.Roster implements it.
 type Home interface {
 	MirrorHome() (base, token string, self bool)
 }

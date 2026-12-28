@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/flow/worker"
 )
 
-// Members finds and calls the other daemons of the group and home (group.Store).
+// Members finds and calls the other daemons of the group and home (fleet.Roster).
 type Members interface {
 	MemberEndpoint(machine string) (base, token string, ok bool)
 	MirrorHome() (base, token string, self bool)

@@ -148,7 +148,7 @@ type cloudServe struct {
 	plan                       func() poll.Plan
 	hookPlan                   func() (poll.Plan, bool) // false: it is not complete, so no webhook changes
 	unset                      func() bool              // there are no settings yet
-	owns                       func() bool              // this daemon owns the automatic work (lease.Keeper.Owns)
+	owns                       func() bool              // this daemon owns the automatic work (fleet.Keeper.Owns)
 	vendors                    vendors.HookVendors
 	accounts                   func() []vendors.VendorAccountState // of the poll
 	hints                      *homeHints

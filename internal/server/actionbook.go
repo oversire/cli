@@ -23,7 +23,7 @@ var (
 	errActionNotHome = errors.New("This machine is not home.") //nolint:staticcheck // ST1005: a person reads the text
 )
 
-// Owner tells who has the state of the automatic work (lease.Keeper).
+// Owner tells who has the state of the automatic work (fleet.Keeper).
 type Owner interface {
 	Owns() bool
 	// Hint tells why the daemon does not own, and what to do.

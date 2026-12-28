@@ -17,7 +17,7 @@ type StartAccounts interface {
 	StartAccount(runtime, harness, defined string) (string, bool)
 }
 
-// HomeFinder gives the home of the group (group.Store): the base URL and the token to call it, or self when this
+// HomeFinder gives the home of the group (fleet.Roster): the base URL and the token to call it, or self when this
 // machine is home, and the name of the home machine.
 type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)

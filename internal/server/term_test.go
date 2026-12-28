@@ -738,7 +738,7 @@ func (m members) MemberEndpoint(machine string) (string, string, bool) {
 	return base, "tok", ok
 }
 
-// closeRevoked is the close code of a revoked device (server.CloseRevoked of the listeners).
+// closeRevoked is the close code of a revoked device (app.CloseRevoked of the listeners).
 const closeRevoked = websocket.StatusCode(4001)
 
 // OVERSIRE-1312: the home passes the stream of a session of another machine to its viewer, with the rights of

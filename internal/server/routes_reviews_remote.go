@@ -28,7 +28,7 @@ const (
 	reviewMergeLimit = 10 * time.Minute
 )
 
-// reviewMachines is "My machines" (group.Store).
+// reviewMachines is "My machines" (fleet.Roster).
 type reviewMachines interface {
 	Members
 	Members() []fleet.GroupMember

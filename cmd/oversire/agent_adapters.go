@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 )
 
-// The adapters between the old tree and the agent modules.
+// The adapters between the daemon and the agent modules.
 
 // launchEnv fills the secret env of a launch (orders.Env).
 type launchEnv struct{ env *agentsecret.Env }

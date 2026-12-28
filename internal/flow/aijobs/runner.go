@@ -23,7 +23,7 @@ type Options struct {
 	AI       *ai.Client
 	Out      *ai.Outputs
 	Settings *settings.Book
-	Owns     func() bool // (*lease.Keeper).Owns
+	Owns     func() bool // (*fleet.Keeper).Owns
 	Now      func() time.Time
 	Log      *slog.Logger
 }

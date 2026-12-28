@@ -637,7 +637,7 @@ func pricingSaved(p usage.AccountPricing, now time.Time, had bool, fields []stri
 	return event.Draft{ID: eventID("account", p.Account, now), At: now, Kind: KindPriceChanged, Summary: summary, Payload: mustJSON(pl)}
 }
 
-// Forget removes the pricing of each account that the home store deleted (store.OpLog.OnApply). Call it on home only.
+// Forget removes the pricing of each account that the home store deleted (fleet.Records.OnApply). Call it on home only.
 func (b *Book) Forget(accepted []fleet.StoreOp) {
 	for _, op := range accepted {
 		if op.Op != fleet.StoreDelete || op.Collection != agent.CollectionAgentAccounts {

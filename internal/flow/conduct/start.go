@@ -87,7 +87,7 @@ func CheckWorkerMachines(machines []string, members []fleet.GroupMember, self st
 	return nil
 }
 
-// Peers is the group of the machines, as the start of a run uses it (group.Store).
+// Peers is the group of the machines, as the start of a run uses it (fleet.Roster).
 type Peers interface {
 	Members() []fleet.GroupMember
 	Call(ctx context.Context, machine, method, path string, body, out any) error

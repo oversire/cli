@@ -1,5 +1,4 @@
-// Markdown to HTML with the vendored markdown-it and highlight.js, with the options of the Mac app.
-// The diagrams and the folded "Technical plan" come from oversire/assets/markdown/diagrams.js.
+// Markdown to HTML with the vendored markdown-it and highlight.js. It makes the diagrams and folds "Technical plan".
 
 type Token = {
   type: string

@@ -70,7 +70,7 @@ type HookSink interface {
 	Ingest(ctx context.Context, harness string, call session.HookCall) (session.HookAnswer, error)
 }
 
-// Verifier checks group credentials (group.Store).
+// Verifier checks group credentials (fleet.Roster).
 type Verifier interface {
 	Verify(token string) (Caller, bool) // HMAC and revoked check, constant-time compare
 	Revoked() <-chan string             // device ids, to close their sockets

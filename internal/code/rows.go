@@ -10,8 +10,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// The rows of the pull requests. The ids are those of ProviderEvents.swift, so a webhook, the app and the daemon
-// give the same id for the same change.
+// The rows of the pull requests. A webhook and a poll give the same id for the same change.
 
 func short(sha string, n int) string { return sha[:min(len(sha), n)] }
 

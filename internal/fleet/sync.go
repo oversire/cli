@@ -389,7 +389,7 @@ func (s *Syncer) pushRekey(ctx context.Context) {
 	}
 }
 
-// HomeTaker copies the state of the old home to this machine before this machine becomes home (RecordTaker, events.Routes).
+// HomeTaker copies the state of the old home to this machine before this machine becomes home (RecordTaker, server.EventRoutes).
 // offline is true when the old home does not answer; the move then goes on.
 type HomeTaker interface {
 	TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error)

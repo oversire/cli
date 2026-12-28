@@ -48,7 +48,7 @@ type binaries interface {
 	Binary(ctx context.Context, harness string) (path string, ok bool)
 }
 
-// homeCheck tells whether this daemon is home (*group.Store).
+// homeCheck tells whether this daemon is home (*fleet.Roster).
 type homeCheck interface {
 	HomeEndpoint() (base, token string, self bool)
 }
