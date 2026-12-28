@@ -126,7 +126,7 @@ func (c *cli) statusRead(ctx context.Context, cfg config.Config) (statusReport, 
 	}
 	r := statusReport{
 		Version: version, Roles: cfg.Roles, Paired: cfg.Paired(), Device: cfg.Device, Hub: cfg.Hub,
-		Service: c.service.Status(ctx), Runtimes: c.registry(idleRuntime(), nil).IDs(), LastError: st.LastError,
+		Service: c.service.Status(ctx), Runtimes: newRegistry(idleRuntime(), nil, c.findOrca, c.cmds, c.log, c.paths.Dir).IDs(), LastError: st.LastError,
 		Serve: readServe(ctx, cfg), Health: readHealth(ctx, cfg),
 	}
 	// A state file of a stopped service is old.
@@ -238,6 +238,16 @@ func (c *cli) install(ctx context.Context, args []string) error {
 	return nil
 }
 
+// reloadService runs in the one-shot launchd job. It writes the plist again with the current exe, and
+// leaves config.json as it is, so that a keep-awake setting stays.
+func (c *cli) reloadService(ctx context.Context) error {
+	err := c.service.Install(ctx)
+	if rerr := c.service.RemoveReload(); err == nil {
+		err = rerr
+	}
+	return err
+}
+
 // moveService runs after an update that put the new binary in another folder. It points the hooks and
 // the service to the new binary, then starts it. A hook or reload error goes to the log: the new version runs anyway.
 func (c *cli) moveService(ctx context.Context, r fleet.Result) error {
@@ -277,12 +287,13 @@ func (c *cli) daemon(ctx context.Context, args []string) error {
 	}
 	switch sub {
 	case "run":
-		err := c.run(ctx)
+		dm := c.newDaemon()
+		err := dm.run(ctx)
 		switch {
 		case errors.Is(err, errRestart):
 			return c.restartTo(c.exe)
 		case errors.Is(err, errMoved):
-			return c.moveService(ctx, c.moved)
+			return c.moveService(ctx, dm.moved)
 		}
 		return err
 	case "reload-service":

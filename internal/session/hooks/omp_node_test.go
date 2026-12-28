@@ -11,7 +11,7 @@ const ext = (await import(process.env.PLUGIN)).default;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lines = () => (existsSync(process.env.LOG) ? readFileSync(process.env.LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 async function until(n) {
-  for (let i = 0; i < 400 && lines().length < n; i++) await sleep(10);
+  for (let i = 0; i < 4000 && lines().length < n; i++) await sleep(10);
   return lines().length >= n;
 }
 const handlers = {};

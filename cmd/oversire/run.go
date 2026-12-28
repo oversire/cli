@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,11 +18,13 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session"
@@ -35,16 +38,38 @@ const (
 	tasksStop = 10 * time.Second
 )
 
-// registry has ov when it is not nil, and orca when its CLI is on this machine. local gives the
+// daemon is the wiring of the serve and the run roles. cli.newDaemon makes one when a role starts.
+type daemon struct {
+	paths      config.Paths
+	log        *slog.Logger
+	logBook    *obs.Book // the handler of log; nil in a test
+	cmds       *proc.Logged
+	secrets    *secret.Store
+	service    *service.Manager
+	exe        string
+	home       string
+	findOrca   func() (string, bool) // finds the Orca CLI of this machine
+	env        func(key string) string
+	setup      func(context.Context) (config.Config, error) // loads the config
+	newUpdater func() *selfupdate.Updater
+
+	// The command reads these after run.
+	moved  fleet.Result // the move that ended run, with errMoved
+	atStop func()       // waits for work that must not stop in the middle; serveTasks sets it
+	atExit func()       // closes core.db and telemetry.db; serveTasks sets it
+}
+
+// newRegistry has ov when it is not nil, and orca when its CLI is on this machine. local gives the
 // visor to the orca driver; nil keeps the driver on the Orca CLI only. The registry makes the worktree
 // groups, and the orca driver keeps the book of the tabs of the main workspaces.
-func (c *cli) registry(ov runtime.Runtime, local *localSessions) *runtime.Registry {
+func newRegistry(ov runtime.Runtime, local *localSessions, findOrca func() (string, bool), cmds *proc.Logged,
+	log *slog.Logger, dir string) *runtime.Registry {
 	var rts []runtime.Runtime
 	if ov != nil {
 		rts = append(rts, ov)
 	}
-	if exe, ok := c.findOrca(); ok {
-		o := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(c.paths.Dir, "orca-launch"))
+	if exe, ok := findOrca(); ok {
+		o := orca.New(exe, cmds).WithLog(log).WithTabs(orca.NewTabBook(filepath.Join(dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(dir, "orca-launch"))
 		if local != nil {
 			local.useOrca(o)
 		}
@@ -59,25 +84,25 @@ var errRestart = errors.New("daemon: restart with the new binary")
 // errMoved ends run after an update that put the new binary in another folder. c.moved tells where.
 var errMoved = errors.New("daemon: restart from the new folder")
 
-func (c *cli) run(ctx context.Context) error {
+func (dm *daemon) run(ctx context.Context) error {
 	ctx = obs.WithTrace(ctx, "") // the daemon is no one command: each unit of its work has its own trace
 	// Before the first child of this image: the children that are here now come from the image before an in-place restart.
 	inherited, err := proc.Children(os.Getpid())
 	if err != nil {
-		c.log.Warn("list the inherited children", "err", err)
+		dm.log.Warn("list the inherited children", "err", err)
 	} else if len(inherited) > 0 {
-		c.log.Info("inherited children", "count", len(inherited))
+		dm.log.Info("inherited children", "count", len(inherited))
 	}
-	reaper := proc.NewReaper(inherited, c.log)
+	reaper := proc.NewReaper(inherited, dm.log)
 	go reaper.Run(ctx)
 	if goruntime.GOOS == "darwin" || goruntime.GOOS == "linux" {
 		if p := proc.LoginPath(ctx, os.Getenv("SHELL")); p != "" {
 			os.Setenv("PATH", proc.MergePath(p, os.Getenv("PATH")))
 		} else {
-			c.log.Warn("no PATH from the login shell; tools out of the PATH of the service are not found")
+			dm.log.Warn("no PATH from the login shell; tools out of the PATH of the service are not found")
 		}
 	}
-	cfg, err := c.setup(ctx)
+	cfg, err := dm.setup(ctx)
 	if err != nil {
 		return err
 	}
@@ -85,7 +110,7 @@ func (c *cli) run(ctx context.Context) error {
 	if cfg.KeepAwake && goruntime.GOOS == "darwin" && !reaper.Has("caffeinate") {
 		cmd := exec.Command("/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(os.Getpid()))
 		if err := cmd.Start(); err != nil {
-			c.log.Warn("caffeinate failed", "err", err)
+			dm.log.Warn("caffeinate failed", "err", err)
 		} else {
 			go func() { _ = cmd.Wait() }()
 		}
@@ -94,28 +119,28 @@ func (c *cli) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if c.reloadServiceIfOld(ctx, data) {
+	if dm.reloadServiceIfOld(ctx, data) {
 		// launchd stops this process soon. A start now would lose its first rows, such as daemon.updated.
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(reloadWait):
-			c.log.Warn("service reload did not stop the daemon; it starts", "wait", reloadWait)
+			dm.log.Warn("service reload did not stop the daemon; it starts", "wait", reloadWait)
 		}
 	}
 	// agents lists the models of each harness. The sessions run in the visor. The ledger stops the
 	// agent processes that a daemon from before the visor left behind.
-	agents := agentwire.New(agentwire.Options{ClientName: "oversire", ClientVersion: version, LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
+	agents := agentwire.New(agentwire.Options{ClientName: "oversire", ClientVersion: version, LedgerPath: filepath.Join(data, "agents.json"), Logger: dm.log})
 	_ = agents.Reconcile()
 	// The first defer runs last: the tasks and the sessions write to the data files.
 	defer func() {
-		if c.atExit != nil {
-			c.atExit()
+		if dm.atExit != nil {
+			dm.atExit()
 		}
 	}()
 	var client *hub.Client
 	reps := &reports{}
-	local, err := c.openSessions(ctx, cfg, data, reps)
+	local, err := dm.openSessions(ctx, cfg, data, reps)
 	if err != nil {
 		return err
 	}
@@ -125,37 +150,37 @@ func (c *cli) run(ctx context.Context) error {
 		local.Close(ctx)
 		agents.Close(ctx)
 	}()
-	reg := c.registry(local.Runtime(), local)
-	c.log.Info("daemon start", "version", version, "roles", cfg.Roles, "hub", cfg.Hub, "device", cfg.Device, "runtimes", reg.IDs(), "data", data)
+	reg := newRegistry(local.Runtime(), local, dm.findOrca, dm.cmds, dm.log, dm.paths.Dir)
+	dm.log.Info("daemon start", "version", version, "roles", cfg.Roles, "hub", cfg.Hub, "device", cfg.Device, "runtimes", reg.IDs(), "data", data)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	updates := fleet.NewLoop(c.newUpdater(), version, time.Now)
-	updates.Log = c.log
+	updates := fleet.NewLoop(dm.newUpdater(), version, time.Now)
+	updates.Log = dm.log
 
 	var tasks []func(context.Context) error
 	// One allow list, journal and order runner for the hub path and the direct path.
-	allowList := orders.AllowFile{Path: c.paths.Allow()}
-	journal := hub.OpenJournal(c.paths.Journal())
+	allowList := orders.AllowFile{Path: dm.paths.Allow()}
+	journal := hub.OpenJournal(dm.paths.Journal())
 	runner := orders.NewRunner(orderRuntimes{reg}, allowList, journal, time.Now)
 	// The hub token serves the runner and the cloud alert reports.
 	var token string
 	if cfg.Paired() {
-		if token, err = c.secrets.Get(ctx, cfg.Device); err != nil {
+		if token, err = dm.secrets.Get(ctx, cfg.Device); err != nil {
 			if cfg.Has(config.RoleRunner) {
 				return &exitError{2, err}
 			}
-			c.log.Warn("alerts: no hub token", "err", err)
+			dm.log.Warn("alerts: no hub token", "err", err)
 		}
 	}
 	if cfg.Has(config.RoleRunner) && cfg.Paired() {
-		state := config.NewStateFile(c.paths.State(), config.State{Device: cfg.Device, Hub: cfg.Hub, Version: version})
+		state := config.NewStateFile(dm.paths.State(), config.State{Device: cfg.Device, Hub: cfg.Hub, Version: version})
 		client = hub.NewClient(cfg.Hub, token, version, orderRuntimes{reg}, allowList, journal, state)
-		client.Log = c.log
+		client.Log = dm.log
 		runner = client.Runner()
 		reps.add(client)
 		client.OnUpdate = func(string) { updates.Hint() }
-		tasks = append(tasks, c.hubTask(client))
+		tasks = append(tasks, dm.hubTask(client))
 	}
 	if cfg.Has(config.RoleServe) {
 		hubHealth := func() string {
@@ -164,12 +189,12 @@ func (c *cli) run(ctx context.Context) error {
 			}
 			return "on"
 		}
-		serve, err := c.serveTasks(ctx, cfg, token, reg, data, hubHealth, runner, reps, updates, agents, agents, local)
+		serve, err := dm.serveTasks(ctx, cfg, token, reg, data, hubHealth, runner, reps, updates, agents, agents, local)
 		if err != nil {
 			return err
 		}
 		tasks = append(tasks, serve...)
-		defer c.atStop()
+		defer dm.atStop()
 	}
 	// After the serve block: it sets the event sink of the loop.
 	go updates.Run(ctx)
@@ -178,8 +203,8 @@ func (c *cli) run(ctx context.Context) error {
 		return err
 	}
 	tasks = append(tasks, local.Serve)
-	if c.env("XPC_SERVICE_NAME") == service.Current().Label && config.Home() == "" {
-		tasks = append(tasks, service.NewLogRotator(c.service.LogPath(), c.log).Run)
+	if dm.env("XPC_SERVICE_NAME") == service.Current().Label && config.Home() == "" {
+		tasks = append(tasks, service.NewLogRotator(dm.service.LogPath(), dm.log).Run)
 	}
 
 	done := make(chan error, len(tasks))
@@ -188,13 +213,13 @@ func (c *cli) run(ctx context.Context) error {
 	}
 	select {
 	case r := <-updates.Installed():
-		c.log.Info("daemon updated, restart", "version", r.Installed, "exe", r.Exe)
+		dm.log.Info("daemon updated, restart", "version", r.Installed, "exe", r.Exe)
 		cancel()
 		for range tasks {
 			<-done
 		}
 		if r.Exe != "" {
-			c.moved = r
+			dm.moved = r
 			return errMoved
 		}
 		return errRestart
@@ -205,7 +230,7 @@ func (c *cli) run(ctx context.Context) error {
 			select {
 			case <-done:
 			case <-late:
-				c.log.Warn("stop: tasks still run", "tasks", left)
+				dm.log.Warn("stop: tasks still run", "tasks", left)
 				left = 0
 			}
 		}
@@ -223,39 +248,29 @@ const reloadWait = 30 * time.Second
 // reloadServiceIfOld fixes the plist of an old install, one time for each template. The daemon keeps its
 // job until launchd boots it out, so the job of an old install keeps the old process type.
 // It tells if it started the reload job.
-func (c *cli) reloadServiceIfOld(ctx context.Context, data string) bool {
-	if c.env("XPC_SERVICE_NAME") != service.Current().Label || config.Home() != "" || !c.service.Outdated() {
+func (dm *daemon) reloadServiceIfOld(ctx context.Context, data string) bool {
+	if dm.env("XPC_SERVICE_NAME") != service.Current().Label || config.Home() != "" || !dm.service.Outdated() {
 		return false
 	}
 	marker := filepath.Join(data, "service-reload")
-	hash := c.service.TemplateHash()
+	hash := dm.service.TemplateHash()
 	if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) == hash {
 		return false
 	}
 	if err := config.WriteFile(marker, []byte(hash+"\n"), 0o600); err != nil {
-		c.log.Warn("service reload marker not written", "err", err)
+		dm.log.Warn("service reload marker not written", "err", err)
 		return false
 	}
-	c.log.Info("service file is old, reload")
-	if err := c.service.Reload(ctx); err != nil {
-		c.log.Warn("service reload failed", "err", err)
+	dm.log.Info("service file is old, reload")
+	if err := dm.service.Reload(ctx); err != nil {
+		dm.log.Warn("service reload failed", "err", err)
 		return false
 	}
 	return true
 }
 
-// reloadService runs in the one-shot launchd job. It writes the plist again with the current exe, and
-// leaves config.json as it is, so that a keep-awake setting stays.
-func (c *cli) reloadService(ctx context.Context) error {
-	err := c.service.Install(ctx)
-	if rerr := c.service.RemoveReload(); err == nil {
-		err = rerr
-	}
-	return err
-}
-
 // hubTask runs the hub client. After a refused token or hello, it waits, so that the service does not retry fast.
-func (c *cli) hubTask(client *hub.Client) func(context.Context) error {
+func (dm *daemon) hubTask(client *hub.Client) func(context.Context) error {
 	return func(ctx context.Context) error {
 		err := client.Run(ctx)
 		if ctx.Err() != nil {
@@ -263,7 +278,7 @@ func (c *cli) hubTask(client *hub.Client) func(context.Context) error {
 		}
 		var refused *hub.RefusedError
 		if errors.Is(err, hub.ErrUnauthorized) || errors.As(err, &refused) {
-			c.log.Error("hub stop", "err", err, "wait", stopWait)
+			dm.log.Error("hub stop", "err", err, "wait", stopWait)
 			select {
 			case <-ctx.Done():
 			case <-time.After(stopWait):

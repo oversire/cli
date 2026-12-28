@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // ciCalls gives the CI the app calls of the action table.
@@ -48,16 +47,16 @@ func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string,
 }
 
 // buildCI builds the CI book and index, and the Verify ledger.
-func (c *cli) buildCI(ctx context.Context, p *parts) error {
+func (dm *daemon) buildCI(ctx context.Context, p *parts) error {
 	ciBook := ci.NewBook(p.dbs.telemetry, time.Now)
 	ciIndex := ci.NewIndex(p.feed, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
-	ciIndex.Log = c.log
+	ciIndex.Log = dm.log
 	p.ciBook, p.ciIndex, p.vledger = ciBook, ciIndex, verify.NewLedger(p.dbs.core, time.Now)
 	return nil
 }
 
 // buildCIRoutes builds the findings store, the CI logs and the CI routes.
-func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
+func (dm *daemon) buildCIRoutes(ctx context.Context, p *parts) error {
 	ciFwd, store, ciBook, ciIndex, srv := p.ciFwd, p.store, p.ciBook, p.ciIndex, p.srv
 	acts := p.acts
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
@@ -70,7 +69,7 @@ func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
 }
 
 // buildCIOps builds the CI operations and the explainer.
-func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
+func (dm *daemon) buildCIOps(ctx context.Context, p *parts) error {
 	capt, ciFwd, oplog, store, device, prefs := p.capt, p.ciFwd, p.oplog, p.store, p.device, p.prefs
 	ciIndex, srv, acts, feed, plan, ciLogs := p.ciIndex, p.srv, p.acts, p.feed, p.plan, p.ciLogs
 	cause := p.cause
@@ -87,7 +86,7 @@ func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
 }
 
 // buildCIWatches builds the CI watches and the CI notices to the sessions.
-func (c *cli) buildCIWatches(ctx context.Context, p *parts) error {
+func (dm *daemon) buildCIWatches(ctx context.Context, p *parts) error {
 	serveCfg, book, ciClient, ciFwd, store := p.serveCfg, p.book, p.ciClient, p.ciFwd, p.store
 	ciIndex, srv, asker := p.ciIndex, p.srv, p.asker
 	ciWatches := ci.NewWatches(ciIndex, time.Now)
@@ -95,19 +94,19 @@ func (c *cli) buildCIWatches(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.NewCIWatches(ciWatches, func() string { return store.Self().Machine }).Routes(ciFwd)...)
 	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), peer.New(ciClient), peer.NewForwarded(ciClient))
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, p.dbs.core, time.Now)
-	ciNotify.Log = c.log
+	ciNotify.Log = dm.log
 	srv.Handle(webserver.NewCINotify(ciNotify).Routes()...)
 	p.ciWatches, p.ciNotify = ciWatches, ciNotify
 	return nil
 }
 
 // buildVerify builds the Verify broker and the test maps.
-func (c *cli) buildVerify(ctx context.Context, p *parts) error {
+func (dm *daemon) buildVerify(ctx context.Context, p *parts) error {
 	cfg, data, pageSignals, reg, serveCfg, book := p.cfg, p.data, p.pageSignals, p.reg, p.serveCfg, p.book
 	capt, rows, ciFwd, store, vledger, srv := p.capt, p.rows, p.ciFwd, p.store, p.vledger, p.srv
 	aiClient := p.aiClient
 	verifyTools := verify.NewToolchains(verify.ExecRun)
-	verifyTools.Log = c.log
+	verifyTools.Log = dm.log
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
 	// Runs and files go between machines without an overall timeout. Each call sets its own.
 	verifyClient := &http.Client{}
@@ -115,12 +114,12 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	vledger.Peers = verifyPeers
 	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyPeers, peer.NewForwarded(verifyClient))
 	verifySettings := verify.NewSettingsCache(verifyHome, time.Now)
-	verifySettings.Log = c.log
+	verifySettings.Log = dm.log
 	verifyKeys.Settings = verifySettings.Get
 	verifyQueue := verify.NewQueue(cfg.VerifySlots())
-	verifyMachine := verify.NewMachineSettings(c.paths, verifyQueue)
+	verifyMachine := verify.NewMachineSettings(dm.paths, verifyQueue)
 	verifyPlacer := verify.NewPlacer(store, vledger, verifyPeers, time.Now)
-	verifyOutbox := verify.NewOutbox(vledger, verifyHome, c.log)
+	verifyOutbox := verify.NewOutbox(vledger, verifyHome, dm.log)
 	var verifyTarget *verify.Target
 	broker := verify.NewBroker(verify.Options{Machine: cfg.Machine(), Slots: cfg.VerifySlots(), Timeout: cfg.VerifyTimeout(), Background: cfg.VerifyBackground(),
 		EnvNames: func() []string { return cfg.VerifyEnv() }, KeepFor: cfg.VerifyKeep(), TakeRemote: verifyMachine.TakeRemote,
@@ -129,19 +128,19 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
-		verify.NewRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+		verify.NewRows(capt), book, time.Now, dm.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows.Log()
 	// A test daemon has no cleaner: go gives it the cache of the user.
 	if config.Home() == "" {
-		broker.Cleaner = verify.NewCleaner(data, c.log)
+		broker.Cleaner = verify.NewCleaner(data, dm.log)
 	}
 	vledger.OnChange = func(r checks.VerifyRun) {
 		pageSignals.Changed(webserver.SignalVerify)
 	}
-	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
+	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), dm.log)
 	broker.OnPrune = func(ctx context.Context, now time.Time) {
 		if err := verifyTarget.Prune(ctx, now); err != nil {
-			c.log.Warn("verify: cannot prune the target", "err", err)
+			dm.log.Warn("verify: cannot prune the target", "err", err)
 		}
 	}
 	srv.Handle(webserver.NewVerifyRoutes(broker).Routes()...)
@@ -152,11 +151,11 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.NewVerifyPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	testMaps := testmap.NewBook(p.dbs.core, time.Now)
 	testMaps.Peers = peer.New(&http.Client{Timeout: 30 * time.Second}) // TakeHome reads the old home
-	mapGit := proc.NewGit(c.cmds)
+	mapGit := proc.NewGit(dm.cmds)
 	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), p.dbs.core, verifyPeers, peer.NewForwarded(verifyClient))
 	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
 		testmap.NewGraphCache(filepath.Join(data, "testmaps", "graphs"), 10), cfg.Machine(), time.Now)
-	selector.Log = c.log
+	selector.Log = dm.log
 	broker.Selector = selector
 	mapRoutes := webserver.NewTestMapRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
 		func() { pageSignals.Changed(webserver.SignalTestMap) }, store.Self, time.Now)
@@ -168,15 +167,15 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 }
 
 // buildAttest builds the CI attestation and the hooks of the repositories.
-func (c *cli) buildAttest(ctx context.Context, p *parts) error {
+func (dm *daemon) buildAttest(ctx context.Context, p *parts) error {
 	cfg, data, capt, ciFwd, vledger, srv := p.cfg, p.data, p.capt, p.ciFwd, p.vledger, p.srv
 	gitRows, broker, mapRoutes, testMaps, verifyHome := p.gitRows, p.broker, p.mapRoutes, p.testMaps, p.verifyHome
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
-	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), verify.NewRows(capt), cfg.Machine(), time.Now, c.log)
+	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(dm.cmds.Run), verify.NewRows(capt), cfg.Machine(), time.Now, dm.log)
 	broker.OnRunEnd = attestor.OnRunEnd
 	gitRows.OnPush(func(ctx context.Context, p gitwatch.Push) { attestor.OnPush(ctx, verify.Push(p)) })
-	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
-	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), c.log)
+	hookInstaller := verify.NewHookInstaller(verify.NewGit(), dm.log)
+	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), dm.log)
 	mapRoutes.SettingsSet = func() { hookInstaller.Poke(); wrapperSync.Poke() }
 	pushModes := func(ctx context.Context, repo string) (checks.VerifyPushCheck, error) {
 		s, err := verifyHome.RepoSettings(ctx, repo)
@@ -189,16 +188,16 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 }
 
 // buildFindings builds the runner of the Verify findings.
-func (c *cli) buildFindings(ctx context.Context, p *parts) error {
+func (dm *daemon) buildFindings(ctx context.Context, p *parts) error {
 	cfg, capt, userHome, ciFwd, store, prefs := p.cfg, p.capt, p.userHome, p.ciFwd, p.store, p.prefs
 	ciBook, srv, acts, binder, starter, findings := p.ciBook, p.srv, p.acts, p.binder, p.starter, p.findings
 	findingNotify, roots := p.findingNotify, p.roots
 	// Verify findings: the detectors run on home only. The ledger stays empty until the broker gives one.
 	findingRunner := finding.NewRunner(findings, finding.Detectors(), finding.BookInput{Book: ciBook,
-		Workflows: finding.NewGitWorkflows(proc.NewGit(c.cmds), roots),
-		Machines:  finding.LocalMachine{Machine: cfg.Machine(), Home: userHome, Roots: roots, Exec: c.cmds}.Facts}, capt, findingNotify, time.Now)
+		Workflows: finding.NewGitWorkflows(proc.NewGit(dm.cmds), roots),
+		Machines:  finding.LocalMachine{Machine: cfg.Machine(), Home: userHome, Roots: roots, Exec: dm.cmds}.Facts}, capt, findingNotify, time.Now)
 	findingRunner.Home = func() bool { _, _, self := store.MirrorHome(); return self }
-	findingRunner.Log = c.log
+	findingRunner.Log = dm.log
 	// Only the runs of this daemon are known. A fix run on another machine gets the 14-day rule.
 	findings.RunEnds = p.runbooks
 	fixer := findingFixer(finding.FixOptions{Findings: findingRunner, Settings: prefs.book}, acts,
@@ -248,21 +247,21 @@ func ciOps(d ciServe) *ci.Ops {
 			return links.OfRun(repo, r.Linked())
 		},
 		Index: d.index, Logs: d.logs, Read: d.read, Outputs: d.oplog, Now: time.Now,
-		Ignored: fleet.NewCollection[checks.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
+		Ignored: fleet.NewCollection[checks.IgnoredFailure](d.oplog, checks.CollectionIgnored, d.device),
 	})
 }
 
 // pruneCI drops old CI runs, logs and fixed findings at the start and then each hour.
-func (c *cli) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context) error {
+func (dm *daemon) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context) error {
 	return func(ctx context.Context) error {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
 		for {
 			if err := b.Prune(time.Now()); err != nil {
-				c.log.Warn("ci prune", "err", err)
+				dm.log.Warn("ci prune", "err", err)
 			}
 			if err := findings.Prune(time.Now()); err != nil {
-				c.log.Warn("findings prune", "err", err)
+				dm.log.Warn("findings prune", "err", err)
 			}
 			select {
 			case <-ctx.Done():
