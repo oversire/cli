@@ -94,7 +94,7 @@ type rig struct {
 // the same way as the server does.
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	g := &rig{book: session.NewBook("mbp", "", nil, nil), screen: &fakeScreen{lines: []string{"⏺ It works.", ">", ""}}, rts: &fakeRuntimes{}}
+	g := &rig{book: session.NewBook("mbp", nil, nil), screen: &fakeScreen{lines: []string{"⏺ It works.", ">", ""}}, rts: &fakeRuntimes{}}
 	g.k = ask.NewAsker(g.book, g.screen, g.rts, nil)
 	g.k.Poll, g.k.Settle = 10*time.Millisecond, 50*time.Millisecond
 	ask.SetUnit(g.k, 20*time.Millisecond)
@@ -151,7 +151,7 @@ func (g *rig) post(t *testing.T, base, id, body string, header ...string) (int, 
 }
 
 func TestRoute(t *testing.T) {
-	r := server.SessionAskRoutes(ask.NewAsker(session.NewBook("mbp", "", nil, nil), nil, nil, nil))
+	r := server.SessionAskRoutes(ask.NewAsker(session.NewBook("mbp", nil, nil), nil, nil, nil))
 	if len(r) != 1 || r[0].Pattern != "POST /v1/sessions/{id}/ask" || r[0].Access != server.Member {
 		t.Fatalf("%+v", r)
 	}

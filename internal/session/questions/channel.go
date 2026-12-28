@@ -17,6 +17,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 )
@@ -103,10 +104,14 @@ type Channel struct {
 	fitted    map[string]string // the transcript that fit last, for each session
 	locks     map[string]*sync.Mutex
 	kicks     chan string
-	events    EventAdder
-	obs       Observer
-	plans     Plans
-	decide    Decider
+	// db keeps the open and the dismissed questions. unsaved holds the changed documents.
+	db      *store.DB
+	unsaved map[document]bool
+	saves   chan struct{}
+	events  EventAdder
+	obs     Observer
+	plans   Plans
+	decide  Decider
 }
 
 // Decider takes the time of your answer to a permission prompt (sessionhooks.Ingest).
@@ -162,7 +167,8 @@ func NewChannel(book *session.Book, screen Screen, tr Transcripts, log session.A
 	return &Channel{book: book, screen: screen, tr: tr, log: log, clock: clock, Tries: 10, Wait: 200 * time.Millisecond, Poll: PollInterval,
 		open: map[string]*record{}, closed: map[string]*record{}, sent: map[string]time.Time{}, given: map[string]session.QuestionAnswer{},
 		sending: map[string]bool{}, dismissed: map[string]bool{},
-		hooked: map[string]string{}, fitted: map[string]string{}, locks: map[string]*sync.Mutex{}, kicks: make(chan string, 64)}
+		hooked: map[string]string{}, fitted: map[string]string{}, locks: map[string]*sync.Mutex{}, kicks: make(chan string, 64),
+		unsaved: map[document]bool{}, saves: make(chan struct{}, 1)}
 }
 
 // Open gives the open questions, oldest first. It holds the dismissed ones too.
@@ -186,7 +192,7 @@ func byAge(a, b session.DaemonQuestion) int {
 	return cmp.Or(a.AskedAt.Compare(b.AskedAt), cmp.Compare(a.ID, b.ID))
 }
 
-// Recent gives the open questions and the last closed ones with their state, oldest first. It is in memory only.
+// Recent gives the open questions and the last closed ones with their state, oldest first. The closed ones are in memory only.
 func (c *Channel) Recent() []session.QuestionView {
 	open := c.Open()
 	c.mu.Lock()
@@ -216,6 +222,7 @@ func (c *Channel) Dismiss(id string) bool {
 	}
 	c.mu.Lock()
 	c.dismissed[id] = true
+	c.changed(dismissedKind, id)
 	c.mu.Unlock()
 	c.event(rec.s, "", c.clock())
 	return true
@@ -400,9 +407,12 @@ func (c *Channel) closeHook(s session.DaemonSession, p hookPayload) {
 }
 
 // Run checks a session on each change of the book and on each hook, and each Poll the sessions that wait.
+// It saves the changed questions, the last ones at the stop.
 func (c *Channel) Run(ctx context.Context) error {
 	changes, stop := c.book.Watch()
 	defer stop()
+	defer c.save(context.WithoutCancel(ctx))
+	c.reconcile(ctx)
 	t := time.NewTicker(c.Poll)
 	defer t.Stop()
 	for {
@@ -413,6 +423,8 @@ func (c *Channel) Run(ctx context.Context) error {
 			c.check(ctx, id)
 		case id := <-c.kicks:
 			c.check(ctx, id)
+		case <-c.saves:
+			c.save(context.WithoutCancel(ctx))
 		case <-t.C:
 			for _, id := range c.due() {
 				c.check(ctx, id)
@@ -449,6 +461,7 @@ func (c *Channel) due() []string {
 		open := slices.ContainsFunc(slices.Collect(maps.Values(c.open)), func(r *record) bool { return r.q.ID == id })
 		if !open && !slices.ContainsFunc(c.past, func(v session.QuestionView) bool { return v.ID == id }) {
 			delete(c.dismissed, id)
+			c.changed(dismissedKind, id)
 		}
 	}
 	c.mu.Unlock()
@@ -485,6 +498,10 @@ func (c *Channel) check(ctx context.Context, id string) {
 // find gives the pause of the session now, or nil.
 func (c *Channel) find(ctx context.Context, s session.DaemonSession) (*session.DaemonQuestion, string, error) {
 	cur := c.current(s.ID)
+	// An ended session gets no new question.
+	if cur == nil && c.book.Ended(s.ID) {
+		return nil, "", nil
+	}
 	switch s.State {
 	case session.PhaseDone:
 		q, key := c.findTurn(s, cur)
@@ -689,6 +706,9 @@ func (c *Channel) set(s session.DaemonSession, q *session.DaemonQuestion, key st
 	ended := c.book.Ended(s.ID) || live.State == session.PhaseFailed
 	c.mu.Lock()
 	before := c.open[s.ID]
+	if before != nil || q != nil {
+		c.changed(questionKind, s.ID)
+	}
 	var after *record
 	if q != nil {
 		if _, done := c.sent[q.ID]; !done {

@@ -53,7 +53,7 @@ func TestQuestionLs(t *testing.T) {
 func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	ops := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
-	book := session.NewBook("mbp", "", nil, time.Now)
+	book := session.NewBook("mbp", nil, time.Now)
 	runtime, state, message := agent.RuntimeCLI, session.PhaseDone, "Added it.\n\nShall I go on?"
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Runtime: &runtime, State: &state, LastMessage: &message})
 	asks := questions.NewChannel(book, nil, nil, nil, nil)

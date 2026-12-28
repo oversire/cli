@@ -5,15 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -27,25 +25,42 @@ type EventAdder interface {
 
 // Accounts keeps the Claude account of each harness session. An explicit record of the CLI
 // wins over the defined account of the launch that OverSire started (the book). Only the
-// explicit records go in the file.
+// explicit records go in core.db.
 type Accounts struct {
+	saveMu  sync.Mutex // one Record at a time; apart from mu, so a reader does not wait for the disk
 	mu      sync.Mutex
-	path    string
+	db      *store.DB // nil keeps the records in memory only
 	records map[string]SessionAccount
 	book    *Book
 	clock   func() time.Time
 	events  EventAdder
 }
 
-// NewAccounts reads the explicit records of path and drops the records older than 30 days.
+// NewAccounts keeps the records in memory only until Keep.
 // book gives the defined account of a launch; clock is the time of a record.
-func NewAccounts(path string, book *Book, clock func() time.Time) *Accounts {
+func NewAccounts(book *Book, clock func() time.Time) *Accounts {
 	if clock == nil {
 		clock = time.Now
 	}
-	a := &Accounts{path: path, book: book, clock: clock, records: map[string]SessionAccount{}}
-	a.load()
-	return a
+	return &Accounts{book: book, clock: clock, records: map[string]SessionAccount{}}
+}
+
+// Keep loads the explicit records of db. Record writes them there. Call it before the first use.
+func (a *Accounts) Keep(ctx context.Context, db *store.DB) error {
+	docs, err := db.Docs(accountKind).All(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.db = db
+	errs := []error{err}
+	for _, d := range docs {
+		var r SessionAccount
+		if err := json.Unmarshal(d.Body, &r); err != nil {
+			errs = append(errs, fmt.Errorf("session account %s: %w", d.ID, err))
+			continue
+		}
+		a.records[r.Session] = r
+	}
+	return errors.Join(errs...)
 }
 
 // WithEvents writes a session.account_set row for each record that the daemon keeps.
@@ -54,32 +69,8 @@ func (a *Accounts) WithEvents(w EventAdder) *Accounts {
 	return a
 }
 
-type accountsFile struct {
-	Records []SessionAccount `json:"records"`
-}
-
-func (a *Accounts) load() {
-	b, err := os.ReadFile(a.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		return
-	}
-	var f accountsFile
-	if json.Unmarshal(b, &f) != nil {
-		return
-	}
-	cutoff := a.clock().Add(-AccountTTL)
-	for _, r := range f.Records {
-		if r.Session != "" && !r.At.Before(cutoff) {
-			a.records[r.Session] = r
-		}
-	}
-}
-
 // Record keeps the explicit account of a session: source cli, at the time of the clock.
-// It writes the file and a session.account_set row. An empty session or a bad account is
+// It writes the record and a session.account_set row. An empty session or a bad account is
 // a refusal.
 func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (SessionAccount, error) {
 	if harnessSession == "" {
@@ -89,20 +80,9 @@ func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (
 		return SessionAccount{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	rec := SessionAccount{Session: harnessSession, Account: account, Source: "cli", At: a.clock()}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	next := make(map[string]SessionAccount, len(a.records)+1)
-	cutoff := a.clock().Add(-AccountTTL)
-	for k, r := range a.records {
-		if !r.At.Before(cutoff) {
-			next[k] = r
-		}
-	}
-	next[harnessSession] = rec
-	if err := a.write(next); err != nil {
+	if err := a.keep(ctx, rec); err != nil {
 		return SessionAccount{}, err
 	}
-	a.records = next
 	if a.events != nil {
 		payload, _ := json.Marshal(map[string]string{"account": account, "source": "cli"})
 		a.events.AddSession(ctx, harnessSession, event.Draft{ID: "session:" + harnessSession + ":account", At: rec.At,
@@ -113,13 +93,42 @@ func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (
 	return rec, nil
 }
 
-func (a *Accounts) write(records map[string]SessionAccount) error {
-	list := make([]SessionAccount, 0, len(records))
-	for _, r := range records {
-		list = append(list, r)
+// keep writes rec and drops the records older than AccountTTL, also when the caller stops.
+func (a *Accounts) keep(ctx context.Context, rec SessionAccount) error {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	a.mu.Lock()
+	next := map[string]SessionAccount{rec.Session: rec}
+	var old []string
+	cutoff := a.clock().Add(-AccountTTL)
+	for k, r := range a.records {
+		switch {
+		case k == rec.Session:
+		case r.At.Before(cutoff):
+			old = append(old, k)
+		default:
+			next[k] = r
+		}
 	}
-	slices.SortFunc(list, func(x, y SessionAccount) int { return strings.Compare(x.Session, y.Session) })
-	return config.WriteJSON(a.path, accountsFile{Records: list})
+	db := a.db
+	a.mu.Unlock()
+	if db != nil {
+		docs := db.Docs(accountKind)
+		if err := db.Tx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+			for _, k := range old {
+				if err := docs.DeleteTx(tx, k); err != nil {
+					return err
+				}
+			}
+			return docs.PutTx(tx, rec.Session, rec)
+		}); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.records = next
+	return nil
 }
 
 // Account gives the Claude account name of a session: the explicit record first, else the

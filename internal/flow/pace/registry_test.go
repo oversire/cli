@@ -100,7 +100,7 @@ func newGateRig(t *testing.T, workers fakeWorkers, runs fakeRuns) *gateRig {
 	r := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), now: t0}
 	r.path = GatePath(r.data)
 	clock := func() time.Time { return r.now }
-	r.book = session.NewBook("mbp", "", nil, clock)
+	r.book = session.NewBook("mbp", nil, clock)
 	r.reg = NewRegistry(r.model, r.data, r.book, workers, runs, clock)
 	r.keep = NewKeeper(r.model, r.reg, r.path, r.stop, clock)
 	return r

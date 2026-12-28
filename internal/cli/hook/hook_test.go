@@ -330,7 +330,7 @@ func TestTurnEndedCountsVerifyRedirect(t *testing.T) {
 		t.Fatalf("post %+v", got)
 	}
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := sessionhooks.NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range []session.HookCall{
@@ -514,7 +514,7 @@ func TestSpoolKeepsApproval(t *testing.T) {
 		t.Fatalf("line %v %+v", err, line.HookCall)
 	}
 	// The daemon reads the same line.
-	book := session.NewBook("mbp", "", nil, time.Now)
+	book := session.NewBook("mbp", nil, time.Now)
 	if err := sessionhooks.NewIngest(book, nil).DrainSpool(spool); err != nil {
 		t.Fatal(err)
 	}

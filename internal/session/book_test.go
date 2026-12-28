@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -51,9 +51,44 @@ func hook(id string, d time.Duration, st SessionPhase) Patch {
 	return Patch{ID: id, Source: FromHook, At: at(d), State: &st}
 }
 
-func newBook(path string) (*Book, *memLog) {
+func newBook() (*Book, *memLog) {
 	l := &memLog{}
-	return NewBook("mini", path, l, func() time.Time { return t0 }), l
+	return NewBook("mini", l, func() time.Time { return t0 }), l
+}
+
+func openDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// keptBook is newBook on db, as after a start of the daemon.
+func keptBook(t *testing.T, db *store.DB) (*Book, *memLog) {
+	t.Helper()
+	b, l := newBook()
+	if err := b.Keep(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	return b, l
+}
+
+func save(t *testing.T, b *Book) {
+	t.Helper()
+	if err := b.Save(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func keptSession(t *testing.T, db *store.DB, id string) (s DaemonSession) {
+	t.Helper()
+	if found, err := db.Docs(sessionKind).Get(t.Context(), id, &s); err != nil || !found {
+		t.Fatalf("no document %s: %v", id, err)
+	}
+	return s
 }
 
 func TestPrecedence(t *testing.T) {
@@ -82,7 +117,7 @@ func TestPrecedence(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			b, _ := newBook("")
+			b, _ := newBook()
 			for _, p := range c.patches {
 				b.Apply(p)
 			}
@@ -95,7 +130,7 @@ func TestPrecedence(t *testing.T) {
 }
 
 func TestEvents(t *testing.T) {
-	b, l := newBook("")
+	b, l := newBook()
 	b.Apply(orca("s", 0, PhaseWorking))
 	if l.actions() != "" {
 		t.Fatal("sent before the window ends")
@@ -149,7 +184,7 @@ func TestEvents(t *testing.T) {
 
 func TestStableIDs(t *testing.T) {
 	ids := func() string {
-		b, l := newBook("")
+		b, l := newBook()
 		b.Apply(orca("s", 0, PhaseWorking))
 		b.Flush(at(time.Second))
 		return l.events[0].ID
@@ -160,7 +195,7 @@ func TestStableIDs(t *testing.T) {
 }
 
 func TestExpiry(t *testing.T) {
-	b, l := newBook("")
+	b, l := newBook()
 	b.Apply(orca("done", 0, PhaseDone))
 	b.Apply(Patch{ID: "cli", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking)})
 	b.Apply(Patch{ID: "cli", Source: FromHook, At: at(time.Minute), End: true})
@@ -185,18 +220,19 @@ func TestExpiry(t *testing.T) {
 }
 
 func TestOrcaKeepsDone(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, l := newBook(path)
+	db := openDB(t)
+	b, l := keptBook(t, db)
 	b.Apply(orca("s", 0, PhaseDone))
 	b.Apply(orca("s", DoneTTL, PhaseDone))
 	b.Prune(at(DoneTTL + time.Hour))
 	if _, ok := b.Get("s"); !ok {
 		t.Fatal("pruned while Orca reports it")
 	}
-	if err := b.Save(true); err != nil {
+	save(t, b)
+	c := NewBook("mini", nil, func() time.Time { return at(3 * DoneTTL) })
+	if err := c.Keep(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	c := NewBook("mini", path, nil, func() time.Time { return at(3 * DoneTTL) })
 	c.Prune(at(3 * DoneTTL))
 	if _, ok := c.Get("s"); !ok {
 		t.Fatal("pruned at load, before the first Orca poll")
@@ -208,7 +244,7 @@ func TestOrcaKeepsDone(t *testing.T) {
 }
 
 func TestOrder(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	b.Apply(orca("a", 0, PhaseWorking))
 	b.Apply(orca("b", time.Second, PhaseWorking))
 	b.Apply(Patch{ID: "a", Source: FromOrca, At: at(2 * time.Second), Prompt: ptr(strings.Repeat("x", MaxSessionPrompt+5))})
@@ -219,17 +255,12 @@ func TestOrder(t *testing.T) {
 }
 
 func TestPersistence(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, _ := newBook(path)
+	db := openDB(t)
+	b, _ := keptBook(t, db)
 	b.Apply(orca("s", 0, PhaseWaiting))
 	b.Apply(Patch{ID: "s", Source: FromOrca, At: at(time.Second), Repo: ptr("app"), Branch: ptr("main")})
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(path); len(raw) == 0 || raw[len(raw)-1] == '\n' {
-		t.Fatalf("the file has a trailing newline: %q", raw[max(0, len(raw)-5):])
-	}
-	c, _ := newBook(path)
+	save(t, b)
+	c, _ := keptBook(t, db)
 	got, ok := c.Get("s")
 	want, _ := b.Get("s")
 	if !ok || got.State != want.State || got.Repo != "app" || !got.UpdatedAt.Equal(want.UpdatedAt) || got.Machine != "mini" {
@@ -241,27 +272,28 @@ func TestPersistence(t *testing.T) {
 }
 
 func TestOverseerSurvivesARestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, _ := newBook(path)
+	db := openDB(t)
+	b, _ := keptBook(t, db)
 	b.Apply(orca("s", 0, PhaseWorking))
 	b.Apply(Patch{ID: "s", Source: FromWire, At: at(time.Second), Overseer: ptr("claude-1")})
 	b.Apply(Patch{ID: "s", Source: FromOrca, At: at(2 * time.Second), Repo: ptr("app")})
 	if s, _ := b.Get("s"); s.Overseer != "claude-1" {
 		t.Fatalf("overseer = %q", s.Overseer)
 	}
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := newBook(path)
+	save(t, b)
+	c, _ := keptBook(t, db)
 	if s, _ := c.Get("s"); s.Overseer != "claude-1" {
 		t.Fatalf("after the restart: %q", s.Overseer)
 	}
 }
 
 func TestRun(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
+	db := openDB(t)
 	l := &memLog{}
-	b := NewBook("mini", path, l, time.Now)
+	b := NewBook("mini", l, time.Now)
+	if err := b.Keep(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
@@ -274,13 +306,13 @@ func TestRun(t *testing.T) {
 	if err := <-done; err != nil || l.actions() != "working" {
 		t.Fatalf("%v %q", err, l.actions())
 	}
-	if _, ok := NewBook("mini", path, nil, nil).Get("s"); !ok {
+	if c, _ := keptBook(t, db); len(c.All()) != 1 {
 		t.Fatal("not saved at stop")
 	}
 }
 
 func TestSince(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	p := orca("s", time.Minute, PhaseWaiting)
 	p.Since = at(10 * time.Second)
 	b.Apply(p)
@@ -302,8 +334,8 @@ func TestSince(t *testing.T) {
 }
 
 func TestByKey(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, _ := newBook(path)
+	db := openDB(t)
+	b, _ := keptBook(t, db)
 	b.Apply(Patch{ID: "live", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking), Key: ptr("enhance:K-1")})
 	b.Apply(Patch{ID: "gone", Source: FromHook, At: at(0), Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseDone), Key: ptr("enhance:K-2")})
 	b.Apply(Patch{ID: "gone", Source: FromHook, At: at(time.Second), End: true})
@@ -316,17 +348,15 @@ func TestByKey(t *testing.T) {
 	if _, ok := b.ByKey(agent.RuntimeCLI, "enhance:K-3"); ok {
 		t.Fatal("a missing key gives a session")
 	}
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := newBook(path)
+	save(t, b)
+	c, _ := keptBook(t, db)
 	if s, ok := c.ByKey(agent.RuntimeCLI, "enhance:K-1"); !ok || s.ID != "live" {
 		t.Fatalf("after load: %+v %v", s, ok)
 	}
 }
 
 func TestUnseenKeyedSessionExpires(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	b.Apply(Patch{ID: "tab-1:leaf-1", At: at(0), Runtime: ptr(agent.RuntimeOrca), Key: ptr("enhance:K-1")})
 	b.Apply(Patch{ID: "tab-2:leaf-1", At: at(0), Runtime: ptr(agent.RuntimeOrca), Key: ptr("enhance:K-2")})
 	b.Apply(orca("tab-2:leaf-1", time.Second, PhaseWorking))
@@ -343,7 +373,7 @@ func TestUnseenKeyedSessionExpires(t *testing.T) {
 }
 
 func TestNextDue(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	if _, ok := b.nextDue(); ok {
 		t.Fatal("empty book has a due time")
 	}
@@ -366,7 +396,7 @@ func TestNextDue(t *testing.T) {
 
 func TestRunSendsAtTheEndOfTheWindow(t *testing.T) {
 	l := &memLog{}
-	b := NewBook("mini", "", l, time.Now)
+	b := NewBook("mini", l, time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
@@ -384,23 +414,26 @@ func TestRunSendsAtTheEndOfTheWindow(t *testing.T) {
 }
 
 func TestRunSavesOnTheHouseTick(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b := NewBook("mini", path, nil, time.Now)
+	db := openDB(t)
+	b := NewBook("mini", nil, time.Now)
+	if err := b.Keep(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
 	b.Apply(Patch{ID: "s", Source: FromHook, Runtime: ptr(agent.RuntimeCLI), State: ptr(PhaseWorking)})
 	limit := houseInterval + persistGap + time.Second
 	start := time.Now()
-	for time.Since(start) < limit {
-		if _, err := os.Stat(path); err == nil {
-			break
-		}
+	saved := func() bool {
+		docs, err := db.Docs(sessionKind).All(t.Context())
+		return err == nil && len(docs) == 1
+	}
+	for time.Since(start) < limit && !saved() {
 		time.Sleep(20 * time.Millisecond)
 	}
-	_, err := os.Stat(path)
-	// Cancel only after the check: Save(true) at stop would hide a missing tick save.
-	if err != nil {
+	// Cancel only after the check: Save at stop would hide a missing tick save.
+	if !saved() {
 		cancel()
 		<-done
 		t.Fatalf("not saved in %v", limit)
@@ -410,7 +443,7 @@ func TestRunSavesOnTheHouseTick(t *testing.T) {
 }
 
 func TestApplyDoesNotBlockOnKick(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 1000; i++ {
@@ -426,7 +459,7 @@ func TestApplyDoesNotBlockOnKick(t *testing.T) {
 }
 
 func TestRunWithConcurrentApply(t *testing.T) {
-	b := NewBook("mini", "", &memLog{}, time.Now)
+	b := NewBook("mini", &memLog{}, time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- b.Run(ctx) }()
@@ -463,7 +496,7 @@ func keyed(b *Book, id, runtime, key string) {
 }
 
 func TestClaimSetsTheKey(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	b.Apply(orca("t1:l1", 0, PhaseWorking))
 	c, err := b.Claim("t1:l1", "work:A-1")
 	if err != nil || !c.Changed || c.Session.Key != "work:A-1" || c.Previous != "" || len(c.Freed) != 0 {
@@ -475,7 +508,7 @@ func TestClaimSetsTheKey(t *testing.T) {
 }
 
 func TestClaimMovesTheKeyOnOneRuntime(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	keyed(b, "a", agent.RuntimeOrca, "work:A-1")
 	keyed(b, "b", agent.RuntimeOrca, "")
 	keyed(b, "w", "oversire", "work:A-1")
@@ -495,7 +528,7 @@ func TestClaimMovesTheKeyOnOneRuntime(t *testing.T) {
 }
 
 func TestClaimGivesThePreviousKey(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	keyed(b, "s", agent.RuntimeOrca, "plan:A-1")
 	c, err := b.Claim("s", "work:A-1")
 	if err != nil || c.Previous != "plan:A-1" || !c.Changed {
@@ -505,7 +538,7 @@ func TestClaimGivesThePreviousKey(t *testing.T) {
 
 func TestClaimSameKeyChangesNothing(t *testing.T) {
 	clock := t0
-	b := NewBook("mini", "", &memLog{}, func() time.Time { return clock })
+	b := NewBook("mini", &memLog{}, func() time.Time { return clock })
 	keyed(b, "s", agent.RuntimeOrca, "")
 	if c, err := b.Claim("s", "work:A-1"); err != nil || !c.Changed {
 		t.Fatalf("first = %+v, %v", c, err)
@@ -522,7 +555,7 @@ func TestClaimSameKeyChangesNothing(t *testing.T) {
 }
 
 func TestClaimUnknownOrEndedSession(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	if _, err := b.Claim("nope", "work:A-1"); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unknown: %v", err)
 	}
@@ -534,24 +567,22 @@ func TestClaimUnknownOrEndedSession(t *testing.T) {
 }
 
 func TestClaimLivesThroughARestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, _ := newBook(path)
+	db := openDB(t)
+	b, _ := keptBook(t, db)
 	b.Apply(orca("t1:l1", 0, PhaseWorking))
 	if _, err := b.Claim("t1:l1", "work:A-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := newBook(path)
+	save(t, b)
+	c, _ := keptBook(t, db)
 	if s, ok := c.ByKey(agent.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("after load: %+v %v", s, ok)
 	}
 }
 
 func TestSetAccountOnlyExisting(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, _ := newBook(path)
+	db := openDB(t)
+	b, _ := keptBook(t, db)
 	if b.SetAccount("nope", "claude-0123") {
 		t.Fatal("an unknown id gave true")
 	}
@@ -559,20 +590,16 @@ func TestSetAccountOnlyExisting(t *testing.T) {
 		t.Fatal("SetAccount made an entry")
 	}
 	b.Apply(orca("s", 0, PhaseWorking))
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
+	save(t, b)
 	if !b.SetAccount("s", "claude-0123") {
 		t.Fatal("a known id gave false")
 	}
 	if got, _ := b.Get("s"); got.Account != "claude-0123" {
 		t.Fatalf("account %q", got.Account)
 	}
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `"account":"claude-0123"`) {
-		t.Fatalf("the file has no account: %s", raw)
+	save(t, b)
+	if doc := keptSession(t, db, "s"); doc.Account != "claude-0123" {
+		t.Fatalf("the document has no account: %+v", doc)
 	}
 	if b.SetAccount("s", "claude-0123") {
 		t.Fatal("the same account gave true")
@@ -580,7 +607,7 @@ func TestSetAccountOnlyExisting(t *testing.T) {
 }
 
 func TestSetAccountSendsNoEvent(t *testing.T) {
-	b, l := newBook("")
+	b, l := newBook()
 	b.Apply(orca("s", 0, PhaseWorking))
 	b.Flush(at(time.Minute))
 	calls := 0
@@ -594,8 +621,8 @@ func TestSetAccountSendsNoEvent(t *testing.T) {
 }
 
 func TestUpdateAutoCounts(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, l := newBook(path)
+	db := openDB(t)
+	b, l := keptBook(t, db)
 	if b.UpdateAuto("nope", func(*SessionAuto) { t.Fatal("f ran for an unknown id") }) {
 		t.Fatal("an unknown id gave true")
 	}
@@ -627,16 +654,14 @@ func TestUpdateAutoCounts(t *testing.T) {
 	if len(actions) != 2 {
 		t.Fatalf("actions %v", actions)
 	}
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `"auto"`) {
-		t.Fatalf("the file has no auto: %s", raw)
+	save(t, b)
+	if doc := keptSession(t, db, "s"); doc.Auto == nil {
+		t.Fatalf("the document has no auto: %+v", doc)
 	}
 }
 
 func TestCopySessionCopiesAuto(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	b.Apply(orca("s", 0, PhaseWorking))
 	b.UpdateAuto("s", func(a *SessionAuto) { a.Allowed = 3 })
 	got, _ := b.Get("s")
@@ -652,7 +677,7 @@ func TestCopySessionCopiesAuto(t *testing.T) {
 }
 
 func TestBookByHarness(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	st := PhaseWorking
 	b.Apply(Patch{ID: "old", Source: FromHook, At: at(0), HarnessSession: ptr("h1"), State: &st})
 	b.Apply(Patch{ID: "new", Source: FromHook, At: at(time.Minute), HarnessSession: ptr("h1"), State: &st})
@@ -669,8 +694,8 @@ func TestBookByHarness(t *testing.T) {
 }
 
 func TestBookSetHarnessSession(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, l := newBook(path)
+	db := openDB(t)
+	b, l := keptBook(t, db)
 	b.Apply(orca("s", 0, PhaseWorking))
 	b.Flush(at(Coalesce))
 	before := len(l.events)
@@ -689,17 +714,15 @@ func TestBookSetHarnessSession(t *testing.T) {
 	if len(l.events) != before {
 		t.Fatal("a link sent an event")
 	}
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
-	c := NewBook("mini", path, nil, func() time.Time { return t0 })
+	save(t, b)
+	c, _ := keptBook(t, db)
 	if s, ok := c.Get("s"); !ok || s.HarnessSession != "h1" {
 		t.Fatalf("link after load: %+v %v", s, ok)
 	}
 }
 
 func TestBookUnlinked(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	st := PhaseWorking
 	put := func(id, harness, runtime string, d time.Duration, hs string) {
 		p := Patch{ID: id, Source: FromOrca, At: at(d), Runtime: &runtime, Harness: &harness, State: &st}
@@ -732,7 +755,7 @@ func TestBookUnlinked(t *testing.T) {
 }
 
 func TestOrcaByHarness(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	st := PhaseWorking
 	b.Apply(Patch{ID: "p1", Source: FromOrca, At: at(0), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
 	b.Apply(Patch{ID: "cli:S1", Source: FromHook, At: at(time.Minute), Runtime: ptr(agent.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
@@ -749,7 +772,7 @@ func TestOrcaByHarness(t *testing.T) {
 }
 
 func TestTakeHarnessSessionMovesTheID(t *testing.T) {
-	b, l := newBook("")
+	b, l := newBook()
 	st := PhaseWorking
 	b.Apply(Patch{ID: "P2", Source: FromOrca, At: at(0), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
 	b.Apply(Patch{ID: "P1", Source: FromOrca, At: at(0), Runtime: ptr(agent.RuntimeOrca), Harness: ptr("opencode"), State: &st})
@@ -781,7 +804,7 @@ func TestTakeHarnessSessionMovesTheID(t *testing.T) {
 }
 
 func TestClearHookHarnessSessions(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	st := PhaseWorking
 	put := func(id, runtime, harness, hs, source string) {
 		t.Helper()
@@ -817,7 +840,7 @@ func TestClearHookHarnessSessions(t *testing.T) {
 // TestEnded: after SessionEnd of a cli session, Ended is true while the book keeps the entry,
 // and a watcher gets the id. A running session is not ended. An unknown id is ended.
 func TestEnded(t *testing.T) {
-	b, _ := newBook("")
+	b, _ := newBook()
 	if !b.Ended("nope") {
 		t.Error("an unknown id is not ended")
 	}

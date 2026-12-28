@@ -149,7 +149,7 @@ func newRig(t *testing.T) *rig {
 	projects, err := r.f.Projects(t.Context())
 	r.must(err)
 	r.p = projects[0]
-	r.sessions = session.NewBook("mbp", filepath.Join(dir, "sessions.json"), nil, clock)
+	r.sessions = session.NewBook("mbp", nil, clock)
 	r.run.runs = func(key string) { r.session("new-"+key, key, wire.PhaseWorking) }
 	r.docs = docs.New(docs.Config{DB: m, Now: clock})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{desk{r.f, &r.edits}}, Settings: r.settings, Store: r.store, Machine: device, Now: clock,
