@@ -417,20 +417,24 @@ func (b *Book) Set(id string, in SnapSet) (SnapBasket, error) {
 		}
 		shots = append(shots, edited(s, e))
 	}
-	for _, old := range r.Shots {
+	before := r.Shots
+	r.Shots = shots
+	if len(shots) == 0 {
+		defer b.changed()
+		return r.SnapBasket, b.drop(r.ID)
+	}
+	// The record first: it must not name a picture that is gone.
+	if err := b.save(&r); err != nil {
+		return none, err
+	}
+	for _, old := range before {
 		if !slices.ContainsFunc(shots, func(s SnapShot) bool { return s.ID == old.ID }) {
 			if err := os.Remove(b.path(r.ID, old.ID+".png")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return none, err
 			}
 		}
 	}
-	r.Shots = shots
-	if len(shots) == 0 {
-		defer b.changed()
-		return r.SnapBasket, b.drop(r.ID)
-	}
-	err = b.save(&r)
-	return r.SnapBasket, err
+	return r.SnapBasket, nil
 }
 
 // move changes the project of r. A project has one open basket.

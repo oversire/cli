@@ -127,6 +127,7 @@ type rig struct {
 	dir     string
 	rows    []wire.EventDraft
 	url     string
+	db      *corestore.DB
 }
 
 type rows struct{ r *rig }
@@ -160,6 +161,7 @@ func newRig(t *testing.T) *rig {
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
 	db := fleettest.DB(t, dir)
+	r.db = db
 	oplog := fleet.NewRecords(db, webserver.RecordShapes(), clock)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})
 	must(err)
@@ -607,6 +609,31 @@ func TestSendKeepsTheTarget(t *testing.T) {
 				t.Errorf("made %d, rows %d, attached %v", n, sent, r.tracker.attached)
 			}
 		})
+	}
+}
+
+// An edit that cannot write the record keeps each picture.
+func TestEditSavesFirst(t *testing.T) {
+	r := newRig(t)
+	first := r.add(400, 300, url.Values{"project": {"FAKE"}})
+	second := r.add(400, 300, url.Values{"project": {"FAKE"}})
+	k := r.basket(first.Basket)
+	for _, event := range []string{"UPDATE", "DELETE"} {
+		if _, err := r.db.ExecContext(t.Context(),
+			"CREATE TRIGGER no_"+event+" BEFORE "+event+" ON docs BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, shots := range [][]wire.SnapShotEdit{{{ID: first.Shot}}, {}} {
+		edit := wire.SnapSet{Revision: k.Revision, Project: "FAKE", Shots: shots}
+		if code, text := r.call("PUT", "/v1/snaps/"+k.ID, edit, nil); code == http.StatusOK {
+			t.Fatal(code, text)
+		}
+		for _, shot := range []string{first.Shot, second.Shot} {
+			if code, text := r.call("GET", "/v1/snaps/"+k.ID+"/shots/"+shot+"/image", nil, nil); code != http.StatusOK {
+				t.Errorf("picture %s after an edit to %d shots: %d %s", shot, len(shots), code, text)
+			}
+		}
 	}
 }
 
