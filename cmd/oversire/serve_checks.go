@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // ciCalls gives the CI the app calls of the action table.
@@ -252,7 +251,7 @@ func ciOps(d ciServe) *ci.Ops {
 			return links.OfRun(repo, r.Linked())
 		},
 		Index: d.index, Logs: d.logs, Read: d.read, Outputs: d.oplog, Now: time.Now,
-		Ignored: fleet.NewCollection[checks.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
+		Ignored: fleet.NewCollection[checks.IgnoredFailure](d.oplog, checks.CollectionIgnored, d.device),
 	})
 }
 

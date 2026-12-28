@@ -299,7 +299,7 @@ type parts struct {
 	jobs          *aijobs.Runner
 
 	// buildNeeds
-	needsReads needsServe
+	needsReads *needs.Reads
 	needsBook  *needs.Book
 
 	// buildReviews
