@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/pace"
 )
 
@@ -56,10 +56,11 @@ func ids(runs []ConductRun) string {
 	return strings.Join(out, " ")
 }
 
-// rig is an engine on a temporary folder with a clock that the test moves, and the frames that it told.
+// rig is an engine on a temporary core.db with a clock that the test moves, and the frames that it told.
 type rig struct {
 	e      *Engine
 	dir    string
+	db     *store.DB
 	now    time.Time
 	frames []ConductRun
 	pace   *fakePacer // nil: the engine has no pacer
@@ -67,8 +68,9 @@ type rig struct {
 
 func newRig(t *testing.T, runs ...ConductRun) *rig {
 	t.Helper()
-	g := &rig{dir: filepath.Join(t.TempDir(), "conduct"), now: t0}
-	s := NewStore(g.dir)
+	dir := t.TempDir()
+	g := &rig{dir: filepath.Join(dir, "conduct-files"), db: openCore(t, dir), now: t0}
+	s := NewStore(g.db, g.dir)
 	for _, r := range runs {
 		if err := s.Save(r); err != nil {
 			t.Fatal(err)
@@ -78,13 +80,13 @@ func newRig(t *testing.T, runs ...ConductRun) *rig {
 	return g
 }
 
-// open makes a new engine on the same folder, as a daemon restart does.
+// open makes a new engine on the same core.db, as a daemon restart does.
 func (g *rig) open() *Engine {
 	var pacer Pacer
 	if g.pace != nil {
 		pacer = g.pace
 	}
-	g.e = NewEngine(NewStore(g.dir), pacer, func(r ConductRun) { g.frames = append(g.frames, r) }, func() time.Time { return g.now })
+	g.e = NewEngine(NewStore(g.db, g.dir), pacer, func(r ConductRun) { g.frames = append(g.frames, r) }, func() time.Time { return g.now })
 	g.e.Log = slog.New(slog.DiscardHandler)
 	return g.e
 }
@@ -287,7 +289,7 @@ func TestStartMakesTheRun(t *testing.T) {
 	g.now = t1
 	r, err := g.e.Start(s, you)
 	if err != nil || r.ID != "r-4a44bd" || r.State != ConductRunning || !r.Started.Equal(t1) || r.Branch != "epic-4a44bd" ||
-		r.Worktree != filepath.Join(s.Root, ".wt", "epic-4a44bd") || r.Files != filepath.Join(filepath.Dir(g.dir), "conduct-files", "r-4a44bd") {
+		r.Worktree != filepath.Join(s.Root, ".wt", "epic-4a44bd") || r.Files != filepath.Join(g.dir, "r-4a44bd") {
 		t.Fatalf("%+v %v", r, err)
 	}
 	// The log line of the start makes the conduct.started row; the frame went out, and the file is on disk.
@@ -423,8 +425,8 @@ func TestStartDryRunSavesNothing(t *testing.T) {
 	if want := "opencode:glm run"; strings.Join(g.pace.asked, ",") != want {
 		t.Fatalf("%q", g.pace.asked)
 	}
-	if files, _ := os.ReadDir(g.dir); len(files) != 0 || len(g.e.List(false, "")) != 0 || len(g.frames) != 0 {
-		t.Fatalf("%d files, %d frames", len(files), len(g.frames))
+	if runs, err := NewStore(g.db, g.dir).Load(); err != nil || len(runs) != 0 || len(g.e.List(false, "")) != 0 || len(g.frames) != 0 {
+		t.Fatalf("%d runs, %d frames, %v", len(runs), len(g.frames), err)
 	}
 	// A body that the start refuses gives problems, and a held account gives no allowed start.
 	g.pace.holds["opencode:glm"] = pace.PaceHold{Account: "opencode-9c4e", State: pace.PaceAhead, Until: &t2, Text: "ahead"}

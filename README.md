@@ -1725,7 +1725,7 @@ The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `
 
 ### Conductor runs
 
-A conductor run is many leaf tickets of one epic or of one parent on one integration branch (OVERSIRE-1149). A conductor session drives the run with the `oversire conduct` commands. The home daemon keeps one record for each run in `<data>/conduct/<run>.json`, so a run goes on after a restart. The record is `ConductRun` in `contract/schema/conduct.json`. The merge, finish and report routes come with OVERSIRE-1155 and OVERSIRE-1156.
+A conductor run is many leaf tickets of one epic or of one parent on one integration branch (OVERSIRE-1149). A conductor session drives the run with the `oversire conduct` commands. The home daemon keeps one record for each run in `<data>/core.db` (kind `flow.conduct`), so a run goes on after a restart. The record is `ConductRun` in `contract/schema/conduct.json`. The merge, finish and report routes come with OVERSIRE-1155 and OVERSIRE-1156.
 
 All routes need member access and run on home: a member daemon forwards the call. A daemon credential only reads: a change gets 403. A daemon passes when it forwards the call of the CLI of its machine.
 

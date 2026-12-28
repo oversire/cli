@@ -224,7 +224,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	srv, acts, starts, paceReg, workers := p.srv, p.acts, p.starts, p.paceReg, p.workers
 	// The conductor runs live on home; a member forwards the /v1/runs routes.
 	conductRows := conduct.NewRows(capt)
-	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r conduct.ConductRun) {
+	conducts := conduct.NewEngine(conduct.NewStore(p.dbs.core, filepath.Join(data, "conduct-files")), paceBook, func(r conduct.ConductRun) {
 		conductRows.OnChange(r)
 		pageSignals.Changed(webserver.SignalRuns)
 	}, time.Now)
