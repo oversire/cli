@@ -19,47 +19,14 @@ import (
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
+	"github.com/oversire/cli/internal/vendors/vendorstest"
 )
-
-// fakeVault is the secret store of the machine.
-type fakeVault struct {
-	values      map[string]string
-	sets        int
-	keepDeleted bool  // Delete fails with no error
-	fail        error // the answer of Set
-	onSet       func()
-}
-
-func (v *fakeVault) Set(_ context.Context, account, value string) error {
-	if v.onSet != nil {
-		v.onSet()
-	}
-	if v.fail != nil {
-		return v.fail
-	}
-	v.sets++
-	v.values[account] = value
-	return nil
-}
-
-func (v *fakeVault) Get(_ context.Context, account string) (string, error) {
-	if s, ok := v.values[account]; ok {
-		return s, nil
-	}
-	return "", errors.New("no value")
-}
-
-func (v *fakeVault) Delete(_ context.Context, account string) {
-	if !v.keepDeleted {
-		delete(v.values, account)
-	}
-}
 
 // env is one home daemon.
 type env struct {
 	t     *testing.T
 	db    *store.DB
-	vault *fakeVault
+	vault *vendorstest.Vault
 	home  bool
 	plan  vendors.Plan
 	log   bytes.Buffer
@@ -68,7 +35,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, db: newDB(t), vault: &fakeVault{values: map[string]string{}}, home: true}
+	e := &env{t: t, db: newDB(t), vault: vendorstest.NewVault(), home: true}
 	e.open()
 	return e
 }
@@ -262,7 +229,7 @@ func TestSaveHidesTheToken(t *testing.T) {
 	const marker = "MARKER-7f3a"
 	e := newEnv(t)
 	e.save("plane:a", "1", marker)
-	e.vault.fail = errors.New("security: " + marker)
+	e.vault.Fail = errors.New("security: " + marker)
 	err := e.a.Save(context.Background(), account("plane:a"), map[string]string{"v": "1"}, marker+"-new")
 	if err == nil {
 		t.Fatal("no error")

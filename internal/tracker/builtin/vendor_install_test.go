@@ -42,7 +42,9 @@ func tarGz(t *testing.T, name, content string) []byte {
 	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
 		t.Fatal(err)
 	}
-	tw.Write([]byte(content))
+	if _, err := tw.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
 	tw.Close()
 	gz.Close()
 	return b.Bytes()

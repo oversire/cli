@@ -142,7 +142,7 @@ func (r *landRig) start() {
 	r.t.Cleanup(func() { cancel(); <-done })
 	go func() {
 		defer close(done)
-		l.Run(ctx)
+		_ = l.Run(ctx) // it ends with the error of the stop
 	}()
 	<-looked
 }

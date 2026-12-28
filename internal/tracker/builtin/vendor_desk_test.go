@@ -28,6 +28,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/vendors"
+	"github.com/oversire/cli/internal/vendors/vendorstest"
 )
 
 // fakeTracker is the fake tracker with the account that a real adapter gives.
@@ -38,29 +39,6 @@ type fakeTracker struct {
 
 func (f fakeTracker) ID() string                 { return f.account.Provider }
 func (f fakeTracker) Account() vendors.AccountID { return f.account }
-
-// fakeVault is the secret store of the machine.
-type fakeVault struct {
-	values map[string]string
-	fail   error // the answer of Set
-}
-
-func (v *fakeVault) Set(_ context.Context, account, value string) error {
-	if v.fail != nil {
-		return v.fail
-	}
-	v.values[account] = value
-	return nil
-}
-
-func (v *fakeVault) Get(_ context.Context, account string) (string, error) {
-	if s, ok := v.values[account]; ok {
-		return s, nil
-	}
-	return "", errors.New("no value")
-}
-
-func (v *fakeVault) Delete(_ context.Context, account string) { delete(v.values, account) }
 
 // oldHome answers TakeHome with its records, so the store gets accounts with no token.
 type oldHome struct{ records []vendors.Record }
@@ -77,7 +55,7 @@ func (h *oldHome) Do(_ context.Context, _, _, _ string, _, out any) error {
 type env struct {
 	t        *testing.T
 	db       *store.DB
-	vault    *fakeVault
+	vault    *vendorstest.Vault
 	plan     vendors.Plan
 	log      bytes.Buffer
 	a        *vendors.Accounts
@@ -89,7 +67,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	db := fleettest.DB(t, t.TempDir())
-	e := &env{t: t, db: db, vault: &fakeVault{values: map[string]string{}}}
+	e := &env{t: t, db: db, vault: vendorstest.NewVault()}
 	e.open()
 	return e
 }
@@ -206,7 +184,7 @@ func (w *deskWorld) openDesk(providers *vendors.Registry) {
 	w.providers = providers
 	log := slog.New(slog.NewTextHandler(&w.log, nil))
 	step := func(name, account string) {
-		_, token := w.vault.values[account]
+		_, token := w.vault.Values[account]
 		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
 	}
 	w.desk = vendors.NewDesk(vendors.DeskOptions{
@@ -452,7 +430,7 @@ func TestAddHidesTheToken(t *testing.T) {
 		{name: "good", call: addCall("plane", marker, acme, false)},
 		{name: "a failed probe", call: addCall("plane", marker, acme, false), setup: func(w *deskWorld) { w.probe = vendors.ErrForbidden }},
 		{name: "the vault fails", call: addCall("plane", marker, acme, false),
-			setup: func(w *deskWorld) { w.vault.fail = vendors.Vendor("x", marker) }},
+			setup: func(w *deskWorld) { w.vault.Fail = vendors.Vendor("x", marker) }},
 		{name: "a bad value", call: humanCall("vendorAccount.add",
 			json.RawMessage(`{"provider":"plane","values":{"workspace":["`+marker+`"]},"token":"`+marker+`"}`))},
 		{name: "a bad token type", call: humanCall("vendorAccount.add",
@@ -568,8 +546,8 @@ func TestDeskRemove(t *testing.T) {
 		t.Errorf("%q", w.steps)
 	}
 	w.open()
-	if len(w.a.Stored()) != 0 || len(w.vault.values) != 0 {
-		t.Error("the account or its token is there", w.a.List(), len(w.vault.values))
+	if len(w.a.Stored()) != 0 || len(w.vault.Values) != 0 {
+		t.Error("the account or its token is there", w.a.List(), len(w.vault.Values))
 	}
 	row := w.rows.all()[1]
 	if row.Kind != vendors.KindAccountRemoved || string(row.Payload) != `{"account":"plane:acme","provider":"plane","scope":"vendor"}` {
@@ -605,8 +583,8 @@ func TestDeskBuiltinNoToken(t *testing.T) {
 		}
 	}
 	// A new home has its own one: the move does not copy it.
-	if len(w.a.Stored()) != 0 || len(w.vault.values) != 0 {
-		t.Error(w.a.Stored(), len(w.vault.values))
+	if len(w.a.Stored()) != 0 || len(w.vault.Values) != 0 {
+		t.Error(w.a.Stored(), len(w.vault.Values))
 	}
 }
 
