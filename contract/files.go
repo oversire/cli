@@ -178,7 +178,7 @@ package contract
 // The pace of the agent accounts of the group. The home daemon compares the use of each plan limit window
 // (agent-account.json) with a pace line: the part of the window that automatic work may use by now, after it keeps
 // a reserve for the user. line = (100 − reserve) × time gone ÷ window length. The worst window sets the state of
-// the account. The settings are on home only, in pace.json of the config folder. Routes: GET /v1/pace[?account=],
+// the account. The settings are on home only, in core.db. Routes: GET /v1/pace[?account=],
 // PUT /v1/pace/settings. The events are pace.changed and pace.held (event-kinds.json). The limit data stays in
 // agent-account.json.
 //

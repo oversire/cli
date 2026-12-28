@@ -1491,7 +1491,7 @@
     },
     "WorktreeBinding": {
       "additionalProperties": false,
-      "description": "Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the app writes it when it makes the item.",
+      "description": "Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the home writes it.",
       "properties": {
         "branch": {
           "description": "The planned branch. Empty: none.",

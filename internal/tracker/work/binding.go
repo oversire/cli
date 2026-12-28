@@ -21,10 +21,7 @@ const (
 	WorktreeParent WorktreeMode = "parent"
 )
 
-// Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the app writes it
-// when it makes the item.
-//
-// Go-only: the home writes it.
+// Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the home writes it.
 //
 //contract:store
 type WorktreeBinding struct {

@@ -314,8 +314,8 @@ type ConductLogLine struct {
 	Actor string `json:"actor,omitempty" contract:"minLength=1 maxLength=200"`
 }
 
-// The record of a run: the answer of the /v1/runs routes. The daemon keeps one file for each run in
-// <data>/conduct/<run>.json, so a run goes on after a restart.
+// The record of a run: the answer of the /v1/runs routes. The daemon keeps each run in <data>/core.db, so a run goes
+// on after a restart.
 //
 //contract:conduct
 type ConductRun struct {

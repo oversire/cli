@@ -616,7 +616,7 @@
     },
     "ConductRun": {
       "additionalProperties": false,
-      "description": "The record of a run: the answer of the /v1/runs routes. The daemon keeps one file for each run in <data>/conduct/<run>.json, so a run goes on after a restart.",
+      "description": "The record of a run: the answer of the /v1/runs routes. The daemon keeps each run in <data>/core.db, so a run goes on after a restart.",
       "properties": {
         "agent": {
           "description": "The OverSire agent name of a session worker.",
