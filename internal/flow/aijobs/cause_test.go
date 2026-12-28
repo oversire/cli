@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
@@ -18,14 +19,13 @@ import (
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 const runURL = "https://github.com/o/r/actions/runs/9"
 
 type noRows struct{}
 
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
 type noUsage struct{}
 
@@ -41,24 +41,24 @@ func (e engine) key(settings.EngineSettings, string) ai.Engine { return e }
 // repo is the CI data of one failed run: the index, the jobs, the logs and the files of the commit.
 type repo struct{}
 
-func (repo) Repo(name string) (wire.CIRepoState, error) { return wire.CIRepoState{Repo: name}, nil }
+func (repo) Repo(name string) (checks.CIRepoState, error) { return checks.CIRepoState{Repo: name}, nil }
 
-func (repo) RunAnswer(string, string, int) (wire.CIRunAnswer, error) {
-	return wire.CIRunAnswer{Run: wire.CIRunView{ID: "9", Attempt: 1, Status: "completed", Conclusion: "failure", URL: runURL}}, nil
+func (repo) RunAnswer(string, string, int) (checks.CIRunAnswer, error) {
+	return checks.CIRunAnswer{Run: checks.CIRunView{ID: "9", Attempt: 1, Status: "completed", Conclusion: "failure", URL: runURL}}, nil
 }
 
-func (repo) Stored(string, string) (wire.CIRun, bool, error) {
-	return wire.CIRun{ID: "9", WorkflowName: "test", Number: 7, HeadBranch: "main", HeadSha: "abcdef123456", DisplayTitle: "Fix the store"}, true, nil
+func (repo) Stored(string, string) (checks.CIRun, bool, error) {
+	return checks.CIRun{ID: "9", WorkflowName: "test", Number: 7, HeadBranch: "main", HeadSha: "abcdef123456", DisplayTitle: "Fix the store"}, true, nil
 }
 
 func (repo) SourceMachine() string { return "mbp" }
 
-func (repo) Jobs(context.Context, string, string, int) (wire.CIJobsDoc, error) {
-	return wire.CIJobsDoc{Jobs: []wire.CIJob{{ID: "1", Name: "lint", Conclusion: "success"}, {ID: "2", Name: "unit", Conclusion: "failure"}}}, nil
+func (repo) Jobs(context.Context, string, string, int) (checks.CIJobsDoc, error) {
+	return checks.CIJobsDoc{Jobs: []checks.CIJob{{ID: "1", Name: "lint", Conclusion: "success"}, {ID: "2", Name: "unit", Conclusion: "failure"}}}, nil
 }
 
-func (repo) Get(_ context.Context, _, job string, _ int, _ bool) (wire.CILogView, error) {
-	return wire.CILogView{Lines: []string{"job " + job, "error: want 3 rows", "exit status 1"}}, nil
+func (repo) Get(_ context.Context, _, job string, _ int, _ bool) (checks.CILogView, error) {
+	return checks.CILogView{Lines: []string{"job " + job, "error: want 3 rows", "exit status 1"}}, nil
 }
 
 func (repo) CommitFiles(context.Context, string, string) ([]string, error) {
@@ -93,7 +93,7 @@ func TestExplainRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := book.Edit(context.Background(), event.Actor{Type: wire.ActorHuman}, settings.Engine, func(m map[string]any) error {
+			if _, err := book.Edit(context.Background(), event.Actor{Type: event.ActorHuman}, settings.Engine, func(m map[string]any) error {
 				m["enabled"], m["baseURL"], m["model"] = tc.enabled, "http://ai.test", "m"
 				return nil
 			}); err != nil {
@@ -103,14 +103,14 @@ func TestExplainRun(t *testing.T) {
 			client := ai.New(t.Context(), ai.Options{DB: db, Settings: book,
 				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: service.key,
 				Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: time.Now})
-			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
+			if err := client.SetKey(context.Background(), ai.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
 			}
 			oplog := fleet.NewRecords(db, webserver.RecordShapes(), time.Now)
-			out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
+			out := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 			cause := owned{aijobs.NewCause(client, out, repo{}, repo{}, repo{})}
 			explainer := ci.NewExplainer(repo{}, oplog, nil, cause, ci.NewLimiter(time.Minute, time.Now), nil)
-			req := wire.CIExplainRequest{Repo: "o/r"}
+			req := checks.CIExplainRequest{Repo: "o/r"}
 			got, err := explainer.Explain(context.Background(), "9", req)
 			if tc.err != nil {
 				if !errors.As(err, tc.err) || err.Error() != tc.text {

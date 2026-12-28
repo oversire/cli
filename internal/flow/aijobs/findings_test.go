@@ -8,10 +8,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 // rankHome is a home with the findings a.yml and b.yml. It gives their ids.
@@ -20,18 +20,18 @@ func rankHome(t *testing.T) (*jobsHome, *aijobs.Findings, string, string) {
 	h := newJobsHome(t, time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), 0)
 	var ids []string
 	for _, c := range []finding.Candidate{{Subject: "a.yml", Minutes30d: 20}, {Subject: "b.yml", Minutes30d: 10}} {
-		c.Detector, c.Repo, c.Title, c.Severity, c.Fix = "noTimeout", "o/r", "T "+c.Subject, wire.SeverityHigh, wire.FixWorkOrder
+		c.Detector, c.Repo, c.Title, c.Severity, c.Fix = "noTimeout", "o/r", "T "+c.Subject, checks.SeverityHigh, checks.FixWorkOrder
 		f, _, err := h.found.Upsert(c)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, f.ID)
 	}
-	stats := func(context.Context, int) (cur, prev wire.CITotals, since, until time.Time, err error) {
+	stats := func(context.Context, int) (cur, prev checks.CITotals, since, until time.Time, err error) {
 		cur.Minutes = 4699
 		return cur, prev, h.Now().Add(-7 * 24 * time.Hour), h.Now(), nil
 	}
-	return h, aijobs.NewFindings(h.Options, h.found, stats, func(wire.VerifyFinding) {}), ids[0], ids[1]
+	return h, aijobs.NewFindings(h.Options, h.found, stats, func(checks.VerifyFinding) {}), ids[0], ids[1]
 }
 
 func TestRank(t *testing.T) {
@@ -41,7 +41,7 @@ func TestRank(t *testing.T) {
 		note  string
 		ranks string // the ids in the order of the rank
 		why   string // of the first
-		shape wire.VerifyFixShape
+		shape checks.VerifyFixShape
 		steps []string
 		text  string // of the note
 		err   string
@@ -51,7 +51,7 @@ func TestRank(t *testing.T) {
 				{"id":"$b","rank":3,"why":"B costs less.","fix":"item","fixShape":"timeout","steps":["a",""]},
 				{"id":"$a","rank":2,"why":"A hangs.","fix":"workOrder","fixShape":"timeout"},
 				{"id":"$a","rank":1,"why":"Again.","fix":"item"}]}` + "\n```",
-			note: "- Minutes went up 2.2x.\n\n* The release hung twice.\n", ranks: "$a $b", why: "A hangs.", shape: wire.FixShapeTimeout,
+			note: "- Minutes went up 2.2x.\n\n* The release hung twice.\n", ranks: "$a $b", why: "A hangs.", shape: checks.FixShapeTimeout,
 			text: "Minutes went up 2.2x.\nThe release hung twice."},
 		{name: "two sentences", reply: `{"findings":[{"id":"$a","why":"One is v1.2 here. Two!\nThree. Four.","fix":"item","steps":["a",""]}]}`,
 			note: "Fine.", ranks: "$a", why: "One is v1.2 here. Two!", steps: []string{"a"}, text: "Fine."},
@@ -81,8 +81,8 @@ func TestRank(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				ranked := slices.DeleteFunc(page.Findings, func(x wire.VerifyFinding) bool { return x.Rank == 0 })
-				slices.SortFunc(ranked, func(a, b wire.VerifyFinding) int { return a.Rank - b.Rank })
+				ranked := slices.DeleteFunc(page.Findings, func(x checks.VerifyFinding) bool { return x.Rank == 0 })
+				slices.SortFunc(ranked, func(a, b checks.VerifyFinding) int { return a.Rank - b.Rank })
 				var order []string
 				for _, x := range ranked {
 					order = append(order, x.ID)

@@ -11,36 +11,36 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/flow/aijobs"
+	"github.com/oversire/cli/internal/session"
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // summaryRig is one machine, mbp: its routes, its AI engine, and a group whose calls reach the routes.
 type summaryRig struct {
 	mux      *http.ServeMux
-	ran      []wire.AITask
+	ran      []ai.AITask
 	noEngine bool
-	history  []wire.LastTurn
+	history  []session.LastTurn
 	screen   []string
 }
 
-func (r *summaryRig) Run(_ context.Context, t wire.AITask) (wire.AIResult, error) {
+func (r *summaryRig) Run(_ context.Context, t ai.AITask) (ai.AIResult, error) {
 	if r.noEngine {
-		return wire.AIResult{}, ai.ErrNotConfigured
+		return ai.AIResult{}, ai.ErrNotConfigured
 	}
 	r.ran = append(r.ran, t)
 	if t.Kind == "question" {
-		return wire.AIResult{Text: "It added the relay."}, nil
+		return ai.AIResult{Text: "It added the relay."}, nil
 	}
-	return wire.AIResult{Text: `{"done":["a fix"],"files":["a.go"]}`}, nil
+	return ai.AIResult{Text: `{"done":["a fix"],"files":["a.go"]}`}, nil
 }
 
-func (r *summaryRig) Self() wire.GroupMember                       { return wire.GroupMember{Machine: "mbp"} }
+func (r *summaryRig) Self() fleet.GroupMember                      { return fleet.GroupMember{Machine: "mbp"} }
 func (r *summaryRig) MemberEndpoint(string) (string, string, bool) { return "", "", false }
 
 func (r *summaryRig) Call(_ context.Context, machine, method, path string, body, out any) error {
@@ -65,31 +65,31 @@ func (r *summaryRig) Call(_ context.Context, machine, method, path string, body,
 
 type oneSession struct{}
 
-func (oneSession) Get(id string) (wire.DaemonSession, bool) {
-	return wire.DaemonSession{ID: "s1"}, id == "s1"
+func (oneSession) Get(id string) (session.DaemonSession, bool) {
+	return session.DaemonSession{ID: "s1"}, id == "s1"
 }
 
 type noChat struct{}
 
-func (noChat) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
+func (noChat) Chat(context.Context, session.DaemonSession) (runtime.TurnSource, error) {
 	return nil, runtime.ErrNoView
 }
 
 // OVERSIRE-1312: the summary of a session and a question about it, through the actions and the routes.
 func TestSessionSummary(t *testing.T) {
 	ops := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
-	r := &summaryRig{mux: http.NewServeMux(), history: []wire.LastTurn{{Prompt: "fix it", Text: "I fixed it."}}}
+	r := &summaryRig{mux: http.NewServeMux(), history: []session.LastTurn{{Prompt: "fix it", Text: "I fixed it."}}}
 	at := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 	s := aijobs.NewSummaries(aijobs.SummaryOptions{Book: oneSession{}, Chats: noChat{}, AI: r, Group: r, Now: func() time.Time { return at },
-		Out: ai.NewOutputs(fleet.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now),
-		History: func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {
+		Out: ai.NewOutputs(fleet.NewCollection[ai.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now),
+		History: func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error) {
 			if r.history == nil {
-				return wire.SessionDigest{}, errors.New("no history")
+				return session.SessionDigest{}, errors.New("no history")
 			}
-			return wire.SessionDigest{Last: r.history}, nil
+			return session.SessionDigest{Last: r.history}, nil
 		},
-		Screen: func(context.Context, wire.DaemonSession) ([]string, error) { return r.screen, nil },
-		Item:   func(wire.DaemonSession) (string, string) { return "FAKE-1", "Fix the door" },
+		Screen: func(context.Context, session.DaemonSession) ([]string, error) { return r.screen, nil },
+		Item:   func(session.DaemonSession) (string, string) { return "FAKE-1", "Fix the door" },
 	})
 	for _, route := range webserver.SummaryRoutes(s, r) {
 		r.mux.HandleFunc(route.Pattern, route.Handle)
