@@ -33,7 +33,7 @@ func groupDaemon(t *testing.T, c *CLI, extra ...webserver.Route) (*fleet.Roster,
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}}); err != nil {
 		t.Fatal(err)
 	}
-	store := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), fleettest.NewSecrets(), TestAdapters.Peer(http.DefaultClient), nil)
+	store := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &fleettest.Secrets{}, TestAdapters.Peer(http.DefaultClient), nil)
 	if err := store.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "mbp", Port: 7690}); err != nil {
 		t.Fatal(err)
 	}

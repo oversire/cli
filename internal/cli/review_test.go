@@ -78,7 +78,7 @@ func reviewDaemonWith(t *testing.T, c *CLI, x *binding.Index) (*session.Book, <-
 	}
 	engine := review.NewEngine(deps)
 	engine.Log = c.log
-	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), fleettest.NewSecrets(), TestAdapters.Peer(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &fleettest.Secrets{}, TestAdapters.Peer(http.DefaultClient), nil)
 	srv.Handle(webserver.NewReviewRoutes(engine, webserver.ReviewDeps{Machines: machines}).Routes()...)
 	srv.Handle(spansFor(c).route())
 	ctx, cancel := context.WithCancel(context.Background())

@@ -7,18 +7,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/session"
 )
 
 // view gives queue.view as one line for each thing that the queue pages show.
 func (r *rig) view(args string) string {
 	r.t.Helper()
 	res := r.call("queue.view", args, "")
-	var v wire.QueueView
-	if res.Status != wire.AppCallOK {
+	var v queue.QueueView
+	if res.Status != app.AppCallOK {
 		r.t.Fatal(res.Summary)
 	}
-	if err := wire.Decode(res.Data, &v); err != nil {
+	if err := app.Decode(res.Data, &v); err != nil {
 		r.t.Fatal(err)
 	}
 	out := []string{res.Summary}
@@ -64,14 +66,14 @@ func TestQueueView(t *testing.T) {
 
 	r.read()
 	r.lane(entry("7"), entry("9"), entry("1"))
-	waiting := session("work:FAKE-4")
-	waiting.State = wire.PhaseWaiting
-	r.self.live = []wire.DaemonSession{session("work:FAKE-2"), waiting}
-	if res := r.call("autopilot.set", `{"project":"FAKE","on":true}`, "claude"); res.Status != wire.AppCallOK {
+	waiting := liveSession("work:FAKE-4")
+	waiting.State = session.PhaseWaiting
+	r.self.live = []session.DaemonSession{liveSession("work:FAKE-2"), waiting}
+	if res := r.call("autopilot.set", `{"project":"FAKE","on":true}`, "claude"); res.Status != app.AppCallOK {
 		t.Fatal(res.Summary)
 	}
 	subject, _ := json.Marshal(map[string]any{"kind": "project", "ref": fake.Ref})
-	put(r, "suggestions", "s1", wire.Suggestion{ID: "s1", Kind: "plan", State: "open", DedupeKey: "d1", Subject: subject, CreatedAt: now,
+	put(r, "suggestions", "s1", queue.Suggestion{ID: "s1", Kind: "plan", State: "open", DedupeKey: "d1", Subject: subject, CreatedAt: now,
 		ExpiresAt: now.Add(time.Hour), Proposal: json.RawMessage(`{"type":"plan","plan":{"order":[{"item":{"project":{"account":{"provider":"fake-tracker","id":"fake"},"id":"p1","key":"FAKE"},` +
 			`"id":"FAKE-4","key":"FAKE-4","url":"https://x/FAKE-4"},"after":{"project":{"account":{"provider":"fake-tracker","id":"fake"},"id":"p1","key":"FAKE"},` +
 			`"id":"FAKE-1","key":"FAKE-1","url":"https://x/FAKE-1"},"lane":"fake/p1","reason":"first"}],"relations":[],"areas":[],"triggers":[],` +

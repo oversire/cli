@@ -205,7 +205,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
-	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), fleettest.NewSecrets(), TestAdapters.Peer(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &fleettest.Secrets{}, TestAdapters.Peer(http.DefaultClient), nil)
 	book := poll.NewBook(poll.BookConfig{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Log: c.log})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})

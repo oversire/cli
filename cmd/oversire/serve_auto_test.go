@@ -133,7 +133,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), fleettest.NewSecrets(), peer.New(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 
 	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do

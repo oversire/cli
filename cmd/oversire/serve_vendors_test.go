@@ -50,7 +50,7 @@ func vendorBook(t *testing.T) (book *webserver.ActionBook, rows *vendorRows, bin
 	log := slog.New(slog.DiscardHandler)
 	id := vendors.AccountID{Provider: "plane", ID: "ocral"}
 	_, db := usagetest.OpenCore(t, nil)
-	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{Vault: fleettest.NewSecrets(),
+	accounts, err := vendors.NewAccounts(t.Context(), vendors.Options{Vault: &fleettest.Secrets{},
 		DB: db, Home: func() bool { return true },
 		Plan: func() vendors.Plan {
 			return vendors.Plan{Links: []vendors.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}

@@ -57,7 +57,7 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Runtime: &runtime, State: &state, LastMessage: &message})
 	asks := questions.NewChannel(book, nil, nil, nil, nil)
 	asks.Check(context.Background(), "s1")
-	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), fleettest.NewSecrets(), TestAdapters.Peer(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &fleettest.Secrets{}, TestAdapters.Peer(http.DefaultClient), nil)
 
 	results := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now)
 	if err := results.Put("session-status", "OVERSIRE-12", "", aijobs.Record{ID: "r1", Key: "OVERSIRE-12", Reply: aijobs.Reply{State: "done"}}, 10); err != nil {

@@ -653,7 +653,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	ops := fleettest.Records(t, t.TempDir(), webserver.RecordShapes(), time.Now)
-	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), fleettest.NewSecrets(), TestAdapters.Peer(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &fleettest.Secrets{}, TestAdapters.Peer(http.DefaultClient), nil)
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
 		Links: fleet.NewCollection[launch.AgentLink](ops, "agent-links", func() string { return "mbp" })}).Actions()...)

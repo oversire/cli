@@ -119,7 +119,7 @@ func NewTarget(t testing.TB, o TargetOptions) *Target {
 	tg.Server = httptest.NewServer(mux)
 	t.Cleanup(tg.Server.Close)
 	port := tg.Server.Listener.Addr().(*net.TCPAddr).Port
-	tg.Roster = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), fleettest.NewSecrets(), o.Peers, nil)
+	tg.Roster = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &fleettest.Secrets{}, o.Peers, nil)
 	if err := tg.Roster.EnsureCreated(fleet.GroupMember{Machine: "mbp", Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}

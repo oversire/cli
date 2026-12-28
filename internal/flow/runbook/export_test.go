@@ -8,7 +8,11 @@ import (
 
 // The rig of the engine tests, for the tests of the routes in package runbook_test.
 
-var Linear = linear
+var (
+	Linear = linear
+	Prompt = prompt
+	T0     = t0
+)
 
 // RouteRig gives an engine with fakes, and a function that waits for its background work.
 func RouteRig(t *testing.T) (*Engine, func()) {

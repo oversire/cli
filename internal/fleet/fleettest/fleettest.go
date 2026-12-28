@@ -3,7 +3,6 @@ package fleettest
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -33,36 +32,18 @@ func Records(t testing.TB, dir string, shapes fleet.Shapes, clock func() time.Ti
 	return fleet.NewRecords(DB(t, dir), shapes, clock)
 }
 
-// Secrets keeps the credentials of a test in memory.
-type Secrets struct {
-	mu sync.Mutex
-	m  map[string]string
-}
+// Secrets is the secret store of a test machine, in memory. Its zero value is ready.
+type Secrets struct{ m sync.Map }
 
-// NewSecrets gives an empty store.
-func NewSecrets() *Secrets { return &Secrets{m: map[string]string{}} }
-
-// Set keeps the value of the account.
 func (s *Secrets) Set(_ context.Context, account, value string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.m[account] = value
+	s.m.Store(account, value)
 	return nil
 }
 
-// Get gives the value of the account.
 func (s *Secrets) Get(_ context.Context, account string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if v, ok := s.m[account]; ok {
-		return v, nil
-	}
-	return "", errors.New("none")
+	v, _ := s.m.Load(account)
+	out, _ := v.(string)
+	return out, nil
 }
 
-// Delete drops the value of the account.
-func (s *Secrets) Delete(_ context.Context, account string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.m, account)
-}
+func (s *Secrets) Delete(_ context.Context, account string) { s.m.Delete(account) }

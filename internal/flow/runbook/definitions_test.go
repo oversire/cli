@@ -1,4 +1,4 @@
-package runbook
+package runbook_test
 
 import (
 	"context"
@@ -13,67 +13,36 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/fleet/fleettest"
-	"github.com/oversire/cli/internal/flow/launch"
-	"github.com/oversire/cli/internal/flow/runbook"
-	"github.com/oversire/cli/internal/tracker/work"
-
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	agentdir "github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
-	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
-	"github.com/oversire/cli/internal/session"
-
-	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/flowtest"
+	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/poll"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var (
-	byPerson = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
-	byAgent  = event.Actor{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
+	byPerson = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
+	byAgent  = event.Actor{Type: event.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
 )
-
-type eventRows struct {
-	mu     sync.Mutex
-	drafts []wire.EventDraft
-}
-
-func (r *eventRows) AddFor(ctx context.Context, _ wire.DaemonSession, d wire.EventDraft) {
-	r.Add(ctx, d)
-}
-
-func (r *eventRows) Add(_ context.Context, d wire.EventDraft) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.drafts = append(r.drafts, d)
-}
-
-func (r *eventRows) Append(context.Context, []wire.EventDraft) ([]wire.Event, error) { return nil, nil }
-
-// books gives the summaries of the runbook rows.
-func (r *eventRows) books() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []string
-	for _, d := range r.drafts {
-		if d.Kind == wire.KindRunbookChanged {
-			out = append(out, d.Summary)
-		}
-	}
-	return out
-}
 
 // defRig is the definitions of a home with the default runbooks and the project APP.
 type defRig struct {
@@ -82,13 +51,13 @@ type defRig struct {
 	set    *settings.Book
 	books  *runbook.Definitions
 	acts   *webserver.ActionBook
-	rows   *eventRows
+	rows   *flowtest.Rows
 	agents []string
 	open   string // the runbook of an open run
 }
 
 func newDefRig(t *testing.T) *defRig {
-	r := &defRig{t: t, path: filepath.Join(t.TempDir(), "settings.json"), rows: &eventRows{},
+	r := &defRig{t: t, path: filepath.Join(t.TempDir(), "settings.json"), rows: &flowtest.Rows{},
 		agents: []string{"claude", "claude-max", "claude-sonnet"}}
 	r.reopen()
 	r.edit(func(runtime map[string]any) { runtime["agent"] = "claude" })
@@ -108,7 +77,7 @@ func (r *defRig) reopen() {
 	projects := webserver.NewProjectActions(set, src)
 	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: projects, Tracked: src.Projects, Machine: "mbp", Rows: r.rows,
 		Agents: func() []string { return r.agents },
-		MakeAgent: func(_ context.Context, _ event.Actor, d wire.AgentDef) error {
+		MakeAgent: func(_ context.Context, _ event.Actor, d agent.AgentDef) error {
 			r.agents = append(r.agents, d.Name)
 			return nil
 		},
@@ -137,11 +106,11 @@ func (r *defRig) edit(change func(runtime map[string]any)) {
 // take gives the summary of the action, or the text of its refusal.
 func (r *defRig) take(who event.Actor, id, args string) string {
 	r.t.Helper()
-	in := wire.ActionRequest{Args: json.RawMessage(args)}
-	if who.Type == wire.ActorAgent {
+	in := app.ActionRequest{Args: json.RawMessage(args)}
+	if who.Type == event.ActorAgent {
 		in.Agent = who.Name
 	}
-	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, in)
+	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, in)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -169,7 +138,7 @@ const (
 )
 
 func TestDefinitions(t *testing.T) {
-	catalog, err := wire.LoadEventCatalog()
+	catalog, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,10 +211,10 @@ func TestDefinitions(t *testing.T) {
 			if tc.row != "" {
 				rows = []string{tc.row}
 			}
-			if got := r.rows.books(); !slices.Equal(got, rows) {
+			if got := r.rows.Summaries(runbook.KindRunbookChanged); !slices.Equal(got, rows) {
 				t.Errorf("rows %q", got)
 			}
-			for _, d := range r.rows.drafts {
+			for _, d := range r.rows.Drafts() {
 				if p := catalog.Problems(d); len(p) > 0 {
 					t.Error(d.Kind, p)
 				}
@@ -303,7 +272,7 @@ func TestUndo(t *testing.T) {
 	undo("There is no runbook change to undo.")
 	want := []string{"Runbook quick-fix created", "Runbook fix saved: name", "Runbook quick-fix deleted",
 		"Runbook quick-fix undone", "Runbook fix undone: name", "Runbook quick-fix undone"}
-	if got := r.rows.books(); !slices.Equal(got, want) {
+	if got := r.rows.Summaries(runbook.KindRunbookChanged); !slices.Equal(got, want) {
 		t.Fatalf("rows %q", got)
 	}
 
@@ -487,29 +456,6 @@ func TestSeed(t *testing.T) {
 	}
 }
 
-type memSecrets struct{ m sync.Map }
-
-func (s *memSecrets) Set(_ context.Context, account, value string) error {
-	s.m.Store(account, value)
-	return nil
-}
-
-func (s *memSecrets) Get(_ context.Context, account string) (string, error) {
-	v, _ := s.m.Load(account)
-	out, _ := v.(string)
-	return out, nil
-}
-
-func (s *memSecrets) Delete(_ context.Context, account string) { s.m.Delete(account) }
-
-type noAccounts struct{}
-
-func (noAccounts) Account(string) (wire.AgentAccountDef, bool, error) {
-	return wire.AgentAccountDef{}, false, nil
-}
-
-var t0 = time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
-
 // node is the engine of one machine, with a fake launcher and a fake session book.
 type node struct {
 	e *runbook.Engine
@@ -519,16 +465,16 @@ type node struct {
 
 func newNode(t *testing.T) *node {
 	b := runbooktest.NewBook()
-	n := &node{l: runbooktest.NewLauncher(b), c: runbooktest.NewClock(t0)}
-	n.e = runbook.NewEngine(fleettest.DB(t, t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, wire.RunbookRun) {}, n.c.Now)
+	n := &node{l: runbooktest.NewLauncher(b), c: runbooktest.NewClock(runbook.T0)}
+	n.e = runbook.NewEngine(fleettest.DB(t, t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, runbook.RunbookRun) {}, n.c.Now)
 	return n
 }
 
 // settle waits until no step of a run starts.
 func (n *node) settle(t *testing.T) {
 	t.Helper()
-	starts := func(r wire.RunbookRun) bool {
-		return slices.ContainsFunc(r.Steps, func(s wire.StepRun) bool { return s.State == wire.StepStarting })
+	starts := func(r runbook.RunbookRun) bool {
+		return slices.ContainsFunc(r.Steps, func(s runbook.StepRun) bool { return s.State == runbook.StepStarting })
 	}
 	for end := time.Now().Add(30 * time.Second); slices.ContainsFunc(n.e.List(""), starts); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
@@ -538,7 +484,7 @@ func (n *node) settle(t *testing.T) {
 }
 
 // run gives the run after the background launches end.
-func (n *node) run(t *testing.T, id string) wire.RunbookRun {
+func (n *node) run(t *testing.T, id string) runbook.RunbookRun {
 	t.Helper()
 	n.settle(t)
 	r, ok := n.e.Get(id)
@@ -551,7 +497,7 @@ func (n *node) run(t *testing.T, id string) wire.RunbookRun {
 func (n *node) done(t *testing.T, id, step string) {
 	t.Helper()
 	n.settle(t)
-	if _, err := n.e.Done(context.Background(), id, step, wire.StepDone{Verdict: wire.VerdictDone}); err != nil {
+	if _, err := n.e.Done(context.Background(), id, step, runbook.StepDone{Verdict: runbook.VerdictDone}); err != nil {
 		t.Fatalf("done %s: %v", step, err)
 	}
 	n.settle(t)
@@ -574,8 +520,6 @@ func serveRuns(t *testing.T, e *runbook.Engine, caller webserver.Caller, down *a
 	return s.URL
 }
 
-func prompt(s string) string { return s + " Then run {done} --verdict done." }
-
 func object(v map[string]any, k string) map[string]any {
 	o, ok := v[k].(map[string]any)
 	if !ok {
@@ -586,7 +530,7 @@ func object(v map[string]any, k string) map[string]any {
 }
 
 // plain is the form of the runbooks in the settings.
-func plain(books []wire.Runbook) []any {
+func plain(books []settings.Runbook) []any {
 	var out []any
 	raw, _ := json.Marshal(books) // runbooks always encode
 	_ = json.Unmarshal(raw, &out)
@@ -618,21 +562,21 @@ func newGroupRig(t *testing.T) *groupRig {
 	homeURL := serveRuns(t, home.e, webserver.Caller{Loopback: true}, &atomic.Bool{})
 	// mini takes the calls of the home daemon. down makes it not answer.
 	down := &atomic.Bool{}
-	miniURL := serveRuns(t, mini.e, webserver.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"}, down)
+	miniURL := serveRuns(t, mini.e, webserver.Caller{DeviceID: "d-mbp", Kind: string(fleet.DeviceDaemon), Machine: "mbp"}, down)
 
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	d := poll.NewBook(poll.BookConfig{DB: m, Now: home.c.Now})
-	project := provider.Project{Identifier: "FAKE", Title: "Fake project",
-		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
-	read := source.TrackerRead{Summary: project, FetchedAt: t0}
+	project := source.Project{Identifier: "FAKE", Title: "Fake project",
+		Ref: session.ProjectRef{Account: vendors.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
+	read := source.TrackerRead{Summary: project, FetchedAt: runbook.T0}
 	for _, n := range []string{"1", "2", "3", "4"} {
-		read.Items = append(read.Items, provider.Item{ID: "i" + n, Key: "FAKE-" + n, Title: "Fix door " + n, URL: "https://x/FAKE-" + n})
+		read.Items = append(read.Items, source.Item{ID: "i" + n, Key: "FAKE-" + n, Title: "Fix door " + n, URL: "https://x/FAKE-" + n})
 	}
 	must(d.PutProject(t.Context(), read, nil))
 
-	rows := &eventRows{}
+	rows := &flowtest.Rows{}
 	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), home.c.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows})
 	must(err)
@@ -645,41 +589,41 @@ func newGroupRig(t *testing.T) *groupRig {
 		must(err)
 	}
 	edit(settings.Projects, func(v map[string]any) {
-		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): abs("/code/fake")}}
+		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): flowtest.Abs("/code/fake")}}
 	})
-	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.Now)
-	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
+	catalog := agentdir.NewCatalog(oplog, flowtest.NoAccounts{}, rows, device, home.c.Now)
+	_, err = catalog.Put(context.Background(), agent.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
 	must(err)
 
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(homeURL, "http://"))
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{}, peer.New(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
-	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniURL, Roles: []string{"serve"}},
+	must(machines.Adopt(fleet.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: fleet.Group{ID: "g1", Home: "mbp",
+		Members: []fleet.GroupMember{self, {Machine: "mini", Host: miniURL, Roles: []string{"serve"}},
 			{Machine: "gone", Host: "http://127.0.0.1:1", Roles: []string{"serve"}}},
-		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
+		Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}))
 
 	index := binding.NewIndex("mbp", nil)
-	oplog.OnApply(func(ops []wire.StoreOp, _ int) { index.Apply(ops) })
+	oplog.OnApply(func(ops []fleet.StoreOp, _ int) { index.Apply(ops) })
 	writer := session.NewWriter(rows, nil, nil, "mbp", "fritz", nil)
 	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.Now})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.Now,
-		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
+		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),
+		Rows:    func(context.Context, event.Actor, event.Draft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: catalog, Binder: binder, Group: machines,
-		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.Now,
-		PlanBook: func(string) (wire.Runbook, error) { return wire.Runbook{}, errors.New("no book") }})
+		Links: fleet.NewCollection[launch.AgentLink](oplog, "agent-links", device), Now: home.c.Now,
+		PlanBook: func(string) (settings.Runbook, error) { return settings.Runbook{}, errors.New("no book") }})
 
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Rows: rows, Machine: "mbp", Agents: func() []string { return []string{"claude", "reviewer"} }})
 	edit(settings.Projects, func(v map[string]any) {
 		runtime := object(v, "runtime")
 		runtime["agent"] = "claude"
 		list := settings.DefaultRunbooks()
-		list = append(list, wire.Runbook{ID: "mixed", Name: "Mixed", Steps: []wire.RunbookStep{
+		list = append(list, settings.Runbook{ID: "mixed", Name: "Mixed", Steps: []settings.RunbookStep{
 			{ID: "a", Name: "A", Agent: "reviewer", Prompt: "{done}"}, {ID: "b", Name: "B", Agent: "nobody", Prompt: "{done}"}}})
 		runtime["runbooks"] = plain(list)
 	})
@@ -687,17 +631,11 @@ func newGroupRig(t *testing.T) *groupRig {
 	return &groupRig{home: home, mini: mini, down: down, machines: machines, books: books, starter: starter, edit: edit, must: must}
 }
 
-// abs makes a Unix path of a test absolute on each system.
-func abs(path string) string {
-	out, _ := filepath.Abs(path)
-	return out
-}
-
 // TestStarter starts runs from the definitions, through the real routes of the engine of each machine.
 func TestStarter(t *testing.T) {
 	g := newGroupRig(t)
 	home, mini, edit, starter, must := g.home, g.mini, g.edit, g.starter, g.must
-	start := func(key string, a runbook.RunAsk) (wire.RunbookRun, error) {
+	start := func(key string, a runbook.RunAsk) (runbook.RunbookRun, error) {
 		return starter.Start(t.Context(), byPerson, key, a)
 	}
 
@@ -706,7 +644,7 @@ func TestStarter(t *testing.T) {
 	must(err)
 	run = home.run(t, run.ID)
 	if run.Item.Key != "FAKE-1" || run.Title != "Fix door 1" || run.Notes != "n" || run.Origin != "cli" ||
-		run.Place != wire.PlaceTab || run.WorkDir != abs("/code/fake/.wt/fake-1") {
+		run.Place != runbook.PlaceTab || run.WorkDir != flowtest.Abs("/code/fake/.wt/fake-1") {
 		t.Fatalf("%+v", run)
 	}
 	if req := home.l.Last(); req.Agent != "claude" || req.Model != "opus" || req.Effort != "high" || req.Profile != "reviewer" {
@@ -723,7 +661,7 @@ func TestStarter(t *testing.T) {
 		ask  runbook.RunAsk
 		want string // a part of the error, or "place workDir runbook step" of the run
 	}{
-		{name: "the runbook Ship", key: "FAKE-2", want: "tab " + abs("/code/fake/.wt/fake-2") + " ship implement"},
+		{name: "the runbook Ship", key: "FAKE-2", want: "tab " + flowtest.Abs("/code/fake/.wt/fake-2") + " ship implement"},
 		{name: "in a workspace, at a step", key: "FAKE-3", ask: runbook.RunAsk{In: "Workspace", At: "review"}, want: "  ship review"},
 		{name: "Plan reads the repo in place", key: "FAKE-4", ask: runbook.RunAsk{Runbook: "plan"}, want: "tab  plan plan"},
 		{name: "an open run", key: "FAKE-2", want: "FAKE-2 has the open run "},
@@ -760,7 +698,7 @@ func TestStarter(t *testing.T) {
 	edit(settings.Projects, func(v map[string]any) { delete(v, "orca") })
 	for _, tc := range []struct{ key, root, want string }{
 		{"FAKE-3", "", "FAKE has no saved Orca workspace."},
-		{"FAKE-4", abs("/code/other"), abs("/code/other")},
+		{"FAKE-4", flowtest.Abs("/code/other"), flowtest.Abs("/code/other")},
 	} {
 		run, err = start(tc.key, runbook.RunAsk{Root: tc.root})
 		if err == nil {

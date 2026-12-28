@@ -50,9 +50,9 @@ The daemon keeps its rows in two SQLite files in `<data>`. Thus the many usage a
 | `core.db` | `events`, `item_links`, the cursors of the events (also the outbox to the home), `hints` |
 | `telemetry.db` | `usage`, `spans`, `usage_outbox`, `spans_outbox` |
 
-Both files also have the tables `docs` and `copies` (`internal/core/store/docs.go`). `docs` holds small JSON state of the modules, by kind and id. `copies` names each old file of `<data>` whose content is in the database.
+Both files also have the tables `docs` and `copies` (`internal/core/store/docs.go`). `docs` holds small JSON state of the modules, by kind and id. `copies` names each old file of `<data>` whose content is in the database. Such a file moves to `<data>/old` 3 days or more after its copy, when a good backup is newer than the copy. The daemon deletes it 14 days after the move (see "Old data files" in the README). `core.db` keeps the time of each move, in the documents of the kind `store.moved`.
 
-`core.db` also has the Verify ledger (`verify_*`), the findings (`finding_*`) and the test maps (`testmap_*`). The first start copies `verify.db`, `findings.db`, `testmaps.db` and `testmaps-cache.json` of an older release into it. The old files stay, and no daemon writes them again.
+`core.db` also has the Verify ledger (`verify_*`), the findings (`finding_*`) and the test maps (`testmap_*`). The first start copies `verify.db`, `findings.db`, `testmaps.db` and `testmaps-cache.json` of an older release into it. No daemon writes the old files again.
 
 `telemetry.db` also has the CI history (`ci_*`). The first start copies `ci.db` of an older release into it, with the same rule.
 

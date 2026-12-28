@@ -59,6 +59,27 @@ The daemon uses the subfolder `daemon/` of `~/.config/oversire/`. The other file
 
 `name` is the machine name in the group. The daemon sets it at its first start: the name in `group.json`, else the host name up to the first dot. Do not change it in a group. A new name starts a new group, and the other machines must join again.
 
+### Old data files
+
+The daemon keeps its state in `<data>/core.db` and `<data>/telemetry.db`. It copies each old state file of an older release into them one time. Later it removes the old file in two steps:
+
+- At a start, a file that the daemon copied 3 days ago or more moves to `<data>/old/`, with the same path. A database moves with its `-wal` and `-shm` files. `pace.json` of the config folder moves there too.
+- 14 days after the move, the daemon deletes the file.
+
+The daemon moves a file only when the last good backup is newer than the copy. With no backup folder, the old files stay. A machine that is not the home makes no backup, so its old files also stay. The log of each start tells why.
+
+A file moves one time. A file that is in `<data>` again after the move stays there. The daemon does not copy it again, but for `store.db` (see [Home store](#home-store)). Files that the daemon does not know also stay.
+
+**Go back to an older release.** You can do this until the daemon deletes the files.
+
+1. Stop the daemon: `oversire daemon uninstall`.
+2. Move the files of `<data>/old/` back to `<data>`. Move `pace.json` back to the config folder.
+3. Install the older release with `OVERSIRE_VERSION` (see [Install](#install)), then run `oversire daemon install`.
+
+The old files have the state of the day of the copy. The older release does not see later changes. An installed release checks for an update one minute after its start, and it installs the latest release when that one is newer.
+
+**Restore a backup from before the copy.** Such a backup does not have the content of the old files, so some states start empty. Before you start the daemon, move the files of `<data>/old/` back. The daemon copies them again into `core.db`.
+
 ## Arbor
 
 The daemon keeps the shared Arbor hub of the machine and gives its addresses to the web UI (OVERSIRE-1062). Arbor is a Go library in the binary. No separate Arbor install is necessary.
@@ -895,7 +916,7 @@ The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when
 
 The home member of a group without cloud keeps the synced store of the group in `<data>/core.db` (the tables `fleet_records`, `fleet_ops` and `fleet_meta`). It has the API and the rules of the cloud hub: `POST /v1/store/ops` (at most 100 ops) and `GET /v1/store/ops?after=&limit=`. Last write wins for each collection and id, by HLC. A delete is a tombstone for 30 days, and the daemon prunes each day. A client gets 400 for a write to a collection that only the hub writes. An accepted op sends `{"type":"store","head":N}`.
 
-At its start, a daemon copies the old files `store.db`, `leases.json`, `owner.json` and `cloud-sync.json` of the data folder into `core.db` one time. It leaves the files. After a downgrade, an older daemon writes to `store.db` again. The next start of a new daemon then takes the newer records of that file, but no other old state.
+At its start, a daemon copies the old files `store.db`, `leases.json`, `owner.json` and `cloud-sync.json` of the data folder into `core.db` one time. After a downgrade, an older daemon writes to `store.db` again, or makes a new one. The next start of a new daemon then takes the newer records of that file, but no other old state. The old files move away later (see [Old data files](#old-data-files)).
 
 #### State sync with the cloud
 
@@ -1361,7 +1382,7 @@ The hook command checks each Claude `PermissionRequest` before it answers. With 
 
 The home daemon keeps a copy of the data of the vendors (projects, items, CI runs, pull requests, activity and the catalog) in the table `docs` of `<data>/telemetry.db`. The daemon reads it again from the vendors, so the backup does not copy it. A new home starts with no documents and reads the data again. An equal document writes nothing and gives no signal. A write that changes a document changes the signal `feed` of the live stream.
 
-The first start after an update copies the documents of `<data>/mirror.db` one time. It does not change that file. An older daemon that starts again reads it and polls.
+The first start after an update copies the documents of `<data>/mirror.db` one time. The file moves away later (see [Old data files](#old-data-files)). Until then, an older daemon that starts again reads it and polls.
 
 The CI kinds are `checks.jobs` (id `<owner>/<repo>/<run>/<attempt>`), `checks.commits` (id `<owner>/<repo>/<sha>`), `checks.history` (id `<owner>/<repo>/<day>`, see Verify findings) and `checks.state` (id `home`). The other kinds are `tracker.item`, `tracker.project`, `tracker.activity`, `code.prs`, `code.catalog` and `checks.runs`.
 
@@ -1685,7 +1706,7 @@ The daemon owns the agent runtimes of this machine: `oversire`, and `orca` when 
 
 ### Runbooks
 
-A runbook is a fixed list of steps on one item (OVERSIRE-349). Each step is one agent session in the workspace of the item, and the step ends when its agent runs `oversire step done`. When the session of a step stays done for 45 s with no verdict, the step ends and the run pauses. The wait lets a background sub-agent of Claude work on after the end of the main turn. The bodies are in `contract/schema/runbook.json`. The daemon keeps each run in `<data>/core.db`, as a document of the kind `flow.runbooks` with the run id, so a run goes on after a restart. The first start copies the old files `<data>/runbooks/<run>.json` one time. The files stay, and the daemon does not read them again. A client finds these routes by the capability `runbooks` in `GET /v1/runtimes`.
+A runbook is a fixed list of steps on one item (OVERSIRE-349). Each step is one agent session in the workspace of the item, and the step ends when its agent runs `oversire step done`. When the session of a step stays done for 45 s with no verdict, the step ends and the run pauses. The wait lets a background sub-agent of Claude work on after the end of the main turn. The bodies are in `contract/schema/runbook.json`. The daemon keeps each run in `<data>/core.db`, as a document of the kind `flow.runbooks` with the run id, so a run goes on after a restart. The first start copies the old files `<data>/runbooks/<run>.json` one time. The daemon does not read them again (see [Old data files](#old-data-files)). A client finds these routes by the capability `runbooks` in `GET /v1/runtimes`.
 
 The runbooks are in the shared settings (`projects.runtime.runbooks`). The daemon checks and changes them (`runbook.*` actions). When it takes the automations lease, a list with the old names gets Plan and Ship, and Fix comes one time.
 
@@ -1816,7 +1837,7 @@ How a round goes:
 - Merge checks first: no session in a turn other than `caller`, clean worktrees, primary checkouts on a branch, and commits to merge. A primary checkout can have changes that are not committed, but not in a file that the branch changes. Then each repo in merge order rebases on its base when it is behind, and the base takes the branch with `merge --ff-only`. All or none: a rebase conflict aborts the rebase, puts each merged base back to its old head and sets the state `conflict`. `removeGroup` removes each worktree with git, deletes the merged branch and the links, then removes the empty group folder. A folder with other files stays. With `caller`, pending or submitted comments of the user are 409.
 - `MergeRequest.items` merges the groups of the key and its sub-items from the parent review (OVERSIRE-592). Each item is the key or a sub-item of it. The checks of all groups run first. Then the groups merge in order: the sub-items in key order, then the key. A later group rebases on the base that an earlier group moved. All or none: a conflict puts each base back to its first old head and sets the state `conflict` on the review of that group. The error starts with its key. Each `RepoMerge` has its `item`. Each group gets `review.merged`, its `git.merge` rows and its `item.shipped` row. An item that is not a sub-item is 400. An item with no group is 404.
 - The config `review.order` sets the merge order, for example `{"review":{"order":["cli","oversire","cloud"]}}`. Other repos come after, in alphabetic order.
-- The daemon keeps each review and the roots in `<data>/core.db`, as documents of the kind `code.reviews` with the ids `<kind>-<KEY>` and `roots`. The first start copies the old files of `<data>/reviews/` one time. The files stay, and the daemon does not read them again.
+- The daemon keeps each review and the roots in `<data>/core.db`, as documents of the kind `code.reviews` with the ids `<kind>-<KEY>` and `roots`. The first start copies the old files of `<data>/reviews/` one time. The daemon does not read them again (see [Old data files](#old-data-files)).
 
 The agent commands call the loopback API:
 
@@ -1961,7 +1982,7 @@ Before OVERSIRE-322 the daemon ran Enhance as Orca workers. At start, the daemon
 
 ### Artifacts
 
-An artifact is a bundle folder that an agent makes: an HTML page, a doc, a canvas, a React page or a report. An artifact has its own id (a slug and four characters, for example `login-flow-7k2q`) and a name that is unique on the daemon; it links to zero or more tickets. The daemon of the machine where `artifact put` runs keeps each version in `<data>/artifacts/store/<id>/<n>/` and the key of the content links in `<data>/artifacts/link.key`. It keeps the records, the project targets, the share links, the comments, the batches and the page data in `<data>/core.db`. At the first start with `core.db`, the daemon copies them one time from the old files of `<data>/artifacts`. The old files stay, and no code writes them. The contract is `artifact.json`. The daemon has the feature `artifacts`.
+An artifact is a bundle folder that an agent makes: an HTML page, a doc, a canvas, a React page or a report. An artifact has its own id (a slug and four characters, for example `login-flow-7k2q`) and a name that is unique on the daemon; it links to zero or more tickets. The daemon of the machine where `artifact put` runs keeps each version in `<data>/artifacts/store/<id>/<n>/` and the key of the content links in `<data>/artifacts/link.key`. It keeps the records, the project targets, the share links, the comments, the batches and the page data in `<data>/core.db`. At the first start with `core.db`, the daemon copies them one time from the old files of `<data>/artifacts`. No code writes these old files (see [Old data files](#old-data-files)). The contract is `artifact.json`. The daemon has the feature `artifacts`.
 
 The names `pending`, `move` and `pull` are reserved: they are fixed path parts of the `/v1/artifacts` routes. The list is sorted by the last change (`updatedAt`), newest first, then by id. On start, the daemon moves a v1 book (kept by ticket key and name) to the v2 book: each record gets an id, its name stays when it is free, else it becomes `<lower key>-<name>`, the store folders and the comments move, the link tokens stay, and the old book is kept as `records.v1.json`. A second run changes nothing. The daemon then copies the comments of `comments.json` into `core.db` one time: open and sent become open, and each comment gets a new id (`c<n>`).
 

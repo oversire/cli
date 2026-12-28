@@ -52,7 +52,7 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := fleet.NewRoster(filepath.Join(dir, "group.json"), fleettest.NewSecrets(), peer.New(http.DefaultClient), nil)
+	store := fleet.NewRoster(filepath.Join(dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	(&homeSettings{log: o.Log, book: book}).shareTargets(svc, fleet.NewSyncer(store, peer.New(http.DefaultClient), nil, nil))
 
 	if err := c.Dispatch(context.Background(), []string{"project", "links", "--project", "ACME", "--add", "acme/app"}); err != nil {
