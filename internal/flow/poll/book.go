@@ -40,9 +40,10 @@ const (
 	kindCatalog  = "code.catalog"
 )
 
-// ciKinds are the kinds of Unread, in the order of its first call: the current runs come after the older ones.
+// ciKinds are the kinds of Unread, in the order of its first call. The later one wins: a jobs doc of attempt 2 also
+// has the jobs of attempt 1, and the history knows the attempt of each job. The current runs are the newest.
 func ciKinds() []string {
-	return []string{ci.HistoryKind, ci.JobsKind, ci.ChecksKind, ci.PRsKind, ci.StateKind, ci.RunsKind}
+	return []string{ci.JobsKind, ci.HistoryKind, ci.ChecksKind, ci.PRsKind, ci.StateKind, ci.RunsKind}
 }
 
 // BookConfig is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
