@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -86,10 +87,10 @@ func send(t *testing.T, method, url, body string, header ...string) (int, string
 	return resp.StatusCode, strings.TrimSpace(string(b))
 }
 
-// homeEngine is an engine on a temporary folder with the runs, as the daemon makes it at its start.
+// homeEngine is an engine on a temporary core.db with the runs, as the daemon makes it at its start.
 func homeEngine(t *testing.T, runs ...conduct.ConductRun) *conduct.Engine {
 	t.Helper()
-	s := conduct.NewStore(t.TempDir())
+	s := conduct.NewStore(fleettest.DB(t, t.TempDir()), t.TempDir())
 	for _, r := range runs {
 		if err := s.Save(r); err != nil {
 			t.Fatal(err)

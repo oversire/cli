@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +14,8 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -60,14 +60,28 @@ type ReporterConfig struct {
 	Group   Group
 	Rows    Appender
 	// Runs gives the queued and running Verify runs of the group. nil: no queue check.
-	Runs      func(ctx context.Context) ([]checks.VerifyRun, error)
-	Web       func() string // the base of the /go/ links; "" gives no link
-	StatePath string        // <data>/alerts.json
-	Log       *slog.Logger
-	Now       func() time.Time
+	Runs func(ctx context.Context) ([]checks.VerifyRun, error)
+	Web  func() string // the base of the /go/ links; "" gives no link
+	DB   *store.DB     // core.db; nil keeps no state
+	Log  *slog.Logger
+	Now  func() time.Time
 }
 
-// saved is the content of <data>/alerts.json: the last settings, the outcome cursor and the open queue waits.
+// The state is one document in core.db.
+const stateKind, stateID = "notify.alerts", "alerts"
+
+// MoveState copies <data>/alerts.json into core.db, one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	err := db.Docs(stateKind).Copy(ctx, data, "alerts.json", nil)
+	// A file that does not read is an empty state. It does not stop the start.
+	if _, unread := errors.AsType[*fs.PathError](err); unread {
+		slog.WarnContext(ctx, "alerts: copy of the old state", "err", err)
+		return nil
+	}
+	return err
+}
+
+// saved is the state: the last settings, the outcome cursor and the open queue waits.
 type saved struct {
 	Settings     ReporterSettings `json:"settings"`
 	EverySec     int              `json:"everySec,omitempty"`
@@ -79,6 +93,7 @@ type saved struct {
 // Reporter sends the open waits to the hub on each change and at the interval of the hub.
 type Reporter struct {
 	cfg  ReporterConfig
+	docs *store.Docs // nil: no DB
 	kick chan struct{}
 	wake chan struct{}
 	// Settle is the wait after a Kick, to combine a burst of rows.
@@ -104,9 +119,10 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 		cfg.Web = func() string { return "" }
 	}
 	r := &Reporter{cfg: cfg, kick: make(chan struct{}, 1), wake: make(chan struct{}, 1), Settle: settle}
-	if b, err := os.ReadFile(cfg.StatePath); err == nil {
-		if err := json.Unmarshal(b, &r.st); err != nil {
-			cfg.Log.Warn("alerts: the state file is not valid", "err", err)
+	if cfg.DB != nil {
+		r.docs = cfg.DB.Docs(stateKind)
+		if _, err := r.docs.Get(context.Background(), stateID, &r.st); err != nil {
+			cfg.Log.Warn("alerts: the state is not valid", "err", err)
 		}
 	}
 	if cfg.Runs != nil {
@@ -216,7 +232,7 @@ func (r *Reporter) Tick(ctx context.Context) time.Duration {
 	return r.answered(ctx, st, ans)
 }
 
-// checkQueues puts the stuck Verify queues in the book and keeps them in the state file.
+// checkQueues puts the stuck Verify queues in the book and keeps them in the state.
 func (r *Reporter) checkQueues(ctx context.Context) {
 	if r.cfg.Runs == nil {
 		return
@@ -234,16 +250,17 @@ func (r *Reporter) checkQueues(ctx context.Context) {
 	st := r.st
 	r.mu.Unlock()
 	if changed {
-		r.save(st)
+		r.save(ctx, st)
 	}
 }
 
-func (r *Reporter) save(st saved) {
-	if r.cfg.StatePath == "" {
+// save writes the state. The change is in memory, so the write must end also when the reporter stops.
+func (r *Reporter) save(ctx context.Context, st saved) {
+	if r.docs == nil {
 		return
 	}
-	if err := config.WriteJSON(r.cfg.StatePath, st); err != nil {
-		r.cfg.Log.Warn("alerts: write the state", "err", err)
+	if err := r.docs.Put(context.WithoutCancel(ctx), stateID, st); err != nil {
+		r.cfg.Log.WarnContext(ctx, "alerts: write the state", "err", err)
 	}
 }
 
@@ -308,7 +325,7 @@ func (r *Reporter) answered(ctx context.Context, before saved, ans WaitReportAns
 	next.Queues = r.st.Queues
 	r.st, r.fails, r.err = next, 0, ""
 	r.mu.Unlock()
-	r.save(next)
+	r.save(ctx, next)
 	// The alerts went on: send the open waits now.
 	if ans.Settings.Enabled && !before.Settings.Enabled {
 		return 0

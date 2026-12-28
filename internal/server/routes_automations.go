@@ -27,7 +27,7 @@ func (h *AutomationMemory) export(w http.ResponseWriter, req *http.Request) {
 		WriteError(w, http.StatusForbidden, "Only a daemon of the group reads the memory of the automations.")
 		return
 	}
-	files, err := h.m.Files()
+	files, err := h.m.All()
 	if err != nil {
 		Fail(w, err)
 		return

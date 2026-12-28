@@ -522,7 +522,7 @@ func (e *Engine) make(s ConductStart) ConductRun {
 		r.Worktree = filepath.Join(r.Root, ".wt", r.Branch)
 	}
 	if r.Files == "" {
-		r.Files = filepath.Join(filepath.Dir(e.store.dir), "conduct-files", r.ID)
+		r.Files = filepath.Join(e.store.files, r.ID)
 	}
 	if r.Base == nil {
 		r.Base = map[string]string{}

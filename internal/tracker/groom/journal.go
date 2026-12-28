@@ -19,11 +19,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 )
 
-// Adopter gives the journal of the app to take when the app changed it (automation.Adopter).
-type Adopter interface {
-	Take(file string, take func(data []byte) error) error
-}
-
 // journalKind is the documents in core.db: the list of the lines of the last Groom of each project. The id is the
 // project key.
 const journalKind = "tracker.groom"
@@ -32,14 +27,13 @@ const journalKind = "tracker.groom"
 // grows. Each line is on the disk before the next step.
 type Journal struct {
 	docs *store.Docs
-	app  Adopter // the journal of the app, for the last Groom before an update
 	now  func() time.Time
 	mu   sync.Mutex // one read and write of a document at a time
 }
 
 // NewJournal makes a Journal in db.
-func NewJournal(db *store.DB, app Adopter, now func() time.Time) *Journal {
-	return &Journal{docs: db.Docs(journalKind), app: app, now: now}
+func NewJournal(db *store.DB, now func() time.Time) *Journal {
+	return &Journal{docs: db.Docs(journalKind), now: now}
 }
 
 // MoveState copies each journal of <data>/groom into core.db, one time. A line that is not JSON stays out: the
@@ -174,9 +168,6 @@ func (j *Journal) read(ctx context.Context, project string) (*record, error) {
 func (j *Journal) all(ctx context.Context) ([]*record, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if err := j.takeApp(ctx); err != nil {
-		return nil, err
-	}
 	docs, err := j.docs.All(context.WithoutCancel(ctx))
 	if err != nil {
 		return nil, err
@@ -201,9 +192,6 @@ func (j *Journal) remove(ctx context.Context, project string) error {
 }
 
 func (j *Journal) load(ctx context.Context, project string) (*record, error) {
-	if err := j.takeApp(ctx); err != nil {
-		return nil, err
-	}
 	lines, err := j.lines(ctx, project)
 	return parse(lines), err
 }
@@ -258,55 +246,4 @@ func (j *Journal) save(ctx context.Context, project string, replace bool, add ..
 		lines = append(lines, text)
 	}
 	return j.docs.Put(context.WithoutCancel(ctx), project, lines)
-}
-
-// takeApp takes the journal of the app when the app changed it.
-func (j *Journal) takeApp(ctx context.Context) error {
-	return j.app.Take("store/groom-journal.json", func(data []byte) error { return j.adopt(ctx, data) })
-}
-
-// adopt joins the journals of the app with those here: for each project the journal with the later start stays.
-func (j *Journal) adopt(ctx context.Context, data []byte) error {
-	var app map[string]struct {
-		Project session.ProjectRef `json:"project"`
-		At      time.Time          `json:"at"`
-		Entries []struct {
-			entry
-			Parent *struct {
-				ID string `json:"id"`
-			} `json:"parent"`
-			WrittenAt time.Time `json:"writtenAt"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(data, &app); err != nil {
-		return err
-	}
-	for _, r := range app {
-		name := strings.TrimSpace(r.Project.Key)
-		if name == "" {
-			continue
-		}
-		lines, err := j.lines(ctx, name)
-		if err != nil {
-			return err
-		}
-		if here := parse(lines); here != nil && !r.At.After(here.at) {
-			continue
-		}
-		taken := []line{{Type: "begin", At: r.At, Project: &r.Project}}
-		for _, e := range r.Entries {
-			// The app does not undo an entry with no write.
-			if e.WrittenAt.IsZero() {
-				continue
-			}
-			if e.Parent != nil {
-				e.entry.Parent = &e.Parent.ID
-			}
-			taken = append(taken, line{Type: "entry", At: e.WrittenAt, Entry: &e.entry}, line{Type: "written", At: e.WrittenAt, Key: e.Key})
-		}
-		if err := j.save(ctx, name, true, taken...); err != nil {
-			return err
-		}
-	}
-	return nil
 }

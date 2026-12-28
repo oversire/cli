@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -258,11 +257,7 @@ func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string) 
 // reviews, the writes and the files of o.
 func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() string, data string,
 	db *corestore.DB) (*groom.Groom, *groom.Runs) {
-	app := ""
-	if config.Home() == "" {
-		app = filepath.Dir(c.paths.Dir)
-	}
-	journal := groom.NewJournal(db, automation.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
+	journal := groom.NewJournal(db, time.Now)
 	o.Reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Files, o.Now = filepath.Join(data, "files"), time.Now
 	o.Writes = groom.New(o.Board, journal, o.Reviews)

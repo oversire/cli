@@ -189,7 +189,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 		Cmds: proc.Local{}, Watch: watch, Scanner: binding.NewScanner(watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, launched.book, time.Now),
 		ItemOf: func(string, code.ChangeRequest) string { return "" }, Log: quiet})
 	runner, _, _, _ := openAutomations(automation.Deps{Board: board, Settings: set, Owns: func() bool { return true }, Log: quiet},
-		filepath.Join(dir, "data"), filepath.Join(dir, "app", "daemon"), automationParts{
+		db, automationParts{
 			runs:     func() map[string][]checks.CIRun { return nil },
 			marks:    fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
 			watched:  func(string, checks.CIRun) bool { return false },

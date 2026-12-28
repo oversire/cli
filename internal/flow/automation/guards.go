@@ -2,7 +2,6 @@ package automation
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -67,9 +66,6 @@ func (g *ParentGuard) Look(ctx context.Context) error {
 	if err := g.d.Memory.Load("guard", &m); err != nil {
 		return err
 	}
-	if err := g.d.Memory.adopt("guard", "parent-guard.json", &m, m.join); err != nil {
-		return err
-	}
 	snaps, err := g.d.projects()
 	if err != nil {
 		return err
@@ -95,20 +91,6 @@ func (g *ParentGuard) Look(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// join adds the memory of the app.
-func (m *guardMemory) join(data []byte) error {
-	var old struct {
-		LastOpen map[string]string    `json:"lastOpen"`
-		Reopened map[string]appleTime `json:"reopened"`
-	}
-	if err := json.Unmarshal(data, &old); err != nil {
-		return err
-	}
-	maps.Copy(m.LastOpen, old.LastOpen)
-	addMarks(m.Reopened, old.Reopened)
-	return nil
 }
 
 // follow keeps the last open state of each item and drops the marks that ended.
@@ -188,15 +170,6 @@ func reopenNote(s work.Snap, open []string, state, are, them string) string {
 		state, len(open), are, list, them)
 }
 
-// addMarks adds the marks of the app. For one key, the later time wins.
-func addMarks(marks map[string]time.Time, old map[string]appleTime) {
-	for k, at := range old {
-		if t := at.Time(); t.After(marks[k]) {
-			marks[k] = t
-		}
-	}
-}
-
 type epicMemory struct {
 	Closed map[string]time.Time `json:"closed"` // "<store key>/<epic id>" → the time of the close
 }
@@ -210,9 +183,6 @@ func NewEpicClose(d Deps) *EpicClose { return &EpicClose{d} }
 func (c *EpicClose) Look(ctx context.Context) error {
 	m := epicMemory{Closed: map[string]time.Time{}}
 	if err := c.d.Memory.Load("epics", &m); err != nil {
-		return err
-	}
-	if err := c.d.Memory.adopt("epics", "epic-autoclose.json", &m, m.join); err != nil {
 		return err
 	}
 	snaps, err := c.d.projects()
@@ -271,18 +241,6 @@ func (c *EpicClose) closeDone(ctx context.Context, s work.Snap, m epicMemory, no
 		}
 	}
 	return failed, nil
-}
-
-// join adds the marks of the app.
-func (m *epicMemory) join(data []byte) error {
-	var old struct {
-		Closed map[string]appleTime `json:"closed"`
-	}
-	if err := json.Unmarshal(data, &old); err != nil {
-		return err
-	}
-	addMarks(m.Closed, old.Closed)
-	return nil
 }
 
 // forget drops the mark of an epic that has an open item again, and each mark that ended.
