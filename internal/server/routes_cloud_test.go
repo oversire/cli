@@ -25,7 +25,6 @@ import (
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -75,7 +74,7 @@ func newSignInCloud(t *testing.T) *signInCloud {
 				return
 			}
 			d := devices[token]
-			reply(w, wire.PairResult{Token: token, DeviceID: d[0], Role: d[1], Account: "acct", HookRoute: "0123456789abcdef"})
+			reply(w, vendors.PairResult{Token: token, DeviceID: d[0], Role: d[1], Account: "acct", HookRoute: "0123456789abcdef"})
 			return
 		}
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -86,7 +85,7 @@ func newSignInCloud(t *testing.T) *signInCloud {
 		}
 		switch {
 		case r.URL.Path == "/v1/whoami":
-			reply(w, wire.WhoAmI{DeviceID: d[0], Role: d[1], Account: "acct", HookRoute: "0123456789abcdef"})
+			reply(w, vendors.WhoAmI{DeviceID: d[0], Role: d[1], Account: "acct", HookRoute: "0123456789abcdef"})
 		case r.URL.Path == "/v1/devices/self":
 			f.registers = append(f.registers, body)
 			if f.failRegister {
@@ -151,13 +150,13 @@ func newCloudRig(t *testing.T) *cloudRig {
 }
 
 // run runs an action as a command of a person on this machine.
-func (r *cloudRig) run(id, args string) wire.AppCallResult {
+func (r *cloudRig) run(id, args string) app.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
+	res, err := r.acts.Command(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args)})
 	return r.answered(res, err)
 }
 
-func (r *cloudRig) answered(res wire.AppCallResult, err error) wire.AppCallResult {
+func (r *cloudRig) answered(res app.AppCallResult, err error) app.AppCallResult {
 	r.t.Helper()
 	if err != nil {
 		r.t.Fatal(err)
@@ -166,7 +165,7 @@ func (r *cloudRig) answered(res wire.AppCallResult, err error) wire.AppCallResul
 	return res
 }
 
-func (r *cloudRig) login(credential string) wire.AppCallResult {
+func (r *cloudRig) login(credential string) app.AppCallResult {
 	r.t.Helper()
 	return r.run("cloud.login", `{"url":"`+r.cloud.URL+`/","credential":"`+credential+`"}`)
 }
@@ -174,7 +173,7 @@ func (r *cloudRig) login(credential string) wire.AppCallResult {
 // hand gives the sign-in of the app to the route.
 func (r *cloudRig) hand(hubURL, device, token string, header ...string) (int, string) {
 	r.t.Helper()
-	body, _ := json.Marshal(wire.CloudHandover{Hub: hubURL, Device: device, Token: token, On: true})
+	body, _ := json.Marshal(vendors.CloudHandover{Hub: hubURL, Device: device, Token: token, On: true})
 	req := httptest.NewRequest(http.MethodPut, "/v1/cloud/account", bytes.NewReader(body))
 	if len(header) > 0 {
 		req.Header.Set(app.AgentHeader, header[0])
@@ -232,34 +231,34 @@ func TestAccount(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		setup func(r *cloudRig)
-		act   func(r *cloudRig) wire.AppCallResult
+		act   func(r *cloudRig) app.AppCallResult
 		want  []string // parts of the summary
 		state string
 		after func(r *cloudRig)
 	}{
-		{name: "a code", act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClient) },
+		{name: "a code", act: func(r *cloudRig) app.AppCallResult { return r.login(codeClient) },
 			want: []string{"Connected to the cloud at https://", "as device A (client)."}, state: signedA,
 			after: func(r *cloudRig) {
 				if got := fmt.Sprint(r.cloud.registers); got != "[map[name:mbp orgs:[plane:ws] repos:[o/r]]]" || r.changes != 1 || !r.account.CanPlan() {
 					t.Error(got, r.changes, r.account.CanPlan())
 				}
 			}},
-		{name: "a device token", act: func(r *cloudRig) wire.AppCallResult { return r.login(tokenA) }, want: []string{"as device A"}, state: signedA},
-		{name: "code of a reporter", act: func(r *cloudRig) wire.AppCallResult { return r.login(codeReporter) },
+		{name: "a device token", act: func(r *cloudRig) app.AppCallResult { return r.login(tokenA) }, want: []string{"as device A"}, state: signedA},
+		{name: "code of a reporter", act: func(r *cloudRig) app.AppCallResult { return r.login(codeReporter) },
 			want: []string{"This code is for a runner or a reporter. Make a code for a client in the console. Nothing was saved.",
 				"Get a new code in the console: a code works one time. The console still shows the device R. Remove it there."}, state: nothing},
-		{name: "old cloud", setup: func(r *cloudRig) { r.cloud.version = "2" }, act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClient) },
+		{name: "old cloud", setup: func(r *cloudRig) { r.cloud.version = "2" }, act: func(r *cloudRig) app.AppCallResult { return r.login(codeClient) },
 			want: []string{"is too old. Nothing was saved."}, state: nothing},
-		{name: "not a cloud", setup: func(r *cloudRig) { r.cloud.app = "x" }, act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClient) },
+		{name: "not a cloud", setup: func(r *cloudRig) { r.cloud.app = "x" }, act: func(r *cloudRig) app.AppCallResult { return r.login(codeClient) },
 			want: []string{"No OverSire cloud answers at https://"}, state: nothing},
-		{name: "not https", act: func(r *cloudRig) wire.AppCallResult {
+		{name: "not https", act: func(r *cloudRig) app.AppCallResult {
 			return r.run("cloud.login", `{"url":"http://c.example","credential":"AAAABBBB"}`)
 		}, want: []string{"Enter an https URL. Nothing was saved."}, state: nothing},
-		{name: "no URL", act: func(r *cloudRig) wire.AppCallResult { return r.run("cloud.login", `{"credential":"AAAABBBB"}`) },
+		{name: "no URL", act: func(r *cloudRig) app.AppCallResult { return r.run("cloud.login", `{"credential":"AAAABBBB"}`) },
 			want: []string{"Give the URL of the cloud."}, state: nothing},
-		{name: "refused code", act: func(r *cloudRig) wire.AppCallResult { return r.login(codeRefused) },
+		{name: "refused code", act: func(r *cloudRig) app.AppCallResult { return r.login(codeRefused) },
 			want: []string{"The pairing code is not valid or is too old. Get a new one in the console. Nothing was saved."}, state: nothing},
-		{name: "register fails", setup: func(r *cloudRig) { r.cloud.failRegister = true }, act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClient) },
+		{name: "register fails", setup: func(r *cloudRig) { r.cloud.failRegister = true }, act: func(r *cloudRig) app.AppCallResult { return r.login(codeClient) },
 			want: []string{"Register this Mac: ", "Nothing was saved."}, state: nothing,
 			after: func(r *cloudRig) {
 				if len(r.cloud.registers) != 3 || len(r.cloud.deleted) != 0 || r.changes != 0 {
@@ -270,39 +269,39 @@ func TestAccount(t *testing.T) {
 			if err := r.db.Close(); err != nil {
 				t.Fatal(err)
 			}
-		}, act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClient) },
+		}, act: func(r *cloudRig) app.AppCallResult { return r.login(codeClient) },
 			want: []string{"The daemon did not save the sign-in. Nothing was saved."}, state: nothing,
 			after: func(r *cloudRig) {
 				if !slices.Equal(r.cloud.deleted, []string{"A"}) {
 					t.Error(r.cloud.deleted)
 				}
 			}},
-		{name: "connected already", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClientB) },
+		{name: "connected already", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) app.AppCallResult { return r.login(codeClientB) },
 			want: []string{"connected to the cloud at https://", "already. Run oversire cloud logout first."}, state: signedA},
 		{name: "the cloud refuses the held token", setup: func(r *cloudRig) { r.login(codeClient); r.cloud.refused[tokenA] = true },
-			act: func(r *cloudRig) wire.AppCallResult { return r.login(codeClientB) }, want: []string{"as device B"},
+			act: func(r *cloudRig) app.AppCallResult { return r.login(codeClientB) }, want: []string{"as device B"},
 			state: "client=B " + tokenB + " tokens=[B] rows=[account.changed account.changed]"},
-		{name: "logout", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) wire.AppCallResult { return r.run("cloud.logout", `{}`) },
+		{name: "logout", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) app.AppCallResult { return r.run("cloud.logout", `{}`) },
 			want: []string{"Disconnected from the cloud. This Mac polls."}, state: "client=none tokens=[] rows=[account.changed account.removed]",
 			after: func(r *cloudRig) {
-				if res := r.run("cloud.logout", `{}`); res.Status != wire.AppCallNotAllowed || r.changes != 2 || r.account.CanPlan() {
+				if res := r.run("cloud.logout", `{}`); res.Status != app.AppCallNotAllowed || r.changes != 2 || r.account.CanPlan() {
 					t.Error(res, r.changes)
 				}
 			}},
-		{name: "off and on", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) wire.AppCallResult { return r.run("cloud.setEnabled", `{"on":false}`) },
+		{name: "off and on", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) app.AppCallResult { return r.run("cloud.setEnabled", `{"on":false}`) },
 			want: []string{"Live updates are off."}, state: "client=none tokens=[A] rows=[account.changed settings.changed]",
 			after: func(r *cloudRig) {
 				again := r.run("cloud.setEnabled", `{"on":false}`)
 				if again.Summary != "Live updates were off already." || r.changes != 2 || r.account.CanPlan() {
 					t.Error(again, r.changes)
 				}
-				if res := r.run("cloud.setEnabled", `{"on":true}`); res.Status != wire.AppCallOK || r.changes != 3 || !r.account.CanPlan() {
+				if res := r.run("cloud.setEnabled", `{"on":true}`); res.Status != app.AppCallOK || r.changes != 3 || !r.account.CanPlan() {
 					t.Error(res, r.changes)
 				}
 			}},
-		{name: "on with no login", act: func(r *cloudRig) wire.AppCallResult { return r.run("cloud.setEnabled", `{"on":true}`) },
+		{name: "on with no login", act: func(r *cloudRig) app.AppCallResult { return r.run("cloud.setEnabled", `{"on":true}`) },
 			want: []string{"Run oversire cloud login."}, state: nothing},
-		{name: "status", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) wire.AppCallResult { return r.run("cloud.status", `{}`) },
+		{name: "status", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) app.AppCallResult { return r.run("cloud.status", `{}`) },
 			want: []string{"OverSire Cloud: live."}, state: signedA,
 			after: func(r *cloudRig) {
 				want := `"hub":{"version":"5","events":3,"retentionHours":24,"rowsWrittenToday":6,"lastWebhookAt":"2026-11-30T12:08:00Z","devices":[{"name":"mbp","connected":true,"lag":0,"lastSeen":null}]},"device":"A","signedIn":true}`
@@ -310,7 +309,7 @@ func TestAccount(t *testing.T) {
 					t.Error(r.answers.String())
 				}
 			}},
-		{name: "runner code", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) wire.AppCallResult { return r.run("cloud.runnerCode", `{}`) },
+		{name: "runner code", setup: func(r *cloudRig) { r.login(codeClient) }, act: func(r *cloudRig) app.AppCallResult { return r.run("cloud.runnerCode", `{}`) },
 			want: []string{"Made a runner code."}, state: signedA,
 			after: func(r *cloudRig) {
 				if !strings.Contains(r.answers.String(), `{"code":"RUNNER99","hub":"`+r.cloud.URL+`"}`) {
@@ -344,11 +343,11 @@ func TestAccount(t *testing.T) {
 func TestAccountAccess(t *testing.T) {
 	r := newCloudRig(t)
 	for id, args := range map[string]string{"cloud.login": `{"url":"x","credential":"y"}`, "cloud.logout": `{}`, "cloud.setEnabled": `{"on":true}`, "cloud.runnerCode": `{}`} {
-		agent, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: "claude s"})
+		agent, err := r.acts.Command(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args), Agent: "claude s"})
 		if got := r.answered(agent, err).Summary; got != "An agent cannot run "+id+". Ask the user to run it." {
 			t.Error(got)
 		}
-		cli, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
+		cli, err := r.acts.Command(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mba"}, id, app.ActionRequest{Args: json.RawMessage(args)})
 		if got := r.answered(cli, err).Summary; got != id+" runs only from a CLI on mbp." {
 			t.Error(got)
 		}

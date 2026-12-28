@@ -10,11 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/queue"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // decideAt is Monday 21 December 2026, 09:20 UTC.
@@ -38,8 +43,8 @@ func rowsOf(ns ...int) []queue.Row {
 
 func noSpec(n int) queue.Row { return queue.Row{Key: apKey(n), Why: "slack"} }
 
-func record(n int, step queue.Step, state string) wire.QueueAutopilotItem {
-	return wire.QueueAutopilotItem{Key: apKey(n), Step: string(step), State: state}
+func record(n int, step queue.Step, state string) queue.QueueAutopilotItem {
+	return queue.QueueAutopilotItem{Key: apKey(n), Step: string(step), State: state}
 }
 
 func start(n int) automation.Action {
@@ -69,18 +74,18 @@ func signalFor(n int, kind automation.SignalKind) signals {
 func TestDecide(t *testing.T) {
 	later := func(d time.Duration) *time.Time { at := decideAt.Add(d); return &at }
 	turnOff := automation.Action{Kind: automation.ActTurnOff, Reason: "scope-done"}
-	paused := func(d time.Duration) *wire.QueueAutopilotGlobal {
-		return &wire.QueueAutopilotGlobal{PausedUntil: later(d)}
+	paused := func(d time.Duration) *queue.QueueAutopilotGlobal {
+		return &queue.QueueAutopilotGlobal{PausedUntil: later(d)}
 	}
 	twoRunning := func(in *decideIn) {
 		in.Order = rowsOf(1, 2, 3)
-		in.Items = []wire.QueueAutopilotItem{record(1, "plan", "running"), record(2, "ship", "running")}
+		in.Items = []queue.QueueAutopilotItem{record(1, "plan", "running"), record(2, "ship", "running")}
 		in.Signals = signals{apKey(1): {Kind: automation.SignalDone}, apKey(2): {Kind: automation.SignalCodeReady}}
 	}
 	// one has the record 1 in the state, with the signal.
 	one := func(step queue.Step, state string, s automation.Signal) func(*decideIn) {
 		return func(in *decideIn) {
-			in.Items = []wire.QueueAutopilotItem{record(1, step, state)}
+			in.Items = []queue.QueueAutopilotItem{record(1, step, state)}
 			in.Signals = signals{apKey(1): s}
 		}
 	}
@@ -159,12 +164,12 @@ func TestDecide(t *testing.T) {
 		}, actions{holds(2, later(time.Hour), "claude")}},
 		{"tracked items and the sub-items of a tracked plan", func(in *decideIn) {
 			in.Order, in.Scope, in.Slots = sub, subScope, 4
-			in.Items = []wire.QueueAutopilotItem{record(1, "plan", "running"), record(3, "ship", "skipped")}
+			in.Items = []queue.QueueAutopilotItem{record(1, "plan", "running"), record(3, "ship", "skipped")}
 			in.Signals = signalFor(1, automation.SignalRunning)
 		}, actions{start(6)}},
 		{"a merged plan frees its sub-item", func(in *decideIn) {
 			in.Order, in.Scope, in.Slots = sub, subScope, 4
-			in.Items = []wire.QueueAutopilotItem{record(1, "plan", "merged")}
+			in.Items = []queue.QueueAutopilotItem{record(1, "plan", "merged")}
 		}, actions{start(2), start(3), start(6)}},
 		{"a scope that is done", scoped(rowsOf(2)), actions{turnOff}},
 		{"a scope with a candidate", scoped(rowsOf(1)), actions{start(1)}},
@@ -206,7 +211,7 @@ func TestDecide(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			in := decideIn{Setting: &wire.QueueAutopilot{Mode: "on"}, Now: decideAt, Slots: 2, MayStart: true}
+			in := decideIn{Setting: &queue.QueueAutopilot{Mode: "on"}, Now: decideAt, Slots: 2, MayStart: true}
 			c.set(&in)
 			if got := automation.Decide(in); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("got  %+v\nwant %+v", got, c.want)
@@ -216,57 +221,57 @@ func TestDecide(t *testing.T) {
 }
 
 func TestSignalOf(t *testing.T) {
-	run := func(state wire.RunState, step string, last wire.StepState, reason, note string) *wire.RunbookRun {
-		r := &wire.RunbookRun{State: state, Current: step, Reason: reason, Runbook: wire.Runbook{Steps: []wire.RunbookStep{
+	run := func(state runbook.RunState, step string, last runbook.StepState, reason, note string) *runbook.RunbookRun {
+		r := &runbook.RunbookRun{State: state, Current: step, Reason: reason, Runbook: settings.Runbook{Steps: []settings.RunbookStep{
 			{ID: "plan", Agent: "claude-max"}, {ID: "review-plan", Agent: "claude"}}}}
 		if last != "" {
-			r.Steps = []wire.StepRun{{Step: step, State: last, Note: note}}
+			r.Steps = []runbook.StepRun{{Step: step, State: last, Note: note}}
 		}
 		return r
 	}
-	in := func(state wire.RunState, last wire.StepState) *wire.RunbookRun {
+	in := func(state runbook.RunState, last runbook.StepState) *runbook.RunbookRun {
 		return run(state, "plan", last, "", "")
 	}
-	rev := func(kind wire.ReviewKind, state wire.ReviewState) *wire.ReviewSummary {
-		return &wire.ReviewSummary{Kind: kind, State: state}
+	rev := func(kind review.ReviewKind, state review.ReviewState) *review.ReviewSummary {
+		return &review.ReviewSummary{Kind: kind, State: state}
 	}
-	planReady, codeReady := rev(wire.ReviewPlan, wire.ReviewReadyState), rev(wire.ReviewCode, wire.ReviewReadyState)
+	planReady, codeReady := rev(review.ReviewPlan, review.ReviewReadyState), rev(review.ReviewCode, review.ReviewReadyState)
 	sig := func(kind automation.SignalKind) automation.Signal { return automation.Signal{Kind: kind} }
 	at := func(kind automation.SignalKind, step, note string) automation.Signal {
 		return automation.Signal{Kind: kind, Step: step, Note: note}
 	}
 	for _, c := range []struct {
 		name                   string
-		run                    *wire.RunbookRun
-		plan, code             *wire.ReviewSummary
+		run                    *runbook.RunbookRun
+		plan, code             *review.ReviewSummary
 		limited, done, unknown bool
 		want                   automation.Signal
 	}{
 		{name: "nothing", want: sig(automation.SignalNone)},
 		{name: "done", done: true, want: sig(automation.SignalDone)},
-		{name: "done wins over all", run: in(wire.RunRunning, ""), plan: planReady, done: true, unknown: true, want: sig(automation.SignalDone)},
-		{name: "unknown", run: in(wire.RunRunning, ""), code: codeReady, unknown: true, want: sig(automation.SignalUnknown)},
-		{name: "running", run: in(wire.RunRunning, ""), want: sig(automation.SignalRunning)},
-		{name: "working", run: in(wire.RunRunning, wire.StepWorking), want: sig(automation.SignalRunning)},
-		{name: "asks", run: in(wire.RunRunning, wire.StepAsks), want: sig(automation.SignalAsks)},
-		{name: "gate", run: in(wire.RunGate, ""), want: at(automation.SignalGate, "plan", "")},
-		{name: "gaps", run: in(wire.RunPaused, wire.StepGaps), want: at(automation.SignalGaps, "plan", "")},
-		{name: "blocked", run: run(wire.RunPaused, "plan", wire.StepBlocked, "", "tests fail"), want: at(automation.SignalBlocked, "plan", "tests fail")},
-		{name: "ended", run: run(wire.RunPaused, "plan", wire.StepEnded, "the session ended", ""), want: at(automation.SignalEnded, "plan", "the session ended")},
-		{name: "failed", run: in(wire.RunPaused, wire.StepFailed), want: at(automation.SignalEnded, "plan", "")},
-		{name: "paused, the step waits", run: in(wire.RunPaused, wire.StepWaits), want: sig(automation.SignalRunning)},
-		{name: "paused, no step run", run: in(wire.RunPaused, ""), want: sig(automation.SignalRunning)},
-		{name: "limited", run: run(wire.RunRunning, "review-plan", "", "", ""), limited: true, want: automation.Signal{Kind: automation.SignalLimited, Agent: "claude"}},
+		{name: "done wins over all", run: in(runbook.RunRunning, ""), plan: planReady, done: true, unknown: true, want: sig(automation.SignalDone)},
+		{name: "unknown", run: in(runbook.RunRunning, ""), code: codeReady, unknown: true, want: sig(automation.SignalUnknown)},
+		{name: "running", run: in(runbook.RunRunning, ""), want: sig(automation.SignalRunning)},
+		{name: "working", run: in(runbook.RunRunning, runbook.StepWorking), want: sig(automation.SignalRunning)},
+		{name: "asks", run: in(runbook.RunRunning, runbook.StepAsks), want: sig(automation.SignalAsks)},
+		{name: "gate", run: in(runbook.RunGate, ""), want: at(automation.SignalGate, "plan", "")},
+		{name: "gaps", run: in(runbook.RunPaused, runbook.StepGaps), want: at(automation.SignalGaps, "plan", "")},
+		{name: "blocked", run: run(runbook.RunPaused, "plan", runbook.StepBlocked, "", "tests fail"), want: at(automation.SignalBlocked, "plan", "tests fail")},
+		{name: "ended", run: run(runbook.RunPaused, "plan", runbook.StepEnded, "the session ended", ""), want: at(automation.SignalEnded, "plan", "the session ended")},
+		{name: "failed", run: in(runbook.RunPaused, runbook.StepFailed), want: at(automation.SignalEnded, "plan", "")},
+		{name: "paused, the step waits", run: in(runbook.RunPaused, runbook.StepWaits), want: sig(automation.SignalRunning)},
+		{name: "paused, no step run", run: in(runbook.RunPaused, ""), want: sig(automation.SignalRunning)},
+		{name: "limited", run: run(runbook.RunRunning, "review-plan", "", "", ""), limited: true, want: automation.Signal{Kind: automation.SignalLimited, Agent: "claude"}},
 		{name: "limited, no run", limited: true, want: sig(automation.SignalLimited)},
-		{name: "a passed plan", run: in(wire.RunDone, ""), plan: planReady, want: sig(automation.SignalPlanReady)},
-		{name: "a plan review of a run that runs", run: in(wire.RunRunning, ""), plan: planReady, want: sig(automation.SignalRunning)},
+		{name: "a passed plan", run: in(runbook.RunDone, ""), plan: planReady, want: sig(automation.SignalPlanReady)},
+		{name: "a plan review of a run that runs", run: in(runbook.RunRunning, ""), plan: planReady, want: sig(automation.SignalRunning)},
 		{name: "code ready", code: codeReady, want: sig(automation.SignalCodeReady)},
-		{name: "conflict", code: rev(wire.ReviewCode, wire.ReviewConflict), want: sig(automation.SignalConflict)},
-		{name: "merged", code: rev(wire.ReviewCode, wire.ReviewMerged), want: sig(automation.SignalMerged)},
-		{name: "code that waits", code: rev(wire.ReviewCode, wire.ReviewWaiting), want: sig(automation.SignalNone)},
+		{name: "conflict", code: rev(review.ReviewCode, review.ReviewConflict), want: sig(automation.SignalConflict)},
+		{name: "merged", code: rev(review.ReviewCode, review.ReviewMerged), want: sig(automation.SignalMerged)},
+		{name: "code that waits", code: rev(review.ReviewCode, review.ReviewWaiting), want: sig(automation.SignalNone)},
 		{name: "the plan comes before the code", plan: planReady, code: codeReady, want: sig(automation.SignalPlanReady)},
-		{name: "a failed run with ready code", run: in(wire.RunFailed, ""), code: codeReady, want: sig(automation.SignalCodeReady)},
-		{name: "a stopped run with merged code", run: in(wire.RunStopped, ""), code: rev(wire.ReviewCode, wire.ReviewMerged), want: sig(automation.SignalMerged)},
+		{name: "a failed run with ready code", run: in(runbook.RunFailed, ""), code: codeReady, want: sig(automation.SignalCodeReady)},
+		{name: "a stopped run with merged code", run: in(runbook.RunStopped, ""), code: rev(review.ReviewCode, review.ReviewMerged), want: sig(automation.SignalMerged)},
 	} {
 		if got := automation.SignalOf(c.run, c.plan, c.code, c.limited, c.done, !c.unknown); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
@@ -275,41 +280,41 @@ func TestSignalOf(t *testing.T) {
 }
 
 // paceAccounts is the accounts page that the pace reads.
-type paceAccounts struct{ page wire.AgentAccountsPage }
+type paceAccounts struct{ page agent.AgentAccountsPage }
 
-func (a *paceAccounts) Page() wire.AgentAccountsPage             { return a.page }
+func (a *paceAccounts) Page() agent.AgentAccountsPage            { return a.page }
 func (*paceAccounts) ReachAt(string, string, float64) *time.Time { return nil }
 
 type paceRows struct{}
 
-func (paceRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (paceRows) AddFor(context.Context, session.DaemonSession, event.Draft) {}
 
 func TestLimits(t *testing.T) {
 	at := func(minutes int) *time.Time { v := decideAt.Add(time.Duration(minutes) * time.Minute); return &v }
 	// account has one window of 5 hours, read now.
-	account := func(id string, used float64, resetIn int, level wire.AgentLimitLevel) wire.AgentAccount {
-		return wire.AgentAccount{ID: "opencode-" + id, Harness: "opencode", Plan: "glm-coding-max", Machines: []string{"mbp"}, ReadAt: decideAt,
-			Source: wire.AgentSourceProbe, Level: level, Limits: &wire.AgentLimits{Windows: []wire.AgentLimitWindow{
+	account := func(id string, used float64, resetIn int, level agent.AgentLimitLevel) agent.AgentAccount {
+		return agent.AgentAccount{ID: "opencode-" + id, Harness: "opencode", Plan: "glm-coding-max", Machines: []string{"mbp"}, ReadAt: decideAt,
+			Source: agent.AgentSourceProbe, Level: level, Limits: &agent.AgentLimits{Windows: []agent.AgentLimitWindow{
 				{Key: "custom", Minutes: 300, UsedPercent: used, ResetsAt: at(resetIn), Level: level}}}}
 	}
-	full := account("full", 100, 60, wire.AgentLevelReached)
-	ahead := account("ahead", 45, 193, wire.AgentLevelOK)
-	stale := account("stale", 20, 193, wire.AgentLevelOK)
+	full := account("full", 100, 60, agent.AgentLevelReached)
+	ahead := account("ahead", 45, 193, agent.AgentLevelOK)
+	stale := account("stale", 20, 193, agent.AgentLevelOK)
 	stale.ReadAt = decideAt.Add(-31 * time.Minute)
 	for _, c := range []struct {
 		name     string
-		accounts []wire.AgentAccount
+		accounts []agent.AgentAccount
 		agents   []string // that use each account
 		want     []string // agent why account
 		until    *time.Time
 	}{
-		{"a limit wins over the pace", []wire.AgentAccount{ahead, full}, []string{"claude"}, []string{"claude limit opencode-full"}, at(60)},
-		{"a limit holds each agent of the account", []wire.AgentAccount{full}, []string{"claude", "claude-max"},
+		{"a limit wins over the pace", []agent.AgentAccount{ahead, full}, []string{"claude"}, []string{"claude limit opencode-full"}, at(60)},
+		{"a limit holds each agent of the account", []agent.AgentAccount{full}, []string{"claude", "claude-max"},
 			[]string{"claude limit opencode-full", "claude-max limit opencode-full"}, at(60)},
-		{"the pace", []wire.AgentAccount{ahead}, []string{"claude"}, []string{"claude ahead opencode-ahead"}, nil},
-		{"an old pace page", []wire.AgentAccount{stale}, []string{"claude"}, []string{"claude failed opencode-stale"}, nil},
-		{"an account that no agent uses", []wire.AgentAccount{full, ahead}, nil, nil, nil},
-		{"an account with room", []wire.AgentAccount{account("free", 5, 193, wire.AgentLevelOK)}, []string{"claude"}, nil, nil},
+		{"the pace", []agent.AgentAccount{ahead}, []string{"claude"}, []string{"claude ahead opencode-ahead"}, nil},
+		{"an old pace page", []agent.AgentAccount{stale}, []string{"claude"}, []string{"claude failed opencode-stale"}, nil},
+		{"an account that no agent uses", []agent.AgentAccount{full, ahead}, nil, nil, nil},
+		{"an account with room", []agent.AgentAccount{account("free", 5, 193, agent.AgentLevelOK)}, []string{"claude"}, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			db, err := corestore.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
@@ -317,11 +322,11 @@ func TestLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = db.Close() })
-			page := wire.AgentAccountsPage{Accounts: c.accounts}
+			page := agent.AgentAccountsPage{Accounts: c.accounts}
 			clock := func() time.Time { return decideAt }
 			book := pace.NewBook(pace.BookOptions{Settings: pace.NewStore(db, clock), Accounts: &paceAccounts{page},
 				Events: paceRows{}, DB: db, Clock: clock})
-			got := automation.Limits(page, book, func(wire.AgentAccount) []string { return c.agents }, decideAt)
+			got := automation.Limits(page, book, func(agent.AgentAccount) []string { return c.agents }, decideAt)
 			var lines []string
 			for _, l := range got {
 				lines = append(lines, strings.Join([]string{l.Agent, l.Why, l.Account}, " "))

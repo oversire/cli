@@ -10,14 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/notify/notices"
 	"github.com/oversire/cli/internal/notify/popover"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
@@ -25,7 +28,7 @@ var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 func ago(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
 
 // text gives the parts of a tab that a person reads: "title", then "section: row | row".
-func text(t wire.PopoverTab) []string {
+func text(t popover.PopoverTab) []string {
 	out := []string{t.Title}
 	for _, s := range t.Sections {
 		rows := []string{}
@@ -49,48 +52,48 @@ func text(t wire.PopoverTab) []string {
 }
 
 type data struct {
-	rows     []wire.NeedsRow
-	runs     []wire.CIRun
-	sessions []wire.DaemonSession
+	rows     []work.NeedsRow
+	runs     []checks.CIRun
+	sessions []session.DaemonSession
 	projects []work.Snap
-	lanes    []wire.QueueLane
+	lanes    []queue.QueueLane
 	plans    int
-	accounts wire.AgentAccountsPage
-	pace     wire.PacePage
+	accounts agent.AgentAccountsPage
+	pace     pace.PacePage
 }
 
 func TestPopover(t *testing.T) {
 	snap := work.Snap{ProjectSnapshot: source.ProjectSnapshot{Me: "me", TrackerRead: source.TrackerRead{
-		StatusOptions: []provider.StatusOption{{ID: "1", Name: "Todo", Group: "unstarted"}, {ID: "2", Name: "Done", Group: "completed"}},
-		Items: []provider.Item{
+		StatusOptions: []source.StatusOption{{ID: "1", Name: "Todo", Group: "unstarted"}, {ID: "2", Name: "Done", Group: "completed"}},
+		Items: []source.Item{
 			{ID: "a", Key: "A-1", Title: "First", StatusOptionID: "1", Assignees: []string{"me"}, ActivityAt: now},
 			{ID: "b", Key: "A-2", Title: "Closed", StatusOptionID: "2", Author: "me"},
 			{ID: "c", Key: "A-3", Title: "Part", StatusOptionID: "1", Author: "me", ParentID: "a"},
 			{ID: "d", Key: "A-4", Title: "Theirs", StatusOptionID: "1", Author: "you"},
 		},
-		Intake: []provider.IntakeItem{{}, {}},
+		Intake: []source.IntakeItem{{}, {}},
 	}}}
-	reached := wire.AgentAccount{ID: "claude:a", Harness: "claude", Plan: "Max", Machines: []string{"mbp"}, Level: wire.AgentLevelReached,
-		Limits: &wire.AgentLimits{Windows: []wire.AgentLimitWindow{{Key: "5h", Minutes: 300, UsedPercent: 100, Level: wire.AgentLevelReached}}}}
+	reached := agent.AgentAccount{ID: "claude:a", Harness: "claude", Plan: "Max", Machines: []string{"mbp"}, Level: agent.AgentLevelReached,
+		Limits: &agent.AgentLimits{Windows: []agent.AgentLimitWindow{{Key: "5h", Minutes: 300, UsedPercent: 100, Level: agent.AgentLevelReached}}}}
 	full := data{
-		rows: []wire.NeedsRow{{Kind: wire.NeedsInput, Key: "A-1", Title: "First", Reason: "Waits for you", At: now, Page: "session/s-1",
-			Acts: []wire.NeedsAct{{Label: "Resume", Path: "/v1/sessions/s-1/resume"}}}},
-		runs: []wire.CIRun{
+		rows: []work.NeedsRow{{Kind: work.NeedsInput, Key: "A-1", Title: "First", Reason: "Waits for you", At: now, Page: "session/s-1",
+			Acts: []work.NeedsAct{{Label: "Resume", Path: "/v1/sessions/s-1/resume"}}}},
+		runs: []checks.CIRun{
 			{ID: "3", Number: 3, WorkflowName: "Test", Status: "in_progress", HeadBranch: "main", CreatedAt: ago(time.Minute), UpdatedAt: ago(0)},
 			{ID: "2", Number: 2, WorkflowName: "Lint", Status: "queued", HeadBranch: "main", CreatedAt: ago(2 * time.Hour), UpdatedAt: ago(2 * time.Hour)},
 			{ID: "1", Number: 1, WorkflowName: "Test", Status: "completed", Conclusion: "success", HeadBranch: "main",
 				CreatedAt: ago(3 * time.Hour), UpdatedAt: ago(3*time.Hour - 90*time.Second)},
 		},
-		sessions: []wire.DaemonSession{
-			{ID: "s-2", Harness: "codex", Cwd: "/code/app", State: wire.PhaseWorking, Auto: &wire.SessionAuto{Allowed: 4, Answered: 1}},
-			{ID: "s-1", Harness: "claude", State: wire.PhaseWaiting, LastMessage: "Which port?\nMore."},
-			{ID: "s-3", State: wire.PhaseFailed},
+		sessions: []session.DaemonSession{
+			{ID: "s-2", Harness: "codex", Cwd: "/code/app", State: session.PhaseWorking, Auto: &session.SessionAuto{Allowed: 4, Answered: 1}},
+			{ID: "s-1", Harness: "claude", State: session.PhaseWaiting, LastMessage: "Which port?\nMore."},
+			{ID: "s-3", State: session.PhaseFailed},
 		},
 		projects: []work.Snap{snap},
-		lanes:    []wire.QueueLane{{Identifier: "A", Entries: []wire.QueueEntry{{Key: "A-4", Title: "Theirs", Condition: "after A-1"}}}},
+		lanes:    []queue.QueueLane{{Identifier: "A", Entries: []queue.QueueEntry{{Key: "A-4", Title: "Theirs", Condition: "after A-1"}}}},
 		plans:    2,
-		accounts: wire.AgentAccountsPage{Accounts: []wire.AgentAccount{reached, {ID: "codex:b", Harness: "codex"}}},
-		pace:     wire.PacePage{Settings: wire.PaceSettings{On: true, Reserve: wire.PaceReserve{FiveHour: 20}}},
+		accounts: agent.AgentAccountsPage{Accounts: []agent.AgentAccount{reached, {ID: "codex:b", Harness: "codex"}}},
+		pace:     pace.PacePage{Settings: pace.PaceSettings{On: true, Reserve: pace.PaceReserve{FiveHour: 20}}},
 	}
 	for _, tc := range []struct {
 		name string
@@ -126,23 +129,23 @@ func TestPopover(t *testing.T) {
 		}
 		desk := notices.NewDesk(notices.Sources{}, webserver.NewNotifyClients(srv), func() time.Time { return now })
 		pop := popover.NewBuilder(popover.Sources{
-			Needs:  func(context.Context) wire.NeedsList { return wire.NeedsList{Rows: tc.in.rows} },
-			Runs:   func() map[string][]wire.CIRun { return map[string][]wire.CIRun{"o/r": tc.in.runs} },
-			ItemOf: func(string, wire.CIRun) string { return "A-1" },
-			Sessions: func(context.Context) []wire.DaemonSession {
+			Needs:  func(context.Context) work.NeedsList { return work.NeedsList{Rows: tc.in.rows} },
+			Runs:   func() map[string][]checks.CIRun { return map[string][]checks.CIRun{"o/r": tc.in.runs} },
+			ItemOf: func(string, checks.CIRun) string { return "A-1" },
+			Sessions: func(context.Context) []session.DaemonSession {
 				return slices.Clone(tc.in.sessions)
 			},
-			KeyOf: func(s wire.DaemonSession) string {
+			KeyOf: func(s session.DaemonSession) string {
 				if s.ID == "s-1" {
 					return "A-1"
 				}
 				return ""
 			},
 			Projects: func() []work.Snap { return tc.in.projects },
-			Lanes:    func() []wire.QueueLane { return tc.in.lanes },
+			Lanes:    func() []queue.QueueLane { return tc.in.lanes },
 			Plans:    func() int { return tc.in.plans },
-			Accounts: func() wire.AgentAccountsPage { return tc.in.accounts },
-			Pace:     func() wire.PacePage { return tc.in.pace },
+			Accounts: func() agent.AgentAccountsPage { return tc.in.accounts },
+			Pace:     func() pace.PacePage { return tc.in.pace },
 			Keep:     desk.Keep,
 		}, func() time.Time { return now })
 		page := pop.Read(context.Background(), webserver.Caller{Loopback: true}.Viewer())
@@ -167,7 +170,7 @@ func TestPopover(t *testing.T) {
 		}
 		for _, press := range [][2]string{{"need:A-1", "resume"}, {"need:A-1", "reply"}, {"session:s-2", "keep-going"}, {"stuck:2", "cancel"},
 			{"stuck:2", "ignore"}, {"limit:claude:a", "acknowledge"}} {
-			if err := desk.Press(context.Background(), by.Viewer(), run, press[0], wire.NoticePress{Button: press[1], Text: "go"}); err != nil {
+			if err := desk.Press(context.Background(), by.Viewer(), run, press[0], notices.NoticePress{Button: press[1], Text: "go"}); err != nil {
 				t.Errorf("press %v: %v", press, err)
 			}
 		}
