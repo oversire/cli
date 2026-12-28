@@ -79,54 +79,14 @@ func (s *Store) addUsage(ctx context.Context, rows []TokenUsage, queue bool) ([]
 }
 
 func (s *Store) insertUsage(ctx context.Context, rows []TokenUsage, queue bool) ([]TokenUsage, error) {
-	checked := make([]TokenUsage, len(rows))
-	var orphans []string
-	for i, raw := range rows {
-		r, err := NormalizeUsage(raw)
-		if err != nil {
-			return nil, err
-		}
-		if r.Item != "" && r.ParentItem == "" {
-			orphans = append(orphans, r.Item)
-		}
-		checked[i] = r
+	checked, orphans, err := checkedUsage(rows)
+	if err != nil {
+		return nil, err
 	}
-	now := s.clock().UTC().Truncate(time.Millisecond)
-	out := []TokenUsage{}
-	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
-		// The read is in the transaction: a SetLinks waits for it and then sees the new rows.
-		parents, err := s.log.Parents(tx.Context(), orphans)
-		if err != nil {
-			return err
-		}
-		for _, r := range checked {
-			if r.Item != "" && r.ParentItem == "" {
-				r.ParentItem = parents[r.Item]
-			}
-			t := r.Tokens
-			var seq int64
-			err = tx.QueryRowContext(tx.Context(), `INSERT INTO usage (id, at, seen_at, machine, harness, runtime, model, account, observed_account, agent,
-			session, subagent, subagent_type, subagent_task, role, phase, item, parent_item, project, repo, input, output, cache_read,
-			cache_write_5m, cache_write_1h, reasoning, tie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING RETURNING seq`,
-				r.ID, r.At.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, null(r.Runtime), r.Model, null(r.Account), null(r.ObservedAccount),
-				null(r.Agent), r.Session, null(r.Subagent), null(r.SubagentType), null(r.SubagentTask), null(r.Role), string(r.Phase),
-				null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), t.Input, t.Output, t.CacheRead, t.CacheWrite5m, t.CacheWrite1h,
-				t.Reasoning, null(string(r.Tie))).Scan(&seq)
-			if err == sql.ErrNoRows {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if queue {
-				if _, err := tx.ExecContext(tx.Context(), "INSERT INTO usage_outbox (seq) VALUES (?)", seq); err != nil {
-					return err
-				}
-			}
-			out = append(out, r)
-		}
-		return nil
+	var out []TokenUsage
+	err = s.telemetry.Tx(ctx, func(tx *store.Tx) (err error) {
+		out, err = s.insertUsageTx(tx, checked, orphans, queue)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("usage: append usage: %w", err)
@@ -135,6 +95,98 @@ func (s *Store) insertUsage(ctx context.Context, rows []TokenUsage, queue bool) 
 		s.Invalidate()
 	}
 	return out, nil
+}
+
+// checkedUsage normalizes the rows. orphans are the items of the rows that have no parent.
+func checkedUsage(rows []TokenUsage) (checked []TokenUsage, orphans []string, err error) {
+	checked = make([]TokenUsage, len(rows))
+	for i, raw := range rows {
+		r, err := NormalizeUsage(raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		if r.Item != "" && r.ParentItem == "" {
+			orphans = append(orphans, r.Item)
+		}
+		checked[i] = r
+	}
+	return checked, orphans, nil
+}
+
+// insertUsageTx writes the rows in tx and gives those that were new.
+func (s *Store) insertUsageTx(tx *store.Tx, checked []TokenUsage, orphans []string, queue bool) ([]TokenUsage, error) {
+	now := s.clock().UTC().Truncate(time.Millisecond)
+	out := []TokenUsage{}
+	// The read is in the transaction: a SetLinks waits for it and then sees the new rows.
+	parents, err := s.log.Parents(tx.Context(), orphans)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range checked {
+		if r.Item != "" && r.ParentItem == "" {
+			r.ParentItem = parents[r.Item]
+		}
+		t := r.Tokens
+		var seq int64
+		err = tx.QueryRowContext(tx.Context(), `INSERT INTO usage (id, at, seen_at, machine, harness, runtime, model, account, observed_account, agent,
+			session, subagent, subagent_type, subagent_task, role, phase, item, parent_item, project, repo, input, output, cache_read,
+			cache_write_5m, cache_write_1h, reasoning, tie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO NOTHING RETURNING seq`,
+			r.ID, r.At.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, null(r.Runtime), r.Model, null(r.Account), null(r.ObservedAccount),
+			null(r.Agent), r.Session, null(r.Subagent), null(r.SubagentType), null(r.SubagentTask), null(r.Role), string(r.Phase),
+			null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), t.Input, t.Output, t.CacheRead, t.CacheWrite5m, t.CacheWrite1h,
+			t.Reasoning, null(string(r.Tie))).Scan(&seq)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if queue {
+			if _, err := tx.ExecContext(tx.Context(), "INSERT INTO usage_outbox (seq) VALUES (?)", seq); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// AppendRead writes the usage rows and the spans of one read, and what save writes, in one transaction of
+// telemetry.db. Thus the place of the reader and its rows cannot differ after a stop. As AppendUsage and
+// AppendSpans, it drops a repeat id, and a member sends the new rows to the outbox.
+func (s *Store) AppendRead(ctx context.Context, rows []TokenUsage, spans []AgentSpan, save func(*store.Tx) error) error {
+	checked, orphans, err := checkedUsage(rows)
+	if err != nil {
+		return err
+	}
+	checkedSpanRows, spanOrphans, err := checkedSpans(spans)
+	if err != nil {
+		return err
+	}
+	queue := s.Queued()
+	var newRows []TokenUsage
+	var newSpans []AgentSpan
+	err = s.telemetry.Tx(ctx, func(tx *store.Tx) (err error) {
+		if newRows, err = s.insertUsageTx(tx, checked, orphans, queue); err != nil {
+			return err
+		}
+		if newSpans, err = s.insertSpansTx(tx, checkedSpanRows, spanOrphans, queue); err != nil {
+			return err
+		}
+		return save(tx)
+	})
+	if err != nil {
+		return fmt.Errorf("usage: append the read: %w", err)
+	}
+	if len(newRows) > 0 {
+		s.Invalidate()
+		s.publishUsage(newRows)
+	}
+	if len(newSpans) > 0 {
+		s.publishSpans(newSpans)
+	}
+	return nil
 }
 
 type scanner interface{ Scan(...any) error }
