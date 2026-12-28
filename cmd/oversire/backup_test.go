@@ -22,7 +22,7 @@ func TestBackupCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	dbs, err := openDataFiles(t.Context(), data, c.log)
+	dbs, err := openDataFiles(t.Context(), data, c.paths.Dir, c.log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestBackupCommand(t *testing.T) {
 	if err != nil || after["items"] != 1 {
 		t.Errorf("%v %v", after, err)
 	}
-	restored, err := openDataFiles(t.Context(), data, c.log)
+	restored, err := openDataFiles(t.Context(), data, c.paths.Dir, c.log)
 	if err != nil {
 		t.Fatal(err)
 	}

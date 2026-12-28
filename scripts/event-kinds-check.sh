@@ -14,7 +14,7 @@ used="$(cd "$root" && grep -rhoE --include='*.go' --exclude='*_test.go' 'Kind([A
 
 status=0
 for k in $used; do
-  if ! printf '%s\n' "$kinds" | grep -qx "$k"; then
+  if ! grep -qx "$k" <<<"$kinds"; then
     echo "event-kinds-check: \"$k\" is not in contract/schema/event-kinds.json" >&2
     status=1
   fi

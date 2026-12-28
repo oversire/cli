@@ -2,22 +2,19 @@ package pace
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"log/slog"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/shellcmd"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 )
@@ -117,7 +114,7 @@ const EntryTTL = 24 * time.Hour
 // bindWithin is the time between the PreToolUse of `oversire pace gate` and the Register of the same subagent.
 const bindWithin = 30 * time.Second
 
-type registryFile struct {
+type registryDoc struct {
 	Version int      `json:"version"`
 	Entries []*Entry `json:"entries"`
 }
@@ -128,11 +125,11 @@ type pendingBind struct {
 }
 
 // Registry keeps the automatic work that asked the gate: sessions that OverSire started and their subagents.
-// The daemon writes it to <data>/pace/registry.json.
+// The daemon keeps it in the document "registry".
 type Registry struct {
 	Log *slog.Logger
 
-	path    string
+	docs    *store.Docs
 	model   Reader
 	book    SessionReader
 	workers WorkerLister
@@ -154,23 +151,21 @@ type Bound struct {
 	Until   *time.Time
 }
 
-// NewRegistry reads the registry file of the data folder. A missing or bad file starts empty.
-func NewRegistry(m Reader, path string, book SessionReader, workers WorkerLister, runs RunReader, clock func() time.Time) *Registry {
+// NewRegistry reads the registry of db. A missing or bad document starts empty.
+func NewRegistry(m Reader, db *store.DB, book SessionReader, workers WorkerLister, runs RunReader, clock func() time.Time) *Registry {
 	if clock == nil {
 		clock = time.Now
 	}
-	r := &Registry{Log: slog.Default(), path: filepath.Join(path, "pace", "registry.json"), model: m, book: book, workers: workers, runs: runs,
+	r := &Registry{Log: slog.Default(), docs: db.Docs(stateKind), model: m, book: book, workers: workers, runs: runs,
 		clock: clock, byID: map[string]*Entry{}, pending: map[string]pendingBind{}}
-	b, err := os.ReadFile(r.path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		r.Log.Warn("pace: cannot read the registry; it starts empty", "path", r.path, "err", err)
+	var f registryDoc
+	if _, err := r.docs.Get(context.Background(), registryID, &f); err != nil {
+		r.Log.Warn("pace: cannot read the registry; it starts empty", "err", err)
+		return r
 	}
-	var f registryFile
-	if err == nil && json.Unmarshal(b, &f) == nil {
-		for _, e := range f.Entries {
-			if e.ID != "" {
-				r.byID[e.ID] = e
-			}
+	for _, e := range f.Entries {
+		if e.ID != "" {
+			r.byID[e.ID] = e
 		}
 	}
 	return r
@@ -420,7 +415,7 @@ func (r *Registry) Watch() (<-chan struct{}, func()) {
 	}
 }
 
-// Update changes one entry with f and saves the file. An id that no call registered becomes an entry when it is
+// Update changes one entry with f and saves the registry. An id that no call registered becomes an entry when it is
 // automatic work (a working worker record, a step of an autopilot run). It gives false for each other id.
 func (r *Registry) Update(id string, f func(*Entry)) bool {
 	r.mu.Lock()
@@ -509,9 +504,9 @@ func (r *Registry) autopilot(stepKey string) (string, bool) {
 }
 
 func (r *Registry) saveLocked() {
-	f := registryFile{Version: 1, Entries: slices.SortedFunc(maps.Values(r.byID), func(x, y *Entry) int { return cmp.Compare(x.ID, y.ID) })}
-	if err := config.WriteJSON(r.path, f); err != nil {
-		r.Log.Warn("pace: cannot save the registry", "path", r.path, "err", err)
+	f := registryDoc{Version: 1, Entries: slices.SortedFunc(maps.Values(r.byID), func(x, y *Entry) int { return cmp.Compare(x.ID, y.ID) })}
+	if err := r.docs.Put(context.Background(), registryID, f); err != nil {
+		r.Log.Warn("pace: cannot save the registry", "err", err)
 	}
 	for _, c := range r.watched {
 		select {

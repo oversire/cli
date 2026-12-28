@@ -15,12 +15,12 @@ import (
 
 // buildUsageCapture builds the usage capture.
 func (c *cli) buildUsageCapture(ctx context.Context, p *parts) error {
-	cfg, data, local, book, capt, places := p.cfg, p.data, p.local, p.book, p.capt, p.places
+	cfg, local, book, capt, places := p.cfg, p.local, p.book, p.capt, p.places
 	rows, userHome, accBook := p.rows, p.userHome, p.accBook
 	usageCapture := transcript.NewCapture(transcript.CaptureOptions{Store: rows.Usage(), Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
 		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), ClaudeJSON: filepath.Join(userHome, ".claude.json"),
 		Transcripts: []transcript.TranscriptHome{{Harness: agentwire.Claude}, {Harness: agentwire.Codex}, {Harness: agentwire.OMP}, {Harness: agentwire.OpenCode2}},
-		StatePath:   filepath.Join(data, "usage-state.json"), Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: c.log})
+		DB:          p.dbs.telemetry, Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: c.log})
 	capt.WithTokens(usageCapture)
 	local.OnUsage(usageCapture)
 	p.usageCapture = usageCapture

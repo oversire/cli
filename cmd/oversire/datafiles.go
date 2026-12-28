@@ -22,12 +22,15 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/snap"
+	"github.com/oversire/cli/internal/flow/worker"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll/docs"
 )
@@ -39,8 +42,8 @@ type dataFiles struct {
 	tickets         *tracker.Store
 }
 
-// openDataFiles first moves an old events.db to the two files.
-func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataFiles, err error) {
+// openDataFiles first moves an old events.db to the two files. config is the config folder of the daemon.
+func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (_ *dataFiles, err error) {
 	f := &dataFiles{}
 	defer func() {
 		if err != nil {
@@ -60,6 +63,13 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err := docs.MoveState(ctx, data, f.telemetry); err != nil {
 		log.Warn("docs: copy of the old feed", "err", err)
 	}
+	// A lost offset or tie state costs one more read or pass, and the row ids drop the repeats. So the daemon starts
+	// also when a copy fails.
+	for _, move := range []func(context.Context, string, *corestore.DB) error{transcript.MoveState, usage.MoveState} {
+		if err := move(ctx, data, f.telemetry); err != nil {
+			log.Warn("usage: copy of the old state", "err", err)
+		}
+	}
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err
 	}
@@ -69,11 +79,15 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
 		return nil, fmt.Errorf("the ticket store: %w", err)
 	}
+	// The settings of the pace were in the config folder.
+	paceState := func(ctx context.Context, data string, db *corestore.DB) error {
+		return pace.MoveState(ctx, data, config, db)
+	}
 	// Each module makes its tables and copies its old state before the daemon builds anything.
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
 		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
-		artifact.MoveState, session.MoveState, runbook.MoveState, snap.MoveState,
+		artifact.MoveState, session.MoveState, worker.MoveState, paceState, runbook.MoveState, snap.MoveState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err

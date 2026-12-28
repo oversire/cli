@@ -92,7 +92,7 @@ func TestFillBudget(t *testing.T) {
 	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Minute), "/x"))
 	fire := make(chan time.Time)
 	var asked time.Duration
-	c := NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Machine: "mini", Projects: r.root, StatePath: r.statePth,
+	c := NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Machine: "mini", Projects: r.root, DB: r.db,
 		Clock: func() time.Time { return now }, After: func(d time.Duration) <-chan time.Time { asked = d; return fire }})
 	c.mu.Lock()
 	d := draft(session.KindSessionEnded, now, `{"turns":1}`)

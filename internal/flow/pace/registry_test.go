@@ -3,14 +3,13 @@ package pace
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 )
@@ -83,7 +82,8 @@ func (s *stopSpy) count() int {
 	return len(s.got)
 }
 
-// gateRig is a registry and a keeper on the fake model, the real session book and a temporary data folder.
+// gateRig is a registry and a keeper on the fake model, the real session book, a temporary database and a temporary
+// data folder.
 type gateRig struct {
 	model *fakeModel
 	book  *session.Book
@@ -92,16 +92,17 @@ type gateRig struct {
 	keep  *Keeper
 	path  string
 	data  string
+	db    *store.DB
 	now   time.Time // the clock of the registry and of the keeper
 }
 
 func newGateRig(t *testing.T, workers fakeWorkers, runs fakeRuns) *gateRig {
 	t.Helper()
-	r := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), now: t0}
+	r := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), db: testDB(t), now: t0}
 	r.path = GatePath(r.data)
 	clock := func() time.Time { return r.now }
 	r.book = session.NewBook("mbp", nil, clock)
-	r.reg = NewRegistry(r.model, r.data, r.book, workers, runs, clock)
+	r.reg = NewRegistry(r.model, r.db, r.book, workers, runs, clock)
 	r.keep = NewKeeper(r.model, r.reg, r.path, r.stop, clock)
 	return r
 }
@@ -228,7 +229,7 @@ func TestRegistryDropsOldEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A restart keeps the registry, and a call touches the entry.
-	again := NewRegistry(r.model, r.data, r.book, nil, nil, func() time.Time { return t0 })
+	again := NewRegistry(r.model, r.db, r.book, nil, nil, func() time.Time { return t0 })
 	if got := entryIDs(again.Entries(t0)); !slices.Equal(got, []string{"cli:s1"}) {
 		t.Fatalf("after the restart %v", got)
 	}
@@ -239,8 +240,9 @@ func TestRegistryDropsOldEntries(t *testing.T) {
 	if got := again.Entries(t0.Add(time.Hour + EntryTTL + time.Second)); len(got) != 0 {
 		t.Fatalf("an entry with no call for EntryTTL stays: %v", got)
 	}
-	if _, err := os.Stat(filepath.Join(r.data, "pace", "registry.json")); err != nil {
-		t.Fatalf("the registry file: %v", err)
+	var saved registryDoc
+	if found, err := r.db.Docs(stateKind).Get(t.Context(), registryID, &saved); !found || err != nil {
+		t.Fatalf("the registry document: %v %v", found, err)
 	}
 }
 

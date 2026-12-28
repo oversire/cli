@@ -11,6 +11,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 )
@@ -244,7 +245,7 @@ func (w *fakeWatch) calls() []escCall {
 type rig struct {
 	e       *Engine
 	store   *Store
-	dir     string
+	db      *store.DB
 	book    *book
 	diff    *differ
 	orders  *fakeOrders
@@ -263,8 +264,8 @@ func (r *rig) got() []Change {
 
 func newRig(t *testing.T, history []session.SessionTurn, ss ...session.DaemonSession) *rig {
 	t.Helper()
-	dir := t.TempDir()
-	r := &rig{dir: dir, book: newBook(ss...), diff: &differ{}, store: NewStore(dir), clock: &clock{t: t0}, ints: &atomic.Int32{},
+	db := testDB(t)
+	r := &rig{db: db, book: newBook(ss...), diff: &differ{}, store: NewStore(db), clock: &clock{t: t0}, ints: &atomic.Int32{},
 		orders: &fakeOrders{started: runtime.Started{Session: session.SessionRef{ID: "s1"}}}, watch: &fakeWatch{insp: map[string]runtime.Inspection{}}}
 	r.e = NewEngine(r.store, r.book, chats{turns: fakeTurns{history: history, ints: r.ints}}, r.diff, r.orders, r.watch, func(c Change) {
 		r.mu.Lock()
@@ -350,17 +351,17 @@ func TestCursorSurvivesANewStore(t *testing.T) {
 	if err := r.e.Commit("s1", "overseer", 4); err != nil {
 		t.Fatal(err)
 	}
-	again := NewEngine(NewStore(r.dir), r.book, chats{turns: fakeTurns{history: turnsTo(6)}}, r.diff, r.orders, r.watch, nil, nil)
+	again := NewEngine(NewStore(r.db), r.book, chats{turns: fakeTurns{history: turnsTo(6)}}, r.diff, r.orders, r.watch, nil, nil)
 	got, err := again.Read(context.Background(), "s1", "overseer", 0)
 	if err != nil || !equalInts(seqs(got.Turns), []int{5, 6}) {
 		t.Fatalf("%+v %v", got, err)
 	}
-	rec, err := NewStore(r.dir).Load("s1")
+	rec, err := NewStore(r.db).Load("s1")
 	if err != nil || rec.Cursors["overseer"] != 4 || rec.Key != "work:OVERSIRE-12" || rec.Session != "s1" {
 		t.Fatalf("%+v %v", rec, err)
 	}
-	if empty, err := NewStore(r.dir).Load("nope"); err != nil || empty.Session != "" || empty.Cursors != nil {
-		t.Fatalf("missing file: %+v %v", empty, err)
+	if empty, err := NewStore(r.db).Load("nope"); err != nil || empty.Session != "" || empty.Cursors != nil {
+		t.Fatalf("missing record: %+v %v", empty, err)
 	}
 }
 
