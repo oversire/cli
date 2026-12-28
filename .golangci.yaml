@@ -72,6 +72,11 @@ linters:
           - funlen
           - gocyclo
           - gochecknoglobals
+      # The error texts of the commands are sentences for a person.
+      - path: ^internal/cli/
+        linters:
+          - staticcheck
+        text: ST1005
     # The old tree has no lint.
     paths-except:
       - ^internal/

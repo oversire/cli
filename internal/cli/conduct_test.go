@@ -31,7 +31,6 @@ import (
 	"github.com/oversire/cli/internal/flow/conduct"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/internal/usage"
 	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/usagetest"
 )
@@ -66,7 +65,7 @@ func conductRunOf(id string, state conduct.ConductState, session string, n int) 
 
 // conductRoutes makes the conduct routes on a store with the runs, with an events store for the tokens. The
 // daemon knows one agent, codex-general.
-func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*usage.Events, []webserver.Route) {
+func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*usagestore.Events, []webserver.Route) {
 	t.Helper()
 	rows := usagetest.Open(t, time.Now)
 	s := conduct.NewStore(fleettest.DB(t, t.TempDir()), t.TempDir())
@@ -86,7 +85,7 @@ func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*usage.Events, []w
 
 // conductDaemon runs a real daemon with the conduct routes and the runs. It points the config of c at the daemon
 // and gives the store of the usage rows and the fake app.
-func conductDaemon(t *testing.T, c *CLI, runs ...conduct.ConductRun) (*usage.Events, *fakeApp) {
+func conductDaemon(t *testing.T, c *CLI, runs ...conduct.ConductRun) (*usagestore.Events, *fakeApp) {
 	t.Helper()
 	rows, routes := conductRoutes(t, runs...)
 	return rows, appDaemon(t, c, routes...)

@@ -154,7 +154,7 @@ func unknownCommand(cmd string) error {
 }
 
 // renamed maps the commands of oversire-runner to the new commands.
-var renamed = map[string]string{
+var renamed = map[string]string{ //nolint:gochecknoglobals // a constant table
 	"run":       "oversire daemon run",
 	"install":   "oversire daemon install",
 	"uninstall": "oversire daemon uninstall",
@@ -419,7 +419,7 @@ func (c *CLI) setup(ctx context.Context) (config.Config, error) {
 			return config.Config{}, err
 		}
 		for _, n := range notes {
-			c.log.Warn(n)
+			c.log.WarnContext(ctx, n)
 		}
 	}
 	cfg, ok, err := c.paths.LoadConfig()
@@ -441,12 +441,12 @@ func (c *CLI) setup(ctx context.Context) (config.Config, error) {
 		if err := c.paths.SaveConfig(cfg); err != nil {
 			return cfg, err
 		}
-		c.log.Info("machine name set", "name", cfg.Name)
+		c.log.InfoContext(ctx, "machine name set", "name", cfg.Name)
 	}
 	if c.level != nil {
 		l, err := cfg.LogLevel(os.Getenv("OVERSIRE_LOG_LEVEL"))
 		if err != nil {
-			c.log.Warn("log level", "err", err)
+			c.log.WarnContext(ctx, "log level", "err", err)
 		}
 		c.level.Set(l)
 	}

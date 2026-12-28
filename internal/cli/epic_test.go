@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oversire/cli/internal/core/app"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
@@ -38,7 +37,7 @@ type fakeApp struct {
 
 func (a *fakeApp) serve(w http.ResponseWriter, r *http.Request) {
 	var in coreapp.ActionRequest
-	if err := webserver.ReadJSON(r, app.MaxCallBody, &in); err != nil {
+	if err := webserver.ReadJSON(r, coreapp.MaxCallBody, &in); err != nil {
 		webserver.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
