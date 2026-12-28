@@ -41,7 +41,8 @@ const quiet = `(version 1)
 `
 
 var (
-	// verify.db has the push check of each repository. Without it, the daemon of the copy writes hooks into them.
+	// core.db (or verify.db of an older daemon) has the push check of each repository. Without it, the daemon of the
+	// copy writes hooks into them.
 	copiedDatabases = []string{"core.db", "telemetry.db", "store.db", "verify.db"}
 	// What the load reads and rewrites, and the bytes of the files that the store has. Nothing that starts work: no
 	// sessions, no runs, no accounts.
