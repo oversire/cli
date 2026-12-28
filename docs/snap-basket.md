@@ -37,17 +37,18 @@ On the page of a basket, press ? for the list. Z undoes, ⇧Z redoes, B draws a 
 
 ## Files
 
-The home daemon keeps the baskets:
+The home daemon keeps the baskets. `<data>/core.db` has one document of the kind `flow.snaps` for each basket, with the basket id: project, state, shot order, marks, notes, the item after the send. The pictures are files:
 
 ```text
 <data>/snaps/<basket-id>/
-  basket.json           project, state, shot order, marks, notes, the item after the send
   <shot-id>.png         the full capture
   send/                 the rendered files of the last send
     snap-N.png          the crop with the numbered marks
     snap-N-clean.png    the crop with no marks
     snap-N-mark-M.png   a zoom of a small mark
 ```
+
+The first start copies each old `<data>/snaps/<basket-id>/basket.json` one time. The files stay, and the daemon does not read them again. A basket with no folder does not show.
 
 Sent baskets stay for the **Keep sent baskets** time (`/ui/settings/general`, 30 days by default). Then the daemon deletes them.
 

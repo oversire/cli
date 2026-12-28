@@ -159,7 +159,8 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
-	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), clock)
+	db := fleettest.DB(t, dir)
+	oplog := fleet.NewRecords(db, webserver.RecordShapes(), clock)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})
 	must(err)
 
@@ -176,7 +177,7 @@ func newRig(t *testing.T) *rig {
 	acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
 	acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
 
-	r.book = snap.NewBook(snap.Options{Dir: r.dir, Machine: "mbp", Board: board, Settings: r.set, Acts: acts, Desk: r.desk,
+	r.book = snap.NewBook(snap.Options{Dir: r.dir, DB: db, Machine: "mbp", Board: board, Settings: r.set, Acts: acts, Desk: r.desk,
 		Session: func(id string) (wire.DaemonSession, bool) {
 			return wire.DaemonSession{ID: id, Runtime: "orca"}, id == "s1"
 		},

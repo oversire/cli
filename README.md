@@ -309,7 +309,7 @@ The home makes one copy each day and checks it. It makes no daily copy when it h
 
 The database from before stays next to the new one. The command prints its path. On a new machine, set the folder first: `oversire backup folder PATH`.
 
-A backup has `core.db` and the files of the tickets. Thus it also has the home store, the leases, the Verify runs, the findings, the test maps and the runbook runs. It does not have the settings. It has the records, the comments, the share links and the page data of the artifacts, but not their files in `<data>/artifacts`: the versions, the drafts, the uploads, the crops, `settings.json` and `link.key`. On a new machine, a restore gives the artifact records with no files. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
+A backup has `core.db` and the files of the tickets. Thus it also has the home store, the leases, the Verify runs, the findings, the test maps, the runbook runs and the records of the snap baskets, but not their pictures in `<data>/snaps`. It does not have the settings. It has the records, the comments, the share links and the page data of the artifacts, but not their files in `<data>/artifacts`: the versions, the drafts, the uploads, the crops, `settings.json` and `link.key`. On a new machine, a restore gives the artifact records with no files. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
 
 ### Move of the home
 

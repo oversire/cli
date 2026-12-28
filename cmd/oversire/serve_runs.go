@@ -44,7 +44,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 			return b, nil
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
-	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: p.board, Settings: prefs.book,
+	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), DB: p.dbs.core, Machine: cfg.Machine(), Board: p.board, Settings: prefs.book,
 		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.AddSession, Vendor: desk.Name, Now: time.Now})
 	srv.Handle(webserver.SnapRoutes(snaps, cfg.Machine(), ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.

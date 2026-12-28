@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -61,7 +62,8 @@ type desk interface {
 
 // Options holds what a Book reads and writes.
 type Options struct {
-	Dir      string // the folder of the baskets
+	Dir      string // the folder of the pictures, one folder for each basket
+	DB       *store.DB
 	Machine  string // this machine, the home
 	Board    *work.Board
 	Settings *settings.Book
@@ -73,15 +75,19 @@ type Options struct {
 	Now      func() time.Time
 }
 
-// Book is the baskets of the home. Each basket is a folder with basket.json and one PNG for each screenshot.
+// Book is the baskets of the home. Each basket is a document in core.db and a folder with one PNG for each
+// screenshot.
 type Book struct {
 	o       Options
-	mu      sync.Mutex      // held for each read and write of the folder
+	docs    *store.Docs
+	mu      sync.Mutex      // held for each read and write of a basket
 	busy    map[string]bool // the baskets that a send holds
 	changed func()
 }
 
-func NewBook(o Options) *Book { return &Book{o: o, busy: map[string]bool{}, changed: func() {}} }
+func NewBook(o Options) *Book {
+	return &Book{o: o, docs: o.DB.Docs(basketsKind), busy: map[string]bool{}, changed: func() {}}
+}
 
 // OnChange runs fn after each change of a basket. fn must not call the book.
 func (b *Book) OnChange(fn func()) { b.changed = fn }
@@ -97,7 +103,7 @@ func (b *Book) Waiting() (n int, err error) {
 	return n, err
 }
 
-// record is basket.json. ItemID and ItemProject name the item of a partial basket for its uploads.
+// record is the document of a basket. ItemID and ItemProject name the item of a partial basket for its uploads.
 type record struct {
 	SnapBasket
 	ItemID      string `json:"itemId,omitempty"`
@@ -152,27 +158,6 @@ func (b *Book) path(parts ...string) string {
 	return filepath.Join(append([]string{b.o.Dir}, parts...)...)
 }
 
-func (b *Book) get(id string) (record, error) {
-	var r record
-	if !nameRx.MatchString(id) {
-		return r, errNoBasket
-	}
-	raw, err := os.ReadFile(b.path(id, "basket.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return r, errNoBasket
-	}
-	if err != nil {
-		return r, err
-	}
-	return r, json.Unmarshal(raw, &r)
-}
-
-func (b *Book) save(r *record) error {
-	r.Revision++
-	defer b.changed()
-	return config.WriteJSON(b.path(r.ID, "basket.json"), r)
-}
-
 // all gives the baskets, the last changed one first. It removes the sent ones that are older than the setting.
 func (b *Book) all() ([]record, error) {
 	dirs, err := os.ReadDir(b.o.Dir)
@@ -190,7 +175,7 @@ func (b *Book) all() ([]record, error) {
 		switch {
 		case err != nil: // not a basket
 		case r.State == SnapSent && r.SentAt != nil && r.SentAt.Before(limit):
-			if err := os.RemoveAll(b.path(r.ID)); err != nil {
+			if err := b.drop(r.ID); err != nil {
 				return nil, err
 			}
 		default:
@@ -442,7 +427,7 @@ func (b *Book) Set(id string, in SnapSet) (SnapBasket, error) {
 	r.Shots = shots
 	if len(shots) == 0 {
 		defer b.changed()
-		return r.SnapBasket, os.RemoveAll(b.path(r.ID))
+		return r.SnapBasket, b.drop(r.ID)
 	}
 	err = b.save(&r)
 	return r.SnapBasket, err
@@ -509,7 +494,7 @@ func (b *Book) Remove(id string) error {
 		return err
 	}
 	defer b.changed()
-	return os.RemoveAll(b.path(id))
+	return b.drop(id)
 }
 
 // Image gives the PNG of a screenshot: the whole picture, or rendered with its crop and its marks.
