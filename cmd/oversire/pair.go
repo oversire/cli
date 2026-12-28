@@ -201,38 +201,6 @@ func (c *cli) handReporter(ctx context.Context, cfg config.Config, l alerts.Aler
 	return nil
 }
 
-// hubCredentials keeps the hub credential of the daemon in the config and the secret store (alerts.Credentials).
-// It reads the config at each call, so a credential of `oversire hub pair` applies with no restart.
-type hubCredentials struct{ c *cli }
-
-func (h hubCredentials) Load(ctx context.Context) (hub, device, token string, ok bool) {
-	cfg, _, err := h.c.paths.LoadConfig()
-	if err != nil || !cfg.Paired() || cfg.Hub == "" {
-		return "", "", "", false
-	}
-	token, err = h.c.secrets.Get(ctx, cfg.Device)
-	if err != nil || token == "" {
-		return "", "", "", false
-	}
-	return cfg.Hub, cfg.Device, token, true
-}
-
-// Save stores the token and sets the hub and the device. The roles and the machine name do not change.
-func (h hubCredentials) Save(ctx context.Context, hub string, r vendors.PairResult) error {
-	cfg, _, err := h.c.paths.LoadConfig()
-	if err != nil {
-		return err
-	}
-	if cfg.Device != "" && cfg.Device != r.DeviceID {
-		h.c.secrets.Delete(ctx, cfg.Device)
-	}
-	if err := h.c.secrets.Set(ctx, r.DeviceID, r.Token); err != nil {
-		return fmt.Errorf("store the token: %w", err)
-	}
-	cfg.Hub, cfg.Device = hub, r.DeviceID
-	return h.c.paths.SaveConfig(cfg)
-}
-
 // hubHelp is the part of the main usage text for hub.
 const hubHelp = `  oversire hub pair <code> [--hub URL] [--name NAME]   pair with the cloud hub (a runner or a reporter code)
   oversire hub pair - [--hub URL] [--name NAME]        read the code from stdin

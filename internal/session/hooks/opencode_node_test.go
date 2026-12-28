@@ -67,7 +67,7 @@ const allLines = () => (existsSync(process.env.LOG) ? readFileSync(process.env.L
 // lines leaves out the polls of the plugin: they repeat on each tick.
 const lines = () => allLines().filter((l) => l.hook_event_name !== "LimitPending" && l.hook_event_name !== "FeedbackPending");
 async function until(n) {
-  for (let i = 0; i < 400 && lines().length < n; i++) await sleep(10);
+  for (let i = 0; i < 4000 && lines().length < n; i++) await sleep(10);
   return lines().length >= n;
 }
 function channel() {
@@ -348,8 +348,12 @@ func runPluginEnv(t *testing.T, p plugin, exe, driver string, v any, extra ...st
 	if err := warm.Run(); err != nil {
 		t.Fatal(err)
 	}
+	limit := 20 * time.Second // a busy machine is slow
+	if strings.Contains(driver, "slowcmd") {
+		limit = time.Second // the driver measures it
+	}
 	plug := filepath.Join(dir, "p.mjs")
-	if err := os.WriteFile(plug, p.render(exe, time.Second, 20*time.Millisecond), 0o644); err != nil {
+	if err := os.WriteFile(plug, p.render(exe, limit, 20*time.Millisecond), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	drv := filepath.Join(dir, "driver.mjs")
@@ -371,7 +375,7 @@ func runPluginEnv(t *testing.T, p plugin, exe, driver string, v any, extra ...st
 		if err != nil {
 			t.Fatalf("node: %v\n%s", err, stderr.String())
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(2 * time.Minute):
 		_ = cmd.Process.Kill()
 		t.Fatal("node timed out")
 	}

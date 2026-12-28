@@ -65,8 +65,11 @@ func ticketCLI() *cli {
 	return c
 }
 
-func (c *cli) ledger() *sessionbook.Ledger {
-	return sessionbook.NewLedger(filepath.Join(c.paths.Dir, "tickets"))
+func (c *cli) ledger() *sessionbook.Ledger { return ticketLedger(c.paths) }
+
+// ticketLedger keeps the sessions that worked on each item.
+func ticketLedger(paths config.Paths) *sessionbook.Ledger {
+	return sessionbook.NewLedger(filepath.Join(paths.Dir, "tickets"))
 }
 
 func (c *cli) machine() string {

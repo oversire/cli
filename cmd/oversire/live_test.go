@@ -153,7 +153,7 @@ func (m *liveMachine) start(t *testing.T) (stop func()) {
 	c.cmds = proc.NewLogged(c.log)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.run(ctx) }()
+	go func() { done <- c.newDaemon().run(ctx) }()
 	stop = sync.OnceFunc(func() {
 		cancel()
 		select {

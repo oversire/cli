@@ -16,7 +16,7 @@ import (
 )
 
 // buildArtifacts builds the artifacts and the link opener.
-func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
+func (dm *daemon) buildArtifacts(ctx context.Context, p *parts) error {
 	cfg, data, pageSignals, reg, serveCfg, accounts := p.cfg, p.data, p.pageSignals, p.reg, p.serveCfg, p.accounts
 	book, capt, ingest, screen, store, syncer := p.book, p.capt, p.ingest, p.screen, p.store, p.syncer
 	prefs, web, srv, acts := p.prefs, p.web, p.srv, p.acts
@@ -73,7 +73,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactRoutes.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webserver.NewWebApp(webui.Dist(), srv.PageOrigin))
 	opener := webserver.NewOpener(srv, store, capt, time.Now)
-	opener.Log = c.log
+	opener.Log = dm.log
 	opener.Home = func() (string, bool) { base, _, self := store.MirrorHome(); return base, self }
 	srv.Handle(opener.Routes()...)
 	srv.Web = web.Get

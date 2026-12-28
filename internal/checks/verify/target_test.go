@@ -133,7 +133,7 @@ func (r *targetRig) sendFiles(t *testing.T, id string, body []byte) int {
 // finish waits for the run and for its slot.
 func (r *targetRig) finish(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
-	run, err := waitEnd(context.Background(), r.n.b, id, 30*time.Second)
+	run, err := waitEnd(context.Background(), r.n.b, id)
 	if err != nil || !run.State.Done() {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -159,7 +159,7 @@ func (r *targetRig) idle(t *testing.T) {
 // handedBack waits for a run that the target gave back for a failed prepare.
 func (r *targetRig) handedBack(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
-	run, err := waitEnd(context.Background(), r.n.b, id, 30*time.Second)
+	run, err := waitEnd(context.Background(), r.n.b, id)
 	if err != nil || run.State != checks.VerifyQueued || run.EnvFault != checks.EnvFaultPrepare || run.Reason == "" {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -776,7 +776,7 @@ func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
 	if a.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
-	run, err := waitEnd(context.Background(), member.b, a.Run.ID, 30*time.Second)
+	run, err := waitEnd(context.Background(), member.b, a.Run.ID)
 	if err != nil || run.State != checks.VerifyPassed || run.Machine != "mba" || !strings.HasPrefix(run.Reason, "Ran here. mbp said: Cannot install node 22.19.0 with mise:") {
 		t.Fatalf("%v %+v", err, run)
 	}
