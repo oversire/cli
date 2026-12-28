@@ -20,8 +20,10 @@ import { age } from '../work-kit/item'
 import { base64 } from '../work-kit/NewItem'
 import { itemView } from '../work-kit/reads'
 import { write } from '../work-kit/state'
+import { UnsentMark } from '../work-kit/UnsentMark'
 import { canChange, run, writable } from './data'
 import { agentName, type Base, baseOf, newerText } from './model'
+import { FieldMark } from './unsent'
 
 type Props = { item: ItemView; changed(): void }
 
@@ -174,6 +176,7 @@ export function Description({ item, changed }: Props) {
   return (
     <Section
       title="Description"
+      mark={<FieldMark item={item} field="body" />}
       end={
         writable(item) &&
         !editing && (
@@ -336,16 +339,18 @@ function Comment({ item, comment: c, changed, show }: CommentProps & { show: Ret
     setEditing(false)
     row.current?.querySelector<HTMLElement>('[aria-haspopup]')?.focus()
   }
+  const copyText = { label: 'Copy text', icon: 'copy' as const, run: () => void copy(c.body) }
   return (
     <li ref={row} class="it-comment">
       <Avatar name={c.author ?? '?'} />
       <div class="grow">
-        <div class="s m f">
+        <div class="s m f it-wrap">
           <span>
             <b>{c.author ?? 'Unknown'}</b> {c.agent && <span>with {agentName(c.agent)}</span>}{' '}
             {age(c.at, new Date())} ago{c.edited ? ' · edited' : ''}
           </span>
-          {!inOversire(c.url) && (
+          {c.unsent && item.unsent && <UnsentMark tracker={item.unsent.tracker} />}
+          {!c.unsent && !inOversire(c.url) && (
             <a href={c.url} target="_blank" rel="noopener noreferrer">
               Open
             </a>
@@ -354,12 +359,17 @@ function Comment({ item, comment: c, changed, show }: CommentProps & { show: Ret
           {canChange(item, 'commentEdit') && (
             <Menu
               trigger={<IconButton small icon="more" label="Actions of the comment" />}
-              items={[
-                { label: 'Edit', run: () => setEditing(true) },
-                { label: 'Copy text', icon: 'copy', run: () => void copy(c.body) },
-                'separator',
-                { label: 'Delete', risk: true, run: () => void removeComment(item.key, c.id, changed) },
-              ]}
+              items={
+                // The tracker does not have the comment yet, so there is nothing to edit or delete there.
+                c.unsent
+                  ? [copyText]
+                  : [
+                      { label: 'Edit', run: () => setEditing(true) },
+                      copyText,
+                      'separator',
+                      { label: 'Delete', risk: true, run: () => void removeComment(item.key, c.id, changed) },
+                    ]
+              }
             />
           )}
         </div>

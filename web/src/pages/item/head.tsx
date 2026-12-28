@@ -24,6 +24,7 @@ import { StateMenu } from '../work-kit/StateMenu'
 import { write } from '../work-kit/state'
 import { canChange, run, useNeeds, useReview, useRuns, useSessions, writable } from './data'
 import { deletedText, type MainButton, mainButton, openSubs, parentRule, planWaits, stepper } from './model'
+import { FieldMark, UnsentBoxes } from './unsent'
 
 type Props = { item: ItemView; changed(): void }
 
@@ -165,6 +166,7 @@ function Place({ item, changed }: Props) {
   return (
     <span class="it-place">
       {writable(item) ? <StateMenu item={item} changed={changed} /> : <Tag>{item.status ?? 'No state'}</Tag>}
+      <FieldMark item={item} field="status" class="open-narrow" />
       {open > 0 && <span class="s">{open} sub-items open</span>}
       {item.priority && item.priority.toLowerCase() !== 'none' && <Tag>{item.priority}</Tag>}
       {epic && (
@@ -279,6 +281,7 @@ export function Head({ itemKey, item, changed }: { itemKey: string; item?: ItemV
     <>
       <PageHead
         title={item?.title ?? itemKey}
+        mark={item && <FieldMark item={item} field="title" />}
         crumb={crumbOf(itemKey, item?.project ?? itemKey.replace(/-\d+$/, ''))}
         answer={item && <Place item={item} changed={changed} />}
         actions={
@@ -296,6 +299,7 @@ export function Head({ itemKey, item, changed }: { itemKey: string; item?: ItemV
         }
       />
       {item?.deleted && <Deleted item={item} changed={changed} />}
+      {item && <UnsentBoxes item={item} changed={changed} />}
       {item && !item.deleted && <ParentRules item={item} changed={changed} />}
       {item?.notes?.map((n) => (
         <div key={n} class="note">
