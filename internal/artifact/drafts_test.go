@@ -872,11 +872,10 @@ func TestRecordWithoutStarterNeverWaits(t *testing.T) {
 
 func TestDraftStoreAssetFallback(t *testing.T) {
 	root := t.TempDir()
-	d, err := artifact.OpenPageData(root, nil)
+	d, err := artifact.NewPageData(openState(t, t.TempDir()), root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.Close() })
 	got := upload(t, d, "logo.png", "image/png", pngBytes)
 	if err := os.MkdirAll(filepath.Join(root, "store"), 0o700); err != nil {
 		t.Fatal(err)

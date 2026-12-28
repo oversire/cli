@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -27,21 +28,22 @@ const agentPage = `<!doctype html><html><body><h1>Preview</h1></body></html>`
 func TestNoAgentPageReachesV1(t *testing.T) {
 	const webBase = "http://127.0.0.1:7690"
 	root, book := t.TempDir(), session.NewBook("mbp", "", nil, nil)
-	comments, err := artifact.OpenCommentStore(root, time.Now, func(artifact.CommentChange) {})
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = comments.Close() })
+	t.Cleanup(func() { _ = db.Close() })
+	if err := artifact.MoveState(context.Background(), t.TempDir(), db); err != nil {
+		t.Fatal(err)
+	}
+	comments := artifact.NewCommentStore(db, time.Now, func(artifact.CommentChange) {})
 	host, drafts, err := artifact.NewHost(root, artifact.HostParts{Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}
-	shares, err := artifact.NewShareBook(filepath.Join(root, "shares.json"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, err := artifact.NewService(artifact.Deps{Root: root, Machine: "mbp", Store: drafts, Host: host, Sessions: book, Comments: comments, Shares: shares,
-		Web: func() string { return webBase }, Loopback: webBase})
+	deps := artifact.Deps{DB: db, Root: root, Machine: "mbp", Store: drafts, Host: host, Sessions: book, Comments: comments,
+		Web: func() string { return webBase }, Loopback: webBase}
+	svc, err := artifact.NewService(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +58,17 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The book makes the share: the service refuses a tailnet share on a Mac with no Tailscale.
+	// A book makes the share: the service refuses a tailnet share on a Mac with no Tailscale.
+	shares, err := artifact.NewShareBook(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	share, _, err := shares.Make(rec.Artifact.ID, artifact.ArtifactShareNew{}, "Ann")
 	if err != nil {
+		t.Fatal(err)
+	}
+	// A new start reads the share.
+	if svc, err = artifact.NewService(deps); err != nil {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(rec.Artifact.Local)

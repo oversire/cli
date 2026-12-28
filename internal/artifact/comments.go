@@ -7,10 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // The limits of the comments of an artifact.
@@ -61,10 +59,10 @@ type CommentChange struct {
 }
 
 // CommentStore is the comments capability of the This Mac host: the comments and the batches of
-// each artifact in one SQLite file. A comment id is c<n> and a batch id is b<n>. onChange gets
+// each artifact in tables of core.db. A comment id is c<n> and a batch id is b<n>. onChange gets
 // each change after its commit.
 type CommentStore struct {
-	db       *sql.DB
+	db       *store.DB
 	now      func() time.Time
 	onChange func(CommentChange)
 	// Label gives the line of the tray for the delivery of a batch of an artifact. NewService sets it: the label
@@ -76,71 +74,13 @@ type CommentStore struct {
 	owner string
 }
 
-// deliveryColumns are the columns of the delivery of a batch. They came after the first store, so each open adds the
-// ones that a file does not have.
-const deliveryColumns = `delivery_state TEXT NOT NULL DEFAULT 'queued', delivery_path TEXT NOT NULL DEFAULT '', delivery_session TEXT NOT NULL DEFAULT '', delivery_error TEXT NOT NULL DEFAULT '', delivered_at INTEGER`
-
-// cropColumns are the columns of the crop of a comment: its state (queued, ready, none), the reason of no crop, and
-// the size of the picture. They came after the first store too.
-const cropColumns = `crop_state TEXT NOT NULL DEFAULT '', crop_reason TEXT NOT NULL DEFAULT '', crop_w INTEGER NOT NULL DEFAULT 0, crop_h INTEGER NOT NULL DEFAULT 0`
-
-// OpenCommentStore opens the comments under root: the file <root>/comments.db. It makes the file
-// when it is missing. now is the clock; nil is time.Now.
-func OpenCommentStore(root string, now func() time.Time, onChange func(CommentChange)) (*CommentStore, error) {
+// NewCommentStore gives the comments of db. MoveState made its tables. now is the clock; nil is time.Now.
+func NewCommentStore(db *store.DB, now func() time.Time, onChange func(CommentChange)) *CommentStore {
 	if now == nil {
 		now = time.Now
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "comments.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
-			parent INTEGER NOT NULL DEFAULT 0, anchor TEXT NOT NULL, text TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL,
-			state TEXT NOT NULL, batch INTEGER NOT NULL DEFAULT 0, addressed INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL,
-			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ` + cropColumns + `);
-		CREATE INDEX IF NOT EXISTS comments_artifact ON comments (artifact);
-		CREATE TABLE IF NOT EXISTS batches (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
-			note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL, ` + deliveryColumns + `);
-		CREATE TABLE IF NOT EXISTS comment_anchors (comment INTEGER, version INTEGER, status TEXT, check_by TEXT, anchor TEXT,
-			changes TEXT, at INTEGER, PRIMARY KEY(comment, version));
-		CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
-	for _, late := range [][2]string{{"batches", deliveryColumns}, {"comments", cropColumns}} {
-		if err == nil {
-			err = addColumns(db, late[0], late[1])
-		}
-	}
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return &CommentStore{db: db, now: now, onChange: onChange, owner: cmp.Or(OwnerName(), "you")}, nil
+	return &CommentStore{db: db, now: now, onChange: onChange, owner: cmp.Or(OwnerName(), "you")}
 }
-
-// addColumns adds the columns to the table of a file that does not have them.
-func addColumns(db *sql.DB, table, columns string) error {
-	for _, col := range strings.Split(columns, ", ") {
-		name, _, _ := strings.Cut(col, " ")
-		var n int
-		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+table+`') WHERE name = ?`, name).Scan(&n)
-		switch {
-		case err != nil:
-			return err
-		case n == 0:
-			if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// Close closes the file of the comments.
-func (c *CommentStore) Close() error { return c.db.Close() }
 
 // Owner is the name of the person of this Mac.
 func (c *CommentStore) Owner() string { return c.owner }
@@ -220,8 +160,8 @@ func (c *CommentStore) Matches(ctx context.Context, artifactID string, n int) (m
 	if n != 0 {
 		where, q = where+" AND a.version = ?", append(q, n)
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT a.comment, a.version, a.status, a.check_by, a.anchor, a.changes FROM comment_anchors a
-		JOIN comments c ON c.id = a.comment WHERE `+where, q...)
+	rows, err := c.db.Read(ctx).QueryContext(ctx, `SELECT a.comment, a.version, a.status, a.check_by, a.anchor, a.changes
+		FROM artifact_comment_anchors a JOIN artifact_comments c ON c.id = a.comment WHERE `+where, q...)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +199,7 @@ func (c *CommentStore) Matches(ctx context.Context, artifactID string, n int) (m
 // whether it wrote the row. Errors: the SQLite error.
 func (c *CommentStore) SaveMatch(ctx context.Context, comment string, m artifacts.AnchorMatch) (bool, error) {
 	n, _ := numID('c', comment)
-	res, err := c.db.ExecContext(ctx, `INSERT OR IGNORE INTO comment_anchors (comment, version, status, check_by, anchor, changes, at)
+	res, err := c.db.ExecContext(ctx, `INSERT OR IGNORE INTO artifact_comment_anchors (comment, version, status, check_by, anchor, changes, at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, n, m.Version, m.Status, cmp.Or(string(m.Check), string(artifacts.CheckSource)),
 		matchJSON(m.Anchor), matchJSON(m.Changes), c.now().UTC().UnixMilli())
 	if err != nil {
@@ -290,7 +230,7 @@ func (c *CommentStore) Anchored(ctx context.Context, id string, args artifacts.C
 		case args.Version <= list[0].Version:
 			return changed, app.Refuse(app.Invalid, "Version %d is not after v%d, where %s starts.", args.Version, list[0].Version, rep.CommentID)
 		}
-		res, err := c.db.ExecContext(ctx, `UPDATE comment_anchors SET status = ?, check_by = ?, at = ?,
+		res, err := c.db.ExecContext(ctx, `UPDATE artifact_comment_anchors SET status = ?, check_by = ?, at = ?,
 			anchor = COALESCE(?, CASE WHEN ? = ? THEN NULL ELSE anchor END), changes = ?
 			WHERE comment = ? AND version = ? AND (status = ? OR check_by = ?)`,
 			rep.Status, artifacts.CheckLayout, c.now().UTC().UnixMilli(), matchJSON(rep.Anchor), rep.Status, artifacts.AnchorMissing,
@@ -412,7 +352,7 @@ func (c *CommentStore) SetCrop(ctx context.Context, id string, crop artifacts.Co
 		return err
 	}
 	n, _ := numID('c', id)
-	if _, err := c.db.ExecContext(ctx, `UPDATE comments SET crop_state = ?, crop_reason = ?, crop_w = ?, crop_h = ? WHERE id = ?`,
+	if _, err := c.db.ExecContext(ctx, `UPDATE artifact_comments SET crop_state = ?, crop_reason = ?, crop_w = ?, crop_h = ? WHERE id = ?`,
 		crop.State, crop.Reason, crop.W, crop.H, n); err != nil {
 		return err
 	}
@@ -441,7 +381,7 @@ func (c *CommentStore) Edit(ctx context.Context, id, text string) (artifacts.Com
 	}
 	com.Revision, com.UpdatedAt = com.Revision+1, c.now().UTC()
 	n, _ := numID('c', id)
-	if _, err := c.db.ExecContext(ctx, `UPDATE comments SET text = ?, revision = ?, updated_at = ? WHERE id = ?`,
+	if _, err := c.db.ExecContext(ctx, `UPDATE artifact_comments SET text = ?, revision = ?, updated_at = ? WHERE id = ?`,
 		com.Text, com.Revision, com.UpdatedAt.UnixMilli(), n); err != nil {
 		return artifacts.Comment{}, err
 	}
@@ -460,10 +400,10 @@ func (c *CommentStore) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	n, _ := numID('c', id)
-	if _, err := c.db.ExecContext(ctx, `DELETE FROM comment_anchors WHERE comment = ?`, n); err != nil {
+	if _, err := c.db.ExecContext(ctx, `DELETE FROM artifact_comment_anchors WHERE comment = ?`, n); err != nil {
 		return err
 	}
-	if _, err := c.db.ExecContext(ctx, `DELETE FROM comments WHERE id = ?`, n); err != nil {
+	if _, err := c.db.ExecContext(ctx, `DELETE FROM artifact_comments WHERE id = ?`, n); err != nil {
 		return err
 	}
 	c.changed(CommentChange{Op: OpDeleted, ArtifactID: com.ArtifactID, Comment: com})
@@ -481,63 +421,67 @@ func (c *CommentStore) Submit(ctx context.Context, id string, in artifacts.Comme
 	case utf8.RuneCountInString(in.Note) > MaxCommentText:
 		return artifacts.Batch{}, app.Refuse(app.Invalid, "The note of a batch is at most %d characters.", MaxCommentText)
 	}
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return artifacts.Batch{}, err
-	}
-	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
-	where, q := "artifact = ? AND state = ?", []any{id, artifacts.CommentPending}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM comments WHERE `+where+` ORDER BY id`, q...)
-	if err != nil {
-		return artifacts.Batch{}, err
-	}
-	var nums []int64
-	for rows.Next() {
-		var n int64
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			return artifacts.Batch{}, err
-		}
-		nums = append(nums, n)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return artifacts.Batch{}, err
-	}
-	if len(nums) == 0 {
-		return artifacts.Batch{}, app.Refuse(app.Invalid, "No pending comments.")
-	}
 	now := c.now().UTC()
-	res, err := tx.ExecContext(ctx, `INSERT INTO batches (artifact, version, note, author, created_at) VALUES (?, ?, ?, ?, ?)`,
-		id, in.Version, strings.TrimSpace(in.Note), by.Name, now.UnixMilli())
-	if err != nil {
+	b := artifacts.Batch{ArtifactID: id, Version: in.Version, Note: strings.TrimSpace(in.Note), Author: by.Name, CreatedAt: now}
+	if err := c.db.Tx(ctx, func(tx *store.Tx) error { return submit(tx, &b) }); err != nil {
 		return artifacts.Batch{}, err
-	}
-	num, err := res.LastInsertId()
-	if err != nil {
-		return artifacts.Batch{}, err
-	}
-	batch := "b" + strconv.FormatInt(num, 10)
-	if _, err := tx.ExecContext(ctx, `UPDATE comments SET state = ?, batch = ?, revision = revision + 1, updated_at = ? WHERE `+where,
-		append([]any{artifacts.CommentOpen, num, now.UnixMilli()}, q...)...); err != nil {
-		return artifacts.Batch{}, err
-	}
-	// The root of an addressed thread with a reply in the batch is open again.
-	if _, err := tx.ExecContext(ctx, `UPDATE comments SET state = ?, revision = revision + 1, updated_at = ?
-		WHERE artifact = ? AND state = ? AND id IN (SELECT parent FROM comments WHERE batch = ? AND parent != 0)`,
-		artifacts.CommentOpen, now.UnixMilli(), id, artifacts.CommentAddressed, num); err != nil {
-		return artifacts.Batch{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return artifacts.Batch{}, err
-	}
-	b := artifacts.Batch{ID: batch, ArtifactID: id, Version: in.Version, Note: strings.TrimSpace(in.Note), Author: by.Name, CreatedAt: now}
-	for _, n := range nums {
-		b.Comments = append(b.Comments, "c"+strconv.FormatInt(n, 10))
 	}
 	c.changed(CommentChange{Op: OpSubmitted, ArtifactID: id, Batch: &b, Actor: by})
 	return b, nil
+}
+
+// submit makes the batch b in tx: it gives b its id and the ids of its comments.
+func submit(tx *store.Tx, b *artifacts.Batch) error {
+	ctx, now := tx.Context(), b.CreatedAt.UnixMilli()
+	where, q := "artifact = ? AND state = ?", []any{b.ArtifactID, artifacts.CommentPending}
+	nums, err := pendingNums(tx, where, q)
+	if err != nil {
+		return err
+	}
+	if len(nums) == 0 {
+		return app.Refuse(app.Invalid, "No pending comments.")
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO artifact_batches (artifact, version, note, author, created_at) VALUES (?, ?, ?, ?, ?)`,
+		b.ArtifactID, b.Version, b.Note, b.Author, now)
+	if err != nil {
+		return err
+	}
+	num, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	b.ID = "b" + strconv.FormatInt(num, 10)
+	if _, err := tx.ExecContext(ctx, `UPDATE artifact_comments SET state = ?, batch = ?, revision = revision + 1, updated_at = ? WHERE `+where,
+		append([]any{artifacts.CommentOpen, num, now}, q...)...); err != nil {
+		return err
+	}
+	// The root of an addressed thread with a reply in the batch is open again.
+	if _, err := tx.ExecContext(ctx, `UPDATE artifact_comments SET state = ?, revision = revision + 1, updated_at = ?
+		WHERE artifact = ? AND state = ? AND id IN (SELECT parent FROM artifact_comments WHERE batch = ? AND parent != 0)`,
+		artifacts.CommentOpen, now, b.ArtifactID, artifacts.CommentAddressed, num); err != nil {
+		return err
+	}
+	for _, n := range nums {
+		b.Comments = append(b.Comments, "c"+strconv.FormatInt(n, 10))
+	}
+	return nil
+}
+
+// pendingNums gives the numbers of the comments that pass where, in their order.
+func pendingNums(tx *store.Tx, where string, args []any) (nums []int64, err error) {
+	rows, err := tx.QueryContext(tx.Context(), `SELECT id FROM artifact_comments WHERE `+where+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		nums = append(nums, n)
+	}
+	return nums, rows.Err()
 }
 
 // Reply keeps the answer of an agent to the thread of the comment id. The answer is open at once;
@@ -568,7 +512,7 @@ func (c *CommentStore) Reply(ctx context.Context, id, text string, addressed int
 	if addressed > 0 {
 		root.State, root.Addressed, root.Revision, root.UpdatedAt = artifacts.CommentAddressed, addressed, root.Revision+1, now
 		n, _ := numID('c', root.ID)
-		if _, err := c.db.ExecContext(ctx, `UPDATE comments SET state = ?, addressed = ?, revision = ?, updated_at = ? WHERE id = ?`,
+		if _, err := c.db.ExecContext(ctx, `UPDATE artifact_comments SET state = ?, addressed = ?, revision = ?, updated_at = ? WHERE id = ?`,
 			root.State, root.Addressed, root.Revision, now.UnixMilli(), n); err != nil {
 			return artifacts.Comment{}, err
 		}
@@ -596,7 +540,7 @@ func (c *CommentStore) Resolve(ctx context.Context, id string, by event.Actor) (
 	}
 	root.State, root.Revision, root.UpdatedAt = artifacts.CommentResolved, root.Revision+1, c.now().UTC()
 	n, _ := numID('c', id)
-	if _, err := c.db.ExecContext(ctx, `UPDATE comments SET state = ?, revision = ?, updated_at = ? WHERE id = ?`,
+	if _, err := c.db.ExecContext(ctx, `UPDATE artifact_comments SET state = ?, revision = ?, updated_at = ? WHERE id = ?`,
 		root.State, root.Revision, root.UpdatedAt.UnixMilli(), n); err != nil {
 		return artifacts.Comment{}, err
 	}
@@ -671,7 +615,7 @@ func (c *CommentStore) Claim(ctx context.Context, id string, from []string, d Ar
 	for _, s := range from {
 		args = append(args, s)
 	}
-	res, err := c.db.ExecContext(ctx, `UPDATE batches SET delivery_state = ?, delivery_path = ?, delivery_session = ?, delivery_error = ?, delivered_at = ?
+	res, err := c.db.ExecContext(ctx, `UPDATE artifact_batches SET delivery_state = ?, delivery_path = ?, delivery_session = ?, delivery_error = ?, delivered_at = ?
 		WHERE id = ? AND delivery_state IN (`+marks(len(from))+`)`, args...)
 	if err != nil {
 		return false, err
@@ -709,9 +653,10 @@ func (c *CommentStore) Batches(ctx context.Context, f BatchFilter) ([]artifacts.
 		}
 	}
 	if f.Open {
-		where, args = where+` AND EXISTS (SELECT 1 FROM comments WHERE batch = batches.id AND state = ?)`, append(args, artifacts.CommentOpen)
+		where, args = where+` AND EXISTS (SELECT 1 FROM artifact_comments WHERE batch = artifact_batches.id AND state = ?)`,
+			append(args, artifacts.CommentOpen)
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT id, `+batchColumns+` FROM batches WHERE `+where+` ORDER BY id`, args...)
+	rows, err := c.db.Read(ctx).QueryContext(ctx, `SELECT id, `+batchColumns+` FROM artifact_batches WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -761,7 +706,7 @@ func (c *CommentStore) batchOf(sc scanner) (artifacts.Batch, ArtifactDelivery, e
 
 // batchRow reads the batch number n with its delivery. Errors: NotFound.
 func (c *CommentStore) batchRow(ctx context.Context, n int64) (artifacts.Batch, ArtifactDelivery, error) {
-	b, d, err := c.batchOf(c.db.QueryRowContext(ctx, `SELECT id, `+batchColumns+` FROM batches WHERE id = ?`, n))
+	b, d, err := c.batchOf(c.db.Read(ctx).QueryRowContext(ctx, `SELECT id, `+batchColumns+` FROM artifact_batches WHERE id = ?`, n))
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, d, noBatch("b" + strconv.FormatInt(n, 10))
 	}
@@ -778,7 +723,8 @@ func (c *CommentStore) fill(ctx context.Context, list []artifacts.Batch) error {
 		n, _ := numID('b', b.ID)
 		nums, at[n] = append(nums, n), i
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT batch, id FROM comments WHERE batch IN (`+marks(len(nums))+`) ORDER BY id`, nums...)
+	rows, err := c.db.Read(ctx).QueryContext(ctx, `SELECT batch, id FROM artifact_comments WHERE batch IN (`+marks(len(nums))+`) ORDER BY id`,
+		nums...)
 	if err != nil {
 		return err
 	}
@@ -808,53 +754,13 @@ func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), "
 // submit or an agent made.
 func (c *CommentStore) Count(id string) int {
 	var n int
-	_ = c.db.QueryRow(`SELECT COUNT(*) FROM comments WHERE artifact = ? AND parent = 0 AND state != ?`, id, artifacts.CommentPending).Scan(&n)
+	_ = c.db.Read(context.Background()).QueryRow(`SELECT COUNT(*) FROM artifact_comments WHERE artifact = ? AND parent = 0 AND state != ?`,
+		id, artifacts.CommentPending).Scan(&n)
 	return n
 }
 
-// ImportJSON moves the comments of the JSON file of the old store into the store, one time. Each
-// comment keeps its artifact, version, anchor, text, author and times. Open and sent become
-// open, and a parent id maps to the new id. Then the file is comments.json.imported. A second
-// call imports 0. A file that does not decode stays, and gives an error.
-func (c *CommentStore) ImportJSON(path string) (int, error) {
-	var imported string
-	if err := c.db.QueryRow(`SELECT value FROM meta WHERE key = 'imported'`).Scan(&imported); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
-	}
-	if imported != "" {
-		return 0, nil
-	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	var threads map[string][]artifacts.Comment
-	if err := json.Unmarshal(raw, &threads); err != nil {
-		return 0, fmt.Errorf("%s: %w", path, err)
-	}
-	tx, err := c.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
-	count, err := insertThreads(tx, threads)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('imported', '1')`); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return count, os.Rename(path, path+".imported")
-}
-
 // insertThreads writes the comments of the old store in tx, and gives their number. A parent id maps to the new id.
-func insertThreads(tx *sql.Tx, threads map[string][]artifacts.Comment) (int, error) {
+func insertThreads(tx *store.Tx, threads map[string][]artifacts.Comment) (int, error) {
 	ids, count := map[string]string{}, 0
 	for _, artifact := range slices.Sorted(maps.Keys(threads)) {
 		for _, com := range threads[artifact] {
@@ -866,7 +772,7 @@ func insertThreads(tx *sql.Tx, threads map[string][]artifacts.Comment) (int, err
 			if err != nil {
 				return 0, err
 			}
-			res, err := tx.ExecContext(context.Background(), `INSERT INTO comments (artifact, version, parent, anchor, text, author_kind, author, state, revision, created_at, updated_at)
+			res, err := tx.ExecContext(tx.Context(), `INSERT INTO artifact_comments (artifact, version, parent, anchor, text, author_kind, author, state, revision, created_at, updated_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, com.ArtifactID, com.Version, parent, string(anchor), com.Text, com.AuthorKind, com.Author,
 				com.State, com.Revision, com.CreatedAt.UnixMilli(), com.UpdatedAt.UnixMilli())
 			if err != nil {
@@ -904,7 +810,7 @@ func (c *CommentStore) keep(ctx context.Context, com *artifacts.Comment) error {
 	if com.Crop != nil {
 		crop = *com.Crop
 	}
-	res, err := c.db.ExecContext(ctx, `INSERT INTO comments (artifact, version, parent, anchor, text, author_kind, author, state, addressed, revision, created_at, updated_at,
+	res, err := c.db.ExecContext(ctx, `INSERT INTO artifact_comments (artifact, version, parent, anchor, text, author_kind, author, state, addressed, revision, created_at, updated_at,
 		crop_state, crop_reason, crop_w, crop_h)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, com.ArtifactID, com.Version, parent, string(anchor), com.Text, com.AuthorKind, com.Author,
 		com.State, com.Addressed, com.Revision, com.CreatedAt.UnixMilli(), com.UpdatedAt.UnixMilli(), crop.State, crop.Reason, crop.W, crop.H)
@@ -918,7 +824,7 @@ func (c *CommentStore) keep(ctx context.Context, com *artifacts.Comment) error {
 // room refuses a new pending comment of an artifact that has MaxPending of them.
 func (c *CommentStore) room(ctx context.Context, id string) error {
 	var n int
-	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM comments WHERE artifact = ? AND state = ?`, id, artifacts.CommentPending).Scan(&n); err != nil {
+	if err := c.db.Read(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_comments WHERE artifact = ? AND state = ?`, id, artifacts.CommentPending).Scan(&n); err != nil {
 		return err
 	}
 	if n >= MaxPending {
@@ -934,9 +840,9 @@ func (c *CommentStore) OpenThreads(ctx context.Context, id string) ([]artifacts.
 
 // query gives the comments that pass where, in the order of their ids.
 func (c *CommentStore) query(ctx context.Context, where string, args ...any) ([]artifacts.Comment, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id, artifact, version, parent, anchor, text, author_kind, author, state, batch, addressed, revision, created_at, updated_at,
+	rows, err := c.db.Read(ctx).QueryContext(ctx, `SELECT id, artifact, version, parent, anchor, text, author_kind, author, state, batch, addressed, revision, created_at, updated_at,
 		crop_state, crop_reason, crop_w, crop_h
-		FROM comments WHERE `+where+` ORDER BY id`, args...)
+		FROM artifact_comments WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}

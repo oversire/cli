@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,7 @@ import (
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // Share is a share link in the book of the daemon. The token stays in the book; the URL is
@@ -25,45 +26,41 @@ type Share struct {
 	Token string `json:"token"`
 }
 
-// shareFile is the JSON of the book: its version and its shares.
+// shareFile is the JSON of the old share file: its version and its shares.
 type shareFile struct {
 	V      int     `json:"v"`
 	Shares []Share `json:"shares"`
 }
 
-// ShareBook keeps the share links of the daemon in <root>/shares.json. A share has a random
-// id and a random token of 128 bits. A revoke keeps the share and marks its end: the list
-// shows it, and a second revoke writes no event.
+// ShareBook keeps the share links of the daemon: in memory, with one document of core.db for each share. A share
+// has a random id and a random token of 128 bits. A revoke keeps the share and marks its end: the list shows it,
+// and a second revoke writes no event.
 type ShareBook struct {
-	path string
+	docs *store.Docs
 	now  func() time.Time
 
 	mu     sync.Mutex
-	shares []Share
+	shares []Share // the oldest first
 }
 
-// NewShareBook opens the book at path. A missing file is an empty book. now is the clock of
-// the book; nil is time.Now. A book with no path keeps its shares in memory.
-func NewShareBook(path string, now func() time.Time) (*ShareBook, error) {
+// NewShareBook reads the shares of db. MoveState made its tables. now is the clock of the book; nil is time.Now.
+func NewShareBook(db *store.DB, now func() time.Time) (*ShareBook, error) {
 	if now == nil {
 		now = time.Now
 	}
-	b := &ShareBook{path: path, now: now}
-	if path == "" {
-		return b, nil
-	}
-	raw, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return b, nil
-	case err != nil:
+	b := &ShareBook{docs: db.Docs(sharesKind), now: now}
+	list, err := b.docs.All(context.Background())
+	if err != nil {
 		return nil, err
 	}
-	var file shareFile
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf("the share book %s is not valid: %w", path, err)
+	for _, d := range list {
+		var share Share
+		if err := json.Unmarshal(d.Body, &share); err != nil {
+			return nil, fmt.Errorf("artifact: the share %s: %w", d.ID, err)
+		}
+		b.shares = append(b.shares, share)
 	}
-	b.shares = file.Shares
+	slices.SortStableFunc(b.shares, func(x, y Share) int { return x.CreatedAt.Compare(y.CreatedAt) })
 	return b, nil
 }
 
@@ -96,7 +93,7 @@ func (b *ShareBook) Make(artifact string, in ArtifactShareNew, by string) (share
 		ID: id, Artifact: artifact, Scope: scope, Version: in.Version, Label: in.Label, By: by, CreatedAt: b.now().UTC(),
 	}, Token: token}
 	b.shares = append(b.shares, share)
-	if err := b.save(); err != nil {
+	if err := b.docs.Put(context.Background(), share.ID, share); err != nil {
 		return Share{}, false, err
 	}
 	return share, true, nil
@@ -154,7 +151,7 @@ func (b *ShareBook) Revoke(artifact, id string) (share Share, revoked bool, err 
 		}
 		at := b.now().UTC()
 		s.RevokedAt = &at
-		if err := b.save(); err != nil {
+		if err := b.docs.Put(context.Background(), s.ID, *s); err != nil {
 			return Share{}, false, err
 		}
 		return *s, true, nil
@@ -180,13 +177,16 @@ func (b *ShareBook) Drop(artifact string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	kept := b.shares[:0]
+	var errs []error
 	for _, s := range b.shares {
 		if s.Artifact != artifact {
 			kept = append(kept, s)
+		} else {
+			errs = append(errs, b.docs.Delete(context.Background(), s.ID))
 		}
 	}
 	b.shares = kept
-	return b.save()
+	return errors.Join(errs...)
 }
 
 // newID gives an id of the book that no share has: s-<8> of base32.
@@ -219,23 +219,10 @@ func shareToken() (string, error) {
 	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)), nil
 }
 
-// save writes the book through a temp file and a rename. A book with no path keeps its shares
-// in memory.
-func (b *ShareBook) save() error {
-	if b.path == "" {
-		return nil
-	}
-	raw, err := json.MarshalIndent(shareFile{V: 1, Shares: b.shares}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return config.WriteFile(b.path, raw, 0o600)
-}
-
 // AllowCap checks a content link for the host: a share cap whose share is not active is
 // revoked. An owner cap and an export cap pass.
 func (s *Service) AllowCap(_ context.Context, c artifacts.Cap) error {
-	if id, ok := c.Share(); ok && (s.shares == nil || !s.shares.Active(id)) {
+	if id, ok := c.Share(); ok && !s.shares.Active(id) {
 		return artifacts.ErrCapRevoked
 	}
 	return nil

@@ -23,20 +23,13 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
-	artComments, err := artifact.OpenCommentStore(artifactsDir, time.Now, func(ch artifact.CommentChange) {
+	artComments := artifact.NewCommentStore(p.dbs.core, time.Now, func(ch artifact.CommentChange) {
 		if artifactSvc != nil {
 			artifactSvc.CommentChanged(ch)
 		}
 	})
-	if err != nil {
-		return err
-	}
-	shares, err := artifact.NewShareBook(filepath.Join(artifactsDir, "shares.json"), time.Now)
-	if err != nil {
-		return err
-	}
 	// The page features of This Mac (OVERSIRE-1007): the documents, the uploads and the reader.
-	pageData, err := artifact.OpenPageData(artifactsDir, time.Now)
+	pageData, err := artifact.NewPageData(p.dbs.core, artifactsDir, time.Now)
 	if err != nil {
 		return err
 	}
@@ -61,11 +54,11 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The asker comes before the artifact service: the link of an artifact asks it who can get a message.
 	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
-	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
+	artifactSvc, err = artifact.NewService(artifact.Deps{DB: p.dbs.core, Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Home:     func() string { _, home := store.Info(); return home },
 		Group:    store,
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
-		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Clock: time.Now, Shares: shares,
+		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Clock: time.Now,
 		Changed:  func() { pageSignals.Changed(webserver.SignalArtifacts) },
 		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
