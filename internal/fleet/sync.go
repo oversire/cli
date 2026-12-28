@@ -206,6 +206,9 @@ func (s *Syncer) pull(ctx context.Context, m GroupMember, cands []candidate) (un
 		}
 		return code, nil
 	})
+	if code == 0 && ctx.Err() == nil {
+		s.store.missed(m.Machine)
+	}
 	return code == statusUnauthorized, err
 }
 

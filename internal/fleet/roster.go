@@ -76,9 +76,10 @@ type Roster struct {
 	key       []byte
 	prev      []byte // the secret before the last rotate, valid until prevUntil
 	prevUntil time.Time
-	rekeying  bool      // this machine rotated and pushes the new secret to the members
-	pushed    string    // the last secret that a push gave to each other member
-	seenSaved time.Time // the last write of group.json by DeviceSeen
+	rekeying  bool           // this machine rotated and pushes the new secret to the members
+	pushed    string         // the last secret that a push gave to each other member
+	seenSaved time.Time      // the last write of group.json by DeviceSeen
+	misses    map[string]int // the pulls with no answer, by machine, since its last sign of life
 
 	revoked chan string
 	changed chan struct{}
@@ -89,7 +90,7 @@ func NewRoster(path string, secrets Secrets, remote Remote, clock func() time.Ti
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Roster{Log: slog.Default(), calls: peerClient{remote: remote}, path: path, secrets: secrets, clock: clock,
+	return &Roster{Log: slog.Default(), calls: peerClient{remote: remote}, path: path, secrets: secrets, clock: clock, misses: map[string]int{},
 		revoked: make(chan string, 64), changed: make(chan struct{}, 1)}
 }
 
@@ -381,12 +382,27 @@ func (s *Roster) Seen(machine string) {
 	if s.g == nil {
 		return
 	}
+	delete(s.misses, machine)
 	now := s.clock().UTC()
 	for i := range s.g.Members {
 		if s.g.Members[i].Machine == machine {
 			s.g.Members[i].LastSeen = &now
 		}
 	}
+}
+
+// missed counts a pull from machine that got no answer.
+func (s *Roster) missed(machine string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.misses[machine]++
+}
+
+// off tells that the last pulls from machine got no answer. One pull can fail on a slow network.
+func (s *Roster) off(machine string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.misses[machine] >= 2
 }
 
 // DeviceSeen sets the LastSeen of a device after a call with its credential. The time moves in steps of one minute.
@@ -401,6 +417,7 @@ func (s *Roster) DeviceSeen(deviceID string) {
 	if i < 0 {
 		return
 	}
+	delete(s.misses, s.g.Devices[i].Machine)
 	now := s.clock().UTC()
 	if last := s.g.Devices[i].LastSeen; last != nil && now.Sub(*last) < seenEvery {
 		return

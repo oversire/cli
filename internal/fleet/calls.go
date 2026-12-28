@@ -22,7 +22,8 @@ type peerClient struct {
 }
 
 // Call calls the /v1 API of the daemon of machine: this machine on loopback with no token, another member with the
-// group token. The caller always gives the time limit in ctx. An answer that is not 2xx gives a *RemoteError.
+// group token. The caller always gives the time limit in ctx. An answer that is not 2xx gives a *RemoteError. A read
+// of a machine that is off gives ErrDown at once, so no page waits for it. A write tries the machine.
 func (s *Roster) Call(ctx context.Context, machine, method, path string, body, out any) error {
 	var base, token string
 	if self := s.Self(); machine == self.Machine {
@@ -31,6 +32,9 @@ func (s *Roster) Call(ctx context.Context, machine, method, path string, body, o
 		var ok bool
 		if base, token, ok = s.MemberEndpoint(machine); !ok {
 			return fmt.Errorf("%s is not in the group.", machine) //nolint:staticcheck // a person reads the text
+		}
+		if method == methodGet && s.off(machine) {
+			return fmt.Errorf("%s %w", machine, ErrDown)
 		}
 	}
 	code, err := s.calls.do(ctx, method, base+path, token, body, out)

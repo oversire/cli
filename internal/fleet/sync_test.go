@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -776,6 +777,45 @@ func bareOrder(t *testing.T, n *node) int {
 	}
 	t.Fatal("no take-home route")
 	return 0
+}
+
+// A read of a machine that is off goes out only after a sign of life. A write always goes out.
+func TestCallOfAMachineThatIsOff(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	var calls atomic.Int32
+	b.netMux.HandleFunc("/v1/x", func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		webserver.WriteJSON(w, http.StatusOK, struct{}{})
+	})
+	goesOut := func(when, method string, want bool) {
+		t.Helper()
+		before := calls.Load()
+		err := a.store.Call(t.Context(), "b", method, "/v1/x", nil, nil)
+		if out := calls.Load() > before; out != want || errors.Is(err, fleet.ErrDown) == want {
+			t.Errorf("%s, %s: goes out %v, %v", when, method, out, err)
+		}
+	}
+	for _, back := range []struct {
+		name string
+		do   func()
+	}{
+		{"b answers a pull", func() { rounds(t.Context(), 1, a) }},
+		{"b calls", func() { a.store.DeviceSeen(b.store.SelfDevice()) }},
+	} {
+		b.down.Store(true)
+		rounds(t.Context(), 1, a)
+		b.down.Store(false)
+		goesOut("one failed pull", http.MethodGet, true)
+		b.down.Store(true)
+		rounds(t.Context(), 1, a)
+		b.down.Store(false)
+		goesOut("two failed pulls", http.MethodGet, false)
+		goesOut("two failed pulls", http.MethodPost, true)
+		back.do()
+		goesOut(back.name, http.MethodGet, true)
+	}
 }
 
 // Two machines rotate the secret within the grace time. Rivals, which did not take the secret of each other, end with

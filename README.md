@@ -877,7 +877,7 @@ The daemon finds the open questions of the agent sessions: forms and permission 
 
 ### Group
 
-The machines of one user form a group. Each member keeps the roster and the group secret. A member that joins gets a group credential for the Tailscale listener. The roster syncs between members each 60 s, and at once after a `poke`. The home member keeps the shared store (see below).
+The machines of one user form a group. Each member keeps the roster and the group secret. A member that joins gets a group credential for the Tailscale listener. The roster syncs between members each 60 s, and at once after a `poke`. The home member keeps the shared store (see below). After two syncs with no answer, the daemon does not read from that member (for example its sessions and questions) until a sync works or the member calls.
 
 Each member writes its CLI version into its own roster entry (`version`). A client compares the versions of the members.
 
