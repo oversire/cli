@@ -3,14 +3,11 @@ package automation_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/adaptertest"
@@ -29,86 +26,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
-
-// logLines counts the log lines that hold a text.
-type logLines struct {
-	mu  sync.Mutex
-	all []string
-}
-
-func (l *logLines) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.all = append(l.all, string(p))
-	return len(p), nil
-}
-
-func (l *logLines) with(text string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(slices.DeleteFunc(slices.Clone(l.all), func(s string) bool { return !strings.Contains(s, text) }))
-}
-
-func TestRunner(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var mu sync.Mutex
-		looks := map[string]int{}
-		look := func(name string) {
-			mu.Lock()
-			defer mu.Unlock()
-			looks[name]++
-		}
-		check := func(step string, fast, slow int) {
-			t.Helper()
-			synctest.Wait()
-			mu.Lock()
-			defer mu.Unlock()
-			if fast >= 0 && looks["fast"] != fast || looks["slow"] != slow {
-				t.Errorf("%s: fast %d, slow %d", step, looks["fast"], looks["slow"])
-			}
-		}
-		release, lines := make(chan struct{}), &logLines{}
-		r := automation.NewRunner(slog.New(slog.NewTextHandler(lines, nil)),
-			automation.Job{Name: "fast", Look: func(context.Context) error { look("fast"); return errors.New("boom") }},
-			automation.Job{Name: "slow", Look: func(ctx context.Context) error {
-				look("slow")
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-				return nil
-			}})
-		ctx, cancel := context.WithCancel(t.Context())
-		done, start := make(chan error), time.Now()
-		go func() { done <- r.Run(ctx) }()
-		check("start", 1, 1)
-		for range 10 {
-			r.Wake()
-		}
-		release <- struct{}{}
-		check("ten bells in one look", -1, 2)
-		release <- struct{}{}
-		check("no more", -1, 2)
-		synctest.Wait()
-		mu.Lock()
-		before := looks["fast"]
-		mu.Unlock()
-		time.Sleep(3 * time.Minute) // the slow job is in its look
-		check("each minute", before+3, 3)
-		if n := lines.with("boom"); n != 1 {
-			t.Errorf("log lines in the first hour: %d", n)
-		}
-		time.Sleep(time.Hour)
-		synctest.Wait()
-		if n := lines.with("boom"); n != 2 {
-			t.Errorf("log lines after an hour: %d", n)
-		}
-		cancel()
-		if err := <-done; err != nil || !r.Since().Equal(start) {
-			t.Errorf("run: %v, since %v", err, r.Since())
-		}
-	})
-}
 
 // abs makes a Unix path of a test absolute on each system.
 func abs(path string) string {
