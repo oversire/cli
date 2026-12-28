@@ -166,7 +166,7 @@ func idle(state string) []vorca.Worktree {
 func start(t *testing.T, l *fakeLister) (*Watcher, *fakeClock, *session.Book, func()) {
 	t.Helper()
 	c := newClock()
-	book := session.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", nil, c.Now)
 	w := NewWatcher(l, book, c)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -273,7 +273,7 @@ func TestErrorHealth(t *testing.T) {
 func TestApplyRecorded(t *testing.T) {
 	cards, terms := recordedPoll(t)
 	c := newClock()
-	book := session.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	if !w.apply(cards, terms) {
 		t.Fatal("the data has working agents")
@@ -335,7 +335,7 @@ func TestApplyRecorded(t *testing.T) {
 
 func TestBlocked(t *testing.T) {
 	c := newClock()
-	book := session.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	w.apply(idle("blocked"), nil)
 	if s, _ := book.Get("t:l"); s.State != session.PhaseWaiting || s.Reason != session.ReasonPermission {
@@ -346,7 +346,7 @@ func TestBlocked(t *testing.T) {
 // The book decides between hook and Orca patches: a newer hook wins, and Orca needs OrcaLag over the last hook.
 func TestBookPrecedence(t *testing.T) {
 	c := newClock()
-	book := session.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	w.apply(idle("working"), nil)
 	c.advance(time.Second)
@@ -378,7 +378,7 @@ func TestStaleMonitoring(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newClock()
-	book := session.NewBook("mbp", "", nil, c.Now)
+	book := session.NewBook("mbp", nil, c.Now)
 	w := NewWatcher(&fakeLister{}, book, c)
 	done, end := session.PhaseDone, session.ReasonTurnEnd
 	book.Apply(session.Patch{ID: "t:l", Source: session.FromHook, At: c.Now(), State: &done, Reason: &end})
@@ -472,7 +472,7 @@ func TestLive(t *testing.T) {
 	if !ok {
 		t.Skip("no Orca CLI")
 	}
-	book := session.NewBook("live", "", nil, nil)
+	book := session.NewBook("live", nil, nil)
 	w := NewWatcher(New(exe, proc.Local{}), book, nil)
 	w.poll(context.Background())
 	if w.Health() != healthOK {

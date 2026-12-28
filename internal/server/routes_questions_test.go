@@ -79,7 +79,7 @@ type askingDaemon struct {
 
 func newAskingDaemon(t *testing.T) *askingDaemon {
 	t.Helper()
-	d := &askingDaemon{book: session.NewBook("mbp", "", nil, func() time.Time { return asked }), screen: &typed{}, log: &appends{}}
+	d := &askingDaemon{book: session.NewBook("mbp", nil, func() time.Time { return asked }), screen: &typed{}, log: &appends{}}
 	d.ch = questions.NewChannel(d.book, d.screen, nil, d.log, func() time.Time { return asked })
 	mux := http.NewServeMux()
 	for _, rt := range server.QuestionRoutes(d.ch) {

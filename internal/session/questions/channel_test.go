@@ -105,6 +105,8 @@ var t0 = time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 
 func ptr[T any](v T) *T { return &v }
 
+func at(seconds int) time.Time { return t0.Add(time.Duration(seconds) * time.Second) }
+
 type rig struct {
 	book   *session.Book
 	screen *fakeScreen
@@ -115,7 +117,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{book: session.NewBook("mbp", "", nil, func() time.Time { return t0 }), screen: &fakeScreen{}, files: &fakeFiles{}, log: &events{}}
+	r := &rig{book: session.NewBook("mbp", nil, func() time.Time { return t0 }), screen: &fakeScreen{}, files: &fakeFiles{}, log: &events{}}
 	r.ch = NewChannel(r.book, r.screen, r.files, r.log, func() time.Time { return t0 })
 	r.ch.Wait = 0
 	return r

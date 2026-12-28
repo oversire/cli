@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
 	"github.com/oversire/cli/internal/session/hooks"
@@ -35,7 +36,7 @@ func newResumeRig(t *testing.T) *resumeRig {
 	set := session.DefaultApprovalSettings()
 	r := &resumeRig{set: &fakeSettings{set}, rows: &fakeRows{}, now: resumeNow,
 		sw: approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))}
-	r.book = session.NewBook("mbp", "", nil, func() time.Time { return r.now })
+	r.book = session.NewBook("mbp", nil, func() time.Time { return r.now })
 	r.res = NewResumer(r.set, r.book, r.sw, r.rows, func() time.Time { return r.now })
 	return r
 }
@@ -552,9 +553,20 @@ func TestFailedReportCancels(t *testing.T) {
 }
 
 func TestResumeSurvivesADaemonRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 	now := resumeNow
-	book := session.NewBook("mbp", path, nil, func() time.Time { return now })
+	kept := func() *session.Book {
+		b := session.NewBook("mbp", nil, func() time.Time { return now })
+		if err := b.Keep(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	book := kept()
 	set := &fakeSettings{session.DefaultApprovalSettings()}
 	rows := &fakeRows{}
 	sw := approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))
@@ -565,10 +577,10 @@ func TestResumeSurvivesADaemonRestart(t *testing.T) {
 		State: &st, Limit: &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: &resets}})
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "StopFailure", "instance": "inst-1"})
 	res.OnHook(hooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: "s1"})
-	if err := book.Save(true); err != nil {
+	if err := book.Save(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
-	book2 := session.NewBook("mbp", path, nil, func() time.Time { return now })
+	book2 := kept()
 	res2 := NewResumer(set, book2, sw, rows, func() time.Time { return now })
 	raw, _ = json.Marshal(map[string]any{"hook_event_name": "LimitPending", "instance": "inst-2", "directory": "/work"})
 	ans := res2.Answer(hooks.Event{Harness: "opencode", Name: "LimitPending", Payload: raw})

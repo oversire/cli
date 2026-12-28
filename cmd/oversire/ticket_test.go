@@ -791,7 +791,7 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
 		t.Fatal(err)
 	}
-	book := session.NewBook("mbp", "", nil, nil)
+	book := session.NewBook("mbp", nil, nil)
 	info := func() notify.DaemonInfo {
 		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract}
 	}

@@ -22,6 +22,7 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/transcript"
@@ -77,6 +78,7 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
 		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
+		session.MoveState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err

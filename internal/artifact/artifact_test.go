@@ -291,7 +291,7 @@ func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{db: newEventDB(t)}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}, now: time.Now}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{db: newEventDB(t)}, changes: &fakeChanges{}, book: session.NewBook("mbp", nil, nil), sender: &fakeSender{}, now: time.Now}
 	e.onChange = func(ch artifact.CommentChange) { e.svc.CommentChanged(ch) }
 	// The daemon drops a row that the event database refuses, so each test fails on such a row.
 	t.Cleanup(func() {

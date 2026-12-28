@@ -85,7 +85,7 @@ func newRunRig(t *testing.T) *runRig {
 	t.Helper()
 	r := &runRig{rig: newRig(t), owns: true, clock: time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)}
 	r.m = &machine{r: r}
-	r.book = session.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), nil, func() time.Time { return r.clock })
+	r.book = session.NewBook("mbp", nil, func() time.Time { return r.clock })
 	r.setRoot("/work/fake")
 	r.daemon()
 	return r
@@ -350,7 +350,7 @@ func TestGroomFollow(t *testing.T) {
 		r := newRunRig(t)
 		_, err := r.runs.Start(t.Context(), "FAKE", groom.Scope{})
 		r.must(err)
-		r.book = session.NewBook("mbp", filepath.Join(t.TempDir(), "s.json"), nil, func() time.Time { return r.clock })
+		r.book = session.NewBook("mbp", nil, func() time.Time { return r.clock })
 		r.daemon()
 		r.pass(time.Minute)
 		if rec := r.review(); rec.State != wire.GroomRunning {

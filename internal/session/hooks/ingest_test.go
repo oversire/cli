@@ -38,7 +38,7 @@ func (h *hints) HintPane(pane string) { h.n.Add(1); h.pane.Store(pane) }
 func newIngest(t *testing.T) (*Ingest, *session.Book, *sink, *hints) {
 	t.Helper()
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	s, h := &sink{}, &hints{}
 	g := NewIngest(book, s).WithHinter(h).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	return g, book, s, h
@@ -254,7 +254,7 @@ func TestIngestGivesPreToolToPaceSink(t *testing.T) {
 
 func TestIngestOpenCodeTurn(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	post := func(raw []byte) {
@@ -321,7 +321,7 @@ func TestIngestOpenCode2Alias(t *testing.T) {
 
 func TestIngestOMPChangesNoSession(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := &rows{}
 	w := NewWatch(func() time.Time { return now }, OMP{})
 	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(func() time.Time { return now })

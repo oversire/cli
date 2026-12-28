@@ -100,7 +100,7 @@ func TestIngestOpenCodeReplayKeepsOrder(t *testing.T) {
 func TestIngestOpenCodeBindRace(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	s := &sink{}
 	g := NewIngest(book, s).WithClock(clock)
 	addOrca(t, book, "P1", "opencode", "", "/work", session.PhaseDone, now)
@@ -150,7 +150,7 @@ func TestIngestOpenCodeBindRace(t *testing.T) {
 func TestIngestOpenCodeHeldExpires(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	g := NewIngest(book, &sink{}).WithClock(clock)
 	addOrca(t, book, "P2", "opencode", "S2", "/svc", session.PhaseWaiting, now)
 	postHook(t, g, paneEnv("P2"), `{"hook_event_name":"UserPromptSubmit","session_id":"S9","prompt":"Fix it"}`)
@@ -182,7 +182,7 @@ func TestIngestOpenCodeHeldExpires(t *testing.T) {
 func TestIngestOpenCodeSpooledCallNotExpired(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	g := NewIngest(book, &sink{}).WithClock(clock)
 	addOrca(t, book, "P2", "opencode", "S2", "/svc", session.PhaseWaiting, now)
 	old := now.Add(-time.Hour)
@@ -211,7 +211,7 @@ func TestIngestOpenCodeSpooledCallNotExpired(t *testing.T) {
 func TestIngestOpenCodeAskIsNotHeld(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	a := &fakeAnswerer{answ: session.HookAnswer{Limited: true}}
 	g := NewIngest(book, nil).WithClock(clock).WithAnswerer(a)
 	addOrca(t, book, "P2", "opencode", "S2", "/svc", session.PhaseWaiting, now)
@@ -249,7 +249,7 @@ func TestIngestOpenCodeNoPaneStaysCLI(t *testing.T) {
 func TestIngestOpenCodeBindMovesID(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	g := NewIngest(book, &sink{}).WithClock(clock)
 	addOrca(t, book, "P1", "opencode", "", "/work", session.PhaseDone, now.Add(-time.Second))
 	addOrca(t, book, "P2", "opencode", "S1", "/svc", session.PhaseWaiting, now.Add(-time.Second))
@@ -275,7 +275,7 @@ func TestIngestOpenCodeBindMovesID(t *testing.T) {
 func TestIngestPaneSessionMakesNoRowAndKeepsOrcaState(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	r := &rows{}
 	w := NewWatch(clock, OpenCode{})
 	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(clock)
