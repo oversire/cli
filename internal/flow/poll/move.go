@@ -7,7 +7,7 @@ import (
 	"github.com/oversire/cli/internal/core/store"
 )
 
-// MoveState copies the docs of the old <data>/mirror.db to db, one time. The old file stays. Without this copy each
+// MoveState copies the docs of the old <data>/mirror.db to db, one time. Without this copy each
 // read after the update would be a first read, with old events again.
 func MoveState(ctx context.Context, data string, db *store.DB) error {
 	return db.ImportOnce(ctx, data, "mirror.db", func(tx *store.Tx) error {

@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/testmap"
@@ -45,11 +46,13 @@ type dataFiles struct {
 	core, telemetry *corestore.DB
 	rows            *usage.Events
 	tickets         *tracker.Store
+	old             *corestore.OldFiles
+	log             *slog.Logger
 }
 
 // openDataFiles first moves an old events.db to the two files. config is the config folder of the daemon.
 func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (_ *dataFiles, err error) {
-	f := &dataFiles{}
+	f := &dataFiles{log: log}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, f.close())
@@ -91,6 +94,11 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	paceState := func(ctx context.Context, data string, db *corestore.DB) error {
 		return pace.MoveState(ctx, data, config, db)
 	}
+	f.old = &corestore.OldFiles{
+		Data: data, DBs: []*corestore.DB{f.core, f.telemetry}, Unused: backup.Unused,
+		Folder: map[string]string{"pace.json": config},
+		Empty:  []string{"automation", "ci", "conduct", "groom", "reviews", "runbooks", "sessions", "worker-sessions"},
+	}
 	// Each module makes its tables and copies its old state before the daemon builds anything.
 	for _, move := range []func(context.Context, string, *corestore.DB) error{
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
@@ -105,7 +113,35 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 	return f, nil
 }
 
-// run does the jobs of the modules until ctx ends. Each day they clear the old private text of both files.
+// moveOld moves the copied old files to <data>/old. The last backup must have their content.
+func (f *dataFiles) moveOld(ctx context.Context, b backup.Status, now time.Time) {
+	moved, unsaved, err := f.old.Move(ctx, now, b.LastGood)
+	if moved.Files > 0 {
+		f.log.Info("old files: moved to the folder old", "files", moved.Files, "bytes", moved.Bytes)
+	}
+	if unsaved > 0 {
+		reason := "no good backup after the copy"
+		if b.Folder == "" {
+			reason = "no backup folder is set"
+		}
+		f.log.Info("old files: not moved", "files", unsaved, "reason", reason)
+	}
+	if err != nil {
+		f.log.Warn("old files: move", "err", err)
+	}
+}
+
+// deleteOld removes the files that are in <data>/old for 14 days.
+func (f *dataFiles) deleteOld(ctx context.Context, now time.Time) error {
+	gone, err := f.old.Delete(ctx, now)
+	if gone.Files > 0 {
+		f.log.Info("old files: deleted", "files", gone.Files, "bytes", gone.Bytes)
+	}
+	return err
+}
+
+// run does the jobs of the modules until ctx ends. Each day they clear the old private text of both databases, and
+// delete the files of <data>/old.
 func (f *dataFiles) run(ctx context.Context, modules ...app.Module) error {
 	daily := func(run func(context.Context) error) []app.Job {
 		return []app.Job{{Name: "prune", Every: 24 * time.Hour, Run: run}}
@@ -118,7 +154,8 @@ func (f *dataFiles) run(ctx context.Context, modules ...app.Module) error {
 		app.Module{Name: "telemetry", Jobs: daily(func(ctx context.Context) error {
 			_, err := f.rows.Usage().Prune(ctx, time.Now())
 			return err
-		})})...)
+		})},
+		app.Module{Name: "old", Jobs: daily(func(ctx context.Context) error { return f.deleteOld(ctx, time.Now()) })})...)
 }
 
 func (f *dataFiles) close() error {

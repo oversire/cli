@@ -63,7 +63,7 @@ type fileState struct {
 	ModTime time.Time `json:"modTime"`
 }
 
-// MoveState copies <data>/usage-state.json to telemetry.db, one time. The old file stays. A damaged file gives an
+// MoveState copies <data>/usage-state.json to telemetry.db, one time. A damaged file gives an
 // error one time and no state: the capture reads the transcripts again, and the row ids drop the repeats.
 func MoveState(ctx context.Context, data string, telemetry *store.DB) error {
 	var damaged error

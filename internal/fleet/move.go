@@ -19,8 +19,8 @@ const (
 	cloudKind, cloudID = "fleet.cloudsync", "cloud-sync"
 
 	oldStore = "store.db"
-	// metaOldHead is the head of store.db at the last time that its records came here.
-	metaOldHead = "old_head"
+	// metaOldHead is the highest head of a store.db that came here, and metaOldAt the time of the last read of one.
+	metaOldHead, metaOldAt = "old_head", "old_at"
 
 	recordTables = `
 		CREATE TABLE fleet_ops (seq INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, id TEXT NOT NULL,
@@ -49,8 +49,8 @@ func MoveState(ctx context.Context, data string, db *store.DB) error {
 	return nil
 }
 
-// moveRecords copies store.db one time. An older daemon after a downgrade writes there again, so each later start
-// takes the records that are new in it.
+// moveRecords copies store.db one time. An older daemon after a downgrade writes there again, or makes a new one when
+// the file went to <data>/old. So each later start takes the records that are new in it.
 func moveRecords(ctx context.Context, data string, db *store.DB) error {
 	first := false
 	err := db.ImportOnce(ctx, data, oldStore, func(tx *store.Tx) error {
@@ -67,8 +67,8 @@ func moveRecords(ctx context.Context, data string, db *store.DB) error {
 	return db.Import(ctx, file, takeStore)
 }
 
-// takeStore takes what old (the attached store.db) has after the last time. A log with no write gets all rows with
-// their seqs, because cloud-sync.json and other machines hold seqs. Else the newer clock wins, as in Apply.
+// takeStore takes what old (the attached store.db) has new. A log with no write gets all rows with their seqs, because
+// cloud-sync.json and other machines hold seqs. Else the newer clock wins, as in Apply.
 func takeStore(tx *store.Tx) error {
 	ctx := tx.Context()
 	var tables int
@@ -83,8 +83,15 @@ func takeStore(tx *store.Tx) error {
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(value), 0) FROM old.store_meta WHERE key = 'head'").Scan(&head); err != nil {
 		return err
 	}
+	if head == 0 {
+		return nil
+	}
 	taken, err := meta(ctx, tx, metaOldHead)
-	if err != nil || head <= taken {
+	if err != nil {
+		return err
+	}
+	since, err := meta(ctx, tx, metaOldAt)
+	if err != nil {
 		return err
 	}
 	var written bool
@@ -92,14 +99,15 @@ func takeStore(tx *store.Tx) error {
 		return err
 	}
 	if written {
-		err = mergeStore(tx, taken)
+		err = mergeStore(tx, taken, since)
 	} else {
 		err = copyStore(tx)
 	}
 	if err != nil {
 		return err
 	}
-	return setMeta(ctx, tx, metaOldHead, head)
+	return errors.Join(setMeta(ctx, tx, metaOldHead, max(head, taken)),
+		setMeta(ctx, tx, metaOldAt, int(time.Now().UnixMilli())))
 }
 
 func copyStore(tx *store.Tx) error {
@@ -118,10 +126,11 @@ func copyStore(tx *store.Tx) error {
 	return nil
 }
 
-// mergeStore applies the records of old with a seq after after.
-func mergeStore(tx *store.Tx, after int) error {
+// mergeStore applies the records of old with a seq after after, or with a write at since or later: the seqs of a new
+// store.db start at 1 again. A since of 0 gives no record by its time.
+func mergeStore(tx *store.Tx, after, since int) error {
 	rows, err := tx.QueryContext(tx.Context(), `SELECT collection, id, hlc, device, op, record, schema FROM old.records
-		WHERE seq > ? ORDER BY seq`, after)
+		WHERE seq > ?1 OR (?2 > 0 AND at >= ?2) ORDER BY seq`, after, since)
 	if err != nil {
 		return err
 	}

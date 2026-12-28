@@ -55,7 +55,12 @@ func MoveState(ctx context.Context, data string, db *store.DB) error {
 			return err
 		}
 	}
-	return nil
+	// No program reads adopted.json. Its mark alone lets it go to <data>/old.
+	err = db.CopyOnce(ctx, data, "adopted.json", func(*store.Tx, []byte) error { return nil })
+	if _, unread := errors.AsType[*fs.PathError](err); unread {
+		return nil
+	}
+	return err
 }
 
 // Load reads the memory of a job into v. With no memory, v stays. A memory that does not read is an error: the job
