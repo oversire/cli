@@ -79,7 +79,7 @@ func (w *ItemWrites) Actions() []app.Action {
 	closeSub.Kind, closeSub.HumanOnly = app.ActionOutward, true
 	markRead := spec("item.markRead", "Mark as read", "item read", "Clears the unread mark of an item.", w.markRead)
 	markRead.HumanOnly = true
-	return []app.Action{
+	return append([]app.Action{
 		spec("item.setStatus", "Set status", "item status", "Sets the status of an item. Give the status name or id, "+
 			"or a category word: todo, progress, review, blocked or done. A parent with open sub-items does not close without `force`.", w.setStatus,
 			required("status", app.ArgString, "The status name, for example In Progress."),
@@ -132,7 +132,7 @@ func (w *ItemWrites) Actions() []app.Action {
 			"Adds the item to Favorites, or removes it. Favorites show first in each list.", w.favorite,
 			arg("on", app.ArgBool, "False removes the item from Favorites. Default true.")),
 		markRead,
-	}
+	}, w.unsentActions(key)...)
 }
 
 // filesArg is the arg of item.attach for files whose bytes the home has.
@@ -152,7 +152,14 @@ func (b *Board) whole(id string, run itemRun) itemRun {
 			sum := sha256.Sum256(raw)
 			once = hex.EncodeToString(sum[:])
 		}
-		return b.Finish(ctx, once, func(ctx context.Context) (app.Answer, error) { return run(vendors.WithUser(ctx), c) })
+		return b.Finish(ctx, once, func(ctx context.Context) (app.Answer, error) {
+			cm := &command{}
+			a, err := run(context.WithValue(vendors.WithUser(ctx), commandKey{}, cm), c)
+			if err == nil && cm.note != "" {
+				a.Summary = cm.note
+			}
+			return a, err
+		})
 	}
 }
 
@@ -220,10 +227,21 @@ func (w *write) stateRow(to source.StatusOption, why source.Cause) *event.Draft 
 	return w.row("item.state_changed", summary, payload)
 }
 
+// send writes one change of the item of the write.
+func (w *write) send(ctx context.Context, c change) error {
+	c.Op.Item, c.Who = w.ref(), w.who
+	_, err := w.b.send(ctx, w.t, &c)
+	return err
+}
+
+func (w *write) update(ctx context.Context, patch source.ItemPatch) error {
+	return w.send(ctx, change{Op: source.Op{Patch: &patch}})
+}
+
 // kept follows a write to the item: it shows the change, writes the row, and reads the project again with the actor of
-// the change.
+// the change. A change that is not at the tracker shows from the list.
 func (w *write) kept(ctx context.Context, verb string, row *event.Draft, change func(*source.Item)) {
-	if change != nil {
+	if change != nil && !held(ctx) {
 		w.b.Show(w.project(), w.item.Item.ID, change)
 	}
 	w.b.Wrote(ctx, w.who, verb, row, vendors.VendorRefresh{Projects: []session.ProjectRef{w.project()},
@@ -238,7 +256,8 @@ func mark(who event.Actor, id, status string) vendors.VendorMark {
 // setState writes the status of one item with t, then shows it and keeps its mark. follow is that of Atomic. The
 // caller reads the project at the end.
 func (w *write) setState(ctx context.Context, t source.Tracker, follow func(func()), ref session.ItemRef, statusID, marked string) error {
-	if err := t.Update(ctx, ref, source.ItemPatch{Status: &statusID}); err != nil {
+	held, err := w.b.send(ctx, t, &change{Who: w.who, Marked: marked, Op: source.Op{Item: ref, Patch: &source.ItemPatch{Status: &statusID}}})
+	if err != nil || held {
 		return err
 	}
 	follow(func() {
@@ -269,7 +288,7 @@ func (b *Board) SetStatus(ctx context.Context, who event.Actor, i Item, to sourc
 
 // SetStatusFor is SetStatus with a cause.
 func (b *Board) SetStatusFor(ctx context.Context, who event.Actor, i Item, to source.StatusOption, subItems bool, why source.Cause) error {
-	ctx = b.caller(ctx, who)
+	ctx = withCommand(b.caller(ctx, who))
 	w, err := b.write(ctx, who, i)
 	if err != nil {
 		return err
@@ -367,7 +386,7 @@ func (w *ItemWrites) setPriority(ctx context.Context, c app.Call) (app.Answer, e
 		return app.Answer{}, app.NotAllowed("%s has no priority %s. It has: %s.", wr.s.Summary.Identifier, in.Priority, optionNames(source.Priorities))
 	}
 	patch := source.ItemPatch{Priority: &o.ID}
-	if err := wr.t.Update(ctx, wr.ref(), patch); err != nil {
+	if err := wr.update(ctx, patch); err != nil {
 		return app.Answer{}, err
 	}
 	wr.kept(ctx, "", nil, patched(patch))
@@ -426,7 +445,7 @@ func (w *ItemWrites) setLabels(ctx context.Context, c app.Call) (app.Answer, err
 	case in.Labels != nil && some:
 		return app.Answer{}, app.NotAllowed("Give labels, or add and remove, not both.")
 	}
-	all, err := lm.Labels(ctx, wr.project())
+	all, err := wr.labels(ctx, lm)
 	if err != nil {
 		return app.Answer{}, err
 	}
@@ -434,14 +453,9 @@ func (w *ItemWrites) setLabels(ctx context.Context, c app.Call) (app.Answer, err
 	if err != nil {
 		return app.Answer{}, err
 	}
-	if err := wr.t.Update(ctx, wr.ref(), source.ItemPatch{Labels: target}); err != nil {
+	names := labelNames(all, target)
+	if err := wr.send(ctx, change{Op: source.Op{Patch: &source.ItemPatch{Labels: target}}, Labels: names}); err != nil {
 		return app.Answer{}, err
-	}
-	names := []string{}
-	for _, id := range target {
-		if l, ok := findOption(all, id); ok {
-			names = append(names, l.Name)
-		}
 	}
 	wr.kept(ctx, "", nil, func(i *source.Item) { i.Labels = names })
 	summary := wr.key() + " has no labels."
@@ -472,7 +486,7 @@ func (w *write) wantedLabels(ctx context.Context, lm source.LabelManager, all []
 	if err != nil {
 		return nil, err
 	}
-	current, err := lm.ItemLabelIDs(ctx, w.ref())
+	current, err := w.labelIDs(ctx, lm)
 	if err != nil {
 		return nil, err
 	}
@@ -489,6 +503,69 @@ func (w *write) wantedLabels(ctx context.Context, lm source.LabelManager, all []
 		}
 	}
 	return slices.DeleteFunc(target, func(id string) bool { return slices.Contains(remove, id) }), nil
+}
+
+// labels gives the labels of the project of the item.
+func (w *write) labels(ctx context.Context, lm source.LabelManager) ([]source.StatusOption, error) {
+	read := func(ctx context.Context) ([]source.StatusOption, error) { return lm.Labels(ctx, w.project()) }
+	return lastList(ctx, w.b, "labels/"+w.project().StoreKey(), read)
+}
+
+// labelIDs gives the labels of the item: those of a change that waits, else those at the tracker.
+func (w *write) labelIDs(ctx context.Context, lm source.LabelManager) ([]string, error) {
+	waiting := w.b.o.Outbox.of(itemKey(w.project(), w.item.Item.ID))
+	for _, c := range slices.Backward(waiting) {
+		if p := c.Op.Patch; !c.Refused && p != nil && p.Labels != nil {
+			return p.Labels, nil
+		}
+	}
+	return lm.ItemLabelIDs(ctx, w.ref())
+}
+
+func labelNames(all []source.StatusOption, ids []string) []string {
+	names := []string{}
+	for _, id := range ids {
+		if l, ok := findOption(all, id); ok {
+			names = append(names, l.Name)
+		}
+	}
+	return names
+}
+
+// named is a patch as a change, with the names that the last lists of the tracker give.
+func (w *write) named(p source.ItemPatch) change {
+	c := change{Op: source.Op{Patch: &p}}
+	w.b.mu.Lock()
+	labels, _ := w.b.lists["labels/"+w.project().StoreKey()].([]source.StatusOption)
+	members, _ := w.b.lists[w.memberList()].([]vendors.PersonDetail)
+	w.b.mu.Unlock()
+	c.Labels = slices.Clone(p.Labels) // an empty list stays one
+	for n, id := range p.Labels {
+		if l, ok := findOption(labels, id); ok {
+			c.Labels[n] = l.Name
+		}
+	}
+	c.Assignees = w.personNames(members, p.Assignees)
+	return c
+}
+
+func (w *write) memberList() string {
+	a := w.project().Account
+	return "members/" + a.Provider + ":" + a.ID
+}
+
+// personNames gives the name of each person, else the id. A nil list stays nil, and an empty one empty.
+func (w *write) personNames(members []vendors.PersonDetail, ids []string) []string {
+	names := slices.Clone(ids)
+	for n, id := range ids {
+		switch at := slices.IndexFunc(members, func(m vendors.PersonDetail) bool { return m.ID == id }); {
+		case at >= 0:
+			names[n] = members[at].Name
+		case id == w.s.MeID && w.s.Me != "":
+			names[n] = w.s.Me
+		}
+	}
+	return names
 }
 
 // labelSet gives the id of each label one time.
@@ -684,7 +761,7 @@ func (w *ItemWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 		return app.Answer{}, err
 	}
 	if !emptyPatch(patch) {
-		if err := wr.t.Update(ctx, wr.ref(), patch); err != nil {
+		if err := wr.send(ctx, wr.named(patch)); err != nil {
 			return app.Answer{}, err
 		}
 	}
@@ -720,7 +797,7 @@ func (w *ItemWrites) edit(ctx context.Context, c app.Call) (app.Answer, error) {
 	if emptyPatch(patch) {
 		return app.Answer{}, app.NotAllowed("Give a title, a body, a start, a due day or an estimate.")
 	}
-	if err := wr.t.Update(ctx, wr.ref(), patch); err != nil {
+	if err := wr.update(ctx, patch); err != nil {
 		return app.Answer{}, err
 	}
 	wr.kept(ctx, "edit", wr.editRow(patch), patched(patch))
@@ -761,7 +838,7 @@ func (w *ItemWrites) comment(ctx context.Context, c app.Call) (app.Answer, error
 	if in.Body == "" {
 		return app.Answer{}, app.NotAllowed("The comment is empty.")
 	}
-	if err := wr.t.Comment(ctx, wr.ref(), in.Body); err != nil {
+	if err := wr.send(ctx, change{Op: source.Op{Comment: &in.Body}}); err != nil {
 		return app.Answer{}, err
 	}
 	wr.kept(ctx, "", nil, nil) // the read writes the row
@@ -770,11 +847,10 @@ func (w *ItemWrites) comment(ctx context.Context, c app.Call) (app.Answer, error
 
 // assignMeTo adds the developer to the assignees.
 func (w *write) assignMeTo(ctx context.Context) error {
-	sa, err := Need[source.SelfAssigner](w.b, w.t, "assign to me")
-	if err != nil {
+	if _, err := Need[source.SelfAssigner](w.b, w.t, "assign to me"); err != nil {
 		return err
 	}
-	return sa.AssignMe(ctx, w.ref())
+	return w.send(ctx, change{Op: source.Op{AssignMe: true}})
 }
 
 func (w *ItemWrites) assignMe(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -806,7 +882,7 @@ func (w *ItemWrites) assign(ctx context.Context, c app.Call) (app.Answer, error)
 	}
 	var members []vendors.PersonDetail
 	if ml, ok := wr.t.(source.MemberLister); ok {
-		if members, err = ml.Members(ctx); err != nil {
+		if members, err = lastList(ctx, w.b, wr.memberList(), ml.Members); err != nil {
 			return app.Answer{}, err
 		}
 	}
@@ -830,7 +906,8 @@ func (w *ItemWrites) assign(ctx context.Context, c app.Call) (app.Answer, error)
 			ids = append(ids, id)
 		}
 	}
-	if err := wr.t.Update(ctx, wr.ref(), source.ItemPatch{Assignees: ids}); err != nil {
+	to := change{Op: source.Op{Patch: &source.ItemPatch{Assignees: ids}}, Assignees: wr.personNames(members, ids)}
+	if err := wr.send(ctx, to); err != nil {
 		return app.Answer{}, err
 	}
 	wr.kept(ctx, "", nil, nil)
@@ -912,7 +989,8 @@ func (w *ItemWrites) closeSubItems(ctx context.Context, c app.Call) (app.Answer,
 				failed++
 				continue
 			}
-			if err := t.Comment(ctx, ref, "OverSire closed this sub-item with its parent "+wr.key()+"."); err != nil {
+			text := "OverSire closed this sub-item with its parent " + wr.key() + "."
+			if _, err := w.b.send(ctx, t, &change{Who: wr.who, Op: source.Op{Item: ref, Comment: &text}}); err != nil {
 				w.b.o.Log.Warn("work: no comment on a closed sub-item", "item", ref.Key, "err", err) //nolint:sloglint // the line stays as it was
 			}
 		}

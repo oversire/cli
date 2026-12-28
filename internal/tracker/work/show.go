@@ -1,7 +1,6 @@
 package work
 
 import (
-	"maps"
 	"slices"
 	"time"
 
@@ -24,22 +23,7 @@ func after(s source.ProjectSnapshot, at time.Time) bool { return s.FetchedAt.Aft
 
 // Show keeps a finished write of one item in view until a read has it.
 func (b *Board) Show(p session.ProjectRef, itemID string, change func(*source.Item)) {
-	b.keep(p, after, func(s *source.ProjectSnapshot) {
-		for n := range s.Items {
-			if i := &s.Items[n]; i.ID == itemID {
-				i.Fields = maps.Clone(i.Fields)
-				change(i)
-			}
-		}
-		// The index holds the items past the limit. The guard of a parent counts them.
-		for n, x := range s.Index {
-			if x.ID == itemID {
-				i := source.Item{ID: x.ID, ParentID: x.ParentID, StatusOptionID: x.StateID, Fields: map[string]string{}}
-				change(&i)
-				s.Index[n].ParentID, s.Index[n].StateID = i.ParentID, i.StatusOptionID
-			}
-		}
-	})
+	b.keep(p, after, func(s *source.ProjectSnapshot) { changeItem(s, itemID, change) })
 }
 
 // ShowItem shows a made item until a read has it.
