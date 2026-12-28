@@ -13,9 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/internal/tracker/work"
-
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
@@ -26,28 +24,28 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // groomTracker is the fake groomTracker with the intake writes of a real one. It records each write.
 type groomTracker struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	keys    map[string]string // id → key
-	notes   map[string][]provider.Comment
+	notes   map[string][]source.Comment
 	bodies  map[string]string // of the intake items
 	parents map[string]string
 	writes  []string
 	fail    map[string]string // "comment FAKE-2" → "before" or "after" the write
-	wrote   func(wire.ItemRef)
+	wrote   func(vendors.ItemRef)
 }
 
 func intakeID(id string) bool { return strings.HasPrefix(id, "w") }
 
 // write runs one write. A failure "before" writes nothing. A failure "after" is a lost answer.
-func (t *groomTracker) write(ref wire.ItemRef, what, detail string, run func() error) error {
+func (t *groomTracker) write(ref vendors.ItemRef, what, detail string, run func() error) error {
 	name := what + " " + t.keys[ref.ID]
 	fail := t.fail[name]
 	if fail == "before" {
@@ -64,7 +62,7 @@ func (t *groomTracker) write(ref wire.ItemRef, what, detail string, run func() e
 	return nil
 }
 
-func (t *groomTracker) Update(ctx context.Context, ref wire.ItemRef, p wire.ItemPatch) error {
+func (t *groomTracker) Update(ctx context.Context, ref vendors.ItemRef, p source.ItemPatch) error {
 	what, detail := "update", ""
 	switch {
 	case p.Status != nil:
@@ -77,25 +75,25 @@ func (t *groomTracker) Update(ctx context.Context, ref wire.ItemRef, p wire.Item
 	return t.write(ref, what, detail, func() error { return t.FakeTracker.Update(ctx, ref, p) })
 }
 
-func (t *groomTracker) Comment(ctx context.Context, ref wire.ItemRef, text string) error {
+func (t *groomTracker) Comment(ctx context.Context, ref vendors.ItemRef, text string) error {
 	first, _, _ := strings.Cut(text, "\n")
 	return t.write(ref, "comment", first, func() error {
 		if !intakeID(ref.ID) {
 			return t.FakeTracker.Comment(ctx, ref, text)
 		}
-		t.notes[ref.ID] = append(t.notes[ref.ID], provider.Comment{Body: text})
+		t.notes[ref.ID] = append(t.notes[ref.ID], source.Comment{Body: text})
 		return nil
 	})
 }
 
-func (t *groomTracker) Comments(ctx context.Context, ref wire.ItemRef) ([]provider.Comment, error) {
+func (t *groomTracker) Comments(ctx context.Context, ref vendors.ItemRef) ([]source.Comment, error) {
 	if intakeID(ref.ID) {
 		return t.notes[ref.ID], nil
 	}
 	return t.FakeTracker.Comments(ctx, ref)
 }
 
-func (t *groomTracker) Relate(ctx context.Context, ref wire.ItemRef, p wire.RelationPatch) error {
+func (t *groomTracker) Relate(ctx context.Context, ref vendors.ItemRef, p source.RelationPatch) error {
 	what, list := "relate", p.Add
 	if len(p.Remove) > 0 {
 		what, list = "unrelate", p.Remove
@@ -103,8 +101,8 @@ func (t *groomTracker) Relate(ctx context.Context, ref wire.ItemRef, p wire.Rela
 	return t.write(ref, what, fmt.Sprintf("%s %s", list[0].Kind, t.keys[list[0].Item.ID]), func() error { return t.FakeTracker.Relate(ctx, ref, p) })
 }
 
-func (t *groomTracker) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem, a provider.IntakeAction) error {
-	ref := wire.ItemRef{Project: p, ID: i.WorkItemID}
+func (t *groomTracker) Triage(ctx context.Context, p vendors.ProjectRef, i source.IntakeItem, a source.IntakeAction) error {
+	ref := vendors.ItemRef{Project: p, ID: i.WorkItemID}
 	return t.write(ref, "triage", string(a.Kind), func() error {
 		if a.Kind != "update" {
 			return t.FakeTracker.Triage(ctx, p, i, a)
@@ -118,20 +116,20 @@ func (t *groomTracker) Triage(ctx context.Context, p wire.ProjectRef, i provider
 		if len(a.Relations) == 0 {
 			return nil
 		}
-		return t.FakeTracker.Relate(ctx, ref, wire.RelationPatch{Add: a.Relations})
+		return t.FakeTracker.Relate(ctx, ref, source.RelationPatch{Add: a.Relations})
 	})
 }
 
-func (t *groomTracker) IntakeDetail(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem) (provider.IntakeDetail, error) {
+func (t *groomTracker) IntakeDetail(ctx context.Context, p vendors.ProjectRef, i source.IntakeItem) (source.IntakeDetail, error) {
 	if body, ok := t.bodies[i.WorkItemID]; ok {
-		return provider.IntakeDetail{Body: body}, nil
+		return source.IntakeDetail{Body: body}, nil
 	}
 	return t.FakeTracker.IntakeDetail(ctx, p, i)
 }
 
-type groomVendors struct{ p provider.Provider }
+type groomVendors struct{ p vendors.Adapter }
 
-func (v groomVendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (v groomVendors) Provider(context.Context, vendors.AccountID) (vendors.Adapter, error) {
 	return v.p, nil
 }
 func (groomVendors) Name(string) string          { return "Fake" }
@@ -139,18 +137,18 @@ func (groomVendors) Emitted(string, string) bool { return false }
 
 type noRows struct{}
 
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
-type groomRows struct{ got []wire.EventDraft }
+type groomRows struct{ got []event.Draft }
 
-func (r *groomRows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, error) {
+func (r *groomRows) Append(_ context.Context, ds []event.Draft) ([]event.Record, error) {
 	r.got = append(r.got, ds...)
 	return nil, nil
 }
 
 func groomDevice() string { return "mbp" }
 
-var groomPerson = event.Actor{Type: wire.ActorHuman}
+var groomPerson = event.Actor{Type: event.ActorHuman}
 
 const groomBlock = "OverSire block ▾ (OverSire updates this part)\nAgent: claude\nOverSire block ▴"
 
@@ -158,9 +156,9 @@ const groomBlock = "OverSire block ▾ (OverSire updates this part)\nAgent: clau
 type groomRig struct {
 	t        *testing.T
 	f        *groomTracker
-	p        provider.Project
-	items    map[string]wire.ItemRef // by key
-	statuses []provider.StatusOption
+	p        source.Project
+	items    map[string]vendors.ItemRef // by key
+	statuses []source.StatusOption
 	docs     *poll.Book
 	board    *work.Board
 	rows     *groomRows
@@ -178,14 +176,14 @@ type groomRig struct {
 func newGroomRig(t *testing.T) *groomRig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &groomRig{t: t, rows: &groomRows{}, items: map[string]wire.ItemRef{},
+	r := &groomRig{t: t, rows: &groomRows{}, items: map[string]vendors.ItemRef{},
 		now: time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC),
-		statuses: []provider.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}, {ID: "doing", Name: "In Progress", Group: "started"},
+		statuses: []source.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}, {ID: "doing", Name: "In Progress", Group: "started"},
 			{ID: "done", Name: "Done", Group: "completed"}, {ID: "dropped", Name: "Cancelled", Group: "cancelled"}},
-		f: &groomTracker{FakeTracker: providertest.NewFakeTracker(), keys: map[string]string{}, notes: map[string][]provider.Comment{},
+		f: &groomTracker{FakeTracker: adaptertest.NewFakeTracker(), keys: map[string]string{}, notes: map[string][]source.Comment{},
 			bodies: map[string]string{}, parents: map[string]string{}, fail: map[string]string{}}}
 	ctx := t.Context()
-	r.f.wrote = func(ref wire.ItemRef) {
+	r.f.wrote = func(ref vendors.ItemRef) {
 		// The clock of the daemon follows the tracker.
 		if i, err := r.f.Item(ctx, ref); err == nil {
 			r.now = i.UpdatedAt
@@ -200,10 +198,10 @@ func newGroomRig(t *testing.T) *groomRig {
 		r.keep(i.Ref(r.p.Ref))
 	}
 	two, body := r.items["FAKE-2"], "old two\n\n"+groomBlock
-	r.must(r.f.FakeTracker.Update(ctx, two, wire.ItemPatch{BodyMarkdown: &body}))
+	r.must(r.f.FakeTracker.Update(ctx, two, source.ItemPatch{BodyMarkdown: &body}))
 	r.create("Three", "old three", "")
 	for _, title := range []string{"Four", "Six"} {
-		ref, _, err := r.f.CreateIntake(ctx, r.p.Ref, provider.ItemDraft{Title: title, BodyMarkdown: "old " + title})
+		ref, _, err := r.f.CreateIntake(ctx, r.p.Ref, source.ItemDraft{Title: title, BodyMarkdown: "old " + title})
 		r.must(err)
 		r.keep(ref)
 	}
@@ -220,10 +218,10 @@ func newGroomRig(t *testing.T) *groomRig {
 	r.docs = poll.NewBook(poll.BookConfig{DB: m})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: groomVendors{r.f}, Settings: set, Rows: r.writer, Store: oplog, Machine: groomDevice, Now: clock,
-		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
-			return wire.VendorRefreshAnswer{}, nil
+		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
+			return vendors.VendorRefreshAnswer{}, nil
 		}})
-	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", groomDevice), time.Now)
+	r.reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", groomDevice), time.Now)
 	r.g = groom.New(r.board, groom.NewJournal(r.db, clock), r.reviews)
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.g.Actions()...)
@@ -238,13 +236,13 @@ func (r *groomRig) must(err error) {
 	}
 }
 
-func (r *groomRig) keep(ref wire.ItemRef) {
+func (r *groomRig) keep(ref vendors.ItemRef) {
 	r.items[ref.Key], r.f.keys[ref.ID] = ref, ref.Key
 }
 
-func (r *groomRig) create(title, body, parent string) wire.ItemRef {
+func (r *groomRig) create(title, body, parent string) vendors.ItemRef {
 	r.t.Helper()
-	ref, err := r.f.Create(r.t.Context(), r.p.Ref, provider.ItemDraft{Title: title, BodyMarkdown: body, Parent: parent})
+	ref, err := r.f.Create(r.t.Context(), r.p.Ref, source.ItemDraft{Title: title, BodyMarkdown: body, Parent: parent})
 	r.must(err)
 	r.keep(ref)
 	return ref
@@ -265,11 +263,11 @@ func (r *groomRig) publish() {
 	r.must(err)
 	r.reads++
 	r.must(r.docs.PutProject(ctx, source.TrackerRead{Summary: r.p, StatusOptions: r.statuses, Items: items,
-		Intake: append([]provider.IntakeItem{}, intake...), FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
+		Intake: append([]source.IntakeItem{}, intake...), FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
 	r.board.Changed()
 }
 
-func (r *groomRig) item(key string) provider.Item {
+func (r *groomRig) item(key string) source.Item {
 	r.t.Helper()
 	i, err := r.f.Item(r.t.Context(), r.items[key])
 	r.must(err)
@@ -301,7 +299,7 @@ func (r *groomRig) relations(key string) string {
 
 func (r *groomRig) run(id, args string, into any) error {
 	r.t.Helper()
-	a, err := r.acts.Run(r.t.Context(), id, webserver.Call{Who: event.Actor{Type: wire.ActorHuman, Via: "web"}, Args: []byte(args)})
+	a, err := r.acts.Run(r.t.Context(), id, webserver.Call{Who: event.Actor{Type: event.ActorHuman, Via: "web"}, Args: []byte(args)})
 	if err != nil {
 		return err
 	}
@@ -379,7 +377,7 @@ func TestGroom(t *testing.T) {
 					t.Error(comments[0].Body)
 				}
 				d := r.rows.got[0]
-				if d.ActorType != wire.ActorAgent || d.Actor != "groom" || d.Via != "web" || d.Project != "fake" ||
+				if d.ActorType != event.ActorAgent || d.Actor != "groom" || d.Via != "web" || d.Project != "fake" ||
 					string(d.Payload) != `{"evidence":["commit a1","PR 2"],"kind":"done"}` {
 					t.Errorf("%+v %s", d, d.Payload)
 				}
@@ -444,7 +442,7 @@ func TestGroom(t *testing.T) {
 			clear(r.f.fail)
 			list, err := r.f.Intake(r.t.Context(), r.p.Ref)
 			r.must(err)
-			r.must(r.f.FakeTracker.Triage(r.t.Context(), r.p.Ref, list[0], provider.IntakeAction{Kind: "accept"}))
+			r.must(r.f.FakeTracker.Triage(r.t.Context(), r.p.Ref, list[0], source.IntakeAction{Kind: "accept"}))
 			r.publish()
 		}, lines: decline, more: `,"begin":false,"intake":{"FAKE-4":{"id":"in5","workItemId":"w4","name":"Four"}}`,
 			writes: []string{"comment FAKE-4 Done: r"}, rows: []string{"FAKE-4: Done: r"}},
@@ -506,7 +504,7 @@ func TestGroom(t *testing.T) {
 			if !maps.Equal(out.Outcome.Failed, tc.failed) || !slices.Equal(out.Outcome.Vague, tc.vague) {
 				t.Errorf("outcome: %+v", out.Outcome)
 			}
-			if got := r.events(wire.KindGroomApplied); !slices.Equal(got, tc.rows) || len(out.Outcome.Written) != len(tc.rows) {
+			if got := r.events(groom.KindGroomApplied); !slices.Equal(got, tc.rows) || len(out.Outcome.Written) != len(tc.rows) {
 				t.Errorf("rows: %q, written: %q", got, out.Outcome.Written)
 			}
 			if tc.check != nil {
@@ -543,7 +541,7 @@ func TestUndo(t *testing.T) {
 				if len(comments) != 2 || comments[1].Body != "Groom undone." {
 					t.Error(comments)
 				}
-				if got := r.events(wire.KindGroomUndone); !slices.Equal(got, []string{": Groom of FAKE undone: 4 put back, 0 left"}) {
+				if got := r.events(groom.KindGroomUndone); !slices.Equal(got, []string{": Groom of FAKE undone: 4 put back, 0 left"}) {
 					t.Error(got)
 				}
 			}},
@@ -551,9 +549,9 @@ func TestUndo(t *testing.T) {
 			r.apply(done+","+groomLine("obsolete", "FAKE-3", ""), "")
 			ctx, title := r.t.Context(), "later"
 			for range 130 { // each change of the fake takes one second
-				r.must(r.f.FakeTracker.Update(ctx, r.items["FAKE-1"], wire.ItemPatch{Title: &title}))
+				r.must(r.f.FakeTracker.Update(ctx, r.items["FAKE-1"], source.ItemPatch{Title: &title}))
 			}
-			r.must(r.f.FakeTracker.Update(ctx, r.items["FAKE-2"], wire.ItemPatch{Title: &title}))
+			r.must(r.f.FakeTracker.Update(ctx, r.items["FAKE-2"], source.ItemPatch{Title: &title}))
 			var last []groom.Last
 			r.must(r.run("groom.last", `{"project":"fake"}`, &last))
 			if len(last) != 1 || last[0].Project != "FAKE" || !slices.Equal(last[0].Changed, []string{"FAKE-2"}) {
@@ -647,7 +645,7 @@ func TestUndo(t *testing.T) {
 func TestGroomMoveState(t *testing.T) {
 	r := newGroomRig(t)
 	two, status := r.items["FAKE-2"], "done"
-	r.must(r.f.FakeTracker.Update(r.t.Context(), two, wire.ItemPatch{Status: &status}))
+	r.must(r.f.FakeTracker.Update(r.t.Context(), two, source.ItemPatch{Status: &status}))
 	r.publish()
 	project, err := json.Marshal(r.p.Ref)
 	r.must(err)
@@ -687,18 +685,18 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	b, _, core, _ := builtintest.Open(t, "ABC")
-	r := &groomRig{t: t, items: map[string]wire.ItemRef{}}
+	r := &groomRig{t: t, items: map[string]vendors.ItemRef{}}
 	projects, err := b.Projects(ctx)
 	r.must(err)
 	p := projects[0]
-	create := func(title, parent string) wire.ItemRef {
-		ref, err := b.Create(ctx, p.Ref, provider.ItemDraft{Title: title, Parent: parent})
+	create := func(title, parent string) vendors.ItemRef {
+		ref, err := b.Create(ctx, p.Ref, source.ItemDraft{Title: title, Parent: parent})
 		r.must(err)
 		return ref
 	}
 	parent := create("Parent", "")
 	sub, open := create("Sub", parent.ID), create("Open", "")
-	note, entry, err := b.(provider.IntakeCreator).CreateIntake(ctx, p.Ref, provider.ItemDraft{Title: "Note"})
+	note, entry, err := b.(source.IntakeCreator).CreateIntake(ctx, p.Ref, source.ItemDraft{Title: "Note"})
 	r.must(err)
 
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
@@ -710,24 +708,24 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	book := poll.NewBook(poll.BookConfig{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Vendors: groomVendors{b}, Settings: set, Store: oplog, Machine: groomDevice, Now: time.Now,
 		Rows: session.NewWriter(&groomRows{}, nil, nil, "mbp", "fritz", nil),
-		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
-			return wire.VendorRefreshAnswer{}, nil
+		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
+			return vendors.VendorRefreshAnswer{}, nil
 		}})
 	statuses, err := b.Statuses(ctx, p.Ref)
 	r.must(err)
 	items, err := b.Items(ctx, p.Ref, time.Time{}, 100)
 	r.must(err)
-	waiting, err := b.(provider.IntakeTriager).Intake(ctx, p.Ref)
+	waiting, err := b.(source.IntakeTriager).Intake(ctx, p.Ref)
 	r.must(err)
 	r.must(book.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
 	g := groom.New(board, groom.NewJournal(core, time.Now),
-		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", groomDevice), time.Now))
+		ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", groomDevice), time.Now))
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(g.Actions()...)
 
 	var got groomApplied
-	args, err := json.Marshal(map[string]any{"project": "ABC", "intake": map[string]any{note.Key: entry}, "lines": []wire.GroomProposal{
+	args, err := json.Marshal(map[string]any{"project": "ABC", "intake": map[string]any{note.Key: entry}, "lines": []groom.Proposal{
 		{Kind: "obsolete", Keys: []string{parent.Key}, Reason: "Not needed."},
 		{Kind: "obsolete", Keys: []string{open.Key}, Reason: "Old."},
 		{Kind: "fold", Keys: []string{note.Key}, Parent: open.Key},
@@ -737,15 +735,15 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	if len(got.Outcome.Written) != 2 || len(got.Outcome.Failed) != 1 {
 		t.Fatalf("outcome: %+v", got.Outcome)
 	}
-	state := func(ref wire.ItemRef) string {
+	state := func(ref vendors.ItemRef) string {
 		i, err := b.Item(ctx, ref)
 		r.must(err)
 		comments, err := b.Comments(ctx, ref)
 		r.must(err)
-		n := slices.IndexFunc(statuses, func(o provider.StatusOption) bool { return o.ID == i.StatusOptionID })
+		n := slices.IndexFunc(statuses, func(o source.StatusOption) bool { return o.ID == i.StatusOptionID })
 		return fmt.Sprintf("%s %d %q", statuses[n].Group, len(comments), i.ParentID)
 	}
-	check := func(when string, ref wire.ItemRef, want string) {
+	check := func(when string, ref vendors.ItemRef, want string) {
 		if got := state(ref); got != want {
 			t.Errorf("%s: %s is %s, want %s", when, ref.Key, got, want)
 		}
@@ -758,7 +756,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(r.run("groom.undo", `{"project":"ABC"}`, &groom.Undone{}))
 	check("undo", open, `backlog 2 ""`)
 	check("undo", note, `backlog 1 ""`)
-	if waiting, err := b.(provider.IntakeTriager).Intake(ctx, p.Ref); err != nil || len(waiting) != 1 {
+	if waiting, err := b.(source.IntakeTriager).Intake(ctx, p.Ref); err != nil || len(waiting) != 1 {
 		t.Errorf("intake after undo: %v %v", waiting, err)
 	}
 }

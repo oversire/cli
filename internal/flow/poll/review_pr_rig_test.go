@@ -8,7 +8,7 @@ import (
 
 	codereview "github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // prRig is an engine on a workspace for the tests of the landing. With folders, the group of the key has a review in pull
@@ -16,7 +16,7 @@ import (
 type prRig struct {
 	Engine *codereview.Engine
 	Group  string
-	PRs    []wire.ReviewPR
+	PRs    []codereview.ReviewPR
 	// Work puts a session that works into the group.
 	Work func(id string)
 }
@@ -33,7 +33,7 @@ func newPRRig(t *testing.T, key string, folders ...string) prRig {
 		out.Group = w.Group(branch, folders...)
 		for n, f := range folders {
 			head := w.Commit(filepath.Join(out.Group, f), "Work", map[string]string{"n.go": "package lib\n"})
-			pr := prOf(f, branch, head, n+2, wire.PROpen)
+			pr := prOf(f, branch, head, n+2, codereview.PROpen)
 			pr.Repo = "fake/" + f
 			out.PRs = append(out.PRs, pr)
 		}
@@ -41,10 +41,10 @@ func newPRRig(t *testing.T, key string, folders ...string) prRig {
 	r := newReviewRig(t, w.Root)
 	out.Engine = r.Engine
 	out.Work = func(id string) {
-		r.Book.Put(reviewtest.Session(id, wire.PhaseWorking, r.Clock.Now(), filepath.Join(out.Group, folders[0])))
+		r.Book.Put(reviewtest.Session(id, session.PhaseWorking, r.Clock.Now(), filepath.Join(out.Group, folders[0])))
 	}
 	if len(folders) > 0 {
-		if _, err := r.Ready(context.Background(), key, wire.ReviewReady{Mode: wire.ReviewModePR, PRs: out.PRs}); err != nil {
+		if _, err := r.Ready(context.Background(), key, codereview.ReviewReady{Mode: codereview.ReviewModePR, PRs: out.PRs}); err != nil {
 			t.Fatal(err)
 		}
 	}

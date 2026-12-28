@@ -8,7 +8,6 @@ import (
 
 	codereview "github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
-	"github.com/oversire/cli/wire"
 )
 
 // reviewRig is an engine with fakes around it.
@@ -42,7 +41,7 @@ func (r *reviewRig) engine(roots ...string) *codereview.Engine {
 	return e
 }
 
-func prOf(folder, branch, head string, n int, state wire.PRState) wire.ReviewPR {
-	return wire.ReviewPR{Repo: "acme/" + folder, Folder: folder, Number: n, URL: "https://github.com/acme/" + folder + "/pull/" + strconv.Itoa(n),
+func prOf(folder, branch, head string, n int, state codereview.PRState) codereview.ReviewPR {
+	return codereview.ReviewPR{Repo: "acme/" + folder, Folder: folder, Number: n, URL: "https://github.com/acme/" + folder + "/pull/" + strconv.Itoa(n),
 		Branch: branch, Base: "main", HeadSHA: head, State: state}
 }

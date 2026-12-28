@@ -18,11 +18,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/code"
 	codereview "github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 type rosterSecrets struct{ m sync.Map }
@@ -61,7 +64,7 @@ func serveReviews(t *testing.T, e *codereview.Engine, d webserver.ReviewDeps, ca
 	mux := http.NewServeMux()
 	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &rosterSecrets{}, peer.New(http.DefaultClient), time.Now)
 	views.Log = slog.New(slog.DiscardHandler)
-	if err := views.EnsureCreated(wire.GroupMember{Machine: "mbp"}); err != nil {
+	if err := views.EnsureCreated(fleet.GroupMember{Machine: "mbp"}); err != nil {
 		t.Fatal(err)
 	}
 	d.Machines = views
@@ -85,7 +88,7 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	r := &landRig{t: t, p: newPulls(t, pullSettings{fake: cfg}), key: key, rv: newPRRig(t, key, folders...),
 		looked: make(chan struct{}, 100), tick: make(chan time.Time)}
 	mbp := serveReviews(t, newPRRig(t, key).Engine, webserver.ReviewDeps{}, webserver.Caller{Loopback: true}, nil)
-	mini := serveReviews(t, r.rv.Engine, webserver.ReviewDeps{}, webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
+	mini := serveReviews(t, r.rv.Engine, webserver.ReviewDeps{}, webserver.Caller{Kind: string(fleet.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			switch {
 			case r.offline.Load():
@@ -93,7 +96,7 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 			case r.broken.Load() || req.Method == http.MethodPut && r.failPut.CompareAndSwap(true, false):
 				webserver.WriteError(w, http.StatusInternalServerError, "No.")
 			case r.unlisted.Load() && req.URL.Path == "/v1/reviews":
-				webserver.WriteJSON(w, http.StatusOK, wire.ReviewsPage{Reviews: []wire.ReviewSummary{}, NotPushed: []wire.NotPushed{}})
+				webserver.WriteJSON(w, http.StatusOK, codereview.ReviewsPage{Reviews: []codereview.ReviewSummary{}, NotPushed: []work.NotPushed{}})
 			default:
 				next.ServeHTTP(w, req)
 			}
@@ -103,19 +106,19 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, _ = strconv.Atoi(port)
 	r.g = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &rosterSecrets{}, peer.New(http.DefaultClient), nil)
 	if err := r.g.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.g.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "mini", Host: mini, Roles: []string{"serve"}}},
-		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}); err != nil {
+	if err := r.g.Adopt(fleet.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: fleet.Group{ID: "g1", Home: "mbp",
+		Members: []fleet.GroupMember{self, {Machine: "mini", Host: mini, Roles: []string{"serve"}}},
+		Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	for range folders {
-		if _, err := r.p.host.OpenChange(t.Context(), r.p.host.RepoRef("fake/app"), provider.ChangeDraft{Head: strings.ToLower(key)}); err != nil {
+		if _, err := r.p.host.OpenChange(t.Context(), r.p.host.RepoRef("fake/app"), code.ChangeDraft{Head: strings.ToLower(key)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -130,7 +133,7 @@ func (r *landRig) start() {
 	looked, tick := make(chan struct{}, 100), make(chan time.Time)
 	r.looked, r.tick = looked, tick
 	l := codereview.NewLanding(codereview.LandingOptions{Board: r.p.board, Docs: r.p.docs, Settings: r.p.settings, Group: r.g,
-		ItemOf: func(_ string, c provider.ChangeRequest) string { return c.HeadRefName },
+		ItemOf: func(_ string, c code.ChangeRequest) string { return c.HeadRefName },
 		After: func(time.Duration) <-chan time.Time {
 			looked <- struct{}{}
 			return tick
@@ -151,30 +154,30 @@ func (r *landRig) look() {
 }
 
 // merge merges pull request i on GitHub, and the daemon reads the repo.
-func (r *landRig) merge(i int) provider.ChangeRequest {
+func (r *landRig) merge(i int) code.ChangeRequest {
 	r.t.Helper()
 	n := r.rv.PRs[i].Number
-	if err := r.p.host.FakeCodeHost.Perform(r.t.Context(), wire.ChangeRef{Number: n}, wire.ChangeAction{Type: wire.ChangeMerge}); err != nil {
+	if err := r.p.host.FakeCodeHost.Perform(r.t.Context(), code.ChangeRef{Number: n}, code.ChangeAction{Type: code.ChangeMerge}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.p.load()
-	list, _ := r.p.host.ChangesOfBranch(r.t.Context(), wire.RepoRef{}, r.rv.PRs[i].Branch)
-	return list[slices.IndexFunc(list, func(c provider.ChangeRequest) bool { return c.Number == n })]
+	list, _ := r.p.host.ChangesOfBranch(r.t.Context(), vendors.RepoRef{}, r.rv.PRs[i].Branch)
+	return list[slices.IndexFunc(list, func(c code.ChangeRequest) bool { return c.Number == n })]
 }
 
 // ended merges pull request i on GitHub, and the read of the changes gives it to the landing.
 func (r *landRig) ended(i int) {
 	c := r.merge(i)
-	r.l.Ended(r.rv.PRs[i].Repo, []provider.ChangeRequest{c})
+	r.l.Ended(r.rv.PRs[i].Repo, []code.ChangeRequest{c})
 	<-r.looked
 }
 
 // command merges pull request i with review.mergePR.
-func (r *landRig) command(i int, session string) codereview.LandResult {
+func (r *landRig) command(i int, agent string) codereview.LandResult {
 	r.merge(i)
-	var caller *wire.MergeCaller
-	if session != "" {
-		caller = &wire.MergeCaller{Session: session}
+	var caller *session.MergeCaller
+	if agent != "" {
+		caller = &session.MergeCaller{Session: agent}
 	}
 	res, _ := r.l.Landed(r.t.Context(), r.key, r.rv.PRs[i], caller)
 	return res
@@ -201,7 +204,7 @@ func (r *landRig) want(item string, groupStays bool) {
 	r.p.rows.mu.Lock()
 	var rows []string
 	for _, d := range r.p.rows.got {
-		if d.Kind == "item.state_changed" && strings.Contains(d.ID, ":pr-merged:") && d.ActorType == wire.ActorSystem {
+		if d.Kind == "item.state_changed" && strings.Contains(d.ID, ":pr-merged:") && d.ActorType == event.ActorSystem {
 			rows = append(rows, d.Summary)
 		}
 	}
@@ -313,8 +316,8 @@ func TestLanding(t *testing.T) {
 			r.want(itemDone, false)
 		}},
 		{name: "no review in a local project", cfg: `{"mode":"local"}`, run: func(r *landRig) {
-			r.rv.PRs = []wire.ReviewPR{{Repo: "fake/app", Number: 2, Branch: "fake-2"}}
-			if _, err := r.p.host.OpenChange(r.t.Context(), wire.RepoRef{}, provider.ChangeDraft{Head: "fake-2"}); err != nil {
+			r.rv.PRs = []codereview.ReviewPR{{Repo: "fake/app", Number: 2, Branch: "fake-2"}}
+			if _, err := r.p.host.OpenChange(r.t.Context(), vendors.RepoRef{}, code.ChangeDraft{Head: "fake-2"}); err != nil {
 				r.t.Fatal(err)
 			}
 			r.start()
@@ -322,8 +325,8 @@ func TestLanding(t *testing.T) {
 			r.want(itemOpen, false)
 		}},
 		{name: "no review in a project with pull requests", run: func(r *landRig) {
-			r.rv.PRs = []wire.ReviewPR{{Repo: "fake/app", Number: 2, Branch: "fake-2"}}
-			if _, err := r.p.host.OpenChange(r.t.Context(), wire.RepoRef{}, provider.ChangeDraft{Head: "fake-2"}); err != nil {
+			r.rv.PRs = []codereview.ReviewPR{{Repo: "fake/app", Number: 2, Branch: "fake-2"}}
+			if _, err := r.p.host.OpenChange(r.t.Context(), vendors.RepoRef{}, code.ChangeDraft{Head: "fake-2"}); err != nil {
 				r.t.Fatal(err)
 			}
 			r.start()

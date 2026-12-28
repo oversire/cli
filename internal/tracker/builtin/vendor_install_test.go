@@ -18,8 +18,9 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/cli/selfupdate"
+	coreapp "github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeGet is the download seam: it answers by the URL.
@@ -104,7 +105,7 @@ func TestInstall(t *testing.T) {
 		http    fakeGet
 		own     string // the version of the OverSire copy before the call
 		remove  bool
-		status  wire.AppCallStatus
+		status  coreapp.AppCallStatus
 		summary string // with {root}
 		action  string // of the data and of the row; "": no row
 		keeps   string // the version of the OverSire copy after the call
@@ -115,28 +116,28 @@ func TestInstall(t *testing.T) {
 		{name: "from GitHub", vendor: "bigtimer", http: goodBT, summary: "Installed big-timer-cli 1.0.13 in {root}/bigtimer/1.0.13.", action: "installed", keeps: "1.0.13"},
 		{name: "a remove", remove: true, own: "0.2.3", summary: "Removed the OverSire copy of plane-cli 0.2.3. OverSire now uses {path}/plane-cli 0.2.2.", action: "removed"},
 		{name: "nothing to remove", remove: true, summary: "OverSire has no copy of plane-cli. Nothing to remove."},
-		{name: "gh", vendor: "github", status: wire.AppCallNotAllowed,
+		{name: "gh", vendor: "github", status: coreapp.AppCallNotAllowed,
 			summary: "OverSire does not install gh. Install it with Homebrew: `brew install gh`. gh keeps its own login."},
-		{name: "remove gh", vendor: "github", remove: true, status: wire.AppCallNotAllowed,
+		{name: "remove gh", vendor: "github", remove: true, status: coreapp.AppCallNotAllowed,
 			summary: "OverSire does not install gh. Remove it with Homebrew: `brew uninstall gh`."},
-		{name: "unknown vendor", vendor: "linear", status: wire.AppCallNotAllowed, summary: "OverSire has no vendor linear. Give bigtimer, github or plane."},
-		{name: "signature", http: catalog(otherKey, "0.2.3", "linux/amd64", digest(good)), status: wire.AppCallFailed,
+		{name: "unknown vendor", vendor: "linear", status: coreapp.AppCallNotAllowed, summary: "OverSire has no vendor linear. Give bigtimer, github or plane."},
+		{name: "signature", http: catalog(otherKey, "0.2.3", "linux/amd64", digest(good)), status: coreapp.AppCallFailed,
 			summary: "The signature of the Trebi catalog is not valid. OverSire installs nothing."},
-		{name: "digest", http: func() fakeGet { h := goodCatalog(); h[planeURL] = bt; return h }(), status: wire.AppCallFailed,
+		{name: "digest", http: func() fakeGet { h := goodCatalog(); h[planeURL] = bt; return h }(), status: coreapp.AppCallFailed,
 			summary: "The SHA-256 of plane.tar.gz does not match. OverSire installs nothing."},
-		{name: "too old", http: catalog(private, "0.2.1", "linux/amd64", digest(good)), status: wire.AppCallFailed,
+		{name: "too old", http: catalog(private, "0.2.1", "linux/amd64", digest(good)), status: coreapp.AppCallFailed,
 			summary: "The newest plane-cli is 0.2.1. OverSire needs 0.2.2 or newer."},
-		{name: "no build", http: catalog(private, "0.2.3", "darwin/arm64", digest(good)), status: wire.AppCallFailed,
+		{name: "no build", http: catalog(private, "0.2.3", "darwin/arm64", digest(good)), status: coreapp.AppCallFailed,
 			summary: "The Trebi catalog has no plane-cli for linux/amd64."},
-		{name: "no release", vendor: "bigtimer", http: btRelease("x", nil, ""), status: wire.AppCallFailed,
+		{name: "no release", vendor: "bigtimer", http: btRelease("x", nil, ""), status: coreapp.AppCallFailed,
 			summary: "Big-Time-Data/big-timer-releases has no big-timer-cli for linux/amd64."},
-		{name: "no checksum line", vendor: "bigtimer", http: btRelease("cli-v1.0.13", bt, "x  y\n"), status: wire.AppCallFailed,
+		{name: "no checksum line", vendor: "bigtimer", http: btRelease("cli-v1.0.13", bt, "x  y\n"), status: coreapp.AppCallFailed,
 			summary: "checksums.txt has no line for " + btName},
-		{name: "unpack", http: withArchive(tarGz(t, "other", "0.2.3")), status: wire.AppCallFailed,
+		{name: "unpack", http: withArchive(tarGz(t, "other", "0.2.3")), status: coreapp.AppCallFailed,
 			summary: "OverSire cannot unpack the archive: the archive has no plane-cli"},
-		{name: "wrong version", http: withArchive(tarGz(t, "plane-cli", "0.2.4")), own: "0.2.2", status: wire.AppCallFailed,
+		{name: "wrong version", http: withArchive(tarGz(t, "plane-cli", "0.2.4")), own: "0.2.2", status: coreapp.AppCallFailed,
 			summary: "The archive holds plane-cli 0.2.4, not 0.2.3. OverSire installs nothing.", keeps: "0.2.2"},
-		{name: "no version", http: withArchive(tarGz(t, "plane-cli", "x")), status: wire.AppCallFailed,
+		{name: "no version", http: withArchive(tarGz(t, "plane-cli", "x")), status: coreapp.AppCallFailed,
 			summary: "plane-cli in the archive gives no version, not 0.2.3. OverSire installs nothing."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,10 +161,10 @@ func TestInstall(t *testing.T) {
 			if tc.remove {
 				action = "vendor.remove"
 			}
-			res := w.take(vendorCall(action, wire.VendorActionArgs{Vendor: vendor}))
+			res := w.take(vendorCall(action, vendors.VendorActionArgs{Vendor: vendor}))
 			status := tc.status
 			if status == "" {
-				status = wire.AppCallOK
+				status = coreapp.AppCallOK
 			}
 			want := filepath.FromSlash(strings.NewReplacer("{root}", w.root, "{path}", w.paths).Replace(tc.summary))
 			if tc.status != "" {
@@ -179,7 +180,7 @@ func TestInstall(t *testing.T) {
 				names = append(names, e.Name())
 			}
 			wantNames := []string{".staging-app"}
-			if status != wire.AppCallOK {
+			if status != coreapp.AppCallOK {
 				// A refusal or an error can stop before the daemon clears its old folder.
 				names = slices.DeleteFunc(names, func(n string) bool { return n == ".daemon-staging-old" })
 			} else if tc.action == "" {
@@ -199,15 +200,15 @@ func TestInstall(t *testing.T) {
 				}
 				return
 			}
-			ch := data[wire.VendorChange](t, res)
-			kind, verb := wire.KindVendorInstalled, "Installed "
+			ch := data[vendors.VendorChange](t, res)
+			kind, verb := vendors.KindVendorInstalled, "Installed "
 			switch tc.action {
 			case "removed":
-				kind, verb = wire.KindVendorRemoved, "Removed "
+				kind, verb = vendors.KindVendorRemoved, "Removed "
 			case "updated":
 				verb = "Updated "
 			}
-			catalog, err := wire.LoadEventCatalog()
+			catalog, err := event.LoadCatalog()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -231,7 +232,7 @@ func TestInstallOneAtATime(t *testing.T) {
 	held := &heldGet{h: h, started: make(chan struct{}, 8), hold: make(chan struct{})}
 	w := newWorld(t, defaultRows(), defaultLinks())
 	w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: held.get, Extract: selfupdate.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64", CatalogKey: public}))
-	install := vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "plane"})
+	install := vendorCall("vendor.install", vendors.VendorActionArgs{Vendor: "plane"})
 
 	ctx, leave := context.WithCancel(context.Background())
 	first := make(chan error, 1)
@@ -240,8 +241,8 @@ func TestInstallOneAtATime(t *testing.T) {
 		first <- err
 	}()
 	<-held.started
-	res := w.take(vendorCall("vendor.remove", wire.VendorActionArgs{Vendor: "plane"}))
-	if res.Status != wire.AppCallNotAllowed || res.Summary != "An install of plane-cli runs. Try again when it ends." {
+	res := w.take(vendorCall("vendor.remove", vendors.VendorActionArgs{Vendor: "plane"}))
+	if res.Status != coreapp.AppCallNotAllowed || res.Summary != "An install of plane-cli runs. Try again when it ends." {
 		t.Fatal(res)
 	}
 	list := w.take(vendorCall("vendor.list", map[string]any{}))
@@ -252,14 +253,14 @@ func TestInstallOneAtATime(t *testing.T) {
 	if err := <-first; err == nil {
 		t.Fatal("the caller left")
 	}
-	second := make(chan wire.AppCallResult, 1)
+	second := make(chan coreapp.AppCallResult, 1)
 	go func() {
 		res, _ := install.send(context.Background(), w.book)
 		second <- res
 	}()
 	close(held.hold)
 	// The second call joins the job, or finds the version that the job installed.
-	if res := <-second; res.Status != wire.AppCallOK {
+	if res := <-second; res.Status != coreapp.AppCallOK {
 		t.Fatal(res)
 	}
 	if rows := w.rows.all(); len(rows) != 1 {
