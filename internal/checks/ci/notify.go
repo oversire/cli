@@ -95,6 +95,7 @@ type Notifier struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	saving sync.Mutex // held for a write of docs. A read of the jobs never waits for it.
 	mu     sync.Mutex
 	jobs   map[string]NotifyJob
 }
@@ -155,9 +156,8 @@ func (n *Notifier) Start(ctx context.Context, req checks.CIWatchRequest) (checks
 		return checks.CIWatchAnswer{Watch: ans.Watch, Notify: "queued"}, nil
 	}
 	n.jobs[key] = job
-	err = n.save()
 	n.mu.Unlock()
-	if err != nil {
+	if err := n.save(); err != nil {
 		n.Log.WarnContext(ctx, "ci notify: save the jobs", "err", err)
 	}
 	n.launch(job, false)
@@ -218,20 +218,15 @@ func (n *Notifier) load() {
 			n.launch(j, true)
 		}
 	}
-	n.mu.Lock()
 	_ = n.save()
-	n.mu.Unlock()
 }
 
-// save writes the jobs. The caller holds mu.
+// save writes the jobs of this moment. The caller does not hold mu.
 func (n *Notifier) save() error {
-	list := make([]NotifyJob, 0, len(n.jobs))
-	for _, j := range n.jobs {
-		list = append(list, j)
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Key < list[j].Key })
+	n.saving.Lock()
+	defer n.saving.Unlock()
 	// The save must end also when the daemon stops.
-	return n.docs.Put(context.WithoutCancel(n.ctx), notifyID, notifyDoc{list})
+	return n.docs.Put(context.WithoutCancel(n.ctx), notifyID, notifyDoc{n.List()})
 }
 
 // List gives the jobs, sorted by key.
@@ -257,8 +252,8 @@ func (n *Notifier) launch(j NotifyJob, extend bool) {
 // remove drops a job that ended. A job that the daemon stop interrupted stays stored.
 func (n *Notifier) remove(key string) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	delete(n.jobs, key)
+	n.mu.Unlock()
 	if err := n.save(); err != nil {
 		n.Log.Warn("ci notify: save the jobs", "err", err)
 	}

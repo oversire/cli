@@ -72,9 +72,10 @@ type Book struct {
 	// group tells if this machine is home. SetGroup sets it.
 	group    agentaccount.Group
 	watchers []chan struct{}
+	unsaved  chan struct{} // tells Run that last is not as in core.db
 
 	mu     sync.Mutex
-	last   map[string]lastState // by account id
+	last   map[string]lastState // by account id. An evaluation replaces the map.
 	states map[string]PaceState // the last evaluation, by account id
 }
 
@@ -82,7 +83,7 @@ type Book struct {
 // settings, the store signals the watchers.
 func NewBook(o BookOptions) *Book {
 	b := &Book{settings: o.Settings, accounts: o.Accounts, events: o.Events, docs: o.DB.Docs(stateKind), machine: o.Machine, clock: o.Clock,
-		log: o.Log, states: map[string]PaceState{}}
+		log: o.Log, states: map[string]PaceState{}, unsaved: make(chan struct{}, 1)}
 	if b.clock == nil {
 		b.clock = time.Now
 	}
@@ -176,17 +177,30 @@ func (b *Book) signal() {
 	}
 }
 
-// Run evaluates each minute. On a member it does nothing: home keeps the pace.
+// Run evaluates each minute and saves the last states after a change. On a member it does nothing: home keeps the pace.
 func (b *Book) Run(ctx context.Context) error {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	b.evaluate()
 	for {
-		b.evaluate()
 		select {
 		case <-ctx.Done():
+			b.save()
 			return nil
 		case <-t.C:
+			b.evaluate()
+		case <-b.unsaved:
+			b.save()
 		}
+	}
+}
+
+func (b *Book) save() {
+	b.mu.Lock()
+	last := b.last
+	b.mu.Unlock()
+	if err := b.docs.Put(context.Background(), bookID, bookState{Version: stateVersion, Last: last}); err != nil {
+		b.log.Warn("pace: cannot save the state", "err", err)
 	}
 }
 
@@ -213,7 +227,8 @@ type changedPayload struct {
 	Until       *time.Time `json:"until,omitempty"`
 }
 
-// evaluate computes the page of all accounts at now. It keeps the new states and their times in core.db.
+// evaluate computes the page of all accounts at now. It keeps the new states and their times, and Run saves them:
+// a page read never waits for the writer of core.db.
 // A change of state signals the watchers; a change between two paced states also writes a pace.changed row.
 // On a member it gives an empty page.
 func (b *Book) evaluate() PacePage {
@@ -234,14 +249,15 @@ func (b *Book) evaluate() PacePage {
 		page.Accounts = append(page.Accounts, e.keep(st))
 	}
 	e.forget()
-	if e.dirty {
-		if err := b.docs.Put(context.Background(), bookID, bookState{Version: stateVersion, Last: e.last}); err != nil {
-			b.log.Warn("pace: cannot save the state", "err", err)
-		}
-	}
 	b.mu.Lock()
 	b.last, b.states = e.last, e.states
 	b.mu.Unlock()
+	if e.dirty {
+		select {
+		case b.unsaved <- struct{}{}:
+		default:
+		}
+	}
 	if e.moved {
 		b.signal()
 	}

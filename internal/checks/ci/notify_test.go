@@ -451,6 +451,36 @@ func TestNotifierStopKeepsJob(t *testing.T) {
 	}
 }
 
+// TestNotifierListDuringAWrite reads the jobs while a new job waits for the writer of core.db.
+func TestNotifierListDuringAWrite(t *testing.T) {
+	e := newNotifyEnv(t, func(int, WaitQuery) (checks.CIRollup, error) { return checks.CIRollup{Rev: "r"}, nil })
+	started, read := make(chan error, 1), make(chan struct{})
+	err := e.db.Tx(t.Context(), func(*store.Tx) error {
+		go func() {
+			_, err := e.n.Start(context.Background(), e.req("s1"))
+			started <- err
+		}()
+		go func() {
+			defer close(read)
+			for len(e.n.List()) == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		select {
+		case <-read:
+		case <-time.After(30 * time.Second):
+			t.Error("the list waits for the write")
+		}
+		return nil
+	})
+	if err := errors.Join(err, <-started); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.saved(), `"s1"`) {
+		t.Errorf("saved: %s", e.saved())
+	}
+}
+
 func TestNotifierOneJobPerSession(t *testing.T) {
 	e := newNotifyEnv(t, func(int, WaitQuery) (checks.CIRollup, error) {
 		return checks.CIRollup{Repo: "o/r", State: checks.CIRunning, Rev: "r1"}, nil

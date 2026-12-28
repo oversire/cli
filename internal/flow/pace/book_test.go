@@ -120,10 +120,42 @@ func TestBookWritesOneChangedRowPerChange(t *testing.T) {
 	}
 }
 
+// stop runs the book to its end: Run saves the states before it returns.
+func (r *rig) stop(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.book.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPageDuringAWrite reads the page of an account with a new state while the writer of core.db is busy.
+func TestPageDuringAWrite(t *testing.T) {
+	r := newRig(t)
+	r.acc.page.Accounts = []agent.AgentAccount{acct(glm, limits(false, win(300, 45, 193)))}
+	read := make(chan PacePage, 1)
+	err := r.db.Tx(t.Context(), func(*store.Tx) error {
+		go func() { read <- r.book.Page("") }()
+		select {
+		case p := <-read:
+			if len(p.Accounts) != 1 {
+				t.Errorf("page %+v", p)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("the page waits for the write")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBookKeepsTheLastStateOverARestart(t *testing.T) {
 	r := newRig(t)
 	r.acc.page.Accounts = []agent.AgentAccount{acct(glm, limits(false, win(300, 45, 193)))}
-	r.book.Page("")
+	r.stop(t)
 	r.ev.take()
 	r.now = t0.Add(time.Minute)
 	r.open()
