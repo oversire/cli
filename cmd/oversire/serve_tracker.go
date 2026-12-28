@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -66,7 +67,7 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 	acts.Add(enhancer.Actions()...)
 	grooms, groomRuns := c.openGroom(groom.RunOptions{Board: p.board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: c.log,
-		Busy: func(ctx context.Context, key string) bool { return p.works.Busy(ctx, key) }}, oplog, device, data)
+		Busy: func(ctx context.Context, key string) bool { return p.works.Busy(ctx, key) }}, oplog, device, data, dbs.core)
 	acts.Add(grooms.Actions()...)
 	acts.Add(groomRuns.Actions()...)
 	p.relations, p.binder, p.enhancer, p.groomRuns = relations, binder, enhancer, groomRuns
@@ -254,14 +255,15 @@ func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string) 
 	return enhance.New(o)
 }
 
-// openGroom makes the Groom writes and runs of the daemon (OVERSIRE-1286). Its journals are in the folder data/groom.
-// It sets the reviews, the writes and the files of o.
-func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() string, data string) (*groom.Groom, *groom.Runs) {
+// openGroom makes the Groom writes and runs of the daemon (OVERSIRE-1286). Its journals are in db. It sets the
+// reviews, the writes and the files of o.
+func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() string, data string,
+	db *corestore.DB) (*groom.Groom, *groom.Runs) {
 	app := ""
 	if config.Home() == "" {
 		app = filepath.Dir(c.paths.Dir)
 	}
-	journal := groom.NewJournal(filepath.Join(data, "groom"), automation.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
+	journal := groom.NewJournal(db, automation.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
 	o.Reviews = ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Files, o.Now = filepath.Join(data, "files"), time.Now
 	o.Writes = groom.New(o.Board, journal, o.Reviews)
