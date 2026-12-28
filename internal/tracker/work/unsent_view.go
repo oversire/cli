@@ -197,7 +197,8 @@ func (b *Board) unsentComments(s Snap, i source.Item) []source.Comment {
 }
 
 // unsentText is the end of item.markdown: what the tracker does not have. "": it has all.
-func (b *Board) unsentText(u *Unsent) string {
+func (b *Board) unsentText(s Snap, itemID string) string {
+	u := b.unsentOf(s, itemID)
 	if u == nil {
 		return ""
 	}
@@ -221,7 +222,13 @@ func (b *Board) unsentText(u *Unsent) string {
 		if at, err := time.Parse(time.RFC3339, u.NextTry); err == nil && at.After(b.o.Now()) {
 			line += " Next try in " + fleet.OfflineFor(at.Sub(b.o.Now()).Round(time.Second)) + "."
 		}
-		lines = append(lines, line)
+		var ids []string
+		for _, c := range b.o.Outbox.of(itemKey(s.Summary.Ref, itemID)) {
+			if !c.Refused {
+				ids = append(ids, c.ID)
+			}
+		}
+		lines = append(lines, line+" Change ids: "+strings.Join(ids, ", ")+".")
 	}
 	for _, r := range u.Refused {
 		lines = append(lines, fmt.Sprintf("%s refused a change: %s. \"%s\" Change id: %s.", u.Tracker, r.Text, r.Reason, r.ID))

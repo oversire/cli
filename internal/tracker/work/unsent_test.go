@@ -578,7 +578,8 @@ func TestUnsentSendAndDrop(t *testing.T) {
 		d.does("item.setStatus", args{"key": "FAKE-2", "status": "progress"}, noAnswer)
 		time.Sleep(40 * time.Second) // the first try ended, and the change waits
 		d.silence(false)
-		if md := d.markdown("FAKE-2"); !strings.Contains(md, "Not in Fake yet: Status. Since ") || !strings.Contains(md, "Next try in ") {
+		if md := d.markdown("FAKE-2"); !strings.Contains(md, "Not in Fake yet: Status. Since ") || !strings.Contains(md, "Next try in ") ||
+			!strings.Contains(md, "Change ids: ") {
 			t.Errorf("markdown:\n%s", md)
 		}
 		d.does("item.sendChanges", args{"key": "FAKE-2"}, "1 change of FAKE-2 is at Fake now.")

@@ -214,7 +214,7 @@ func (b *Board) try(ctx context.Context, item string) bool {
 func (b *Board) deliver(ctx context.Context, v change) error {
 	t, err := b.Tracker(ctx, v.Op.Item.Project.Account)
 	if err != nil {
-		return err
+		return vendors.Transport(err) // for example, the token cannot be read now: the tracker refused nothing
 	}
 	if v.Op.Comment != nil && (v.loaded || v.Tries > 0) {
 		list, err := t.Comments(ctx, v.Op.Item)
@@ -242,16 +242,14 @@ func (c change) is(x source.Comment) bool {
 	return !x.CreatedAt.Before(c.At.Add(-2*time.Minute)) && letters(x.Body) == letters(*c.Op.Comment)
 }
 
-// sent removes a change that the tracker has. A change whose command answered already stays in view until a read has
-// it, and the read names its actor.
+// sent removes a change that the tracker has. The change stays in view until a read has it. When its command answered
+// already, the read that names its actor starts here.
 func (b *Board) sent(ctx context.Context, c *change, v change) {
 	ctx = context.WithoutCancel(ctx)
 	caller, watchers := b.o.Outbox.waiters(c)
 	p := v.Op.Item.Project
-	if caller == nil {
-		s, _ := b.snapshot(p.StoreKey())
-		b.Show(p, v.Op.Item.ID, v.shown(s.Me))
-	}
+	s, _ := b.snapshot(p.StoreKey())
+	b.Show(p, v.Op.Item.ID, v.shown(s.Me))
 	if err := b.o.Outbox.remove(ctx, c); err != nil {
 		b.o.Log.WarnContext(ctx, "work: a sent change stays in the file", "item", v.Op.Item.Key, "err", err)
 	}

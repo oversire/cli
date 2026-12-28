@@ -442,7 +442,7 @@ func (r *Reads) markdown(ctx context.Context, c app.Call) (app.Answer, error) {
 		}
 		// The links always stay.
 		comments := slices.Concat(x.comments, r.b.unsentComments(x.s, x.it.Item))
-		unsent := r.b.unsentText(r.b.unsentOf(x.s, x.it.Item.ID))
+		unsent := r.b.unsentText(x.s, x.it.Item.ID)
 		data["markdown"] = cutLines(x.s.markdown(x.it.Item, comments), cliLimit-len(links)-len(unsent)) + links + unsent
 		return data
 	})
