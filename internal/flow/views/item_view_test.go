@@ -191,7 +191,6 @@ func TestItemDraft(t *testing.T) {
 }
 
 func TestItemImages(t *testing.T) {
-	png := "\x89PNG\r\n\x1a\n0000"
 	assets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/pic-2" {
 			io.WriteString(w, `<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`)

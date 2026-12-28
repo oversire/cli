@@ -10,9 +10,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/event"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	vendorbook "github.com/oversire/cli/internal/vendors"
 )
@@ -118,17 +116,7 @@ func TestIntakeWrites(t *testing.T) {
 		return actionCall{id: id, args: args, status: no, summary: summary}
 	}
 	withRoot := func(r *rig) { ready(r, "/w") }
-	startLabel := func(name string) func(*rig) {
-		return func(r *rig) {
-			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, settings.Agents, func(v map[string]any) error {
-				v["startLabel"] = name
-				return nil
-			})
-			if err != nil {
-				r.t.Fatal(err)
-			}
-		}
-	}
+	withLabel := func(name string) func(*rig) { return func(r *rig) { startLabel(r, name) } }
 	runWrites(t, []writeCase{
 		{name: "accept with a comment makes a binding", wrap: noted(nil, nil), setup: withRoot,
 			calls: []actionCall{{id: "intake.accept", args: `{` + one + `,"comment":" Go. "}`, agent: agent, summary: "Accept FAKE-5: Intake one."}},
@@ -140,7 +128,7 @@ func TestIntakeWrites(t *testing.T) {
 			}},
 		// Two writes of one item get two event ids: the clock moves.
 		{name: "accept and queue", wrap: noted(nil, nil), setup: func(r *rig) {
-			startLabel("go")(r)
+			withLabel("go")(r)
 			r.onNow = func() { r.at = r.at.Add(time.Millisecond) }
 		},
 			calls: []actionCall{{id: "intake.accept", args: `{` + one + `,"queue":true,"comment":"Go."}`, summary: "Accept FAKE-5: Intake one."}},
@@ -152,7 +140,7 @@ func TestIntakeWrites(t *testing.T) {
 				}
 				reached(gone, "comment w5 Go.", "update in6 +"+all[0].ID+" +"+all[n].ID, "accept in6")(t, r)
 			}},
-		{name: "queue with no start label", wrap: noted(nil, nil), setup: startLabel(""), rows: []string{}, log: []string{}, check: reached(all),
+		{name: "queue with no start label", wrap: noted(nil, nil), setup: withLabel(""), rows: []string{}, log: []string{}, check: reached(all),
 			calls: []actionCall{refuse("intake.accept", `{`+one+`,"queue":true}`, "No start label is set.")}},
 		{name: "accept in a project with no root", wrap: noted(nil, nil),
 			calls: []actionCall{{id: "intake.accept", args: `{` + one + `}`, summary: "Accept FAKE-5: Intake one."}},
