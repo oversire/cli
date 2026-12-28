@@ -23,12 +23,12 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/wire"
 )
 

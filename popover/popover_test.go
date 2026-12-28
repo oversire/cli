@@ -14,9 +14,8 @@ import (
 	"github.com/oversire/cli/internal/notify/notices"
 	"github.com/oversire/cli/internal/notify/popover"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -61,7 +60,7 @@ type data struct {
 }
 
 func TestPopover(t *testing.T) {
-	snap := work.Snap{ProjectSnapshot: docs.ProjectSnapshot{Me: "me", TrackerRead: poll.TrackerRead{
+	snap := work.Snap{ProjectSnapshot: source.ProjectSnapshot{Me: "me", TrackerRead: source.TrackerRead{
 		StatusOptions: []provider.StatusOption{{ID: "1", Name: "Todo", Group: "unstarted"}, {ID: "2", Name: "Done", Group: "completed"}},
 		Items: []provider.Item{
 			{ID: "a", Key: "A-1", Title: "First", StatusOptionID: "1", Assignees: []string{"me"}, ActivityAt: now},

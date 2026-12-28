@@ -43,6 +43,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/notify/light"
 	"github.com/oversire/cli/internal/notify/needs"
@@ -51,8 +52,6 @@ import (
 	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/app"
@@ -442,7 +441,7 @@ func (j *queueJob) Run(ctx context.Context) error {
 }
 
 // ciPassed tells that the CI of each open pull request of an item passed, with at least one request.
-func ciPassed(plan func() poll.Plan, feed *docs.Book) func(string) bool {
+func ciPassed(plan func() poll.Plan, feed *poll.Book) func(string) bool {
 	itemOf := reviewItems(plan, feed.Changes)
 	return func(key string) bool {
 		found := false
@@ -485,7 +484,7 @@ type needsServe struct {
 	places  *events.Resolver
 	status  *aijobs.Status
 	board   *work.Board
-	feed    *docs.Book
+	feed    *poll.Book
 	plan    func() poll.Plan
 	oplog   *fleet.Records
 	device  func() string

@@ -21,12 +21,12 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -161,7 +161,7 @@ type rig struct {
 	p        provider.Project
 	items    map[string]wire.ItemRef // by key
 	statuses []provider.StatusOption
-	docs     *docs.Book
+	docs     *poll.Book
 	board    *work.Board
 	rows     *rows
 	writer   *session.Writer
@@ -217,7 +217,7 @@ func newRig(t *testing.T) *rig {
 	r.must(err)
 	r.settings = set
 	clock := func() time.Time { return r.now }
-	r.docs = docs.New(docs.Config{DB: m})
+	r.docs = poll.NewBook(poll.BookConfig{DB: m})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: set, Rows: r.writer, Store: oplog, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
@@ -264,7 +264,7 @@ func (r *rig) publish() {
 	intake, err := r.f.Intake(ctx, r.p.Ref)
 	r.must(err)
 	r.reads++
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: r.p, StatusOptions: r.statuses, Items: items,
+	r.must(r.docs.PutProject(ctx, source.TrackerRead{Summary: r.p, StatusOptions: r.statuses, Items: items,
 		Intake: append([]provider.IntakeItem{}, intake...), FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
 	r.board.Changed()
 }
@@ -707,7 +707,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
-	book := docs.New(docs.Config{DB: m})
+	book := poll.NewBook(poll.BookConfig{DB: m})
 	board := work.NewBoard(work.Options{Docs: book, Vendors: vendors{b}, Settings: set, Store: oplog, Machine: device, Now: time.Now,
 		Rows: session.NewWriter(&rows{}, nil, nil, "mbp", "fritz", nil),
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
@@ -719,7 +719,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(err)
 	waiting, err := b.(provider.IntakeTriager).Intake(ctx, p.Ref)
 	r.must(err)
-	r.must(book.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
+	r.must(book.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
 	g := groom.New(board, groom.NewJournal(core, time.Now),
 		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))

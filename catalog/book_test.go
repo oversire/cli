@@ -12,10 +12,10 @@ import (
 
 	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -267,11 +267,11 @@ func TestTrack(t *testing.T) {
 			t.Errorf("%s %s: %q, want %q", c.id, c.args, got, c.want)
 		}
 	}
-	var c docs.Catalog
+	var c poll.Catalog
 	if err := json.Unmarshal(book.Doc(), &c); err != nil {
 		t.Fatal(err)
 	}
-	plan := docs.PlanOf(set.Now(), c, nil, func(string) bool { return false })
+	plan := poll.PlanOf(set.Now(), c, nil, func(string) bool { return false })
 	if len(plan.Repos) != 1 || plan.Repos[0].Path != "fake/app" {
 		t.Errorf("plan repos %+v", plan.Repos)
 	}

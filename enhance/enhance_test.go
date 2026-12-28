@@ -21,14 +21,14 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/enhance"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -114,7 +114,7 @@ type rig struct {
 	t        *testing.T
 	f        *providertest.FakeTracker
 	p        provider.Project
-	docs     *docs.Book
+	docs     *poll.Book
 	board    *work.Board
 	settings *settings.Book
 	store    *fleet.Records
@@ -152,7 +152,7 @@ func newRig(t *testing.T) *rig {
 	r.p = projects[0]
 	r.sessions = session.NewBook("mbp", nil, clock)
 	r.run.runs = func(key string) { r.session("new-"+key, key, wire.PhaseWorking) }
-	r.docs = docs.New(docs.Config{DB: m, Now: clock})
+	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{desk{r.f, &r.edits}}, Settings: r.settings, Store: r.store, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
@@ -211,7 +211,7 @@ func (r *rig) publish() {
 		}
 	}
 	r.reads++
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: r.p, Items: items, Intake: pending,
+	r.must(r.docs.PutProject(ctx, source.TrackerRead{Summary: r.p, Items: items, Intake: pending,
 		FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
 	r.board.Changed()
 }

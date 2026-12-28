@@ -14,11 +14,11 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll/docs"
 )
 
 func TestSnap(t *testing.T) {
@@ -35,7 +35,7 @@ func TestSnap(t *testing.T) {
 	t.Cleanup(func() { m.Close() })
 	at := time.Date(2026, 12, 25, 10, 15, 0, 0, time.UTC)
 	book := snap.NewBook(snap.Options{Dir: filepath.Join(dir, "snaps"), Machine: "mbp", Settings: set,
-		Rows: func(context.Context, string, event.Draft) {}, Now: func() time.Time { return at }, Board: work.NewBoard(work.Options{Docs: docs.New(docs.Config{DB: m}), Settings: set})})
+		Rows: func(context.Context, string, event.Draft) {}, Now: func() time.Time { return at }, Board: work.NewBoard(work.Options{Docs: poll.NewBook(poll.BookConfig{DB: m}), Settings: set})})
 	mux := http.NewServeMux()
 	for _, r := range webserver.SnapRoutes(book, "mbp", func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {

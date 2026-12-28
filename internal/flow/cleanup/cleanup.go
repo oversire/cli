@@ -44,7 +44,7 @@ const (
 	statusNotFound = 404
 )
 
-// pullDocs reads the stored pull requests of the tracked repos (docs.Book).
+// pullDocs reads the stored pull requests of the tracked repos (poll.Book).
 type pullDocs interface {
 	TrackedRepos(s settings.Settings) []string
 	Changes(repo string) ([]code.ChangeRequest, bool)

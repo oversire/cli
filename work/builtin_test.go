@@ -26,11 +26,10 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 
@@ -95,7 +94,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	saved := &receipts{Store: tracker.New(db, log, dir, time.Now)}
 	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked, receipts: saved}, tracker: adapter, events: rows,
 		saved: saved, linked: &stepped{FakeTracker: linked}}
-	r.docs = docs.New(docs.Config{DB: telemetry, Changed: func() {
+	r.docs = poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func() {
 		r.board.Changed()
 		r.frames.Add(1)
 	}})
@@ -106,8 +105,8 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	for _, p := range projects {
 		plan.Projects, refs = append(plan.Projects, poll.Project{Project: p}), append(refs, p.Ref)
 	}
-	cursors := poll.OpenCursors(ctx, db)
-	poller := poll.New(poll.Config{Registry: registry, Accounts: accounts.List, Desk: desk, Plan: func() poll.Plan { return plan },
+	cursors := vendorbook.OpenCursors(ctx, db)
+	poller := poll.NewPoller(poll.PollerConfig{Registry: registry, Accounts: accounts.List, Desk: desk, Plan: func() poll.Plan { return plan },
 		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
 	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 		vr.Wait = 30

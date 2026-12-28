@@ -1,4 +1,4 @@
-package docs_test
+package poll_test
 
 import (
 	"context"
@@ -13,50 +13,51 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/checks/checkstest"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
-// fakeCI is a FakeCI with the answers of one test.
-type fakeCI struct {
-	*providertest.FakeCI
+// jobsCI is a FakeCI with the answers of one test.
+type jobsCI struct {
+	*checkstest.FakeCI
 	mu      sync.Mutex
-	runs    []wire.CIRun            // of Runs, newest first; a page has 100
-	jobs    map[string][]wire.CIJob // by run id
-	logs    map[string]string       // by job id
+	runs    []checks.CIRun            // of Runs, newest first; a page has 100
+	jobs    map[string][]checks.CIJob // by run id
+	logs    map[string]string         // by job id
 	jobsErr error
 	logErr  error
 	block   chan struct{} // Jobs waits for its close
 	calls   map[string]int
-	queries []provider.RunQuery
+	queries []checks.RunQuery
 }
 
-func newCI() *fakeCI {
-	return &fakeCI{FakeCI: providertest.NewFakeCI(), jobs: map[string][]wire.CIJob{}, logs: map[string]string{}, calls: map[string]int{}}
+func newCI() *jobsCI {
+	return &jobsCI{FakeCI: checkstest.NewFakeCI(), jobs: map[string][]checks.CIJob{}, logs: map[string]string{}, calls: map[string]int{}}
 }
 
 // set changes the runs while the keepers run.
-func (f *fakeCI) set(change func()) {
+func (f *jobsCI) set(change func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	change()
 }
 
-func (f *fakeCI) count(name string) int {
+func (f *jobsCI) count(name string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls[name]
 }
 
-func (f *fakeCI) called(name string) func() {
+func (f *jobsCI) called(name string) func() {
 	f.mu.Lock()
 	f.calls[name]++
 	return f.mu.Unlock
 }
 
-func (f *fakeCI) Jobs(_ context.Context, r wire.RunRef) ([]wire.CIJob, error) {
+func (f *jobsCI) Jobs(_ context.Context, r checks.RunRef) ([]checks.CIJob, error) {
 	if f.block != nil {
 		<-f.block
 	}
@@ -64,68 +65,78 @@ func (f *fakeCI) Jobs(_ context.Context, r wire.RunRef) ([]wire.CIJob, error) {
 	return f.jobs[r.ID], f.jobsErr
 }
 
-func (f *fakeCI) AllJobs(_ context.Context, r wire.RunRef) ([]wire.CIJob, error) {
+func (f *jobsCI) AllJobs(_ context.Context, r checks.RunRef) ([]checks.CIJob, error) {
 	defer f.called("allJobs")()
 	return f.jobs[r.ID], f.jobsErr
 }
 
-func (f *fakeCI) Log(_ context.Context, j wire.JobRef) (string, error) {
+func (f *jobsCI) Log(_ context.Context, j checks.JobRef) (string, error) {
 	defer f.called("log")()
 	return f.logs[j.ID], f.logErr
 }
 
-func (f *fakeCI) Runs(_ context.Context, q provider.RunQuery) ([]wire.CIRun, error) {
+func (f *jobsCI) Runs(_ context.Context, q checks.RunQuery) ([]checks.CIRun, error) {
 	defer f.called("runs")()
 	f.queries = append(f.queries, q)
-	from := min(len(f.runs), (max(q.Page, 1)-1)*provider.RunPageSize)
-	return f.runs[from:min(len(f.runs), from+provider.RunPageSize)], nil
+	from := min(len(f.runs), (max(q.Page, 1)-1)*checks.RunPageSize)
+	return f.runs[from:min(len(f.runs), from+checks.RunPageSize)], nil
 }
 
-func (f *fakeCI) Run(_ context.Context, r wire.RunRef) (wire.CIRun, error) {
+func (f *jobsCI) Run(_ context.Context, r checks.RunRef) (checks.CIRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	i := slices.IndexFunc(f.runs, func(x wire.CIRun) bool { return x.ID == r.ID })
+	i := slices.IndexFunc(f.runs, func(x checks.CIRun) bool { return x.ID == r.ID })
 	if i < 0 {
-		return wire.CIRun{}, &provider.Error{Kind: provider.ErrNotFound}
+		return checks.CIRun{}, &vendors.Error{Kind: vendors.ErrNotFound}
 	}
 	return f.runs[i], nil
 }
 
-type fakeHost struct {
-	*providertest.FakeCodeHost
+type checksHost struct {
+	*adaptertest.FakeCodeHost
 	mu     sync.Mutex
-	checks map[string]wire.CICheckState // by sha
+	checks map[string]checks.CICheckState // by sha
 	calls  int
 }
 
-func (h *fakeHost) Checks(_ context.Context, _ wire.RepoRef, sha string) ([]wire.CICheck, error) {
+func (h *checksHost) Checks(_ context.Context, _ vendors.RepoRef, sha string) ([]checks.CICheck, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls++
-	return []wire.CICheck{{Name: "lint", Kind: wire.CICheckRun, State: h.checks[sha]}}, nil
+	return []checks.CICheck{{Name: "lint", Kind: checks.CICheckRun, State: h.checks[sha]}}, nil
 }
 
 // ciRig is a CI that runs on the repo o/r. It lives in a synctest bubble.
 type ciRig struct {
 	*rig
-	ci     *fakeCI
-	host   *fakeHost
-	gates  *provider.Gates
+	ci     *jobsCI
+	host   *checksHost
+	gates  *vendors.Gates
 	keeper *ci.Keepers
 	config ci.KeeperConfig
 	offset atomic.Int64 // moves the clock of the Book
 	stop   func()
 }
 
-func (c *ciRig) CI(repo string) (provider.CIProvider, bool) { return c.ci, repo == "o/r" }
-func (c *ciRig) Checker(repo string) (ci.Checker, bool)     { return c.host, repo == "o/r" }
+func (c *ciRig) CI(repo string) (checks.CIProvider, bool) { return c.ci, repo == "o/r" }
+func (c *ciRig) Checker(repo string) (ci.Checker, bool)   { return c.host, repo == "o/r" }
+
+// capabilities gives the flags of a fake CI and the one interface that a test reads.
+func capabilities(a vendors.Adapter) []vendors.Capability {
+	out := slices.Clone(a.Flags())
+	if _, ok := a.(checks.LogReader); ok {
+		out = append(out, "logs")
+	}
+	slices.Sort(out)
+	return out
+}
 
 func newCIRig(t *testing.T) *ciRig {
-	c := &ciRig{ci: newCI(), host: &fakeHost{FakeCodeHost: providertest.NewFakeCodeHost(), checks: map[string]wire.CICheckState{}},
-		gates: provider.NewGates(provider.GatesOptions{}), stop: func() {}}
+	c := &ciRig{ci: newCI(), host: &checksHost{FakeCodeHost: adaptertest.NewFakeCodeHost(), checks: map[string]checks.CICheckState{}},
+		gates: vendors.NewGates(vendors.GatesOptions{}), stop: func() {}}
 	now := func() time.Time { return time.Now().Add(time.Duration(c.offset.Load())) }
 	c.rig = newRig(t, now)
-	c.config = ci.KeeperConfig{Docs: c.book, Source: c, Polls: c.book.Polls, Capabilities: provider.Capabilities, Gates: c.gates,
+	c.config = ci.KeeperConfig{Docs: c.book, Source: c, Polls: c.book.Polls, Capabilities: capabilities, Gates: c.gates,
 		Now: now, Log: slog.New(slog.DiscardHandler)}
 	c.keeper = ci.NewKeepers(c.config)
 	return c
@@ -147,31 +158,31 @@ func (c *ciRig) start(t *testing.T) {
 	synctest.Wait()
 }
 
-func (c *ciRig) observe(runs []wire.CIRun, open ...ci.Head) {
+func (c *ciRig) observe(runs []checks.CIRun, open ...ci.Head) {
 	c.keeper.Observe("o/r", runs, open)
 	synctest.Wait()
 }
 
 // quota sets the quota of GitHub. A later window replaces an older one.
 func (c *ciRig) quota(remaining int, window time.Duration) {
-	c.gates.Get("github.com", provider.Limits{PerMinute: 60, Concurrent: 1}).
-		Record("core", wire.CIBudget{Limit: 5000, Remaining: remaining, ResetAt: time.Now().Add(window)})
+	c.gates.Get("github.com", vendors.Limits{PerMinute: 60, Concurrent: 1}).
+		Record("core", checks.CIBudget{Limit: 5000, Remaining: remaining, ResetAt: time.Now().Add(window)})
 }
 
-func (c *ciRig) jobsDoc(id string) wire.CIJobsDoc {
-	d, _ := body[wire.CIJobsDoc](c.rig, ci.JobsKind, "o/r/"+id)
+func (c *ciRig) jobsDoc(id string) checks.CIJobsDoc {
+	d, _ := body[checks.CIJobsDoc](c.rig, ci.JobsKind, "o/r/"+id)
 	return d
 }
 
-func run(id, status, conclusion string, updated time.Time) wire.CIRun {
-	return wire.CIRun{ID: id, Name: "CI", Status: status, Conclusion: conclusion, HeadBranch: "main", HeadSha: "sha" + id,
+func ciRun(id, status, conclusion string, updated time.Time) checks.CIRun {
+	return checks.CIRun{ID: id, Name: "CI", Status: status, Conclusion: conclusion, HeadBranch: "main", HeadSha: "sha" + id,
 		UpdatedAt: updated.UTC().Format(time.RFC3339), CreatedAt: updated.UTC().Format(time.RFC3339), Attempt: 1}
 }
 
-func job(id, conclusion string) wire.CIJob {
-	j := wire.CIJob{ID: id, Name: "job " + id, Status: "completed", Conclusion: conclusion, Attempt: 1}
+func job(id, conclusion string) checks.CIJob {
+	j := checks.CIJob{ID: id, Name: "job " + id, Status: "completed", Conclusion: conclusion, Attempt: 1}
 	if conclusion == "failure" {
-		j.Steps = []wire.CIStep{{Name: "test", Conclusion: "failure"}}
+		j.Steps = []checks.CIStep{{Name: "test", Conclusion: "failure"}}
 	}
 	return j
 }
@@ -180,19 +191,19 @@ func TestCIObserve(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newCIRig(t)
 		c.ci.block = make(chan struct{})
-		c.ci.jobs["1"] = []wire.CIJob{job("11", "success")}
-		c.host.checks["abc"] = wire.CICheckSuccess
+		c.ci.jobs["1"] = []checks.CIJob{job("11", "success")}
+		c.host.checks["abc"] = checks.CICheckSuccess
 		c.start(t)
-		c.observe([]wire.CIRun{run("1", "completed", "success", time.Now())}, ci.Head{Number: 7, SHA: "abc"})
+		c.observe([]checks.CIRun{ciRun("1", "completed", "success", time.Now())}, ci.Head{Number: 7, SHA: "abc"})
 		if len(c.ids(ci.JobsKind)) != 0 {
 			t.Fatal("a doc before the read ended")
 		}
 		close(c.ci.block)
 		synctest.Wait()
-		checks, _ := body[wire.CIChecksDoc](c.rig, ci.ChecksKind, "o/r/abc")
-		state, _ := body[wire.CIStateDoc](c.rig, ci.StateKind, "home")
-		if !c.jobsDoc("1/1").Final || !slices.Equal(checks.PRs, []int{7}) || len(state.Repos) != 1 {
-			t.Fatalf("jobs %+v, checks %+v, state %+v", c.jobsDoc("1/1"), checks, state)
+		sums, _ := body[checks.CIChecksDoc](c.rig, ci.ChecksKind, "o/r/abc")
+		state, _ := body[checks.CIStateDoc](c.rig, ci.StateKind, "home")
+		if !c.jobsDoc("1/1").Final || !slices.Equal(sums.PRs, []int{7}) || len(state.Repos) != 1 {
+			t.Fatalf("jobs %+v, checks %+v, state %+v", c.jobsDoc("1/1"), sums, state)
 		}
 	})
 }
@@ -205,8 +216,8 @@ func TestCIJobs(t *testing.T) {
 		}
 		return b.String()
 	}
-	failed := func(at time.Time) []wire.CIRun { return []wire.CIRun{run("1", "completed", "failure", at)} }
-	running := func(at time.Time) []wire.CIRun { return []wire.CIRun{run("1", "in_progress", "", at)} }
+	failed := func(at time.Time) []checks.CIRun { return []checks.CIRun{ciRun("1", "completed", "failure", at)} }
+	running := func(at time.Time) []checks.CIRun { return []checks.CIRun{ciRun("1", "in_progress", "", at)} }
 	for _, c := range []struct {
 		name string
 		play func(t *testing.T, c *ciRig)
@@ -222,7 +233,7 @@ func TestCIJobs(t *testing.T) {
 			}
 		}},
 		{"at most 3 failed jobs have a view", func(t *testing.T, c *ciRig) {
-			c.ci.jobs["1"] = []wire.CIJob{job("1", "failure"), job("2", "failure"), job("3", "failure"), job("4", "failure")}
+			c.ci.jobs["1"] = []checks.CIJob{job("1", "failure"), job("2", "failure"), job("3", "failure"), job("4", "failure")}
 			c.observe(failed(time.Now()))
 			if d := c.jobsDoc("1/1"); len(d.Failures) != 3 || len(d.Jobs) != 4 {
 				t.Fatalf("%+v", d)
@@ -252,7 +263,7 @@ func TestCIJobs(t *testing.T) {
 			}
 		}},
 		{"a rate limit in a log read gives no final doc", func(t *testing.T, c *ciRig) {
-			c.ci.logErr = provider.RateLimited(time.Minute)
+			c.ci.logErr = vendors.RateLimited(time.Minute)
 			c.observe(failed(time.Now()))
 			if c.jobsDoc("1/1").Final {
 				t.Fatal("final")
@@ -264,7 +275,7 @@ func TestCIJobs(t *testing.T) {
 			}
 		}},
 		{"a block during a job read gives no doc", func(t *testing.T, c *ciRig) {
-			c.ci.jobsErr = provider.RateLimited(time.Minute)
+			c.ci.jobsErr = vendors.RateLimited(time.Minute)
 			c.observe(failed(time.Now()))
 			if ids := c.ids(ci.JobsKind); len(ids) != 0 {
 				t.Fatal(ids)
@@ -272,7 +283,7 @@ func TestCIJobs(t *testing.T) {
 		}},
 		{"a log that is not there is read at the next change", func(t *testing.T, c *ciRig) {
 			now := time.Now()
-			c.ci.logErr = &provider.Error{Kind: provider.ErrNotFound}
+			c.ci.logErr = &vendors.Error{Kind: vendors.ErrNotFound}
 			c.observe(failed(now))
 			c.observe(failed(now))
 			if d := c.jobsDoc("1/1"); !d.Final || len(d.Failures[0].LogTail) != 0 || c.ci.count("log") != 1 {
@@ -325,9 +336,9 @@ func TestCIJobs(t *testing.T) {
 			}
 		}},
 		{"a doc goes after 7 days, and the oldest over 50", func(t *testing.T, c *ciRig) {
-			var runs []wire.CIRun
+			var runs []checks.CIRun
 			for i := range 55 {
-				runs = append(runs, run(fmt.Sprint(i+2), "completed", "success", time.Now()))
+				runs = append(runs, ciRun(fmt.Sprint(i+2), "completed", "success", time.Now()))
 			}
 			c.observe(runs[:5])
 			c.offset.Store(int64(time.Second))
@@ -345,7 +356,7 @@ func TestCIJobs(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r := newCIRig(t)
-				r.ci.jobs["1"] = []wire.CIJob{job("11", "failure")}
+				r.ci.jobs["1"] = []checks.CIJob{job("11", "failure")}
 				r.start(t)
 				c.play(t, r)
 			})
@@ -360,8 +371,8 @@ func TestCIChecks(t *testing.T) {
 		play func(t *testing.T, c *ciRig)
 	}{
 		{"a final commit is read again only for a new run", func(t *testing.T, c *ciRig) {
-			c.host.checks["a"] = wire.CICheckSuccess
-			runs := []wire.CIRun{run("a", "completed", "success", time.Now())}
+			c.host.checks["a"] = checks.CICheckSuccess
+			runs := []checks.CIRun{ciRun("a", "completed", "success", time.Now())}
 			runs[0].HeadSha = "a"
 			c.observe(runs, pr(7, "a"))
 			c.observe(runs, pr(7, "a"))
@@ -372,17 +383,17 @@ func TestCIChecks(t *testing.T) {
 			}
 		}},
 		{"a pending commit is read again", func(t *testing.T, c *ciRig) {
-			c.host.checks["a"] = wire.CICheckPending
+			c.host.checks["a"] = checks.CICheckPending
 			c.observe(nil, pr(7, "a"))
-			c.host.checks["a"] = wire.CICheckSuccess
+			c.host.checks["a"] = checks.CICheckSuccess
 			c.observe(nil, pr(7, "a"))
-			if d, _ := body[wire.CIChecksDoc](c.rig, ci.ChecksKind, "o/r/a"); !d.Final || c.host.calls != 2 {
+			if d, _ := body[checks.CIChecksDoc](c.rig, ci.ChecksKind, "o/r/a"); !d.Final || c.host.calls != 2 {
 				t.Fatalf("%+v %d", d, c.host.calls)
 			}
 		}},
 		{"commits of runs that are active or recent", func(t *testing.T, c *ciRig) {
 			old := time.Now().Add(-4 * time.Hour)
-			c.observe([]wire.CIRun{run("1", "in_progress", "", old), run("2", "completed", "success", time.Now()), run("3", "completed", "success", old)})
+			c.observe([]checks.CIRun{ciRun("1", "in_progress", "", old), ciRun("2", "completed", "success", time.Now()), ciRun("3", "completed", "success", old)})
 			if ids := c.ids(ci.ChecksKind); !slices.Equal(ids, []string{"o/r/sha1", "o/r/sha2"}) {
 				t.Fatal(ids)
 			}
@@ -427,17 +438,17 @@ func TestCIState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newCIRig(t)
 		c.start(t)
-		state := func() wire.CIStateDoc {
-			d, _ := body[wire.CIStateDoc](c.rig, ci.StateKind, "home")
+		state := func() checks.CIStateDoc {
+			d, _ := body[checks.CIStateDoc](c.rig, ci.StateKind, "home")
 			return d
 		}
 		first := time.Now().UTC()
-		c.book.Polled("o/r", first, &wire.CIBudget{Limit: 5000, Remaining: 4000, ResetAt: first.Add(time.Hour)})
+		c.book.Polled("o/r", first, &checks.CIBudget{Limit: 5000, Remaining: 4000, ResetAt: first.Add(time.Hour)})
 		c.book.Polled("o/none", first, nil)
 		c.observe(nil)
 		s := state()
 		if len(s.Repos) != 1 || s.Repos[0].CI != "fake-ci" || !slices.IsSorted(s.Repos[0].Capabilities) || !s.Repos[0].Has("logs") ||
-			!s.Repos[0].PolledAt.Equal(first) || s.Source != wire.CISourcePoll || s.Degraded || s.Budget.Remaining != 4000 {
+			!s.Repos[0].PolledAt.Equal(first) || s.Source != checks.CISourcePoll || s.Degraded || s.Budget.Remaining != 4000 {
 			t.Fatalf("%+v", s)
 		}
 		// Only a new time: written at most each 60 s.
@@ -463,8 +474,8 @@ func TestCIState(t *testing.T) {
 func TestCIHistory(t *testing.T) {
 	ago := func(days int) time.Time { return time.Now().Add(-time.Duration(days) * 24 * time.Hour) }
 	key := func(t time.Time) string { return "o/r/" + t.UTC().Format(time.DateOnly) }
-	day := func(c *ciRig, at time.Time) wire.CIHistoryDoc {
-		d, _ := body[wire.CIHistoryDoc](c.rig, ci.HistoryKind, key(at))
+	day := func(c *ciRig, at time.Time) checks.CIHistoryDoc {
+		d, _ := body[checks.CIHistoryDoc](c.rig, ci.HistoryKind, key(at))
 		return d
 	}
 	hour := func() {
@@ -476,8 +487,8 @@ func TestCIHistory(t *testing.T) {
 		play func(t *testing.T, c *ciRig)
 	}{
 		{"30 days at first, then from the last read minus one day", func(t *testing.T, c *ciRig) {
-			c.ci.jobs["1"] = []wire.CIJob{job("11", "success")}
-			c.ci.runs = []wire.CIRun{run("1", "completed", "success", ago(1)), run("2", "in_progress", "", ago(20))}
+			c.ci.jobs["1"] = []checks.CIJob{job("11", "success")}
+			c.ci.runs = []checks.CIRun{ciRun("1", "completed", "success", ago(1)), ciRun("2", "in_progress", "", ago(20))}
 			c.observe(nil)
 			c.observe(nil)
 			since := func(i int) string { return c.ci.queries[i].Since.Format(time.DateOnly) }
@@ -502,9 +513,9 @@ func TestCIHistory(t *testing.T) {
 			}
 		}},
 		{"40 job reads for each step, and a run is given up after 3 failures", func(t *testing.T, c *ciRig) {
-			c.ci.jobsErr = &provider.Error{Kind: provider.ErrNotFound}
+			c.ci.jobsErr = &vendors.Error{Kind: vendors.ErrNotFound}
 			for i := range 45 {
-				c.ci.runs = append(c.ci.runs, run(fmt.Sprint(i), "completed", "success", ago(1)))
+				c.ci.runs = append(c.ci.runs, ciRun(fmt.Sprint(i), "completed", "success", ago(1)))
 			}
 			c.observe(nil)
 			if n := c.ci.count("allJobs"); n != 40 {
@@ -525,7 +536,7 @@ func TestCIHistory(t *testing.T) {
 			}
 		}},
 		{"a day goes after 35 days", func(t *testing.T, c *ciRig) {
-			c.ci.runs = []wire.CIRun{run("1", "completed", "success", ago(29))}
+			c.ci.runs = []checks.CIRun{ciRun("1", "completed", "success", ago(29))}
 			c.observe(nil)
 			first := key(ago(29))
 			c.ci.set(func() { c.ci.runs = nil })
@@ -537,18 +548,18 @@ func TestCIHistory(t *testing.T) {
 			}
 		}},
 		{"a large day drops the steps of passed jobs and splits", func(t *testing.T, c *ciRig) {
-			steps := slices.Repeat([]wire.CIStep{{Name: strings.Repeat("x", 400), Conclusion: "success"}}, 40)
+			steps := slices.Repeat([]checks.CIStep{{Name: strings.Repeat("x", 400), Conclusion: "success"}}, 40)
 			for i := range 80 {
 				id := fmt.Sprint(i + 10)
-				c.ci.runs = append(c.ci.runs, run(id, "completed", "success", ago(1)))
-				c.ci.jobs[id] = []wire.CIJob{{ID: "p" + id, Conclusion: "success", Steps: steps}, {ID: "f" + id, Conclusion: "failure", Steps: steps}}
+				c.ci.runs = append(c.ci.runs, ciRun(id, "completed", "success", ago(1)))
+				c.ci.jobs[id] = []checks.CIJob{{ID: "p" + id, Conclusion: "success", Steps: steps}, {ID: "f" + id, Conclusion: "failure", Steps: steps}}
 			}
 			c.observe(nil)
 			hour() // the second 40 job reads
 			total := 0
 			list, _ := c.store.Docs(ci.HistoryKind).Prefix(t.Context(), key(ago(1)))
 			for _, d := range list {
-				h, _ := body[wire.CIHistoryDoc](c.rig, ci.HistoryKind, d.ID)
+				h, _ := body[checks.CIHistoryDoc](c.rig, ci.HistoryKind, d.ID)
 				total += len(h.Runs)
 				for _, e := range h.Runs {
 					if len(e.Jobs) == 2 && (e.Jobs[0].Steps != nil || e.Jobs[1].Steps == nil) {
@@ -565,10 +576,10 @@ func TestCIHistory(t *testing.T) {
 		}},
 		{"a window that fills 10 pages splits", func(t *testing.T, c *ciRig) {
 			for i := range 1000 {
-				c.ci.runs = append(c.ci.runs, run(fmt.Sprint(i), "queued", "", ago(1)))
+				c.ci.runs = append(c.ci.runs, ciRun(fmt.Sprint(i), "queued", "", ago(1)))
 			}
 			c.observe(nil)
-			if !slices.ContainsFunc(c.ci.queries, func(q provider.RunQuery) bool { return !q.Until.IsZero() }) {
+			if !slices.ContainsFunc(c.ci.queries, func(q checks.RunQuery) bool { return !q.Until.IsZero() }) {
 				t.Fatal("no split")
 			}
 		}},
@@ -589,8 +600,8 @@ func TestHistoryStartsFromTheDocs(t *testing.T) {
 		var list []ci.Doc
 		for i := range 31 {
 			day := time.Now().Add(-time.Duration(i) * 24 * time.Hour).UTC().Format(time.DateOnly)
-			list = append(list, ci.Doc{Kind: ci.HistoryKind, ID: "o/r/" + day, Body: wire.CIHistoryDoc{Repo: "o/r", Day: day, Final: i > 1, Runs: []wire.CIHistoryEntry{
-				{Run: run(day, "completed", "success", time.Now().Add(-time.Duration(i)*24*time.Hour)), Jobs: []wire.CIJob{job(day, "success")}},
+			list = append(list, ci.Doc{Kind: ci.HistoryKind, ID: "o/r/" + day, Body: checks.CIHistoryDoc{Repo: "o/r", Day: day, Final: i > 1, Runs: []checks.CIHistoryEntry{
+				{Run: ciRun(day, "completed", "success", time.Now().Add(-time.Duration(i)*24*time.Hour)), Jobs: []checks.CIJob{job(day, "success")}},
 			}}})
 		}
 		if err := c.book.Write(t.Context(), list); err != nil {
@@ -611,15 +622,15 @@ func TestHistoryStartsFromTheDocs(t *testing.T) {
 func TestIndexKeepsTheAttemptOfAJobAfterARestart(t *testing.T) {
 	r := newRig(t, nil)
 	now := time.Now()
-	again := run("1", "completed", "success", now)
+	again := ciRun("1", "completed", "success", now)
 	again.Attempt = 2
 	kept, second := job("11", "success"), job("12", "success")
 	second.Attempt = 2
-	jobs := []wire.CIJob{kept, second} // GitHub lists the job of attempt 1 in attempt 2 too
+	jobs := []checks.CIJob{kept, second} // GitHub lists the job of attempt 1 in attempt 2 too
 	day := now.UTC().Format(time.DateOnly)
 	if err := r.book.Write(t.Context(), []ci.Doc{
-		{Kind: ci.HistoryKind, ID: "o/r/" + day, Body: wire.CIHistoryDoc{Repo: "o/r", Day: day, Runs: []wire.CIHistoryEntry{{Run: again, Jobs: jobs}}}},
-		{Kind: ci.JobsKind, ID: "o/r/1/2", Body: wire.CIJobsDoc{Repo: "o/r", Run: "1", Attempt: 2, Jobs: jobs}},
+		{Kind: ci.HistoryKind, ID: "o/r/" + day, Body: checks.CIHistoryDoc{Repo: "o/r", Day: day, Runs: []checks.CIHistoryEntry{{Run: again, Jobs: jobs}}}},
+		{Kind: ci.JobsKind, ID: "o/r/1/2", Body: checks.CIJobsDoc{Repo: "o/r", Run: "1", Attempt: 2, Jobs: jobs}},
 	}); err != nil {
 		t.Fatal(err)
 	}

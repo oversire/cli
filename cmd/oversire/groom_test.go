@@ -21,12 +21,11 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
 )
 
@@ -70,7 +69,7 @@ func TestGroomCommands(t *testing.T) {
 	oplog := fleet.NewRecords(db, webserver.RecordShapes(), time.Now)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
-	book := docs.New(docs.Config{DB: m})
+	book := poll.NewBook(poll.BookConfig{DB: m})
 	must(set.EditProject(ctx, event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = dir
 		return []string{"orcaRoot"}, nil
@@ -85,7 +84,7 @@ func TestGroomCommands(t *testing.T) {
 	must(err)
 	statuses, err := f.Statuses(ctx, projects[0].Ref)
 	must(err)
-	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []source.IntakeItem{}, FetchedAt: now}, nil))
+	must(book.PutProject(ctx, source.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []source.IntakeItem{}, FetchedAt: now}, nil))
 	journal := groom.NewJournal(db, func() time.Time { return now })
 	reviews := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)

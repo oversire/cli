@@ -23,11 +23,11 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 )
 
@@ -96,8 +96,8 @@ func (h *homeSettings) dropAccount(ctx context.Context, who event.Actor, id vend
 }
 
 // accountPlan gives what the vendor accounts take from the settings and the catalog.
-func accountPlan(s settings.Settings, c docs.Catalog) vendors.Plan {
-	p := docs.PlanOf(s, c, nil, func(string) bool { return false })
+func accountPlan(s settings.Settings, c poll.Catalog) vendors.Plan {
+	p := poll.PlanOf(s, c, nil, func(string) bool { return false })
 	out := vendors.Plan{Owners: map[string][]string{}}
 	for _, pr := range p.Projects {
 		out.Links = append(out.Links, vendors.VendorProjectLink{Identifier: pr.Identifier, Account: pr.Ref.Account})

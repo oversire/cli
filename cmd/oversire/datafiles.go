@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/notify/alerts"
 	webserver "github.com/oversire/cli/internal/server"
@@ -35,7 +36,6 @@ import (
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll/docs"
 )
 
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
@@ -63,7 +63,7 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 		return nil, err
 	}
 	// The docs are a copy of vendor data: the daemon reads them again, so it starts also when the copy fails.
-	if err := docs.MoveState(ctx, data, f.telemetry); err != nil {
+	if err := poll.MoveState(ctx, data, f.telemetry); err != nil {
 		log.Warn("docs: copy of the old feed", "err", err)
 	}
 	// A lost offset or tie state costs one more read or pass, and the row ids drop the repeats. So the daemon starts
