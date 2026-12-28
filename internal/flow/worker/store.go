@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // Record is what the daemon keeps for one worker session. Key is the start key, for example work:OVERSIRE-12.
@@ -80,57 +83,69 @@ func (r Record) clone() Record {
 	return r
 }
 
-// Store keeps one JSON file for each worker session in its folder: <dir>/<session>.json.
-// It reads the folder one time and keeps the records in memory. Each Save writes the file first.
-// The daemon is the only writer, so it sees a hand edit of a file only after a restart.
+// stateKind holds one document for each worker session in core.db. The id is the session id.
+const stateKind = "flow.workers"
+
+// MoveState copies <data>/worker-sessions/<session>.json into core.db, one time for each file. A file that does
+// not read is not copied: it does not stop the start.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	files, err := os.ReadDir(filepath.Join(data, "worker-sessions"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.WarnContext(ctx, "worker records", "err", err)
+	}
+	docs := db.Docs(stateKind)
+	for _, f := range files {
+		id, ok := strings.CutSuffix(f.Name(), ".json")
+		if f.IsDir() || !ok || checkID(id) != nil {
+			continue
+		}
+		err := docs.Copy(ctx, data, "worker-sessions/"+f.Name(), nil)
+		if _, unread := errors.AsType[*fs.PathError](err); unread {
+			slog.WarnContext(ctx, "worker records", "err", err)
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Store keeps one document for each worker session. It reads them one time and keeps the records in memory.
+// Each Save writes the document first. The daemon has one Store, so each reader sees each write at once.
 type Store struct {
-	dir string
+	docs *store.Docs
 
 	mu     sync.Mutex
 	loaded bool
-	recs   map[string]Record // by file name without .json
-	bad    map[string]error  // files that do not decode
+	recs   map[string]Record // by session id
+	bad    map[string]error  // documents that do not decode
 }
 
-func NewStore(dir string) *Store { return &Store{dir: dir} }
+func NewStore(db *store.DB) *Store { return &Store{docs: db.Docs(stateKind)} }
 
-func (s *Store) path(session string) (string, error) {
+func checkID(session string) error {
 	if session == "" || session != filepath.Base(session) || strings.HasPrefix(session, ".") {
-		return "", fmt.Errorf("bad session id %q", session)
+		return fmt.Errorf("bad session id %q", session)
 	}
-	return filepath.Join(s.dir, session+".json"), nil
+	return nil
 }
 
-// load reads the folder when it did not yet. The caller holds s.mu.
+// load reads the documents when it did not yet. The caller holds s.mu.
 func (s *Store) load() error {
 	if s.loaded {
 		return nil
 	}
-	entries, err := os.ReadDir(s.dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	docs, err := s.docs.All(context.Background())
+	if err != nil {
 		return err
 	}
 	recs, bad := map[string]Record{}, map[string]error{}
-	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || e.IsDir() {
-			continue
-		}
-		path, err := s.path(name)
-		if err != nil {
-			continue
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			bad[name] = err
-			continue
-		}
+	for _, d := range docs {
 		var r Record
-		if err := json.Unmarshal(data, &r); err != nil {
-			bad[name] = fmt.Errorf("%s: %w", e.Name(), err)
+		if err := json.Unmarshal(d.Body, &r); err != nil {
+			bad[d.ID] = fmt.Errorf("%s.json: %w", d.ID, err)
 			continue
 		}
-		recs[name] = r
+		recs[d.ID] = r
 	}
 	s.recs, s.bad, s.loaded = recs, bad, true
 	return nil
@@ -138,7 +153,7 @@ func (s *Store) load() error {
 
 // Load gives the record of the session. A session with no record gives an empty Record.
 func (s *Store) Load(session string) (Record, error) {
-	if _, err := s.path(session); err != nil {
+	if err := checkID(session); err != nil {
 		return Record{}, err
 	}
 	s.mu.Lock()
@@ -152,10 +167,9 @@ func (s *Store) Load(session string) (Record, error) {
 	return s.recs[session].clone(), nil
 }
 
-// Save writes the file, then keeps the record in memory.
+// Save writes the document, then keeps the record in memory.
 func (s *Store) Save(r Record) error {
-	path, err := s.path(r.Session)
-	if err != nil {
+	if err := checkID(r.Session); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -163,11 +177,7 @@ func (s *Store) Save(r Record) error {
 	if err := s.load(); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := config.WriteFile(path, data, 0o600); err != nil {
+	if err := s.docs.Put(context.Background(), r.Session, r); err != nil {
 		return err
 	}
 	s.recs[r.Session] = r.clone()
@@ -175,7 +185,7 @@ func (s *Store) Save(r Record) error {
 	return nil
 }
 
-// List gives all records in the order of the file names. A bad file is skipped.
+// List gives all records in the order of the names <session>.json. A bad document is skipped.
 func (s *Store) List() ([]Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -196,7 +206,7 @@ func (s *Store) List() ([]Record, error) {
 	return out, nil
 }
 
-// ByKey gives the record with the start key and the newest UpdatedAt. A bad file is skipped.
+// ByKey gives the record with the start key and the newest UpdatedAt. A bad document is skipped.
 func (s *Store) ByKey(key string) (Record, bool, error) {
 	all, err := s.List()
 	if err != nil {

@@ -495,11 +495,21 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 
 // The pace gets the facts of the worker records and of the runs, and its escalation has the reason pace.
 func TestPaceReadsWorkersAndRuns(t *testing.T) {
-	dir, at := t.TempDir(), time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-	if err := worker.NewStore(dir).Save(worker.Record{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: at}); err != nil {
+	db, err := corestore.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := workerFolder(dir).List()
+	t.Cleanup(func() { _ = db.Close() })
+	store, at := worker.NewStore(db), time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	records := paceRecords{store}
+	if got, err := records.List(); err != nil || len(got) != 0 {
+		t.Fatalf("no record: %+v, %v", got, err)
+	}
+	if err := store.Save(worker.Record{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	// The pace sees a write of the engine at once: they have one store.
+	got, err := records.List()
 	want := []pace.WorkerRecord{{Session: "w1", Harness: "claude", Item: "OVERSIRE-1", State: pace.WorkerWorking, UpdatedAt: at}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("records %+v, %v", got, err)

@@ -1902,7 +1902,7 @@ A user turn has the optional `origin`: `user`, `overseer` or `system`. A `sessio
 
 ### Workers
 
-A worker is a session of the `oversire` runtime that an overseer reads. The routes are for loopback only. The daemon keeps one record for each worker in `<data>/worker-sessions/<session>.json`, with the start key, the state, the time budget, the open escalation and the cursor of each reader.
+A worker is a session of the `oversire` runtime that an overseer reads. The routes are for loopback only. The daemon keeps one record for each worker in `<data>/core.db`, with the start key, the state, the time budget, the open escalation and the cursor of each reader.
 
 | Route | What it does |
 |---|---|
