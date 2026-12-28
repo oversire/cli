@@ -1,4 +1,4 @@
-package runbook
+package runbook_test
 
 import (
 	"context"
