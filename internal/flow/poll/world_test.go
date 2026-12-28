@@ -59,6 +59,7 @@ type world struct {
 	tracker vendors.Adapter
 	gates   *vendors.Gates
 
+	docs       poll.Docs // nil: the world keeps the docs
 	projects   map[string]source.TrackerRead
 	runs       map[string][]checks.CIRun
 	prs        map[string][]code.ChangeRequest
@@ -381,10 +382,14 @@ func (w *world) start(t *testing.T) *poll.Poller {
 
 // build makes the poller and does not run it.
 func (w *world) build() *poll.Poller {
+	var docs poll.Docs = w
+	if w.docs != nil {
+		docs = w.docs
+	}
 	w.poller = poll.NewPoller(poll.PollerConfig{
 		Registry: w.registry(), Gates: w.gates,
 		Accounts: func() []vendors.Record { w.mu.Lock(); defer w.mu.Unlock(); return w.records },
-		Desk:     w, Docs: w, Rows: w, Cursors: w.cursors,
+		Desk:     w, Docs: docs, Rows: w, Cursors: w.cursors,
 		Plan:    func() poll.Plan { w.mu.Lock(); defer w.mu.Unlock(); return w.plan },
 		Machine: func() string { return "mba" },
 		Observe: func(repo string, runs []checks.CIRun, open []code.ChangeRequest) {

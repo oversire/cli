@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
 )
 
 const (
@@ -24,8 +25,8 @@ const (
 	tick              = 30 * time.Second
 	// expectHold is how long a rerun shows as queued while the index has no new attempt.
 	expectHold = 2 * time.Minute
-	// applyDocs is the most documents that one apply takes, so the readers do not wait for all of them.
-	applyDocs = 500
+	// applyHold is the longest time of one transaction of the index: the other writers of telemetry.db wait for it.
+	applyHold = 50 * time.Millisecond
 )
 
 var (
@@ -144,16 +145,44 @@ func (x *Index) Run(ctx context.Context) error {
 	}
 }
 
-// sync reads what the feed has for the index.
+// sync reads what the feed has for the index. It writes the book first and the memory after it, so the readers do not
+// wait for the book, and a reader that sees a doc in the memory also sees it in the book.
 func (x *Index) sync() {
 	docs, err := x.feed.Unread()
 	if err != nil {
 		x.Log.Error("ci: read the documents", "err", err)
 		return
 	}
-	for page := range slices.Chunk(docs, applyDocs) {
-		x.apply(page)
+	if len(docs) == 0 {
+		return
 	}
+	var memory []func()
+	for done := 0; done < len(docs); {
+		n := 0
+		if err := x.book.write(func(tx *store.Tx) error {
+			// The first doc runs also when the time is over, so each transaction makes progress.
+			for began := time.Now(); done+n < len(docs) && (n == 0 || time.Since(began) < applyHold); n++ {
+				d := docs[done+n]
+				take, err := x.applyDoc(tx, d)
+				if err != nil {
+					x.Log.Warn("ci: skip a doc", "kind", d.Kind, "id", d.ID, "err", err)
+				}
+				if take != nil {
+					memory = append(memory, take)
+				}
+			}
+			return nil
+		}); err != nil {
+			x.Log.Error("ci: write the book", "err", err)
+		}
+		done += max(n, 1) // a transaction that does not start must not stop the loop
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, take := range memory {
+		take()
+	}
+	x.signal()
 }
 
 // signal wakes the waiters. The caller holds mu.
@@ -162,49 +191,39 @@ func (x *Index) signal() {
 	x.changed = make(chan struct{})
 }
 
-func (x *Index) apply(docs []checks.FeedDoc) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	for _, d := range docs {
-		if err := x.applyDoc(d); err != nil {
-			x.Log.Warn("ci: skip a doc", "kind", d.Kind, "id", d.ID, "err", err)
-		}
-	}
-	x.signal()
-}
-
-func (x *Index) applyDoc(d checks.FeedDoc) error {
+// applyDoc writes a doc to the book in tx. take puts the doc into the memory; the caller holds mu for it. nil: the
+// memory does not keep the doc.
+func (x *Index) applyDoc(tx *store.Tx, d checks.FeedDoc) (take func(), err error) {
 	if d.Body == nil {
-		x.dropDoc(d)
-		return nil
+		return func() { x.dropDoc(d) }, nil
 	}
 	switch d.Kind {
 	case RunsKind:
-		return decoded(d.Body, func(b checks.CIRunsDoc) error { return x.book.PutRuns(d.ID, b.Runs) })
+		err = decoded(d.Body, func(b checks.CIRunsDoc) error { return x.book.putRuns(tx, d.ID, b.Runs) })
 	case PRsKind:
-		return decoded(d.Body, func(b checks.CIPRsDoc) error {
-			x.prs[d.ID] = b.PRs
+		err = decoded(d.Body, func(b checks.CIPRsDoc) error {
+			take = func() { x.prs[d.ID] = b.PRs }
 			return nil
 		})
 	case JobsKind:
-		return decoded(d.Body, func(b checks.CIJobsDoc) error {
-			x.jobs[d.ID] = b
-			return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
+		err = decoded(d.Body, func(b checks.CIJobsDoc) error {
+			take = func() { x.jobs[d.ID] = b }
+			return x.book.putJobs(tx, b.Repo, b.Run, b.Attempt, b.Jobs)
 		})
 	case HistoryKind:
-		return decoded(d.Body, func(b checks.CIHistoryDoc) error { return x.putHistory(b, d.ID) })
+		err = decoded(d.Body, func(b checks.CIHistoryDoc) error { return x.putHistory(tx, b, d.ID) })
 	case ChecksKind:
-		return decoded(d.Body, func(b checks.CIChecksDoc) error {
-			x.checks[d.ID] = b
+		err = decoded(d.Body, func(b checks.CIChecksDoc) error {
+			take = func() { x.checks[d.ID] = b }
 			return nil
 		})
 	case StateKind:
-		return decoded(d.Body, func(b checks.CIStateDoc) error {
-			x.state = &b
+		err = decoded(d.Body, func(b checks.CIStateDoc) error {
+			take = func() { x.state = &b }
 			return nil
 		})
 	}
-	return nil
+	return take, err
 }
 
 // dropDoc forgets a dropped doc. The book keeps the runs and the history.
@@ -648,12 +667,12 @@ func (x *Index) Failures(repo, id string, att int) (checks.CIFailuresAnswer, err
 }
 
 // putHistory writes the runs and the jobs of a `checks.history` doc to the Book. The doc id tells the part of a large day.
-func (x *Index) putHistory(d checks.CIHistoryDoc, id string) error {
+func (x *Index) putHistory(tx *store.Tx, d checks.CIHistoryDoc, id string) error {
 	runs := make([]checks.CIRun, len(d.Runs))
 	for i, e := range d.Runs {
 		runs[i] = e.Run
 	}
-	if err := x.book.PutRuns(d.Repo, runs); err != nil {
+	if err := x.book.putRuns(tx, d.Repo, runs); err != nil {
 		return err
 	}
 	for _, e := range d.Runs {
@@ -665,7 +684,7 @@ func (x *Index) putHistory(d checks.CIHistoryDoc, id string) error {
 			byAttempt[j.Attempt] = append(byAttempt[j.Attempt], j)
 		}
 		for a, jobs := range byAttempt {
-			if err := x.book.PutJobs(d.Repo, e.Run.ID, a, jobs); err != nil {
+			if err := x.book.putJobs(tx, d.Repo, e.Run.ID, a, jobs); err != nil {
 				return err
 			}
 		}
@@ -674,5 +693,5 @@ func (x *Index) putHistory(d checks.CIHistoryDoc, id string) error {
 	if strings.Count(strings.TrimPrefix(id, d.Repo+"/"), "/") > 0 {
 		part = 1
 	}
-	return x.book.PutHistoryDay(d.Repo, d.Day, d.Final, part)
+	return x.book.putHistoryDay(tx, d.Repo, d.Day, d.Final, part)
 }

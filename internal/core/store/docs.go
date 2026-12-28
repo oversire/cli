@@ -171,7 +171,12 @@ func (db *DB) ImportOnce(ctx context.Context, data, name string, fn func(tx *Tx)
 
 // CopyTable adds the rows of the table old.from to the table to, in the transaction of ImportOnce. A column that
 // old.from does not have gets the default of to. A table that the old file does not have gives no rows.
-func (tx *Tx) CopyTable(to, from string) (err error) {
+func (tx *Tx) CopyTable(to, from string) error { return tx.copyTable("INSERT", to, from) }
+
+// MergeTable is CopyTable for a table that can have rows already: a row that is there stays.
+func (tx *Tx) MergeTable(to, from string) error { return tx.copyTable("INSERT OR IGNORE", to, from) }
+
+func (tx *Tx) copyTable(insert, to, from string) (err error) {
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("store: copy the table %s: %w", from, err)
@@ -194,7 +199,7 @@ func (tx *Tx) CopyTable(to, from string) (err error) {
 		return err
 	}
 	list := strings.Join(columns, ", ")
-	_, err = tx.ExecContext(tx.Context(), "INSERT INTO "+to+" ("+list+") SELECT "+list+" FROM old."+from)
+	_, err = tx.ExecContext(tx.Context(), insert+" INTO "+to+" ("+list+") SELECT "+list+" FROM old."+from)
 	return err
 }
 

@@ -48,11 +48,7 @@ func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string,
 
 // buildCI builds the CI book and index, and the Verify ledger.
 func (dm *daemon) buildCI(ctx context.Context, p *parts) error {
-	data := p.data
-	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
-	if err != nil {
-		return err
-	}
+	ciBook := ci.NewBook(p.dbs.telemetry, time.Now)
 	ciIndex := ci.NewIndex(p.feed, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
 	ciIndex.Log = dm.log
 	p.ciBook, p.ciIndex, p.vledger = ciBook, ciIndex, verify.NewLedger(p.dbs.core, time.Now)
@@ -91,13 +87,13 @@ func (dm *daemon) buildCIOps(ctx context.Context, p *parts) error {
 
 // buildCIWatches builds the CI watches and the CI notices to the sessions.
 func (dm *daemon) buildCIWatches(ctx context.Context, p *parts) error {
-	data, serveCfg, book, ciClient, ciFwd, store := p.data, p.serveCfg, p.book, p.ciClient, p.ciFwd, p.store
+	serveCfg, book, ciClient, ciFwd, store := p.serveCfg, p.book, p.ciClient, p.ciFwd, p.store
 	ciIndex, srv, asker := p.ciIndex, p.srv, p.asker
 	ciWatches := ci.NewWatches(ciIndex, time.Now)
 	ciWatches.Reader = p.ciRead
 	srv.Handle(webserver.NewCIWatches(ciWatches, func() string { return store.Self().Machine }).Routes(ciFwd)...)
 	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), peer.New(ciClient), peer.NewForwarded(ciClient))
-	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
+	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, p.dbs.core, time.Now)
 	ciNotify.Log = dm.log
 	srv.Handle(webserver.NewCINotify(ciNotify).Routes()...)
 	p.ciWatches, p.ciNotify = ciWatches, ciNotify

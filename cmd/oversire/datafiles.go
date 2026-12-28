@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/checks/verify"
@@ -75,6 +76,9 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 			log.Warn("usage: copy of the old state", "err", err)
 		}
 	}
+	if err = ci.MoveBook(ctx, data, f.telemetry, log); err != nil {
+		return nil, err
+	}
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err
 	}
@@ -93,7 +97,7 @@ func openDataFiles(ctx context.Context, data, config string, log *slog.Logger) (
 		fleet.MoveState, vendors.MoveState, agentaccount.MoveState, agentsecret.MoveState, ai.MoveState,
 		verify.MoveState, finding.MoveState, testmap.MoveState, binding.MoveState, gitwatch.MoveState, review.MoveState,
 		artifact.MoveState, session.MoveState, worker.MoveState, paceState, enhance.MoveState, groom.MoveState,
-		automation.MoveState, conduct.MoveState, alerts.MoveState, runbook.MoveState, snap.MoveState,
+		automation.MoveState, conduct.MoveState, alerts.MoveState, runbook.MoveState, snap.MoveState, ci.MoveState,
 	} {
 		if err = move(ctx, data, f.core); err != nil {
 			return nil, err

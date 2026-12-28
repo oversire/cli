@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -634,11 +633,10 @@ func TestIndexKeepsTheAttemptOfAJobAfterARestart(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	history, err := ci.Open(filepath.Join(t.TempDir(), "ci.db"), time.Now)
-	if err != nil {
+	if err := ci.MoveBook(t.Context(), t.TempDir(), r.store, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { history.Close() })
+	history := ci.NewBook(r.store, time.Now)
 	ctx, stop := context.WithCancel(t.Context())
 	index := ci.NewIndex(r.book, history, nil, time.Now)
 	done := make(chan struct{})

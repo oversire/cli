@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -105,7 +106,14 @@ type notifyEnv struct {
 	waiter   *fakeWaiter
 	adder    *fakeAdder
 	clk      *clock
-	dir      string
+	db       *store.DB
+}
+
+// saved gives the stored jobs.
+func (e *notifyEnv) saved() string {
+	var raw json.RawMessage
+	_, _ = e.db.Docs(notifyKind).Get(context.Background(), notifyID, &raw)
+	return string(raw)
 }
 
 func failedRollup() checks.CIRollup {
@@ -122,9 +130,10 @@ func newNotifyEnv(t *testing.T, reply func(n int, q WaitQuery) (checks.CIRollup,
 			"t1:l1": {ID: "t1:l1", Runtime: agent.RuntimeOrca, State: session.PhaseWaiting, Terminal: "term1"},
 			"c1":    {ID: "c1", Runtime: agent.RuntimeCLI},
 		}},
-		sender: &fakeSender{}, waiter: &fakeWaiter{reply: reply}, adder: &fakeAdder{}, clk: &clock{t: t0}, dir: t.TempDir(),
+		sender: &fakeSender{}, waiter: &fakeWaiter{reply: reply}, adder: &fakeAdder{}, clk: &clock{t: t0},
+		db: testDB(t, t.TempDir()),
 	}
-	e.n = NewNotifier(e.sessions, e.sender, e.waiter, e.adder, e.dir, e.clk.now)
+	e.n = NewNotifier(e.sessions, e.sender, e.waiter, e.adder, e.db, e.clk.now)
 	e.n.Log = slog.New(slog.DiscardHandler)
 	e.n.idleStep, e.n.retry, e.n.floor = time.Millisecond, 5*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { e.n.cancel(); e.n.wg.Wait() })
@@ -158,8 +167,8 @@ func TestNotifierSendsOnFail(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	eventually(t, "the job to end", func() bool { return len(e.n.List()) == 0 })
-	if b, _ := os.ReadFile(filepath.Join(e.dir, "notify.json")); strings.Contains(string(b), "s1") {
-		t.Fatalf("notify.json: %s", b)
+	if b := e.saved(); strings.Contains(b, "s1") {
+		t.Fatalf("stored: %s", b)
 	}
 	q := e.waiter.calls[0]
 	if q.Repo != "o/r" || q.Ref != "main" || q.Timeout != 300*time.Second || !q.Started.Equal(t0) {
@@ -383,14 +392,30 @@ func TestNotifierRetriesAfterError(t *testing.T) {
 	eventually(t, "the text", func() bool { return len(e.sender.sent()) == 1 })
 }
 
+// The jobs of an old notify.json start again, and a second start copies nothing.
 func TestNotifierResume(t *testing.T) {
 	e := newNotifyEnv(t, func(int, WaitQuery) (checks.CIRollup, error) { return failedRollup(), nil })
 	live := NotifyJob{Key: "s1|o/r|main", Session: "s1", Request: e.req("s1"), CreatedAt: t0.Add(-time.Minute), ExpiresAt: t0.Add(time.Hour)}
 	dead := NotifyJob{Key: "s1|o/r|old", Session: "s1", Request: e.req("s1"), CreatedAt: t0.Add(-time.Hour), ExpiresAt: t0.Add(-time.Minute)}
 	b, _ := json.Marshal(map[string]any{"jobs": []NotifyJob{live, dead}})
-	if err := os.WriteFile(filepath.Join(e.dir, "notify.json"), b, 0o600); err != nil {
+	data := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(data, "ci"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	move := func() {
+		t.Helper()
+		if err := MoveState(t.Context(), data, e.db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move() // no old file
+	if got := e.saved(); got != "" {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(filepath.Join(data, "ci", "notify.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	move()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- e.n.Resume(ctx) }()
@@ -403,9 +428,9 @@ func TestNotifierResume(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	// On Windows, a read at the same time as a save makes the save fail.
-	if b, err := os.ReadFile(filepath.Join(e.dir, "notify.json")); err != nil || strings.Contains(string(b), "s1") {
-		t.Fatalf("notify.json: %s %v", b, err)
+	move()
+	if b := e.saved(); b != `{"jobs":[]}` {
+		t.Fatalf("stored: %s", b)
 	}
 }
 
@@ -418,8 +443,8 @@ func TestNotifierStopKeepsJob(t *testing.T) {
 	}
 	e.n.cancel()
 	e.n.wg.Wait()
-	if b, _ := os.ReadFile(filepath.Join(e.dir, "notify.json")); !strings.Contains(string(b), `"session": "s1"`) {
-		t.Fatalf("notify.json: %s", b)
+	if b := e.saved(); !strings.Contains(b, `"session":"s1"`) {
+		t.Fatalf("stored: %s", b)
 	}
 	if len(e.sender.sent()) != 0 {
 		t.Fatal("a stop sent text")

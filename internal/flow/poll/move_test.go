@@ -3,11 +3,15 @@ package poll_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/flow/poll"
 )
@@ -95,4 +99,55 @@ func TestMoveState(t *testing.T) {
 	if runs, _ := r.book.Runs("o/r"); len(runs) != 0 {
 		t.Fatal("copied again", runs)
 	}
+}
+
+// The first poll after the two copies gives no row for a run that the daemon knew before.
+func TestPollAfterTheCopies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, data, w := t.Context(), t.TempDir(), newWorld(t)
+		known := runOf("1", "completed")
+		doc, err := json.Marshal(checks.CIRunsDoc{Runs: []checks.CIRun{known}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for file, q := range map[string]string{
+			"mirror.db": `CREATE TABLE docs (kind TEXT, id TEXT, body TEXT, deleted INTEGER);
+				INSERT INTO docs VALUES ('runs', 'o/r', '` + string(doc) + `', 0);`,
+			"ci.db": `CREATE TABLE runs (repo TEXT NOT NULL, id TEXT NOT NULL, attempt INTEGER NOT NULL, body TEXT NOT NULL,
+				updated INTEGER NOT NULL, PRIMARY KEY (repo, id));
+				INSERT INTO runs VALUES ('o/r', '1', 1, '{"id":"1"}', 1);`,
+		} {
+			old, err := sql.Open("sqlite", filepath.Join(data, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := old.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+			if err := old.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := newRig(t, nil)
+		if err := poll.MoveState(ctx, data, r.store); err != nil {
+			t.Fatal(err)
+		}
+		if err := ci.MoveBook(ctx, data, r.store, slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := ci.NewBook(r.store, time.Now).Run("o/r", "1"); err != nil || !ok {
+			t.Fatal("the run is not in the book", err)
+		}
+		repo := w.repo("o/r")
+		repo.runs, repo.version = []checks.CIRun{known}, 2
+		w.known("o/r") // the cursors
+		repo.version = 3
+		w.docs = r.book
+		w.start(t)
+		wait(30 * time.Second)
+		if w.count("runs", "o/r") == 0 {
+			t.Fatal("no read")
+		}
+		same(t, "rows", w.ids())
+	})
 }

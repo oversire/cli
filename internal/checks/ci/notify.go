@@ -2,12 +2,9 @@ package ci
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -16,12 +13,15 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
 const (
-	maxNotifyJobs  = 20
-	notifyFile     = "notify.json"
+	maxNotifyJobs = 20
+	// notifyKind of core.db has one document, notifyID, with all jobs.
+	notifyKind     = "checks.notify"
+	notifyID       = "notify"
 	notifyPoll     = 300 * time.Second
 	notifySettle   = time.Minute
 	notifyIdleMax  = 10 * time.Minute
@@ -69,6 +69,15 @@ type NotifyJob struct {
 	ExpiresAt time.Time             `json:"expiresAt"`
 }
 
+type notifyDoc struct {
+	Jobs []NotifyJob `json:"jobs"`
+}
+
+// MoveState copies the notify jobs of the old <data>/ci/notify.json to db, one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	return db.Docs(notifyKind).Copy(ctx, data, "ci/notify.json", nil)
+}
+
 // Notifier runs the notify jobs of this daemon. A job waits for the end of the CI of a commit and then types the result into the session.
 type Notifier struct {
 	Log *slog.Logger
@@ -77,7 +86,7 @@ type Notifier struct {
 	sender   Sender
 	waiter   RollupWaiter
 	watches  WatchAdder
-	path     string
+	docs     *store.Docs
 	now      func() time.Time
 
 	poll, settle, idleMax, idleStep, retry, floor time.Duration
@@ -90,12 +99,13 @@ type Notifier struct {
 	jobs   map[string]NotifyJob
 }
 
-func NewNotifier(sessions SessionFinder, sender Sender, waiter RollupWaiter, watches WatchAdder, dir string, clock func() time.Time) *Notifier {
+// NewNotifier gives the notifier with its jobs in db. MoveState copied the old ones.
+func NewNotifier(sessions SessionFinder, sender Sender, waiter RollupWaiter, watches WatchAdder, db *store.DB, clock func() time.Time) *Notifier {
 	if clock == nil {
 		clock = time.Now
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Notifier{Log: slog.Default(), sessions: sessions, sender: sender, waiter: waiter, watches: watches, path: filepath.Join(dir, notifyFile), now: clock,
+	return &Notifier{Log: slog.Default(), sessions: sessions, sender: sender, waiter: waiter, watches: watches, docs: db.Docs(notifyKind), now: clock,
 		poll: notifyPoll, settle: notifySettle, idleMax: notifyIdleMax, idleStep: notifyIdleStep, retry: notifyRetry, floor: notifyFloor,
 		ctx: ctx, cancel: cancel, jobs: map[string]NotifyJob{}}
 }
@@ -186,18 +196,12 @@ func (n *Notifier) Resume(ctx context.Context) error {
 }
 
 func (n *Notifier) load() {
-	b, err := os.ReadFile(n.path)
+	var doc notifyDoc
+	found, err := n.docs.Get(n.ctx, notifyID, &doc)
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			n.Log.Warn("ci notify: read the jobs", "err", err)
-		}
-		return
+		n.Log.Warn("ci notify: read the jobs", "err", err)
 	}
-	var doc struct {
-		Jobs []NotifyJob `json:"jobs"`
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		n.Log.Warn("ci notify: the jobs file is not valid", "err", err)
+	if !found {
 		return
 	}
 	for _, j := range doc.Jobs {
@@ -226,18 +230,8 @@ func (n *Notifier) save() error {
 		list = append(list, j)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Key < list[j].Key })
-	b, err := json.MarshalIndent(map[string]any{"jobs": list}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(n.path), 0o700); err != nil {
-		return err
-	}
-	tmp := n.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, n.path)
+	// The save must end also when the daemon stops.
+	return n.docs.Put(context.WithoutCancel(n.ctx), notifyID, notifyDoc{list})
 }
 
 // List gives the jobs, sorted by key.
@@ -260,7 +254,7 @@ func (n *Notifier) launch(j NotifyJob, extend bool) {
 	}()
 }
 
-// remove drops a job that ended. A job that the daemon stop interrupted stays in the file.
+// remove drops a job that ended. A job that the daemon stop interrupted stays stored.
 func (n *Notifier) remove(key string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
