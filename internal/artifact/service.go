@@ -7,9 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"log"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,8 +21,8 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 )
@@ -48,6 +45,8 @@ type BatchSink interface {
 
 // Deps are the parts that the daemon gives to the artifact service.
 type Deps struct {
+	// DB is core.db. MoveState made the tables of the artifacts.
+	DB      *store.DB
 	Root    string
 	Machine string
 	// Home gives the machine name of the home. Only its daemon sets the targets. Nil: no daemon does.
@@ -72,14 +71,11 @@ type Deps struct {
 	FindBrowser func() (string, error)
 	// RenderWait is how long an export waits for the renderer of another export. 0 is 60 s.
 	RenderWait time.Duration
-	// Shares is the book of the share links of the daemon. Nil keeps the shares in memory.
-	Shares *ShareBook
 	// Sessions is the session book and Sender types into a session. They give the state of the link of an
 	// artifact, and Sender gets each batch that goes to a runtime. Nil makes each link broken.
 	Sessions Sessions
 	Sender   Sender
-	// Comments is the comment store of the daemon. NewService imports the comments file of the
-	// old store into it.
+	// Comments is the comment store of the daemon.
 	Comments *CommentStore
 	// Batches takes each batch that a submit makes. Nil takes the Feedback of the service.
 	Batches BatchSink
@@ -99,21 +95,22 @@ type Service struct {
 	now      func() time.Time
 	max      int64
 
-	home        func() string
-	group       Group
-	book        *Book
-	shares      *ShareBook
-	targetsPath string
-	hubs        *liveHubs
-	sums        *treeSums
-	links       *sessionLinks
-	comments    *CommentStore
-	batches     BatchSink
-	feedback    *Feedback
-	commentHub  *commentHub
-	crops       *crops
-	snapshots   *snapshots
-	reanchor    *reanchorer
+	home       func() string
+	group      Group
+	book       *Book
+	shares     *ShareBook
+	db         *store.DB
+	targetDocs *store.Docs
+	hubs       *liveHubs
+	sums       *treeSums
+	links      *sessionLinks
+	comments   *CommentStore
+	batches    BatchSink
+	feedback   *Feedback
+	commentHub *commentHub
+	crops      *crops
+	snapshots  *snapshots
+	reanchor   *reanchorer
 
 	loopback    string
 	renderer    artifacts.Renderer
@@ -129,20 +126,24 @@ type Service struct {
 	sent map[string]ArtifactSessionState
 }
 
-// NewService opens the book and the targets of the daemon. MaxBytes 0 is 50 MiB.
+// NewService opens the book, the shares and the targets of the daemon. MaxBytes 0 is 50 MiB.
 func NewService(d Deps) (*Service, error) {
-	if err := prepareRoot(d); err != nil {
+	if err := os.MkdirAll(d.Root, 0o700); err != nil {
 		return nil, err
 	}
-	book, err := OpenBook(filepath.Join(d.Root, "records.json"))
+	book, err := OpenBook(d.DB)
 	if err != nil {
 		return nil, err
 	}
 	d = d.withDefaults()
+	shares, err := NewShareBook(d.DB, d.Clock)
+	if err != nil {
+		return nil, err
+	}
 	s := &Service{
 		root: d.Root, machine: d.Machine, home: d.Home, group: d.Group, store: d.Store, host: d.Host, web: d.Web, link: d.Link,
-		events: d.Events, accounts: d.Accounts, onChange: d.Changed, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
-		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
+		events: d.Events, accounts: d.Accounts, onChange: d.Changed, now: d.Clock, max: d.MaxBytes, book: book, shares: shares,
+		db: d.DB, targetDocs: d.DB.Docs(targetsKind), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]ArtifactSessionState{},
 		comments: d.Comments, commentHub: newCommentHub(), batches: d.Batches,
 		targets:  ArtifactTargets{Projects: map[string]string{}},
@@ -160,28 +161,6 @@ func NewService(d Deps) (*Service, error) {
 	return s, nil
 }
 
-// prepareRoot makes the folder of the service and moves the files of an old daemon to the new form.
-func prepareRoot(d Deps) error {
-	if err := os.MkdirAll(d.Root, 0o700); err != nil {
-		return err
-	}
-	rep, err := Migrate(d.Root, d.Clock)
-	if err != nil {
-		return err
-	}
-	if rep.Moved > 0 {
-		log.Printf("artifact: moved %d records of the v1 book to the v2 book", rep.Moved)
-	}
-	// The migration re-keys the comments file, so the import reads it after the migration. A
-	// file that does not decode stays, and the daemon starts.
-	if n, err := d.Comments.ImportJSON(filepath.Join(d.Root, "comments.json")); err != nil {
-		log.Printf("artifact: the comments file %s stays: %v", filepath.Join(d.Root, "comments.json"), err)
-	} else if n > 0 {
-		log.Printf("artifact: moved %d comments of comments.json to comments.db", n)
-	}
-	return nil
-}
-
 // withDefaults gives the deps with a value for each optional part that has one.
 func (d Deps) withDefaults() Deps {
 	if d.MaxBytes <= 0 {
@@ -189,9 +168,6 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Clock == nil {
 		d.Clock = time.Now
-	}
-	if d.Shares == nil {
-		d.Shares = &ShareBook{now: d.Clock}
 	}
 	if d.Home == nil {
 		d.Home = func() string { return "" }
@@ -225,23 +201,11 @@ func (s *Service) startParts() {
 	s.elements, _ = elements.New(elements.FS())
 }
 
-// loadTargets reads the project targets that the daemon kept. A damaged file does not stop the daemon: it moves to
-// <path>.bad, and the daemon starts with no targets. The home sends the targets again.
+// loadTargets reads the project targets that the daemon kept.
 func (s *Service) loadTargets() error {
-	raw, err := os.ReadFile(s.targetsPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	var kept ArtifactTargets
-	if err := json.Unmarshal(raw, &kept); err != nil {
-		slog.Warn("artifact: the targets file is damaged, the daemon starts with no targets", "path", s.targetsPath, "err", err)
-		if err := os.Rename(s.targetsPath, s.targetsPath+".bad"); err != nil {
-			slog.Warn("artifact: cannot keep the damaged targets file", "err", err)
-		}
-		return nil
+	if _, err := s.targetDocs.Get(context.Background(), targetsID, &kept); err != nil {
+		return err
 	}
 	if kept.Projects != nil {
 		s.targets = kept
@@ -264,8 +228,7 @@ func (s *Service) draftTitle(id string) string {
 // dropTrebi moves the records and the project targets that still say trebi to This Mac. It runs
 // once at the start of the daemon and writes no event: this is a data migration.
 func (s *Service) dropTrebi() error {
-	changed := false
-	for id, rec := range s.book.records {
+	for _, rec := range s.book.records {
 		if rec.Target != "trebi" {
 			continue
 		}
@@ -286,19 +249,15 @@ func (s *Service) dropTrebi() error {
 			}
 			rec.Copies["mac"] = s.publishMac(&rec, latest)
 		}
-		s.book.records[id] = rec
-		changed = true
+		if err := s.book.Put(rec); err != nil {
+			return err
+		}
 	}
 	dropped := false
 	for project, target := range s.targets.Projects {
 		if target == "trebi" {
 			delete(s.targets.Projects, project)
 			dropped = true
-		}
-	}
-	if changed {
-		if err := s.book.Save(); err != nil {
-			return err
 		}
 	}
 	if dropped {
@@ -809,15 +768,11 @@ func (s *Service) SetTargets(t ArtifactTargets) error {
 	if t.Projects == nil {
 		t.Projects = map[string]string{}
 	}
-	// The lock stays for the write: two writes use one temporary file.
+	// The lock stays for the write: the memory and core.db must get the same last value.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.targets = t
-	raw, err := json.MarshalIndent(t, "", "  ")
-	if err != nil {
-		return err
-	}
-	return config.WriteFile(s.targetsPath, raw, 0o600)
+	return putChanged(s.db, s.targetDocs, targetsID, t)
 }
 
 // Comments gives the comments of an artifact (an id or a unique name): of one origin version with Version 1 or

@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	artifacts "github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/internal/core/store"
 )
 
 // The limits of the page data of an artifact.
@@ -42,18 +42,17 @@ const (
 )
 
 // PageData is the db capability of the This Mac host: the documents of the pages of each
-// artifact in one SQLite file. The draft and the saved versions of an artifact share their
-// documents. Assets keeps the uploads of each artifact in a folder next to the file.
+// artifact in tables of core.db. The draft and the saved versions of an artifact share their
+// documents. Assets keeps the uploads of each artifact in a folder.
 type PageData struct {
-	db   *sql.DB
+	db   *store.DB
 	root string
 	now  func() time.Time
 }
 
-// OpenPageData opens the page data under root: the file <root>/pagedata.db and the folder
-// <root>/pagedata/ of the uploads. It makes each one when it is missing. now is the clock;
-// nil is time.Now.
-func OpenPageData(root string, now func() time.Time) (*PageData, error) {
+// NewPageData gives the page data of db, with the uploads in <root>/pagedata/. It makes the folder when it is
+// missing. MoveState made the tables. now is the clock; nil is time.Now.
+func NewPageData(db *store.DB, root string, now func() time.Time) (*PageData, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -61,24 +60,8 @@ func OpenPageData(root string, now func() time.Time) (*PageData, error) {
 	if err := os.MkdirAll(uploads, 0o700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "pagedata.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS docs (artifact TEXT NOT NULL, collection TEXT NOT NULL, viewer TEXT NOT NULL, key TEXT NOT NULL,
-			doc BLOB NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (artifact, collection, viewer, key));
-		CREATE TABLE IF NOT EXISTS usage (artifact TEXT PRIMARY KEY, docs INTEGER NOT NULL, bytes INTEGER NOT NULL);`)
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
 	return &PageData{db: db, root: uploads, now: now}, nil
 }
-
-// Close closes the file of the page data.
-func (d *PageData) Close() error { return d.db.Close() }
 
 // artifactOf gives the id of the artifact of a page id: the draft and the versions of one
 // artifact have one store.
@@ -186,7 +169,7 @@ func (d *PageData) record(ctx context.Context, artifact, collection, viewer, key
 	var doc []byte
 	var rec artifacts.DBRecord
 	var at int64
-	err := d.db.QueryRowContext(ctx, `SELECT doc, revision, updated_at FROM docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
+	err := d.db.Read(ctx).QueryRowContext(ctx, `SELECT doc, revision, updated_at FROM artifact_docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
 		artifact, collection, viewer, key).Scan(&doc, &rec.Revision, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -259,49 +242,48 @@ func putArgs(p artifacts.Page, req artifacts.Request) (args artifacts.DBPutArgs,
 // save writes one document and the usage of its artifact in one transaction.
 func (d *PageData) save(ctx context.Context, artifact, viewer string, args artifacts.DBPutArgs) (artifacts.DBRecord, error) {
 	rec := artifacts.DBRecord{Collection: args.Collection, Key: args.Key, Doc: args.Doc, UpdatedAt: d.now().UTC()}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return rec, err
-	}
-	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
+	err := d.db.Tx(ctx, func(tx *store.Tx) error { return saveDoc(tx, artifact, viewer, args.IfRevision, &rec) })
+	return rec, err
+}
+
+// saveDoc writes the document rec in tx and gives it its revision.
+func saveDoc(tx *store.Tx, artifact, viewer string, ifRevision *int64, rec *artifacts.DBRecord) error {
+	ctx := tx.Context()
 	// A document that does not exist has no bytes and the revision 0.
 	var oldBytes, oldRevision int64
-	err = tx.QueryRowContext(ctx, `SELECT length(doc), revision FROM docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
-		artifact, args.Collection, viewer, args.Key).Scan(&oldBytes, &oldRevision)
+	err := tx.QueryRowContext(ctx, `SELECT length(doc), revision FROM artifact_docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
+		artifact, rec.Collection, viewer, rec.Key).Scan(&oldBytes, &oldRevision)
 	exists := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return rec, err
+		return err
 	}
-	if args.IfRevision != nil && *args.IfRevision != oldRevision {
-		return rec, &artifacts.BridgeError{Code: artifacts.CodeConflict, Message: fmt.Sprintf("The stored revision is %d.", oldRevision),
+	if ifRevision != nil && *ifRevision != oldRevision {
+		return &artifacts.BridgeError{Code: artifacts.CodeConflict, Message: fmt.Sprintf("The stored revision is %d.", oldRevision),
 			Details: map[string]any{"revision": oldRevision}}
 	}
 	var docs int
 	var bytes int64
-	err = tx.QueryRowContext(ctx, `SELECT docs, bytes FROM usage WHERE artifact = ?`, artifact).Scan(&docs, &bytes)
+	err = tx.QueryRowContext(ctx, `SELECT docs, bytes FROM artifact_usage WHERE artifact = ?`, artifact).Scan(&docs, &bytes)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return rec, err
+		return err
 	}
 	if !exists {
 		docs++
 	}
-	bytes += int64(len(args.Doc)) - oldBytes
+	bytes += int64(len(rec.Doc)) - oldBytes
 	if docs > MaxDocs || bytes > MaxPageDataBytes {
-		return rec, tooLarge("An artifact holds at most %d documents and %d MiB of documents.", MaxDocs, MaxPageDataBytes>>20)
+		return tooLarge("An artifact holds at most %d documents and %d MiB of documents.", MaxDocs, MaxPageDataBytes>>20)
 	}
 	rec.Revision = oldRevision + 1
-	_, err = tx.ExecContext(ctx, `INSERT INTO docs (artifact, collection, viewer, key, doc, revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO artifact_docs (artifact, collection, viewer, key, doc, revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (artifact, collection, viewer, key) DO UPDATE SET doc = excluded.doc, revision = excluded.revision, updated_at = excluded.updated_at`,
-		artifact, args.Collection, viewer, args.Key, []byte(args.Doc), rec.Revision, rec.UpdatedAt.UnixMilli())
+		artifact, rec.Collection, viewer, rec.Key, []byte(rec.Doc), rec.Revision, rec.UpdatedAt.UnixMilli())
 	if err != nil {
-		return rec, err
+		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO usage (artifact, docs, bytes) VALUES (?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO artifact_usage (artifact, docs, bytes) VALUES (?, ?, ?)
 		ON CONFLICT (artifact) DO UPDATE SET docs = excluded.docs, bytes = excluded.bytes`, artifact, docs, bytes)
-	if err != nil {
-		return rec, err
-	}
-	return rec, tx.Commit()
+	return err
 }
 
 // list answers db.list: at most limit items after the key after, in key order, and the key of
@@ -326,7 +308,7 @@ func (d *PageData) list(ctx context.Context, p artifacts.Page, req artifacts.Req
 	case limit > maxListLimit:
 		limit = maxListLimit
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT key, doc, revision, updated_at FROM docs
+	rows, err := d.db.Read(ctx).QueryContext(ctx, `SELECT key, doc, revision, updated_at FROM artifact_docs
 		WHERE artifact = ? AND collection = ? AND viewer = ? AND key > ? ORDER BY key LIMIT ?`,
 		artifactOf(p.Version.ArtifactID), args.Collection, viewer, args.After, limit+1)
 	if err != nil {
@@ -371,32 +353,35 @@ func (d *PageData) delete(ctx context.Context, p artifacts.Page, req artifacts.R
 	if err != nil {
 		return nil, err
 	}
-	artifact := artifactOf(p.Version.ArtifactID)
-	tx, err := d.db.BeginTx(ctx, nil)
+	var deleted bool
+	err = d.db.Tx(ctx, func(tx *store.Tx) error {
+		deleted, err = deleteDoc(tx, artifactOf(p.Version.ArtifactID), args.Collection, viewer, args.Key)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
+	return artifacts.DBDeleteResult{Deleted: deleted}, nil
+}
+
+// deleteDoc removes a document and its share of the usage in tx. It is false when there is no such document.
+func deleteDoc(tx *store.Tx, artifact, collection, viewer, key string) (bool, error) {
+	ctx := tx.Context()
 	var size int64
-	err = tx.QueryRowContext(ctx, `SELECT length(doc) FROM docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
-		artifact, args.Collection, viewer, args.Key).Scan(&size)
+	err := tx.QueryRowContext(ctx, `SELECT length(doc) FROM artifact_docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
+		artifact, collection, viewer, key).Scan(&size)
 	if errors.Is(err, sql.ErrNoRows) {
-		return artifacts.DBDeleteResult{}, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
-		artifact, args.Collection, viewer, args.Key); err != nil {
-		return nil, err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM artifact_docs WHERE artifact = ? AND collection = ? AND viewer = ? AND key = ?`,
+		artifact, collection, viewer, key); err != nil {
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE usage SET docs = docs - 1, bytes = bytes - ? WHERE artifact = ?`, size, artifact); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return artifacts.DBDeleteResult{Deleted: true}, nil
+	_, err = tx.ExecContext(ctx, `UPDATE artifact_usage SET docs = docs - 1, bytes = bytes - ? WHERE artifact = ?`, size, artifact)
+	return err == nil, err
 }
 
 // Assets is the assets capability of the This Mac host: the uploads of the pages of each
