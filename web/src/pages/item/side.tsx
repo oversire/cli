@@ -23,7 +23,8 @@ import { age } from '../work-kit/item'
 import { epicList, type Label, type Person } from '../work-kit/reads'
 import { StateMenu } from '../work-kit/StateMenu'
 import { run, useAction, useReview } from './data'
-import { dayTime } from './model'
+import { dayTime, unsentAt } from './model'
+import { FieldMark } from './unsent'
 
 type Props = { item: ItemView; changed(): void }
 
@@ -129,7 +130,15 @@ function Fields({ item, changed }: Props) {
   return (
     <Facts
       items={[
-        { term: 'State', value: <StateMenu item={item} changed={changed} /> },
+        {
+          term: 'State',
+          value: (
+            <>
+              <StateMenu item={item} changed={changed} />
+              <FieldMark item={item} field="status" />
+            </>
+          ),
+        },
         {
           term: 'Epic',
           value: item.epicInfo ? (
@@ -140,29 +149,66 @@ function Fields({ item, changed }: Props) {
             'None'
           ),
         },
+        // The list shows the parent only while the tracker does not have it.
+        ...(unsentAt(item.unsent, 'parent')
+          ? [
+              {
+                term: 'Parent',
+                value: (
+                  <>
+                    {item.parent ? <Link to={`item/${item.parent}`}>{item.parent}</Link> : 'None'}
+                    <FieldMark item={item} field="parent" />
+                  </>
+                ),
+              },
+            ]
+          : []),
         {
           term: 'Priority',
-          value: canWrite.value ? (
-            <Select
-              aria-label="Priority"
-              value={priority}
-              onChange={(e) =>
-                void run('item.setPriority', { key, priority: e.currentTarget.value }, changed)
-              }
-              options={PRIORITIES.map((p) => option(p, capital(p)))}
-            />
-          ) : (
-            capital(priority)
+          value: (
+            <>
+              {canWrite.value ? (
+                <Select
+                  aria-label="Priority"
+                  value={priority}
+                  onChange={(e) =>
+                    void run('item.setPriority', { key, priority: e.currentTarget.value }, changed)
+                  }
+                  options={PRIORITIES.map((p) => option(p, capital(p)))}
+                />
+              ) : (
+                capital(priority)
+              )}
+              <FieldMark item={item} field="priority" />
+            </>
           ),
         },
-        { term: 'Size', value: <Edit label="Size" value={item.estimate ?? ''} save={edit('estimate')} /> },
+        {
+          term: 'Size',
+          value: (
+            <>
+              <Edit label="Size" value={item.estimate ?? ''} save={edit('estimate')} />
+              <FieldMark item={item} field="estimate" />
+            </>
+          ),
+        },
         {
           term: 'Start date',
-          value: <Edit label="Start date" date value={day(item.startDate)} save={edit('startDate')} />,
+          value: (
+            <>
+              <Edit label="Start date" date value={day(item.startDate)} save={edit('startDate')} />
+              <FieldMark item={item} field="startDate" />
+            </>
+          ),
         },
         {
           term: 'Due date',
-          value: <Edit label="Due date" date value={day(item.dueDate)} save={edit('dueDate')} />,
+          value: (
+            <>
+              <Edit label="Due date" date value={day(item.dueDate)} save={edit('dueDate')} />
+              <FieldMark item={item} field="dueDate" />
+            </>
+          ),
         },
         {
           term: 'Areas',
@@ -176,8 +222,24 @@ function Fields({ item, changed }: Props) {
             />
           ),
         },
-        { term: 'Assignee', value: <Assignee item={item} changed={changed} /> },
-        { term: 'Labels', value: <Labels item={item} changed={changed} /> },
+        {
+          term: 'Assignee',
+          value: (
+            <>
+              <Assignee item={item} changed={changed} />
+              <FieldMark item={item} field="assignees" />
+            </>
+          ),
+        },
+        {
+          term: 'Labels',
+          value: (
+            <>
+              <Labels item={item} changed={changed} />
+              <FieldMark item={item} field="labels" />
+            </>
+          ),
+        },
         { term: 'Branch', value: <span class="k">{binding?.branch || 'None'}</span> },
         { term: 'Changed', value: `${age(item.updatedAt, new Date())} ago` },
       ]}
