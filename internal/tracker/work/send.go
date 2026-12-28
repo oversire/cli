@@ -131,23 +131,17 @@ func (b *Board) notYet() outcome {
 	return outcome{held: true, reason: vendors.ErrTransport.Error(), next: b.o.Now().Add(backoff(1))}
 }
 
+var errNoCall = errors.New("work: the tracker has no call for this change")
+
 // apply does the call of a change at the tracker. made is the id of a new file.
 func apply(ctx context.Context, t source.Tracker, op *source.Op) (made string, err error) {
-	if op.Comment != nil {
-		switch err := t.Comment(ctx, op.Item, *op.Comment); {
-		case op.Triage == nil:
-			return "", err
-		case err != nil: // the item stays in the intake
-			return "", fmt.Errorf("Could not comment: %w", err) //nolint:staticcheck // a person reads the text
-		}
-	}
 	switch {
 	case op.Triage != nil:
-		if tr, ok := t.(source.IntakeTriager); ok {
-			return "", triage(ctx, tr, op)
-		}
+		return "", triage(ctx, t, op)
 	case op.Patch != nil:
 		return "", t.Update(ctx, op.Item, *op.Patch)
+	case op.Comment != nil:
+		return "", t.Comment(ctx, op.Item, *op.Comment)
 	case op.Relate != nil:
 		if rm, ok := t.(source.RelationManager); ok {
 			return "", rm.Relate(ctx, op.Item, *op.Relate)
@@ -160,9 +154,22 @@ func apply(ctx context.Context, t source.Tracker, op *source.Op) (made string, e
 		if au, ok := t.(source.AttachmentUploader); ok {
 			return au.Attach(ctx, op.Item, op.File.Upload)
 		}
+	case op.AssignMe:
+		if sa, ok := t.(source.SelfAssigner); ok {
+			return "", sa.AssignMe(ctx, op.Item)
+		}
+	default:
+		return "", applyEpic(ctx, t, op)
+	}
+	return "", errNoCall
+}
+
+// applyEpic does the call of a change of an epic, or of the epic of an item.
+func applyEpic(ctx context.Context, t source.Tracker, op *source.Op) error {
+	switch {
 	case op.SetEpic:
 		if et, ok := t.(source.EpicTracker); ok {
-			return "", et.SetEpic(ctx, op.Item, op.Epic.ID)
+			return et.SetEpic(ctx, op.Item, op.Epic.ID)
 		}
 	case op.EditEpic != nil:
 		if et, ok := t.(source.EpicTracker); ok {
@@ -170,28 +177,33 @@ func apply(ctx context.Context, t source.Tracker, op *source.Op) (made string, e
 			if err == nil {
 				op.Epic = e
 			}
-			return "", err
+			return err
 		}
 	case op.Post != nil:
 		if eu, ok := t.(source.EpicUpdater); ok {
-			return "", eu.PostEpicUpdate(ctx, op.Epic, op.Post.Health, noteOf(*op.Post))
-		}
-	case op.AssignMe:
-		if sa, ok := t.(source.SelfAssigner); ok {
-			return "", sa.AssignMe(ctx, op.Item)
+			return eu.PostEpicUpdate(ctx, op.Epic, op.Post.Health, noteOf(*op.Post))
 		}
 	}
-	return "", errors.New("work: the tracker has no call for this change")
+	return errNoCall
 }
 
-// triage does the triage of an intake item. The start label of a queued accept goes first.
-func triage(ctx context.Context, t source.IntakeTriager, op *source.Op) error {
+// triage does the triage of an intake item. Its comment goes first, then the start label of a queued accept.
+func triage(ctx context.Context, t source.Tracker, op *source.Op) error {
+	tr, ok := t.(source.IntakeTriager)
+	if !ok {
+		return errNoCall
+	}
+	if op.Comment != nil {
+		if err := t.Comment(ctx, op.Item, *op.Comment); err != nil { // the item stays in the intake
+			return fmt.Errorf("Could not comment: %w", err) //nolint:staticcheck // a person reads the text
+		}
+	}
 	actions := []source.IntakeAction{*op.Triage}
 	if op.Patch != nil {
 		actions = slices.Insert(actions, 0, source.IntakeAction{Kind: "update", Patch: *op.Patch})
 	}
 	for _, a := range actions {
-		if err := t.Triage(ctx, op.Item.Project, op.Intake, a); err != nil {
+		if err := tr.Triage(ctx, op.Item.Project, op.Intake, a); err != nil {
 			return fmt.Errorf("Could not %s: %w", triageWord(a.Kind), err) //nolint:staticcheck // a person reads the text
 		}
 	}
@@ -339,25 +351,9 @@ func (b *Board) deliver(ctx context.Context, v *change) error {
 func (c *change) atTracker(ctx context.Context, t source.Tracker) (bool, error) {
 	op := &c.Op
 	if op.Comment != nil || op.Post != nil {
-		at, text := op.Item, ""
-		if op.Post != nil {
-			at.ID, text = op.Epic.ID, noteOf(*op.Post)
-		} else {
-			text = *op.Comment
-		}
-		list, err := t.Comments(ctx, at)
-		if err != nil && op.Post != nil && !vendors.NoAnswer(err) {
-			return false, nil // the tracker cannot read the comments of an epic
-		}
-		if err != nil {
-			return false, err
-		}
-		found := slices.ContainsFunc(list, func(x source.Comment) bool { return c.is(x, text) })
-		if op.Triage == nil {
-			return found, nil
-		}
-		if found {
-			op.Comment = nil
+		done, err := c.atComments(ctx, t)
+		if err != nil || op.Triage == nil {
+			return done, err
 		}
 	}
 	switch {
@@ -369,21 +365,9 @@ func (c *change) atTracker(ctx context.Context, t source.Tracker) (bool, error) 
 		list, err := tr.Intake(ctx, op.Item.Project, cmp.Or(op.Intake.Status, source.IntakePending))
 		return err == nil && !slices.ContainsFunc(list, func(i source.IntakeItem) bool { return i.ID == op.Intake.ID }), err
 	case op.Relate != nil:
-		rm, ok := t.(source.RelationManager)
-		if !ok {
-			return false, nil
+		if rm, ok := t.(source.RelationManager); ok {
+			return c.atRelations(ctx, rm)
 		}
-		list, err := rm.Relations(ctx, op.Item)
-		if err != nil {
-			return false, err
-		}
-		has := func(r source.ItemRelation) bool {
-			return slices.ContainsFunc(list, func(x source.ItemRelation) bool { return sameRelation(x, r) })
-		}
-		rest := source.RelationPatch{Add: slices.DeleteFunc(slices.Clone(op.Relate.Add), has),
-			Remove: slices.DeleteFunc(slices.Clone(op.Relate.Remove), func(r source.ItemRelation) bool { return !has(r) })}
-		op.Relate = &rest
-		return len(rest.Add)+len(rest.Remove) == 0, nil
 	case op.Link != nil:
 		lm, ok := t.(source.LinkManager)
 		if !ok {
@@ -400,6 +384,42 @@ func (c *change) atTracker(ctx context.Context, t source.Tracker) (bool, error) 
 		return slices.ContainsFunc(list, func(a source.Attachment) bool { return c.isFile(a.Name, a.Size, a.CreatedAt) }), err
 	}
 	return false, nil
+}
+
+// atComments tells that the tracker has the comment or the epic note of the change. A triage goes on without its
+// comment.
+func (c *change) atComments(ctx context.Context, t source.Tracker) (bool, error) {
+	op := &c.Op
+	at, text := op.Item, ""
+	if op.Post != nil {
+		at.ID, text = op.Epic.ID, noteOf(*op.Post)
+	} else {
+		text = *op.Comment
+	}
+	list, err := t.Comments(ctx, at)
+	if err != nil && op.Post != nil && !vendors.NoAnswer(err) {
+		return false, nil // the tracker cannot read the comments of an epic
+	}
+	found := slices.ContainsFunc(list, func(x source.Comment) bool { return c.is(x, text) })
+	if found && op.Triage != nil {
+		op.Comment = nil
+	}
+	return found, err
+}
+
+// atRelations takes the relations that the tracker has out of the change. done: none is left.
+func (c *change) atRelations(ctx context.Context, rm source.RelationManager) (done bool, err error) {
+	list, err := rm.Relations(ctx, c.Op.Item)
+	if err != nil {
+		return false, err
+	}
+	has := func(r source.ItemRelation) bool {
+		return slices.ContainsFunc(list, func(x source.ItemRelation) bool { return sameRelation(x, r) })
+	}
+	rest := source.RelationPatch{Add: slices.DeleteFunc(slices.Clone(c.Op.Relate.Add), has),
+		Remove: slices.DeleteFunc(slices.Clone(c.Op.Relate.Remove), func(r source.ItemRelation) bool { return !has(r) })}
+	c.Op.Relate = &rest
+	return len(rest.Add)+len(rest.Remove) == 0, nil
 }
 
 // is tells that a comment of the tracker is the text of the change.

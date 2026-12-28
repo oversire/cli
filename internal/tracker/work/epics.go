@@ -311,15 +311,7 @@ func (r *EpicReads) list(_ context.Context, c app.Call) (app.Answer, error) {
 	ids, outside, today := r.b.shortIDs(), r.b.Outside(), civilDay(r.b.o.Now())
 	rows := []map[string]any{}
 	for _, s := range projects {
-		blocked := map[string]bool{}
-		for _, i := range s.Items {
-			relations, _ := r.rel.Of(i.Key)
-			for _, x := range relations {
-				if done, _ := outside(strings.ToUpper(x.Item.Key)); x.Kind == source.RelBlockedBy && !done {
-					blocked[i.ID] = true
-				}
-			}
-		}
+		blocked := r.blocked(s, outside)
 		for _, e := range s.Epics {
 			p := s.rollup(e, today)
 			row := map[string]any{"project": s.Summary.Identifier, "id": e.ID, "shortId": ids[epicSlot(e)], "title": e.Title,
@@ -345,6 +337,20 @@ func (r *EpicReads) list(_ context.Context, c app.Call) (app.Answer, error) {
 		}
 	}
 	return app.Answer{Summary: count(len(rows), "epic") + ".", Data: rows}, nil
+}
+
+// blocked gives the items of s that have an open blocker.
+func (r *EpicReads) blocked(s Snap, outside func(key string) (done, known bool)) map[string]bool {
+	blocked := map[string]bool{}
+	for _, i := range s.Items {
+		relations, _ := r.rel.Of(i.Key)
+		for _, x := range relations {
+			if done, _ := outside(strings.ToUpper(x.Item.Key)); x.Kind == source.RelBlockedBy && !done {
+				blocked[i.ID] = true
+			}
+		}
+	}
+	return blocked
 }
 
 // planOf loads the relations of the plan, then builds it.
