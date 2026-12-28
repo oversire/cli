@@ -34,7 +34,7 @@ var (
 		"runbooks/*.json", "usage-state.json"}
 	// Folders of the data folder with no record of the daemon: transcripts, caches, logs and the bytes of files.
 	skippedDirs = []string{"visor", "tickets", "files", "spool", "provider", "verify", "testmaps", "worker-sessions", "store",
-		"drafts", "pagedata", "portable", "inbox", "logs"}
+		"drafts", "pagedata", "portable", "inbox", "logs", "old"}
 	// catalog.json is a copy that the daemon makes again, orders.json is the history of the done orders, and the
 	// vendor accounts stay until the end of the watch.
 	skippedFiles = []string{"catalog.json", "orders.json", "vendor-accounts.json", "poll-cursors.json", "records.v1.json"}

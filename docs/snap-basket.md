@@ -48,7 +48,7 @@ The home daemon keeps the baskets. `<data>/core.db` has one document of the kind
     snap-N-mark-M.png   a zoom of a small mark
 ```
 
-The first start copies each old `<data>/snaps/<basket-id>/basket.json` one time. The files stay, and the daemon does not read them again. A basket with no folder does not show.
+The first start copies each old `<data>/snaps/<basket-id>/basket.json` one time. The daemon does not read them again (see "Old data files" in the README). A basket with no folder does not show.
 
 Sent baskets stay for the **Keep sent baskets** time (`/ui/settings/general`, 30 days by default). Then the daemon deletes them.
 

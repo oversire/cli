@@ -20,7 +20,7 @@ const (
 	retieID   = "retie"
 )
 
-// MoveState copies <data>/retie.json to telemetry.db, one time. The old file stays.
+// MoveState copies <data>/retie.json to telemetry.db, one time.
 func MoveState(ctx context.Context, data string, telemetry *store.DB) error {
 	return telemetry.Docs(retieKind).Copy(ctx, data, "retie.json", nil)
 }
