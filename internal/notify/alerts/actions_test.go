@@ -69,20 +69,20 @@ func (f *alertsCloud) serve(t *testing.T) *httptest.Server {
 		}
 		if status != 0 {
 			w.WriteHeader(status)
-			json.NewEncoder(w).Encode(map[string]string{"error": f.errText})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.errText})
 			return
 		}
 		switch {
 		case read:
-			json.NewEncoder(w).Encode(f.state)
+			_ = json.NewEncoder(w).Encode(f.state)
 		case r.URL.Path == "/v1/alerts/settings":
-			json.Unmarshal(body, &f.state.Settings)
-			json.NewEncoder(w).Encode(f.state)
+			_ = json.Unmarshal(body, &f.state.Settings)
+			_ = json.NewEncoder(w).Encode(f.state)
 		case r.URL.Path == "/v1/alerts/history":
-			w.Write(history)
+			_, _ = w.Write(history)
 		case r.URL.Path == "/v1/alerts/channels":
 			w.WriteHeader(http.StatusCreated)
-			w.Write(channel)
+			_, _ = w.Write(channel)
 		case strings.HasSuffix(r.URL.Path, "/test"):
 			fmt.Fprint(w, f.test)
 		default:
