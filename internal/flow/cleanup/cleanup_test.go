@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +31,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/cleanup"
+	"github.com/oversire/cli/internal/flow/flowtest"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -460,29 +460,6 @@ func (h *codeHost) DeleteBranch(_ context.Context, _ wire.RepoRef, name string) 
 	return nil
 }
 
-type vendors struct{ p provider.Provider }
-
-func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
-	return v.p, nil
-}
-func (vendors) Name(string) string          { return "Fake" }
-func (vendors) Emitted(string, string) bool { return false }
-
-type secrets struct{ m sync.Map }
-
-func (s *secrets) Set(_ context.Context, account, value string) error {
-	s.m.Store(account, value)
-	return nil
-}
-
-func (s *secrets) Get(_ context.Context, account string) (string, error) {
-	v, _ := s.m.Load(account)
-	out, _ := v.(string)
-	return out, nil
-}
-
-func (s *secrets) Delete(_ context.Context, account string) { s.m.Delete(account) }
-
 // worktrees lists the linked worktrees of the main checkout, as the git watcher does.
 type worktrees struct{ r *rig }
 
@@ -566,7 +543,7 @@ func newRig(t *testing.T) *rig {
 	r.must(d.PutProject(t.Context(), read, nil))
 
 	oplog := fleettest.Records(t, filepath.Join(root, "state"), webserver.RecordShapes(), time.Now)
-	r.set, err = settings.Open(settings.Options{Path: filepath.Join(root, "state", "settings.json"), Machine: "mbp", Rows: noRows{}})
+	r.set, err = settings.Open(settings.Options{Path: filepath.Join(root, "state", "settings.json"), Machine: "mbp", Rows: &flowtest.Rows{}})
 	r.must(err)
 	r.edit(settings.Projects, func(v map[string]any) {
 		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): r.main}}
@@ -577,7 +554,7 @@ func newRig(t *testing.T) *rig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	machines := fleet.NewRoster(filepath.Join(root, "state", "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(root, "state", "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(machines.EnsureCreated(self))
 	r.must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: mini.url, Roles: []string{"serve"}}},
@@ -585,7 +562,7 @@ func newRig(t *testing.T) *rig {
 
 	r.host = &codeHost{FakeCodeHost: providertest.NewFakeCodeHost(), r: r}
 	r.index = binding.NewIndex("mbp", nil)
-	board := work.NewBoard(work.Options{Docs: d, Settings: r.set, Vendors: vendors{r.host}, Machine: func() string { return "mbp" },
+	board := work.NewBoard(work.Options{Docs: d, Settings: r.set, Vendors: flowtest.Vendors{Adapter: r.host}, Machine: func() string { return "mbp" },
 		Refresh: func(_ context.Context, v wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			r.refreshed = append(r.refreshed, v.Repos...)
 			return wire.VendorRefreshAnswer{}, nil
@@ -682,7 +659,3 @@ func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 	})
 	r.must(err)
 }
-
-type noRows struct{}
-
-func (noRows) Add(context.Context, wire.EventDraft) {}

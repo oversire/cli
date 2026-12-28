@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"maps"
 	"net"
@@ -24,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/flowtest"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
@@ -52,6 +52,7 @@ func device() string { return "mbp" }
 
 // daemon is the sessions machine behind httptest: the direct orders with a fake runtime, and its runs.
 type daemon struct {
+	flowtest.Executor
 	mu     sync.Mutex
 	starts []wire.LaunchRequest
 	live   []wire.DaemonSession
@@ -59,37 +60,18 @@ type daemon struct {
 	url    string
 }
 
-func (d *daemon) Has(id string) bool { return id == "oversire" }
-
 func (d *daemon) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.starts = append(d.starts, o.Payload.(wire.LaunchRequest))
-	return &wire.WorkOrderResult{PaneKey: "p1", Session: &wire.SessionRef{ID: "s" + strconv.Itoa(len(d.starts)),
-		Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "w1"}}}, nil
+	return d.Started(len(d.starts)), nil
 }
-
-func (d *daemon) Fill(_ context.Context, _ string, r wire.LaunchRequest) (wire.LaunchRequest, error) {
-	return r, nil
-}
-
-func (d *daemon) Check(wire.WorkOrder) error { return errors.New("The allow list refuses the order.") }
-
-type journal struct{ m sync.Map }
-
-func (j *journal) Get(id string) (wire.Result, bool) {
-	r, ok := j.m.Load(id)
-	out, _ := r.(wire.Result)
-	return out, ok
-}
-func (j *journal) Put(r wire.Result, _ wire.Op) { j.m.Store(r.Order, r) }
-func (*journal) MarkSent(string)                {}
 
 func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
 	book := sessionbook.NewBook("mbp", engine.NewHints(10), clock)
-	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
+	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &flowtest.Journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
 	for _, r := range direct.Routes() {
@@ -98,8 +80,7 @@ func serve(t *testing.T) *daemon {
 		})
 	}
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
-			{ID: "oversire", Reachable: true, Capabilities: []string{"workspaces", "agentKinds"}}}})
+		webserver.WriteJSON(w, http.StatusOK, d.Runtimes())
 	})
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
@@ -130,48 +111,6 @@ func serve(t *testing.T) *daemon {
 	return d
 }
 
-type secrets struct{ m sync.Map }
-
-func (s *secrets) Set(_ context.Context, account, value string) error {
-	s.m.Store(account, value)
-	return nil
-}
-
-func (s *secrets) Get(_ context.Context, account string) (string, error) {
-	v, _ := s.m.Load(account)
-	out, _ := v.(string)
-	return out, nil
-}
-
-func (s *secrets) Delete(_ context.Context, account string) { s.m.Delete(account) }
-
-type accounts struct{}
-
-func (accounts) Account(string) (wire.AgentAccountDef, bool, error) {
-	return wire.AgentAccountDef{}, false, nil
-}
-
-// rows takes the event rows of the queue and of the settings.
-type rows struct {
-	mu     sync.Mutex
-	drafts []wire.EventDraft
-}
-
-func (r *rows) AddFor(ctx context.Context, _ wire.DaemonSession, d wire.EventDraft) { r.Add(ctx, d) }
-
-func (r *rows) Add(_ context.Context, d wire.EventDraft) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.drafts = append(r.drafts, d)
-}
-
-func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.drafts = append(r.drafts, d...)
-	return nil, nil
-}
-
 // tracker is the fake tracker with the relations of the test by key.
 type tracker struct {
 	*providertest.FakeTracker
@@ -181,14 +120,6 @@ type tracker struct {
 func (t tracker) Relations(_ context.Context, ref wire.ItemRef) ([]wire.ItemRelation, error) {
 	return t.relations[ref.Key], nil
 }
-
-type vendors struct{ p provider.Provider }
-
-func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
-	return v.p, nil
-}
-func (vendors) Name(string) string          { return "Fake" }
-func (vendors) Emitted(string, string) bool { return false }
 
 func project(id, key string) provider.Project {
 	return provider.Project{Identifier: key, Title: key,
@@ -210,7 +141,7 @@ type rig struct {
 	desk      *launch.Desk
 	books     *runbook.Definitions
 	writer    *sessionbook.Writer
-	rows      *rows
+	rows      *flowtest.Rows
 	oplog     *fleet.Records
 	q         *queue.Queue
 	acts      *webserver.ActionBook
@@ -232,7 +163,7 @@ func newRig(t *testing.T) *rig {
 			t.Fatal(err)
 		}
 	}
-	r := &rig{t: t, dir: t.TempDir(), self: serve(t), rows: &rows{}, at: now, passed: map[string]bool{}}
+	r := &rig{t: t, dir: t.TempDir(), self: serve(t), rows: &flowtest.Rows{}, at: now, passed: map[string]bool{}}
 
 	m, err := corestore.Open(context.Background(), filepath.Join(r.dir, "telemetry.db"))
 	must(err)
@@ -271,7 +202,7 @@ func newRig(t *testing.T) *rig {
 	// The default start label is "agent".
 	r.edit(settings.Agents, func(v map[string]any) { v["startLabel"] = "" })
 
-	catalog := agents.NewCatalog(oplog, accounts{}, r.rows, device, clock)
+	catalog := agents.NewCatalog(oplog, flowtest.NoAccounts{}, r.rows, device, clock)
 	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, event.Actor{Type: wire.ActorHuman})
 	must(err)
 
@@ -280,7 +211,7 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(r.dir, "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(r.dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
@@ -297,7 +228,7 @@ func newRig(t *testing.T) *rig {
 	}
 	blockedBy("FAKE-8", "FAKE-2")
 	blockedBy("FAKE-12", "FAKE-4")
-	r.board = work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: r.set, Store: oplog, Rows: r.writer, Machine: device, Now: clock})
+	r.board = work.NewBoard(work.Options{Docs: d, Vendors: flowtest.Vendors{Adapter: adapter}, Settings: r.set, Store: oplog, Rows: r.writer, Machine: device, Now: clock})
 	r.rel = work.NewRelations(r.board, filepath.Join(r.dir, "relations.json"))
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock,
@@ -450,15 +381,7 @@ func (r *rig) state() wire.QueueLaneState {
 // summaries gives the summaries of the event rows of the kinds.
 func (r *rig) summaries(kinds ...string) []string {
 	r.writer.Flush(r.t.Context())
-	r.rows.mu.Lock()
-	defer r.rows.mu.Unlock()
-	var out []string
-	for _, d := range r.rows.drafts {
-		if slices.Contains(kinds, d.Kind) {
-			out = append(out, d.Summary)
-		}
-	}
-	return out
+	return r.rows.Summaries(kinds...)
 }
 
 func data(t *testing.T, res wire.AppCallResult) string {

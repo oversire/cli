@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/flowtest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
@@ -89,7 +90,7 @@ func TestTalk(t *testing.T) {
 	home := func(list ...wire.DaemonSession) func(*rig) { return func(r *rig) { r.self.live = list } }
 	there := func(list ...wire.DaemonSession) func(*rig) { return func(r *rig) { r.mini.live = list } }
 	const send = `{"key":"fake-1","text":"go on"}`
-	door := abs("/work/door")
+	door := flowtest.Abs("/work/door")
 	for _, tc := range []struct {
 		name  string
 		setup func(*rig)

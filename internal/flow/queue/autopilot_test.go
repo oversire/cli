@@ -24,10 +24,8 @@ func (r *rig) pilot(change ...func(*queue.AutopilotOptions)) *queue.Autopilot {
 		Items:   fleet.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
 		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
 		Rows: func(context.Context, string) ([]wire.Event, error) {
-			r.rows.mu.Lock()
-			defer r.rows.mu.Unlock()
 			var out []wire.Event
-			for _, d := range r.rows.drafts {
+			for _, d := range r.rows.Drafts() {
 				if d.Kind == wire.KindAutopilotItemStarted {
 					out = append(out, wire.Event{EventDraft: d})
 				}

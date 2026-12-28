@@ -19,10 +19,10 @@ func TestRuns(t *testing.T) {
 		runtime := object(v, "runtime")
 		list, _ := runtime["runbooks"].([]any)
 		gated := wire.Runbook{ID: "gated", Name: "Gated", Steps: []wire.RunbookStep{
-			{ID: "plan", Name: "Plan", Agent: "claude", Prompt: prompt("Plan {key}.")},
-			{ID: "build", Name: "Build", Agent: "claude", Prompt: prompt("Build {key}."), PauseBefore: true},
-			{ID: "review", Name: "Review", Agent: "claude", Prompt: prompt("Review {key}."), Review: &wire.Review{Fix: "fix", Rounds: 1}},
-			{ID: "fix", Name: "Fix", Agent: "claude", Prompt: prompt("Fix {key}.")},
+			{ID: "plan", Name: "Plan", Agent: "claude", Prompt: runbook.Prompt("Plan {key}.")},
+			{ID: "build", Name: "Build", Agent: "claude", Prompt: runbook.Prompt("Build {key}."), PauseBefore: true},
+			{ID: "review", Name: "Review", Agent: "claude", Prompt: runbook.Prompt("Review {key}."), Review: &wire.Review{Fix: "fix", Rounds: 1}},
+			{ID: "fix", Name: "Fix", Agent: "claude", Prompt: runbook.Prompt("Fix {key}.")},
 		}}
 		runtime["runbooks"] = append(list, plain([]wire.Runbook{gated})...)
 	})
