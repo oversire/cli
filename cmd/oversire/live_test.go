@@ -288,19 +288,6 @@ func (m *liveMachine) waitState(t *testing.T, name string, want liveState, again
 	return s
 }
 
-// waitRestored waits for the state of a session after a restart. A session that waits must ask again: the
-// text and the source of the question can change. A finished turn that asked gets no question again.
-func (m *liveMachine) waitRestored(t *testing.T, name string, want liveState) {
-	t.Helper()
-	waitFor(t, "session "+name+" after the restart", func() error {
-		_, got, ok := m.session(t, name)
-		if !ok || got.state != want.state || got.reason != want.reason || (want.state == sessionbook.PhaseWaiting && got.via == "") {
-			return fmt.Errorf("got %+v (found %t), want %+v", got, ok, want)
-		}
-		return nil
-	})
-}
-
 // waitKinds waits until the events of one session have these kinds in this order. Other rows can be
 // between them. A row names a session by its id or by its start key.
 func (m *liveMachine) waitKinds(t *testing.T, ids []string, kinds ...string) {
@@ -331,7 +318,7 @@ func bashCall(command string) map[string]any {
 }
 
 // TestLiveSessions follows sessions of the hook program and of the built-in runtime to /v1. Then a new daemon
-// reads the same data. One test has one restart, because a new daemon asks again only after 10 s.
+// reads the same data, and keeps the open questions.
 func TestLiveSessions(t *testing.T) {
 	m := newLiveMachine(t)
 	m.fakeClaude(t)
@@ -420,7 +407,7 @@ func (m *liveMachine) hookSessions(t *testing.T) (after func()) {
 	}
 	return func() {
 		for id, want := range before {
-			m.waitRestored(t, id, want)
+			m.waitState(t, id, want, nil)
 		}
 	}
 }
@@ -564,7 +551,7 @@ func (m *liveMachine) builtinSessions(t *testing.T) (after func()) {
 	m.waitState(t, busy, liveState{state: sessionbook.PhaseWorking}, nil)
 
 	return func() {
-		m.waitRestored(t, idle, waiting)
+		m.waitState(t, idle, waiting, nil)
 		m.waitTurns(t, idle, "hello", "Turn is done.")
 		m.waitState(t, busy, liveState{state: sessionbook.PhaseWorking}, nil)
 		if err := os.WriteFile(filepath.Join(m.root, "release"), nil, 0o600); err != nil {

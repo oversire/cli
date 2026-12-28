@@ -105,6 +105,8 @@ var t0 = time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 
 func ptr[T any](v T) *T { return &v }
 
+func at(seconds int) time.Time { return t0.Add(time.Duration(seconds) * time.Second) }
+
 type rig struct {
 	book   *session.Book
 	screen *fakeScreen

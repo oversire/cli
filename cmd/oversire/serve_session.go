@@ -94,6 +94,10 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 		WithPromptSource(func(s, p string) bool { return kg.FromKeepGoing(s, p) || res.FromResume(s, p) }).WithSpans(usageCapture)
 	asks.WithDecisions(ingest)
 	installer := c.installer().WithWatch(watch).WithEvents(capt)
+	// The kept questions come before the spool: its calls close and replace them.
+	if err := asks.Keep(ctx, p.dbs.core); err != nil {
+		c.log.Warn("questions: read the kept questions", "err", err)
+	}
 	spool := sessionhooks.SpoolPath(data)
 	if err := ingest.DrainSpool(spool); err != nil {
 		c.log.Warn("hook spool", "err", err)
