@@ -92,8 +92,10 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	saved := &receipts{Store: tracker.New(db, log, dir, time.Now)}
 	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked, receipts: saved}, tracker: adapter, events: rows,
 		saved: saved, linked: &stepped{FakeTracker: linked}}
-	r.docs = poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func() {
-		r.board.Changed()
+	r.docs = poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func(projects []string) {
+		if len(projects) > 0 {
+			r.board.Changed(projects...)
+		}
 		r.frames.Add(1)
 	}})
 	projects, err := adapter.Projects(ctx)

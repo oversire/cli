@@ -28,7 +28,7 @@ type spawner struct {
 	attrDestroy    func(attr *uintptr) int32
 }
 
-var loadSpawner = sync.OnceValue(func() *spawner {
+var loadSpawner = sync.OnceValue(func() *spawner { //nolint:gochecknoglobals // the functions of the system library, loaded one time
 	s := &spawner{}
 	for name, f := range map[string]any{
 		"posix_spawn":                      &s.spawn,

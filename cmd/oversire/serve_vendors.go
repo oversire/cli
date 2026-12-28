@@ -32,7 +32,7 @@ import (
 
 // buildDocs builds the docs of the reads of the vendors. Later builds set the parts that it calls.
 func (dm *daemon) buildDocs(ctx context.Context, p *parts) error {
-	p.feed = poll.NewBook(poll.BookConfig{DB: p.dbs.telemetry, Changed: func() { p.feedChanged() },
+	p.feed = poll.NewBook(poll.BookConfig{DB: p.dbs.telemetry, Changed: func(projects []string) { p.feedChanged(projects) },
 		Planned: func() poll.Plan { return p.plan() }, Log: dm.log})
 	return nil
 }
@@ -43,8 +43,10 @@ func (dm *daemon) buildVendors(ctx context.Context, p *parts) error {
 	isHome, prefs, ciIndex, web, srv, feed := p.isHome, p.prefs, p.ciIndex, p.web, p.srv, p.feed
 	queued := newQueueJob(func() *queue.Queue { return p.works }, isHome, dm.log)
 	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
-	p.feedChanged = func() {
-		p.board.Changed()
+	p.feedChanged = func(projects []string) {
+		if len(projects) > 0 {
+			p.board.Changed(projects...)
+		}
 		pageSignals.Changed(webserver.SignalFeed)
 		ciIndex.Wake()
 		queued.Kick()
@@ -207,7 +209,11 @@ func (dm *daemon) buildHandover(ctx context.Context, p *parts) error {
 			}
 		},
 	})
-	prefs.feedChanged, prefs.desk = p.feedChanged, desk
+	prefs.feedChanged = func() {
+		p.board.Changed()
+		p.feedChanged(nil)
+	}
+	prefs.desk = desk
 	planMoved := func() {
 		p.poller.PlanChanged()
 		p.webhooks.Changed()

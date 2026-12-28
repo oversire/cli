@@ -88,7 +88,8 @@ type Board struct {
 	rel     *Relations    // NewRelations sets it
 
 	mu      sync.Mutex
-	gen     int
+	gen     int                               // the changes of all projects
+	gens    map[string]int                    // the changes of one project, by store key
 	cache   map[string]source.ProjectSnapshot // by store key, until the documents change
 	numbers map[string]map[string]int         // intake numbers by store key, then by work item id: a number never changes
 	unread  map[string][]unread               // by store key, the writes that the docs do not have yet
@@ -110,16 +111,22 @@ func NewBoard(o Options) *Board {
 	if o.Base == nil {
 		o.Base = context.Background()
 	}
-	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]source.ProjectSnapshot{}, numbers: map[string]map[string]int{},
+	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]source.ProjectSnapshot{}, gens: map[string]int{}, numbers: map[string]map[string]int{},
 		unread: map[string][]unread{}, loads: map[string]*load{}, flights: map[string]*flight{}, lists: map[string]any{}}
 }
 
-// Changed drops the cached projects: there are new documents.
-func (b *Board) Changed() {
+// Changed drops the cached projects of the store keys, or all with no key: there are new documents.
+func (b *Board) Changed(keys ...string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.gen++
-	clear(b.cache)
+	if len(keys) == 0 {
+		b.gen++
+		clear(b.cache)
+	}
+	for _, key := range keys {
+		b.gens[key]++
+		delete(b.cache, key)
+	}
 	select {
 	case b.changed <- struct{}{}:
 	default:
@@ -142,12 +149,12 @@ func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 		b.mu.Unlock()
 		return s, true
 	}
-	if l := b.loads[key]; l != nil && l.gen == b.gen {
+	if l := b.loads[key]; l != nil && l.gen == b.gen+b.gens[key] {
 		b.mu.Unlock()
 		<-l.done
 		return l.s, l.ok
 	}
-	l := &load{gen: b.gen, done: make(chan struct{})}
+	l := &load{gen: b.gen + b.gens[key], done: make(chan struct{})}
 	b.loads[key] = l
 	b.mu.Unlock()
 	defer close(l.done)
@@ -163,7 +170,7 @@ func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 		if b.base == nil { // the read of a draft has them already
 			s = b.withUnsent(key, s)
 		}
-		if l.gen == b.gen {
+		if l.gen == b.gen+b.gens[key] {
 			b.cache[key] = s
 		}
 	}

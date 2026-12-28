@@ -97,9 +97,9 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	}
 	r := &planRig{tracker: &relTracker{FakeTracker: adaptertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
 		db: m}
-	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: now, Changed: func() {
-		if r.board != nil {
-			r.board.Changed()
+	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: now, Changed: func(projects []string) {
+		if r.board != nil && len(projects) > 0 {
+			r.board.Changed(projects...)
 		}
 	}})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.tracker}, Settings: set, Machine: device, Now: now, Home: home})

@@ -49,8 +49,9 @@ func ciKinds() []string {
 // BookConfig is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
 // Changed must be safe for concurrent calls.
 type BookConfig struct {
-	DB      *store.DB // telemetry.db: the poller can read all of it again
-	Changed func()    // a write changed or dropped a doc
+	DB *store.DB // telemetry.db: the poller can read all of it again
+	// Changed tells that a write changed or dropped a doc, with the store keys of the projects of the docs.
+	Changed func(projects []string)
 	// Planned gives the plan now. A read of a project or a repo that is not in it writes no doc. nil: no check.
 	Planned func() Plan
 	Now     func() time.Time
@@ -120,7 +121,7 @@ var (
 
 func NewBook(c BookConfig) *Book {
 	if c.Changed == nil {
-		c.Changed = func() {}
+		c.Changed = func([]string) {}
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -271,27 +272,46 @@ func (b *Book) put(ctx context.Context, docs []doc, planned func(Plan) bool) err
 		if err != nil {
 			return err
 		}
-		if changed {
-			b.c.Changed()
-		}
+		b.tell(changed)
 		from = to
 	}
 	return nil
 }
 
 // commit writes one batch in one transaction. A doc with the same body does not change.
-func (b *Book) commit(ctx context.Context, docs []doc, planned func(Plan) bool) (bool, error) {
+func (b *Book) commit(ctx context.Context, docs []doc, planned func(Plan) bool) ([]keptKey, error) {
 	b.wmu.Lock()
 	defer b.wmu.Unlock()
 	// Here, not before: Keep drops the docs of a source that left the plan, and they do not come back after it.
 	if planned != nil && b.c.Planned != nil && !planned(b.c.Planned()) {
-		return false, nil
+		return nil, nil
 	}
 	return b.apply(ctx, docs)
 }
 
-// apply is commit for a caller that holds wmu.
-func (b *Book) apply(ctx context.Context, docs []doc) (bool, error) {
+// tell calls Changed for the changed docs.
+func (b *Book) tell(changed []keptKey) {
+	if len(changed) == 0 {
+		return
+	}
+	var projects []string
+	for _, k := range changed {
+		switch k.kind {
+		case kindProject:
+			projects = append(projects, k.id)
+		case kindItem:
+			projects = append(projects, projectOf(k.id))
+		}
+	}
+	slices.Sort(projects)
+	b.c.Changed(slices.Compact(projects))
+}
+
+// projectOf gives the store key of the project of an item doc.
+func projectOf(itemID string) string { return itemID[:max(0, strings.LastIndex(itemID, "/"))] }
+
+// apply is commit for a caller that holds wmu. It gives the docs that changed.
+func (b *Book) apply(ctx context.Context, docs []doc) ([]keptKey, error) {
 	var changed []keptKey
 	err := b.c.DB.Tx(ctx, func(tx *store.Tx) error {
 		for _, d := range docs {
@@ -306,7 +326,7 @@ func (b *Book) apply(ctx context.Context, docs []doc) (bool, error) {
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -317,7 +337,7 @@ func (b *Book) apply(ctx context.Context, docs []doc) (bool, error) {
 			b.unread[k] = b.order
 		}
 	}
-	return len(changed) > 0, nil
+	return changed, nil
 }
 
 func (b *Book) write(ctx context.Context, w batch, planned func(Plan) bool) error {
@@ -505,14 +525,14 @@ func hasRepo(p Plan, repo string) bool {
 }
 
 // drop drops the docs of a kind that gone picks, in one transaction. No write comes between the list and the drop.
-func (b *Book) drop(ctx context.Context, kinds []string, gone func(kind, id string) bool) (bool, error) {
+func (b *Book) drop(ctx context.Context, kinds []string, gone func(kind, id string) bool) ([]keptKey, error) {
 	b.wmu.Lock()
 	defer b.wmu.Unlock()
 	var w batch
 	for _, kind := range kinds {
 		list, err := b.c.DB.Docs(kind).All(ctx)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, d := range list {
 			if gone(kind, d.ID) {
@@ -529,15 +549,13 @@ func (b *Book) Keep(ctx context.Context, p Plan) error {
 	changed, err := b.drop(ctx, []string{kindItem, kindProject, ci.RunsKind, ci.PRsKind}, func(kind, id string) bool {
 		switch kind {
 		case kindItem:
-			return !hasProject(p, id[:max(0, strings.LastIndex(id, "/"))])
+			return !hasProject(p, projectOf(id))
 		case kindProject:
 			return !hasProject(p, id)
 		}
 		return !hasRepo(p, id)
 	})
-	if changed {
-		b.c.Changed()
-	}
+	b.tell(changed)
 	return err
 }
 

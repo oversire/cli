@@ -23,7 +23,8 @@ func (s *slowDocs) Snapshot(key string) (source.ProjectSnapshot, bool) {
 	return p, ok
 }
 
-// The callers of one time share one read of the documents. A caller after a change does not get the old read.
+// The callers of one time share one read of the documents. A caller after a change of the project does not get the old
+// read, and a change of another project starts no read.
 func TestCallersShareARead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newDaemon(t, 0)
@@ -31,7 +32,7 @@ func TestCallersShareARead(t *testing.T) {
 		o := d.board.Options()
 		o.Docs = slow
 		b := work.NewBoard(o)
-		titles := make(chan string, 4)
+		titles := make(chan string, 5)
 		read := func() {
 			i, err := b.Item("FAKE-2")
 			if err != nil {
@@ -51,13 +52,16 @@ func TestCallersShareARead(t *testing.T) {
 			}
 		}
 		must(t, d.docs.put(p))
-		b.Changed()
+		b.Changed("another project")
+		go read()
+		synctest.Wait()
+		b.Changed(d.docs.ref.StoreKey())
 		go read()
 		got := map[string]int{}
-		for range 4 {
+		for range 5 {
 			got[<-titles]++
 		}
-		if got[old] != 3 || got["New title"] != 1 || slow.reads.Load() != 2 {
+		if got[old] != 4 || got["New title"] != 1 || slow.reads.Load() != 2 {
 			t.Errorf("titles %v after %d reads", got, slow.reads.Load())
 		}
 	})

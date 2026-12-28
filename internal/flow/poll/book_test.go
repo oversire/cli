@@ -30,6 +30,7 @@ type rig struct {
 	store  *store.DB
 	book   *poll.Book
 	frames int        // the changes that the book told
+	told   []string   // the projects of the last one
 	seen   func()     // runs at each of them
 	mu     sync.Mutex // the keepers write at the same time
 }
@@ -43,10 +44,11 @@ func newRig(t *testing.T, now func() time.Time) *rig {
 	}
 	t.Cleanup(func() { db.Close() })
 	r := &rig{t: t, store: db, seen: func() {}}
-	r.book = poll.NewBook(poll.BookConfig{DB: db, Now: now, Changed: func() {
+	r.book = poll.NewBook(poll.BookConfig{DB: db, Now: now, Changed: func(projects []string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.frames++
+		r.told = projects
 		r.seen()
 	}})
 	return r
@@ -142,8 +144,8 @@ func TestPutProjectOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if r.frames != 7 {
-		t.Fatalf("%d frames", r.frames)
+	if r.frames != 7 || len(r.told) != 0 {
+		t.Fatalf("%d frames, the runs changed the projects %v", r.frames, r.told)
 	}
 
 	// A project that left the plan.
@@ -152,6 +154,9 @@ func TestPutProjectOrder(t *testing.T) {
 	}
 	if _, ok := r.book.Project(ref); ok || len(r.ids("tracker.item")) != 0 || len(r.ids(ci.RunsKind)) != 1 {
 		t.Fatal("the docs of the project stay")
+	}
+	if !slices.Equal(r.told, []string{ref.StoreKey()}) {
+		t.Fatalf("changed projects %v", r.told)
 	}
 }
 

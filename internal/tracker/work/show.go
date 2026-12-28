@@ -96,7 +96,7 @@ func (b *Board) keep(p session.ProjectRef, read func(source.ProjectSnapshot, tim
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.unread[key] = append(b.unread[key], unread{b.o.Now(), read, apply})
-	b.gen++
+	b.gens[key]++
 	delete(b.cache, key)
 }
 

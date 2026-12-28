@@ -198,7 +198,7 @@ type parts struct {
 
 	// buildDocs; buildVendors sets feedChanged
 	feed        *poll.Book
-	feedChanged func() // the docs changed: the parts that show them read them again
+	feedChanged func(projects []string) // the docs changed: the parts that show them read them again
 
 	// buildKeeper
 	leases     *fleet.LeaseBook

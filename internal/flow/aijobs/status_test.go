@@ -68,7 +68,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	}
 	t.Cleanup(func() { telemetry.Close() })
 	h.rows = rows
-	feed := poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func() {}, Log: quiet})
+	feed := poll.NewBook(poll.BookConfig{DB: telemetry, Changed: func([]string) {}, Log: quiet})
 	item := func(id, key, status string) source.Item {
 		return source.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
 	}
