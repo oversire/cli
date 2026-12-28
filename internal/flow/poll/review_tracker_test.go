@@ -1,4 +1,4 @@
-package review_test
+package poll_test
 
 import (
 	"encoding/json"
@@ -12,9 +12,7 @@ import (
 
 	codereview "github.com/oversire/cli/internal/code/review"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // writesRig is the home with the groups of FAKE-2 and of its sub-item FAKE-3, which is in progress.
@@ -26,7 +24,7 @@ type writesRig struct {
 
 func newWritesRig(t *testing.T) *writesRig {
 	t.Helper()
-	p := newPulls(t, setup{})
+	p := newPulls(t, pullSettings{})
 	projects, err := p.tracker.Projects(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -38,11 +36,11 @@ func newWritesRig(t *testing.T) *writesRig {
 			parent = i.ID
 		}
 	}
-	if _, err := p.tracker.Create(t.Context(), projects[0].Ref, provider.ItemDraft{Title: "Part", Parent: parent, Status: "doing"}); err != nil {
+	if _, err := p.tracker.Create(t.Context(), projects[0].Ref, source.ItemDraft{Title: "Part", Parent: parent, Status: "doing"}); err != nil {
 		t.Fatal(err)
 	}
 	p.loadItems()
-	e := review.NewFoldRig(t, "FAKE-2", "FAKE-3")
+	e := newFoldRig(t, "FAKE-2", "FAKE-3")
 	host := serveReviews(t, e, webserver.ReviewDeps{Acts: p.book}, webserver.Caller{Loopback: true}, nil)
 	return &writesRig{pulls: p, e: e, base: "http://" + host}
 }
@@ -85,13 +83,13 @@ func (r *writesRig) state() (map[string]string, []string) {
 func TestSubmitWritesTracker(t *testing.T) {
 	t.Parallel()
 	r := newWritesRig(t)
-	var round wire.ReviewRound
+	var round codereview.ReviewRound
 	r.post("/v1/reviews/FAKE-3/submit", `{"verdict":"approve","postToTracker":true}`, &round)
 	if got, _ := r.state(); !maps.Equal(got, map[string]string{"FAKE-2": "todo 0", "FAKE-3": "doing 0"}) {
 		t.Fatal("a submit with no writeTracker writes", got)
 	}
 
-	var comment wire.ReviewComment
+	var comment codereview.ReviewComment
 	r.post("/v1/reviews/FAKE-2/comments", `{"anchor":{"repo":"app","path":"fake-2.go","line":1},"text":"Name\nit."}`, &comment)
 	r.post("/v1/reviews/FAKE-2/submit", `{"verdict":"requestChanges","summary":"Not yet.","postToTracker":true,"writeTracker":true}`, &round)
 	got, bodies := r.state()
@@ -101,7 +99,7 @@ func TestSubmitWritesTracker(t *testing.T) {
 	}
 
 	// An approved plan sets the item and its sub-items to Todo.
-	if _, err := r.e.PutPlan("FAKE-2", wire.PlanDoc{Key: "FAKE-2", Version: 1, Root: t.TempDir(), Blocks: []wire.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "Do it."}}}); err != nil {
+	if _, err := r.e.PutPlan("FAKE-2", codereview.PlanDoc{Key: "FAKE-2", Version: 1, Root: t.TempDir(), Blocks: []codereview.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "Do it."}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.post("/v1/reviews/FAKE-2/comments", `{"kind":"plan","anchor":{"block":"goal"},"text":"Good."}`, &comment)
@@ -128,7 +126,7 @@ func TestMergeSetsDone(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newWritesRig(t)
 			r.flaky.fail.Store(c.fail)
-			var res wire.MergeResult
+			var res codereview.MergeResult
 			r.post("/v1/reviews/"+c.key+"/merge", c.body, &res)
 			got, bodies := r.state()
 			if !res.Merged || res.TrackerError != c.trackerError || !maps.Equal(got, c.want) {

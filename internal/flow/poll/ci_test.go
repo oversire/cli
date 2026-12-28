@@ -120,7 +120,7 @@ type ciRig struct {
 func (c *ciRig) CI(repo string) (checks.CIProvider, bool) { return c.ci, repo == "o/r" }
 func (c *ciRig) Checker(repo string) (ci.Checker, bool)   { return c.host, repo == "o/r" }
 
-// capabilities gives the flags of a fake CI and the one interface that a test reads.
+// capabilities gives the flags of a fake adapter and the one interface that a test reads.
 func capabilities(a vendors.Adapter) []vendors.Capability {
 	out := slices.Clone(a.Flags())
 	if _, ok := a.(checks.LogReader); ok {

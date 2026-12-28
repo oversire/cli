@@ -1,4 +1,4 @@
-package vendors_test
+package builtin_test
 
 import (
 	"bytes"
@@ -15,53 +15,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
 	"github.com/oversire/cli/internal/adapter/plane"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/builtin"
-	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors/vendorstest"
 )
 
 // fakeTracker is the fake tracker with the account that a real adapter gives.
 type fakeTracker struct {
-	*providertest.FakeTracker
-	account wire.AccountID
+	*adaptertest.FakeTracker
+	account vendors.AccountID
 }
 
-func (f fakeTracker) ID() string              { return f.account.Provider }
-func (f fakeTracker) Account() wire.AccountID { return f.account }
-
-// fakeVault is the secret store of the machine.
-type fakeVault struct {
-	values map[string]string
-	fail   error // the answer of Set
-}
-
-func (v *fakeVault) Set(_ context.Context, account, value string) error {
-	if v.fail != nil {
-		return v.fail
-	}
-	v.values[account] = value
-	return nil
-}
-
-func (v *fakeVault) Get(_ context.Context, account string) (string, error) {
-	if s, ok := v.values[account]; ok {
-		return s, nil
-	}
-	return "", errors.New("no value")
-}
-
-func (v *fakeVault) Delete(_ context.Context, account string) { delete(v.values, account) }
+func (f fakeTracker) ID() string                 { return f.account.Provider }
+func (f fakeTracker) Account() vendors.AccountID { return f.account }
 
 // oldHome answers TakeHome with its records, so the store gets accounts with no token.
 type oldHome struct{ records []vendors.Record }
@@ -78,19 +55,19 @@ func (h *oldHome) Do(_ context.Context, _, _, _ string, _, out any) error {
 type env struct {
 	t        *testing.T
 	db       *store.DB
-	vault    *fakeVault
+	vault    *vendorstest.Vault
 	plan     vendors.Plan
 	log      bytes.Buffer
 	a        *vendors.Accounts
 	old      oldHome
-	builtin  []wire.AccountID
-	onChange func([]wire.AccountID)
+	builtin  []vendors.AccountID
+	onChange func([]vendors.AccountID)
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	_, db := usagetest.OpenCore(t, time.Now)
-	e := &env{t: t, db: db, vault: &fakeVault{values: map[string]string{}}}
+	db := fleettest.DB(t, t.TempDir())
+	e := &env{t: t, db: db, vault: vendorstest.NewVault()}
 	e.open()
 	return e
 }
@@ -101,7 +78,7 @@ func (e *env) open() {
 	a, err := vendors.NewAccounts(e.t.Context(), vendors.Options{
 		Vault: e.vault, DB: e.db, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: &e.old, Builtin: e.builtin,
 		Home: func() bool { return true }, Plan: func() vendors.Plan { return e.plan },
-		OnChange: func(ids []wire.AccountID) {
+		OnChange: func(ids []vendors.AccountID) {
 			if e.onChange != nil {
 				e.onChange(ids)
 			}
@@ -115,14 +92,14 @@ func (e *env) open() {
 
 // tokenRow is one account with its token.
 type tokenRow struct {
-	account wire.AccountID
+	account vendors.AccountID
 	values  map[string]string
 	token   string
 }
 
 func secretRow(name, token string, values map[string]string) tokenRow {
 	provider, id, _ := strings.Cut(name, ":")
-	return tokenRow{wire.AccountID{Provider: provider, ID: id}, values, token}
+	return tokenRow{vendors.AccountID{Provider: provider, ID: id}, values, token}
 }
 
 func acct(name, value, token string) tokenRow {
@@ -151,7 +128,7 @@ func (e *env) seed(rows ...tokenRow) {
 func (e *env) token(name string) string {
 	e.t.Helper()
 	provider, id, _ := strings.Cut(name, ":")
-	v, err := e.a.Token(context.Background(), wire.AccountID{Provider: provider, ID: id})
+	v, err := e.a.Token(context.Background(), vendors.AccountID{Provider: provider, ID: id})
 	if err != nil && !errors.Is(err, vendors.ErrNoToken) {
 		e.t.Fatal(err)
 	}
@@ -161,15 +138,15 @@ func (e *env) token(name string) string {
 // deskWorld is the home daemon mba with fake trackers and a fake gh.
 type deskWorld struct {
 	*env
-	providers *provider.Registry
-	onCheck   func(wire.AccountID)
-	live      func(wire.AccountID) string
+	providers *vendors.Registry
+	onCheck   func(vendors.AccountID)
+	live      func(vendors.AccountID) string
 	desk      *vendors.Desk
 	book      *webserver.ActionBook
 	rows      *fakeRows
 	probe     error    // the answer of each tracker probe
 	made      []string // the token of each tracker adapter
-	gh        *providertest.Answers
+	gh        *adaptertest.Answers
 	forget    error    // the answer of Forget
 	steps     []string // the calls of Forget and Dropped, with the token state at the call
 }
@@ -178,37 +155,36 @@ var deskTime = time.UnixMilli(1_700_000_000_000)
 
 func newDesk(t *testing.T) *deskWorld {
 	t.Helper()
-	w := &deskWorld{env: newEnv(t), rows: &fakeRows{}, gh: providertest.NewAnswers()}
-	w.gh.On("GET", "user", providertest.Answer{Body: `{"id":1,"login":"ada","name":"Ada"}`})
-	fake := func(d provider.Descriptor) provider.Descriptor {
+	w := &deskWorld{env: newEnv(t), rows: &fakeRows{}, gh: adaptertest.NewAnswers()}
+	w.gh.On("GET", "user", adaptertest.Answer{Body: `{"id":1,"login":"ada","name":"Ada"}`})
+	fake := func(d vendors.Descriptor) vendors.Descriptor {
 		real := d.Make
-		d.Make = func(a provider.Account) (provider.Provider, error) {
+		d.Make = func(a vendors.Account) (vendors.Adapter, error) {
 			p, err := real(a)
 			if err != nil {
 				return nil, err
 			}
 			w.made = append(w.made, a.Token)
-			f := providertest.NewFakeTracker()
+			f := adaptertest.NewFakeTracker()
 			f.Err = w.probe
 			return fakeTracker{f, p.Account()}, nil
 		}
 		return d
 	}
 	log := slog.New(slog.NewTextHandler(&w.log, nil))
-	env := provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
-		Now: time.Now, Log: log}
-	gh := githubEnv(env)
-	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(plane.Env{HTTP: env.HTTP, Gates: env.Gates, Now: env.Now, Log: env.Log})), fake(bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now})), github.Descriptor(gh),
+	gates := vendors.NewGates(vendors.GatesOptions{})
+	gh := github.Env{Runner: adaptertest.GH(w.gh), Gates: gates, Now: time.Now, Log: log}
+	w.openDesk(vendors.NewRegistry(fake(plane.Descriptor(plane.Env{HTTP: http.DefaultClient, Gates: gates, Now: time.Now, Log: log})), fake(bigtimer.Descriptor(bigtimer.Env{HTTP: http.DefaultClient, Now: time.Now})), github.Descriptor(gh),
 		actions.Descriptor(gh), fake(builtin.Descriptor(nil, nil))))
 	return w
 }
 
 // openDesk makes the desk and its action table on the accounts of now.
-func (w *deskWorld) openDesk(providers *provider.Registry) {
+func (w *deskWorld) openDesk(providers *vendors.Registry) {
 	w.providers = providers
 	log := slog.New(slog.NewTextHandler(&w.log, nil))
 	step := func(name, account string) {
-		_, token := w.vault.values[account]
+		_, token := w.vault.Values[account]
 		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
 	}
 	w.desk = vendors.NewDesk(vendors.DeskOptions{
@@ -217,16 +193,16 @@ func (w *deskWorld) openDesk(providers *provider.Registry) {
 			step("forget", "plane:"+workspace)
 			return w.forget
 		},
-		Dropped: func(_ context.Context, _ event.Actor, id wire.AccountID) error {
+		Dropped: func(_ context.Context, _ event.Actor, id vendors.AccountID) error {
 			step("dropped", id.Provider+":"+id.ID)
 			return nil
 		},
-		OnCheck: func(id wire.AccountID) {
+		OnCheck: func(id vendors.AccountID) {
 			if w.onCheck != nil {
 				w.onCheck(id)
 			}
 		},
-		Live: func(id wire.AccountID) string {
+		Live: func(id vendors.AccountID) string {
 			if w.live != nil {
 				return w.live(id)
 			}
@@ -244,13 +220,13 @@ type vcall struct {
 	agent        string
 }
 
-func (c vcall) send(ctx context.Context, book *webserver.ActionBook) (wire.AppCallResult, error) {
+func (c vcall) send(ctx context.Context, book *webserver.ActionBook) (coreapp.AppCallResult, error) {
 	via := "cli"
 	if c.from != "mba" {
 		via = "cli@" + c.from
 	}
-	return book.Command(ctx, event.Actor{Type: wire.ActorHuman, Via: via, Machine: c.from}, c.action,
-		wire.ActionRequest{Args: c.args, Agent: c.agent})
+	return book.Command(ctx, event.Actor{Type: event.ActorHuman, Via: via, Machine: c.from}, c.action,
+		coreapp.ActionRequest{Args: c.args, Agent: c.agent})
 }
 
 func deskCall(action string, args any) vcall {
@@ -264,12 +240,12 @@ func humanCall(action string, args json.RawMessage) vcall {
 }
 
 func addCall(vendor, token string, values map[string]string, replace bool) vcall {
-	return deskCall("add", wire.VendorAccountAddArgs{Provider: vendor, Values: values, Token: token, Replace: replace})
+	return deskCall("add", vendors.VendorAccountAddArgs{Provider: vendor, Values: values, Token: token, Replace: replace})
 }
 
 // editCall is the save of the account form: it names the account that it changes.
 func editCall(replacing, token string, values map[string]string) vcall {
-	return deskCall("add", wire.VendorAccountAddArgs{Provider: "plane", Values: values, Token: token, Replacing: replacing})
+	return deskCall("add", vendors.VendorAccountAddArgs{Provider: "plane", Values: values, Token: token, Replacing: replacing})
 }
 
 func oneCall(action, account string) vcall {
@@ -279,7 +255,7 @@ func oneCall(action, account string) vcall {
 var acme = map[string]string{"workspace": "acme"}
 
 // take wants an answer of the daemon.
-func (w *deskWorld) take(c vcall) wire.AppCallResult {
+func (w *deskWorld) take(c vcall) coreapp.AppCallResult {
 	w.t.Helper()
 	res, err := c.send(context.Background(), w.book)
 	if err != nil {
@@ -288,10 +264,10 @@ func (w *deskWorld) take(c vcall) wire.AppCallResult {
 	return res
 }
 
-func (w *deskWorld) ok(c vcall) wire.AppCallResult {
+func (w *deskWorld) ok(c vcall) coreapp.AppCallResult {
 	w.t.Helper()
 	res := w.take(c)
-	if res.Status != wire.AppCallOK {
+	if res.Status != coreapp.AppCallOK {
 		w.t.Fatal(res.Status, res.Summary)
 	}
 	return res
@@ -317,9 +293,9 @@ func TestDeskAccess(t *testing.T) {
 			w := newDesk(t)
 			w.seed(acct("plane:app", "1", "t"))
 			res := w.take(tc.call)
-			want := wire.AppCallOK
+			want := coreapp.AppCallOK
 			if tc.refusal != "" {
-				want = wire.AppCallNotAllowed
+				want = coreapp.AppCallNotAllowed
 			}
 			if res.Status != want || tc.refusal != "" && res.Summary != tc.refusal {
 				t.Error(res.Status, res.Summary)
@@ -339,23 +315,23 @@ func TestAdd(t *testing.T) {
 		setup   func(*deskWorld)
 		call    vcall
 		probe   error
-		status  wire.AppCallStatus
+		status  coreapp.AppCallStatus
 		summary string
 		token   string // of plane:acme after the call
 		moved   string // of plane:other after the call
 		rows    int    // the rows of a good call; 0 is 1
 	}{
-		{name: "good", call: addCall(" Plane ", " tok ", acme, false), status: wire.AppCallOK, summary: "Account plane:acme added. Connected as Me.", token: "tok"},
-		{name: "a server with a slash", call: addCall("bigtimer", "tok", bt, false), status: wire.AppCallOK,
+		{name: "good", call: addCall(" Plane ", " tok ", acme, false), status: coreapp.AppCallOK, summary: "Account plane:acme added. Connected as Me.", token: "tok"},
+		{name: "a server with a slash", call: addCall("bigtimer", "tok", bt, false), status: coreapp.AppCallOK,
 			summary: "Account bigtimer:bt.example.com:8443 added. Connected as Me."},
-		{name: "replace", setup: exists, call: addCall("plane", "new", acme, true), status: wire.AppCallOK,
+		{name: "replace", setup: exists, call: addCall("plane", "new", acme, true), status: coreapp.AppCallOK,
 			summary: "Account plane:acme saved. Connected as Me.", token: "new"},
-		{name: "replace with a token of spaces", setup: exists, status: wire.AppCallOK,
+		{name: "replace with a token of spaces", setup: exists, status: coreapp.AppCallOK,
 			call:    addCall("plane", "  ", map[string]string{"workspace": "acme", "host": "https://other.example.com"}, true),
 			summary: "Account plane:acme saved. Connected as Me.", token: "old"},
-		{name: "edit with no token", setup: exists, call: editCall("plane:acme", "", acme), status: wire.AppCallOK,
+		{name: "edit with no token", setup: exists, call: editCall("plane:acme", "", acme), status: coreapp.AppCallOK,
 			summary: "Account plane:acme saved. Connected as Me.", token: "old"},
-		{name: "edit with another workspace", setup: exists, call: editCall("plane:acme", "", other), status: wire.AppCallOK,
+		{name: "edit with another workspace", setup: exists, call: editCall("plane:acme", "", other), status: coreapp.AppCallOK,
 			summary: "Account plane:other saved. Connected as Me.", moved: "old", rows: 2},
 		{name: "edit to a workspace that exists", setup: two, call: editCall("plane:acme", "", other),
 			summary: "OverSire has the account plane:other already. To change it, run oversire vendor account add with --replace.",
@@ -370,12 +346,12 @@ func TestAdd(t *testing.T) {
 			summary: "OverSire has the account plane:acme already. To change it, run oversire vendor account add with --replace.", token: "old"},
 		{name: "replace with no account", call: addCall("plane", "new", acme, true),
 			summary: "OverSire has no account plane:acme. Run oversire vendor account ls."},
-		{name: "a failed probe", call: addCall("plane", "tok", acme, false), probe: provider.ErrUnauthorized, status: wire.AppCallFailed,
+		{name: "a failed probe", call: addCall("plane", "tok", acme, false), probe: vendors.ErrUnauthorized, status: coreapp.AppCallFailed,
 			summary: "The token is not valid. Nothing was saved."},
-		{name: "a failed probe of a replace", setup: exists, call: addCall("plane", "new", acme, true), probe: provider.ErrUnauthorized,
-			status: wire.AppCallFailed, summary: "The token is not valid. Nothing was saved.", token: "old"},
+		{name: "a failed probe of a replace", setup: exists, call: addCall("plane", "new", acme, true), probe: vendors.ErrUnauthorized,
+			status: coreapp.AppCallFailed, summary: "The token is not valid. Nothing was saved.", token: "old"},
 		{name: "a bad server", call: addCall("bigtimer", "tok", map[string]string{"server": "http://bt.example.com"}, false),
-			status: wire.AppCallFailed, summary: "A server that is not local needs an https URL. Nothing was saved."},
+			status: coreapp.AppCallFailed, summary: "A server that is not local needs an https URL. Nothing was saved."},
 		{name: "no field", call: addCall("plane", "", nil, false), summary: "Fill in Workspace, API token."},
 		{name: "a bad URL", call: addCall("bigtimer", "tok", map[string]string{"server": "ftp://x"}, false),
 			summary: "Server URL must start with https:// or http://"},
@@ -395,7 +371,7 @@ func TestAdd(t *testing.T) {
 			w.probe, w.made = tc.probe, nil
 			res := w.take(tc.call)
 			if tc.status == "" {
-				tc.status = wire.AppCallNotAllowed
+				tc.status = coreapp.AppCallNotAllowed
 			}
 			if res.Status != tc.status || res.Summary != tc.summary {
 				t.Errorf("%s %q", res.Status, res.Summary)
@@ -404,7 +380,7 @@ func TestAdd(t *testing.T) {
 				t.Errorf("tokens %q %q, want %q %q", got, moved, tc.token, tc.moved)
 			}
 			rows := 0
-			if res.Status == wire.AppCallOK {
+			if res.Status == coreapp.AppCallOK {
 				rows = max(1, tc.rows)
 			}
 			if wrote := len(w.rows.all()) - before; wrote != rows {
@@ -427,7 +403,7 @@ func TestAddRowAndSavedValues(t *testing.T) {
 	}
 	want := map[string]any{"scope": "vendor", "account": "plane:acme", "provider": "plane", "action": "created", "secret": true,
 		"fields": []any{"host", "workspace"}}
-	if row.Kind != wire.KindAccountChanged || row.ID != "account:mba:1700000000000" || row.ActorType != wire.ActorHuman || row.Via != "cli" ||
+	if row.Kind != vendors.KindAccountChanged || row.ID != "account:mba:1700000000000" || row.ActorType != event.ActorHuman || row.Via != "cli" ||
 		!reflect.DeepEqual(payload, want) {
 		t.Errorf("%+v %v", row, payload)
 	}
@@ -437,7 +413,7 @@ func TestAddRowAndSavedValues(t *testing.T) {
 		t.Error(row.Via, string(row.Payload))
 	}
 	w.open() // the record is in the index file, as one of the daemon
-	saved := []vendors.Record{{Account: wire.AccountID{Provider: "plane", ID: "acme"}, Origin: vendors.FromDaemon, HasToken: true,
+	saved := []vendors.Record{{Account: vendors.AccountID{Provider: "plane", ID: "acme"}, Origin: vendors.FromDaemon, HasToken: true,
 		Values: map[string]string{"workspace": "acme", "host": "https://plane.example.com"}}}
 	if got := w.a.List(); !reflect.DeepEqual(got, saved) {
 		t.Errorf("%+v", got)
@@ -452,9 +428,9 @@ func TestAddHidesTheToken(t *testing.T) {
 		setup func(*deskWorld)
 	}{
 		{name: "good", call: addCall("plane", marker, acme, false)},
-		{name: "a failed probe", call: addCall("plane", marker, acme, false), setup: func(w *deskWorld) { w.probe = provider.ErrForbidden }},
+		{name: "a failed probe", call: addCall("plane", marker, acme, false), setup: func(w *deskWorld) { w.probe = vendors.ErrForbidden }},
 		{name: "the vault fails", call: addCall("plane", marker, acme, false),
-			setup: func(w *deskWorld) { w.vault.fail = provider.Vendor("x", marker) }},
+			setup: func(w *deskWorld) { w.vault.Fail = vendors.Vendor("x", marker) }},
 		{name: "a bad value", call: humanCall("vendorAccount.add",
 			json.RawMessage(`{"provider":"plane","values":{"workspace":["`+marker+`"]},"token":"`+marker+`"}`))},
 		{name: "a bad token type", call: humanCall("vendorAccount.add",
@@ -487,20 +463,20 @@ func TestDeskCheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, account string
 		probe         error
-		status        wire.AppCallStatus
+		status        coreapp.AppCallStatus
 		summary       string
 		state         []string // state, user, problem of the account
 	}{
-		{name: "good", account: "PLANE:ACME", status: wire.AppCallOK, summary: "Account plane:acme is ok. Connected as Me.",
+		{name: "good", account: "PLANE:ACME", status: coreapp.AppCallOK, summary: "Account plane:acme is ok. Connected as Me.",
 			state: []string{"ok", "Me", ""}},
-		{name: "refused by the vendor", account: "plane:acme", probe: provider.ErrUnauthorized, status: wire.AppCallFailed,
+		{name: "refused by the vendor", account: "plane:acme", probe: vendors.ErrUnauthorized, status: coreapp.AppCallFailed,
 			summary: "Account plane:acme failed: The token is not valid.", state: []string{"failed", "", "The token is not valid"}},
-		{name: "no token", account: "bare", status: wire.AppCallFailed, summary: "Account bare failed: The account has no token.",
+		{name: "no token", account: "bare", status: coreapp.AppCallFailed, summary: "Account bare failed: The account has no token.",
 			state: []string{"failed", "", "The account has no token."}},
-		{name: "unknown", account: "nope", status: wire.AppCallNotAllowed, summary: "OverSire has no account nope. Run oversire vendor account ls."},
-		{name: "two accounts", account: "acme", status: wire.AppCallNotAllowed,
+		{name: "unknown", account: "nope", status: coreapp.AppCallNotAllowed, summary: "OverSire has no account nope. Run oversire vendor account ls."},
+		{name: "two accounts", account: "acme", status: coreapp.AppCallNotAllowed,
 			summary: "acme is bigtimer:acme or plane:acme. Give <provider>:<id>."},
-		{name: "github actions", account: "github-actions:oversire", status: wire.AppCallOK,
+		{name: "github actions", account: "github-actions:oversire", status: coreapp.AppCallOK,
 			summary: "Account github-actions:oversire is ok. Connected as Ada.", state: []string{"ok", "Ada", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -521,7 +497,7 @@ func TestDeskCheck(t *testing.T) {
 			if id == "" {
 				provider, id = "plane", provider
 			}
-			state, user, problem := w.desk.State(wire.AccountID{Provider: provider, ID: id})
+			state, user, problem := w.desk.State(vendors.AccountID{Provider: provider, ID: id})
 			if got := []string{state, user, problem}; !reflect.DeepEqual(got, tc.state) {
 				t.Errorf("%q", got)
 			}
@@ -534,20 +510,20 @@ func TestDeskList(t *testing.T) {
 	w.seed(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
 		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"}))
 	w.plan = vendors.Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
-		Links: []wire.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}}
+		Links: []vendors.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}}
 	res := w.ok(deskCall("list", nil))
-	row := func(id, name, layer, auth, secret string, values map[string]string, projects ...string) wire.VendorAccountRow {
+	row := func(id, name, layer, auth, secret string, values map[string]string, projects ...string) vendors.VendorAccountRow {
 		vendor, _, _ := strings.Cut(id, ":")
-		return wire.VendorAccountRow{ID: id, Provider: vendor, DisplayName: name, Layer: layer, Values: values, Auth: strings.Fields(auth),
+		return vendors.VendorAccountRow{ID: id, Provider: vendor, DisplayName: name, Layer: layer, Values: values, Auth: strings.Fields(auth),
 			Secret: secret, State: "notChecked", Projects: append([]string{}, projects...)}
 	}
-	want := []wire.VendorAccountRow{
+	want := []vendors.VendorAccountRow{
 		row("bigtimer:bt.example.com", "Big Timer", "tracker", "token", "missing", map[string]string{"server": "https://bt.example.com"}),
 		row("github-actions:flarco", "GitHub Actions", "ci", "cli:gh token", "gh", map[string]string{"owner": "flarco", "repos": "flarco/a"}),
 		row("github:flarco", "GitHub", "codeHost", "cli:gh", "gh", map[string]string{"owner": "flarco", "repos": "flarco/a"}),
 		row("plane:acme", "Plane", "tracker", "token", "set", map[string]string{"workspace": "acme"}, "OVERSIRE", "SLING"),
 	}
-	if got := data[[]wire.VendorAccountRow](t, res); res.Summary != "4 vendor accounts." || !reflect.DeepEqual(got, want) {
+	if got := data[[]vendors.VendorAccountRow](t, res); res.Summary != "4 vendor accounts." || !reflect.DeepEqual(got, want) {
 		t.Errorf("%s %+v", res.Summary, got)
 	}
 }
@@ -556,13 +532,13 @@ func TestDeskRemove(t *testing.T) {
 	w := newDesk(t)
 	w.ok(addCall("plane", "tok", acme, false))
 	w.plan.Owners = map[string][]string{"flarco": nil}
-	if res := w.take(oneCall("remove", "github:flarco")); res.Status != wire.AppCallNotAllowed || !strings.Contains(res.Summary, "repo picker") {
+	if res := w.take(oneCall("remove", "github:flarco")); res.Status != coreapp.AppCallNotAllowed || !strings.Contains(res.Summary, "repo picker") {
 		t.Error(res)
 	}
 	// A webhook that stays does not stop the removal.
 	w.forget = errors.New("no cloud")
 	res := w.ok(oneCall("remove", "acme"))
-	if res.Summary != "Account plane:acme removed." || data[wire.VendorAccountRow](t, res).ID != "plane:acme" {
+	if res.Summary != "Account plane:acme removed." || data[vendors.VendorAccountRow](t, res).ID != "plane:acme" {
 		t.Error(res.Summary, string(res.Data))
 	}
 	// The webhook goes while the token is there, and the picks go after it.
@@ -570,11 +546,11 @@ func TestDeskRemove(t *testing.T) {
 		t.Errorf("%q", w.steps)
 	}
 	w.open()
-	if len(w.a.Stored()) != 0 || len(w.vault.values) != 0 {
-		t.Error("the account or its token is there", w.a.List(), len(w.vault.values))
+	if len(w.a.Stored()) != 0 || len(w.vault.Values) != 0 {
+		t.Error("the account or its token is there", w.a.List(), len(w.vault.Values))
 	}
 	row := w.rows.all()[1]
-	if row.Kind != wire.KindAccountRemoved || string(row.Payload) != `{"account":"plane:acme","provider":"plane","scope":"vendor"}` {
+	if row.Kind != vendors.KindAccountRemoved || string(row.Payload) != `{"account":"plane:acme","provider":"plane","scope":"vendor"}` {
 		t.Error(row.Kind, string(row.Payload))
 	}
 	// Big Timer has no webhook.
@@ -592,30 +568,30 @@ func TestDeskBuiltinNoToken(t *testing.T) {
 	w.builtin = w.providers.Builtin()
 	w.open()
 	w.openDesk(w.providers)
-	id := wire.AccountID{Provider: "oversire", ID: "home"}
+	id := vendors.AccountID{Provider: "oversire", ID: "home"}
 	if _, err := w.desk.Provider(context.Background(), id); err != nil || !slices.Contains(w.desk.Accounts(), id) {
 		t.Fatal(err, w.desk.Accounts())
 	}
-	rows := data[[]wire.VendorAccountRow](t, w.ok(deskCall("list", nil)))
+	rows := data[[]vendors.VendorAccountRow](t, w.ok(deskCall("list", nil)))
 	if len(rows) != 1 || rows[0].Secret != "none" || !slices.Equal(rows[0].Auth, []string{"builtin"}) {
 		t.Fatalf("%+v", rows)
 	}
 	const refusal = "OverSire is a part of the daemon. Its account always exists, with no token."
 	for _, c := range []vcall{addCall("oversire", "t", nil, false), oneCall("remove", "oversire:home")} {
-		if res := w.take(c); res.Status != wire.AppCallNotAllowed || res.Summary != refusal {
+		if res := w.take(c); res.Status != coreapp.AppCallNotAllowed || res.Summary != refusal {
 			t.Error(c.action, res.Status, res.Summary)
 		}
 	}
 	// A new home has its own one: the move does not copy it.
-	if len(w.a.Stored()) != 0 || len(w.vault.values) != 0 {
-		t.Error(w.a.Stored(), len(w.vault.values))
+	if len(w.a.Stored()) != 0 || len(w.vault.Values) != 0 {
+		t.Error(w.a.Stored(), len(w.vault.Values))
 	}
 }
 
 func TestProviderFollowsTheToken(t *testing.T) {
 	w := newDesk(t)
-	id := wire.AccountID{Provider: "plane", ID: "acme"}
-	get := func() provider.Provider {
+	id := vendors.AccountID{Provider: "plane", ID: "acme"}
+	get := func() vendors.Adapter {
 		p, err := w.desk.Provider(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
@@ -634,20 +610,16 @@ func TestProviderFollowsTheToken(t *testing.T) {
 	}
 }
 
-func githubEnv(e provider.Env) github.Env {
-	return github.Env{Runner: e.Runner, Gates: e.Gates, CacheDir: e.CacheDir, Now: e.Now, Log: e.Log}
-}
-
 // The probe of the three vendors with real logins: add for the trackers, check for GitHub Actions with gh.
 func TestDeskLive(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" {
 		t.Skip("set OVERSIRE_LIVE=1")
 	}
 	w := newDesk(t)
-	env := provider.Env{HTTP: http.DefaultClient, Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}),
-		Now: time.Now, Log: slog.New(slog.NewTextHandler(&w.log, nil))}
-	gh := githubEnv(env)
-	w.openDesk(provider.NewRegistry(plane.Descriptor(plane.Env{HTTP: env.HTTP, Gates: env.Gates, Now: env.Now, Log: env.Log}), bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now}), github.Descriptor(gh), actions.Descriptor(gh)))
+	log := slog.New(slog.NewTextHandler(&w.log, nil))
+	gates := vendors.NewGates(vendors.GatesOptions{})
+	gh := github.Env{Runner: proc.Local{}, Gates: gates, Now: time.Now, Log: log}
+	w.openDesk(vendors.NewRegistry(plane.Descriptor(plane.Env{HTTP: http.DefaultClient, Gates: gates, Now: time.Now, Log: log}), bigtimer.Descriptor(bigtimer.Env{HTTP: http.DefaultClient, Now: time.Now}), github.Descriptor(gh), actions.Descriptor(gh)))
 	for vendor, login := range map[string]struct {
 		token  string
 		values map[string]string
@@ -669,15 +641,15 @@ func TestAccountHooks(t *testing.T) {
 	w := newDesk(t)
 	var changed [][]string
 	var checked []string
-	w.onChange = func(ids []wire.AccountID) {
+	w.onChange = func(ids []vendors.AccountID) {
 		names := []string{}
 		for _, id := range ids {
 			names = append(names, id.Provider+":"+id.ID)
 		}
 		changed = append(changed, names)
 	}
-	w.onCheck = func(id wire.AccountID) { checked = append(checked, id.Provider+":"+id.ID) }
-	w.live = func(id wire.AccountID) string { return "live " + id.ID }
+	w.onCheck = func(id vendors.AccountID) { checked = append(checked, id.Provider+":"+id.ID) }
+	w.live = func(id vendors.AccountID) string { return "live " + id.ID }
 	for _, token := range []string{"one", "two"} {
 		changed = nil
 		w.seed(secretRow("plane:acme", token, acme))
@@ -686,13 +658,13 @@ func TestAccountHooks(t *testing.T) {
 		}
 	}
 	w.ok(oneCall("check", "plane:acme"))
-	w.probe = provider.ErrUnauthorized
+	w.probe = vendors.ErrUnauthorized
 	w.seed(secretRow("plane:acme", "three", acme)) // a new adapter gets the error
 	w.take(oneCall("check", "plane:acme"))
 	if !reflect.DeepEqual(checked, []string{"plane:acme"}) {
 		t.Error("checked", checked)
 	}
-	if rows := data[[]wire.VendorAccountRow](t, w.ok(deskCall("list", nil))); len(rows) != 1 || rows[0].Live != "live acme" {
+	if rows := data[[]vendors.VendorAccountRow](t, w.ok(deskCall("list", nil))); len(rows) != 1 || rows[0].Live != "live acme" {
 		t.Errorf("%+v", rows)
 	}
 	changed = nil
