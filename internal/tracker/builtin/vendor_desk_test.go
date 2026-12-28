@@ -1,4 +1,4 @@
-package vendors_test
+package builtin_test
 
 import (
 	"bytes"

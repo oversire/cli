@@ -1,4 +1,4 @@
-package review_test
+package poll_test
 
 import (
 	"context"
@@ -22,31 +22,30 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
 
-type secrets struct{ m sync.Map }
+type rosterSecrets struct{ m sync.Map }
 
-func (s *secrets) Set(_ context.Context, account, value string) error {
+func (s *rosterSecrets) Set(_ context.Context, account, value string) error {
 	s.m.Store(account, value)
 	return nil
 }
 
-func (s *secrets) Get(_ context.Context, account string) (string, error) {
+func (s *rosterSecrets) Get(_ context.Context, account string) (string, error) {
 	v, _ := s.m.Load(account)
 	out, _ := v.(string)
 	return out, nil
 }
 
-func (s *secrets) Delete(_ context.Context, account string) { s.m.Delete(account) }
+func (s *rosterSecrets) Delete(_ context.Context, account string) { s.m.Delete(account) }
 
 // landRig is a group of two: home mbp with no review, and mini with the review of key.
 type landRig struct {
 	t      *testing.T
 	p      *pulls
 	key    string
-	rv     review.PRRig
+	rv     prRig
 	g      *fleet.Roster
 	l      *codereview.Landing
 	looked chan struct{}
@@ -60,7 +59,7 @@ type landRig struct {
 func serveReviews(t *testing.T, e *codereview.Engine, d webserver.ReviewDeps, caller webserver.Caller, wrap func(http.Handler) http.Handler) (host string) {
 	t.Helper()
 	mux := http.NewServeMux()
-	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peer.New(http.DefaultClient), time.Now)
+	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &rosterSecrets{}, peer.New(http.DefaultClient), time.Now)
 	views.Log = slog.New(slog.DiscardHandler)
 	if err := views.EnsureCreated(wire.GroupMember{Machine: "mbp"}); err != nil {
 		t.Fatal(err)
@@ -83,9 +82,9 @@ func serveReviews(t *testing.T, e *codereview.Engine, d webserver.ReviewDeps, ca
 // newLandRig opens the pull requests of folders for key. cfg are the review settings of the project FAKE.
 func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	t.Helper()
-	r := &landRig{t: t, p: newPulls(t, setup{fake: cfg}), key: key, rv: review.NewPRRig(t, key, folders...),
+	r := &landRig{t: t, p: newPulls(t, pullSettings{fake: cfg}), key: key, rv: newPRRig(t, key, folders...),
 		looked: make(chan struct{}, 100), tick: make(chan time.Time)}
-	mbp := serveReviews(t, review.NewPRRig(t, key).Engine, webserver.ReviewDeps{}, webserver.Caller{Loopback: true}, nil)
+	mbp := serveReviews(t, newPRRig(t, key).Engine, webserver.ReviewDeps{}, webserver.Caller{Loopback: true}, nil)
 	mini := serveReviews(t, r.rv.Engine, webserver.ReviewDeps{}, webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			switch {
@@ -106,7 +105,7 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	}
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, _ = strconv.Atoi(port)
-	r.g = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
+	r.g = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &rosterSecrets{}, peer.New(http.DefaultClient), nil)
 	if err := r.g.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}
@@ -182,9 +181,9 @@ func (r *landRig) command(i int, session string) codereview.LandResult {
 }
 
 const (
-	open    = "open"     // no write
-	done    = "done"     // one comment, the status Done and one row
-	wasDone = "was done" // Done before, no write
+	itemOpen    = "open"     // no write
+	itemDone    = "done"     // one comment, the status Done and one row
+	itemWasDone = "was done" // Done before, no write
 )
 
 // want checks the writes on the item, the row and the group folder.
@@ -207,7 +206,7 @@ func (r *landRig) want(item string, groupStays bool) {
 		}
 	}
 	r.p.rows.mu.Unlock()
-	status, n := map[string]string{open: "todo", done: "done", wasDone: "done"}[item], map[string]int{done: 1}[item]
+	status, n := map[string]string{itemOpen: "todo", itemDone: "done", itemWasDone: "done"}[item], map[string]int{itemDone: 1}[item]
 	if it.Item.StatusOptionID != status || len(comments) != n || len(rows) != n {
 		r.t.Errorf("item %s with %d comments and the rows %q, want %s", it.Item.StatusOptionID, len(comments), rows, item)
 	}
@@ -236,10 +235,10 @@ func TestLanding(t *testing.T) {
 					r.t.Errorf("merged %+v", res)
 				}
 			}
-			r.want(open, true)
+			r.want(itemOpen, true)
 			f.Store(false)
 			r.look()
-			r.want(done, false)
+			r.want(itemDone, false)
 		}
 	}
 	for _, tt := range []struct {
@@ -253,7 +252,7 @@ func TestLanding(t *testing.T) {
 				r.t.Errorf("got %+v", res)
 			}
 			r.look()
-			r.want(open, true)
+			r.want(itemOpen, true)
 		}},
 		{name: "both merged by command", folders: two, run: func(r *landRig) {
 			r.start()
@@ -261,27 +260,27 @@ func TestLanding(t *testing.T) {
 			if res := r.command(1, ""); res != (codereview.LandResult{Key: "FAKE-2", Merged: true, Done: true, Removed: true}) {
 				r.t.Errorf("got %+v", res)
 			}
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "both merged on GitHub", folders: two, run: func(r *landRig) {
 			r.start()
 			r.ended(0)
-			r.want(open, true)
+			r.want(itemOpen, true)
 			r.ended(1)
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "a restart between the two", folders: two, run: func(r *landRig) {
 			r.start()
 			r.command(0, "")
 			r.merge(1)
 			r.start()
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "done already", key: "FAKE-1", folders: two, run: func(r *landRig) {
 			r.start()
 			r.command(0, "")
 			r.command(1, "")
-			r.want(wasDone, false)
+			r.want(itemWasDone, false)
 		}},
 		{name: "cleanup off", cfg: `{"mode":"pr","cleanup":false}`, folders: two, run: func(r *landRig) {
 			r.start()
@@ -289,7 +288,7 @@ func TestLanding(t *testing.T) {
 			if res := r.command(1, ""); res.Removed || res.Kept != "" {
 				r.t.Errorf("got %+v", res)
 			}
-			r.want(done, true)
+			r.want(itemDone, true)
 		}},
 		{name: "a dirty group", folders: two, run: func(r *landRig) {
 			if err := os.WriteFile(filepath.Join(r.rv.Group, "docs", "new.txt"), []byte("x"), 0o600); err != nil {
@@ -300,18 +299,18 @@ func TestLanding(t *testing.T) {
 			if res := r.command(1, ""); res.Removed || res.Kept != "dirty" {
 				r.t.Errorf("got %+v", res)
 			}
-			r.want(done, true)
+			r.want(itemDone, true)
 		}},
 		{name: "a merge on GitHub and then the command of the agent", folders: two, run: func(r *landRig) {
 			r.rv.Work("s1")
 			r.start()
 			r.ended(0)
 			r.ended(1)
-			r.want(done, true)
+			r.want(itemDone, true)
 			if res := r.command(1, "s1"); !res.Removed {
 				r.t.Errorf("got %+v", res)
 			}
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "no review in a local project", cfg: `{"mode":"local"}`, run: func(r *landRig) {
 			r.rv.PRs = []wire.ReviewPR{{Repo: "fake/app", Number: 2, Branch: "fake-2"}}
@@ -320,7 +319,7 @@ func TestLanding(t *testing.T) {
 			}
 			r.start()
 			r.ended(0)
-			r.want(open, false)
+			r.want(itemOpen, false)
 		}},
 		{name: "no review in a project with pull requests", run: func(r *landRig) {
 			r.rv.PRs = []wire.ReviewPR{{Repo: "fake/app", Number: 2, Branch: "fake-2"}}
@@ -329,7 +328,7 @@ func TestLanding(t *testing.T) {
 			}
 			r.start()
 			r.ended(0)
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "not known while a member is offline", folders: two, run: held(func(r *landRig) *atomic.Bool { return &r.offline })},
 		{name: "not known while a member fails", folders: two, run: held(func(r *landRig) *atomic.Bool { return &r.broken })},
@@ -338,10 +337,10 @@ func TestLanding(t *testing.T) {
 			r.merge(1)
 			r.unlisted.Store(true)
 			r.start()
-			r.want(open, true)
+			r.want(itemOpen, true)
 			r.unlisted.Store(false)
 			r.look()
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "the status fails one time", folders: two, run: func(r *landRig) {
 			r.start()
@@ -351,16 +350,16 @@ func TestLanding(t *testing.T) {
 				r.t.Errorf("got %+v", res)
 			}
 			r.look()
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "the update of the review fails one time", folders: two, run: func(r *landRig) {
 			r.start()
 			r.command(0, "")
 			r.failPut.Store(true)
 			r.command(1, "")
-			r.want(done, true)
+			r.want(itemDone, true)
 			r.look()
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 		{name: "the machine of the review is offline for one look", folders: two, run: func(r *landRig) {
 			r.start()
@@ -368,10 +367,10 @@ func TestLanding(t *testing.T) {
 			r.merge(1)
 			r.offline.Store(true)
 			r.look()
-			r.want(open, true)
+			r.want(itemOpen, true)
 			r.offline.Store(false)
 			r.look()
-			r.want(done, false)
+			r.want(itemDone, false)
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

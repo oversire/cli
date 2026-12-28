@@ -1,4 +1,4 @@
-package groom_test
+package poll_test
 
 import (
 	"context"
@@ -19,15 +19,15 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// history is the runtime of a session.
-type history struct {
+// groomHistory is the runtime of a session.
+type groomHistory struct {
 	runtime.Runtime
-	m *machine
+	m *groomRuntime
 }
 
-// machine is the runtime of a test: the launches, the sessions in the book and the text of the last turn.
-type machine struct {
-	r        *runRig
+// groomRuntime is the runtime of a test: the launches, the sessions in the book and the text of the last turn.
+type groomRuntime struct {
+	r        *groomRunRig
 	launched []wire.LaunchRequest
 	stopped  []string
 	sent     []string
@@ -36,27 +36,29 @@ type machine struct {
 	read     func() // runs while the daemon reads the session
 }
 
-func (m *machine) Pick(context.Context, string) (string, error) { return wire.RuntimeOversire, nil }
+func (m *groomRuntime) Pick(context.Context, string) (string, error) {
+	return wire.RuntimeOversire, nil
+}
 
-func (m *machine) Get(string) (runtime.Runtime, bool) { return history{m: m}, true }
+func (m *groomRuntime) Get(string) (runtime.Runtime, bool) { return groomHistory{m: m}, true }
 
-func (m *machine) Launch(_ context.Context, _ string, _ runtime.Order, req wire.LaunchRequest) (runtime.Started, error) {
+func (m *groomRuntime) Launch(_ context.Context, _ string, _ runtime.Order, req wire.LaunchRequest) (runtime.Started, error) {
 	m.launched = append(m.launched, req)
 	m.r.session(fmt.Sprintf("s%d", len(m.launched)), wire.PhaseWorking)
 	return runtime.Started{Session: wire.SessionRef{ID: "t1"}}, nil
 }
 
-func (m *machine) Stop(_ context.Context, _ string, _ runtime.Order, s wire.SessionRef) error {
+func (m *groomRuntime) Stop(_ context.Context, _ string, _ runtime.Order, s wire.SessionRef) error {
 	m.stopped = append(m.stopped, s.ID)
 	return nil
 }
 
-func (m *machine) Send(_ context.Context, _ string, _ runtime.Order, p wire.SendPayload) error {
+func (m *groomRuntime) Send(_ context.Context, _ string, _ runtime.Order, p wire.SendPayload) error {
 	m.sent = append(m.sent, p.Text)
 	return nil
 }
 
-func (h history) History(_ context.Context, _ wire.SessionRef, b wire.HistoryBudget) (wire.SessionDigest, error) {
+func (h groomHistory) History(_ context.Context, _ wire.SessionRef, b wire.HistoryBudget) (wire.SessionDigest, error) {
 	m := h.m
 	m.budget = *b.MaxChars
 	if m.read != nil {
@@ -65,26 +67,26 @@ func (h history) History(_ context.Context, _ wire.SessionRef, b wire.HistoryBud
 	return wire.SessionDigest{Last: []wire.LastTurn{{Text: m.text}}}, nil
 }
 
-type asked []wire.DaemonQuestion
+type groomQuestions []wire.DaemonQuestion
 
-func (a *asked) Open() []wire.DaemonQuestion { return *a }
+func (a *groomQuestions) Open() []wire.DaemonQuestion { return *a }
 
-// runRig is the rig with the runs of a daemon.
-type runRig struct {
-	*rig
-	m         *machine
+// groomRunRig is the rig with the runs of a daemon.
+type groomRunRig struct {
+	*groomRig
+	m         *groomRuntime
 	book      *session.Book
-	questions asked
+	questions groomQuestions
 	busy      []string
 	owns      bool
 	clock     time.Time
 	runs      *groom.Runs
 }
 
-func newRunRig(t *testing.T) *runRig {
+func newGroomRunRig(t *testing.T) *groomRunRig {
 	t.Helper()
-	r := &runRig{rig: newRig(t), owns: true, clock: time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)}
-	r.m = &machine{r: r}
+	r := &groomRunRig{groomRig: newGroomRig(t), owns: true, clock: time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)}
+	r.m = &groomRuntime{r: r}
 	r.book = session.NewBook("mbp", nil, func() time.Time { return r.clock })
 	r.setRoot("/work/fake")
 	r.daemon()
@@ -92,23 +94,23 @@ func newRunRig(t *testing.T) *runRig {
 }
 
 // daemon makes the runs of a daemon that starts now.
-func (r *runRig) daemon() {
+func (r *groomRunRig) daemon() {
 	r.runs = groom.NewRuns(groom.RunOptions{Writes: r.g, Board: r.board, Settings: r.settings, Launch: r.m, Runtimes: r.m,
-		Agents: agents.NewCatalog(r.oplog, nil, nil, device, nil), Sessions: r.book, Questions: &r.questions, Reviews: r.reviews,
+		Agents: agents.NewCatalog(r.oplog, nil, nil, groomDevice, nil), Sessions: r.book, Questions: &r.questions, Reviews: r.reviews,
 		Files: filepath.Join(r.t.TempDir(), "files"), Owns: func() bool { return r.owns }, Now: func() time.Time { return r.clock },
 		Busy: func(_ context.Context, key string) bool { return slices.Contains(r.busy, key) }, Log: slog.New(slog.DiscardHandler)})
 }
 
-func (r *runRig) setRoot(root string) {
+func (r *groomRunRig) setRoot(root string) {
 	r.t.Helper()
-	r.must(r.settings.EditProject(r.t.Context(), person, "FAKE", func(project, _ map[string]any) ([]string, error) {
+	r.must(r.settings.EditProject(r.t.Context(), groomPerson, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = root
 		return []string{"orcaRoot"}, nil
 	}))
 }
 
 // session sets the state of a session of the Groom.
-func (r *runRig) session(id string, state wire.SessionPhase, change ...func(*session.Patch)) {
+func (r *groomRunRig) session(id string, state wire.SessionPhase, change ...func(*session.Patch)) {
 	rt, key := wire.RuntimeOversire, "groom:FAKE"
 	p := session.Patch{ID: id, Source: session.FromWire, At: r.clock, Runtime: &rt, Key: &key, State: &state}
 	for _, f := range change {
@@ -117,7 +119,7 @@ func (r *runRig) session(id string, state wire.SessionPhase, change ...func(*ses
 	r.book.Apply(p)
 }
 
-func (r *runRig) review() wire.GroomReview {
+func (r *groomRunRig) review() wire.GroomReview {
 	r.t.Helper()
 	var rec wire.GroomReview
 	if _, ok := r.reviews.Body("groom-review", r.p.Ref.StoreKey(), &rec); !ok {
@@ -127,7 +129,7 @@ func (r *runRig) review() wire.GroomReview {
 }
 
 // pass moves the clock and lets the daemon look.
-func (r *runRig) pass(d time.Duration) {
+func (r *groomRunRig) pass(d time.Duration) {
 	r.clock = r.clock.Add(d)
 	r.runs.Check(r.t.Context())
 }
@@ -137,7 +139,7 @@ func TestGroomStart(t *testing.T) {
 	scope := groom.Scope{StaleDays: 14}
 	for _, tc := range []struct {
 		name    string
-		before  func(*runRig)
+		before  func(*groomRunRig)
 		scope   *groom.Scope
 		keys    string // of the lines of the file
 		skipped string
@@ -147,37 +149,37 @@ func TestGroomStart(t *testing.T) {
 	}{
 		{name: "the full scope", keys: full, prompt: []string{"the intake and the backlog", "older than 14 days", "The file has 4 items."}},
 		{name: "the intake only", scope: &groom.Scope{IntakeOnly: true, StaleDays: 30}, keys: "FAKE-4 FAKE-6", prompt: []string{"older than 30 days"}},
-		{name: "a label", before: func(r *runRig) {
+		{name: "a label", before: func(r *groomRunRig) {
 			r.must(r.f.FakeTracker.Update(r.t.Context(), r.items["FAKE-3"], wire.ItemPatch{Labels: []string{"Bug"}}))
 			r.publish()
 		}, scope: &groom.Scope{Label: "bug", StaleDays: 14}, keys: "FAKE-4 FAKE-6 FAKE-3"},
-		{name: "busy and started items", before: func(r *runRig) {
+		{name: "busy and started items", before: func(r *groomRunRig) {
 			r.busy = []string{"FAKE-2", "FAKE-4"}
 			status := "doing"
 			r.must(r.f.FakeTracker.Update(r.t.Context(), r.items["FAKE-3"], wire.ItemPatch{Status: &status}))
 			r.publish()
 		}, keys: "FAKE-6", skipped: "FAKE-2 FAKE-3 FAKE-4", prompt: []string{"are in a started state: FAKE-2, FAKE-3, FAKE-4."}},
 		{name: "no stale check", scope: &groom.Scope{}, keys: full, prompt: []string{"Do not do step 2: the user turned off the stale check."}},
-		{name: "a note and a vision", before: func(r *runRig) {
+		{name: "a note and a vision", before: func(r *groomRunRig) {
 			id := "vision-" + r.p.Ref.StoreKey()
 			r.put("memory", id, map[string]any{"id": id, "scope": "project", "kind": "vision", "text": "Small and fast.",
 				"source": "user", "updatedAt": "2026-10-01T10:00:00Z"})
 		}, scope: &groom.Scope{Note: "Look at the CI items first.", StaleDays: 14}, keys: full, prompt: []string{"Small and fast.", "Look at the CI items first."}},
-		{name: "too many items", before: func(r *runRig) {
+		{name: "too many items", before: func(r *groomRunRig) {
 			for range 197 {
 				r.create("More", "", "")
 			}
 			r.publish()
 		}, err: "One Groom run holds at most 200 items. The scope has 201. Select Intake only or a label to stay under 200 items."},
-		{name: "a Groom works", before: func(r *runRig) { r.session("old", wire.PhaseWorking) }, err: "Groom runs for FAKE already."},
-		{name: "a Groom waits", before: func(r *runRig) { r.session("old", wire.PhaseWaiting) }, err: "Groom runs for FAKE already."},
-		{name: "a done session closes", before: func(r *runRig) { r.session("old", wire.PhaseDone) }, keys: full, stopped: 1},
-		{name: "a failed session closes", before: func(r *runRig) { r.session("old", wire.PhaseFailed) }, keys: full, stopped: 1},
-		{name: "no root", before: func(r *runRig) { r.setRoot("") },
+		{name: "a Groom works", before: func(r *groomRunRig) { r.session("old", wire.PhaseWorking) }, err: "Groom runs for FAKE already."},
+		{name: "a Groom waits", before: func(r *groomRunRig) { r.session("old", wire.PhaseWaiting) }, err: "Groom runs for FAKE already."},
+		{name: "a done session closes", before: func(r *groomRunRig) { r.session("old", wire.PhaseDone) }, keys: full, stopped: 1},
+		{name: "a failed session closes", before: func(r *groomRunRig) { r.session("old", wire.PhaseFailed) }, keys: full, stopped: 1},
+		{name: "no root", before: func(r *groomRunRig) { r.setRoot("") },
 			err: "Choose an Orca workspace for FAKE first: start any item of the project once."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRunRig(t)
+			r := newGroomRunRig(t)
 			if tc.before != nil {
 				tc.before(r)
 			}
@@ -228,7 +230,7 @@ func TestGroomStart(t *testing.T) {
 		})
 	}
 	t.Run("a line of the file", func(t *testing.T) {
-		r := newRunRig(t)
+		r := newGroomRunRig(t)
 		_, err := r.runs.Start(t.Context(), "FAKE", scope)
 		r.must(err)
 		_, path, _ := strings.Cut(r.m.launched[0].Prompt, "The file ")
@@ -243,50 +245,50 @@ func TestGroomStart(t *testing.T) {
 	})
 }
 
-const result = "Done.\n```oversire-result\n" + `{"proposals":[{"kind":"done","keys":["FAKE-2"],"reason":"A commit does it.","confidence":"sure"},` +
+const groomResult = "Done.\n```oversire-result\n" + `{"proposals":[{"kind":"done","keys":["FAKE-2"],"reason":"A commit does it.","confidence":"sure"},` +
 	`{"keys":["FAKE-3"]},{"kind":"vague","keys":["FAKE-3"],"confidence":"high"}],"findings":["one"]}` + "\n```\n"
 
 func TestGroomFollow(t *testing.T) {
-	done := func(r *runRig) { r.session("s1", wire.PhaseDone) }
+	done := func(r *groomRunRig) { r.session("s1", wire.PhaseDone) }
 	for _, tc := range []struct {
 		name  string
 		text  string
-		steps func(*runRig)
+		steps func(*groomRunRig)
 		state wire.GroomState
 		lines int
 		fail  string
 		reply string
 	}{
-		{name: "a result", text: result, steps: func(r *runRig) { done(r); r.pass(time.Minute) }, lines: 2},
+		{name: "a result", text: groomResult, steps: func(r *groomRunRig) { done(r); r.pass(time.Minute) }, lines: 2},
 		{name: "a result with no block", text: `I am done: {"proposals":[{"kind":"done","keys":["FAKE-2"]}]} That is all.`,
-			steps: func(r *runRig) { done(r); r.pass(time.Minute) }, lines: 1},
-		{name: "no result", text: "I cannot read the file.", steps: func(r *runRig) { done(r); r.pass(time.Minute) },
+			steps: func(r *groomRunRig) { done(r); r.pass(time.Minute) }, lines: 1},
+		{name: "no result", text: "I cannot read the file.", steps: func(r *groomRunRig) { done(r); r.pass(time.Minute) },
 			state: wire.GroomFailed, fail: "The agent gave no result.", reply: "I cannot read the file."},
-		{name: "a result that is not valid", text: "```oversire-result\n{\n```", steps: func(r *runRig) { done(r); r.pass(time.Minute) },
+		{name: "a result that is not valid", text: "```oversire-result\n{\n```", steps: func(r *groomRunRig) { done(r); r.pass(time.Minute) },
 			state: wire.GroomFailed, fail: "The agent gave no result.", reply: "```oversire-result\n{\n```"},
-		{name: "a question stops the clock", text: result, steps: func(r *runRig) {
+		{name: "a question stops the clock", text: groomResult, steps: func(r *groomRunRig) {
 			r.pass(30 * time.Second)
-			r.questions = asked{{Session: "s1"}}
+			r.questions = groomQuestions{{Session: "s1"}}
 			r.pass(30 * time.Second)
 			r.pass(2 * time.Hour)
 			r.questions = nil
 			r.pass(30 * time.Second)
 		}, state: wire.GroomRunning},
-		{name: "the time limit", steps: func(r *runRig) { r.pass(30 * time.Second); r.pass(time.Hour) },
+		{name: "the time limit", steps: func(r *groomRunRig) { r.pass(30 * time.Second); r.pass(time.Hour) },
 			state: wire.GroomFailed, fail: "No result after 60 minutes of work. Open the session to look."},
-		{name: "the limit of the login", steps: func(r *runRig) {
+		{name: "the limit of the login", steps: func(r *groomRunRig) {
 			at := time.Date(2026, 10, 2, 17, 30, 0, 0, time.Local)
 			r.session("s1", wire.PhaseLimited, func(p *session.Patch) { p.Limit = &wire.SessionLimit{ResetsAt: &at} })
 			r.pass(time.Minute)
 		}, state: wire.GroomFailed, fail: "Usage limit until 17:30"},
-		{name: "a failed session", steps: func(r *runRig) { r.session("s1", wire.PhaseFailed); r.pass(time.Minute) },
+		{name: "a failed session", steps: func(r *groomRunRig) { r.session("s1", wire.PhaseFailed); r.pass(time.Minute) },
 			state: wire.GroomFailed, fail: "The session did not start."},
-		{name: "a session that ended", text: result, steps: func(r *runRig) {
+		{name: "a session that ended", text: groomResult, steps: func(r *groomRunRig) {
 			r.clock = r.clock.Add(time.Minute)
 			r.book.Apply(session.Patch{ID: "s1", Source: session.FromWire, At: r.clock, End: true})
 			r.pass(time.Minute)
 		}, lines: 2},
-		{name: "a restart in the middle", text: result, steps: func(r *runRig) {
+		{name: "a restart in the middle", text: groomResult, steps: func(r *groomRunRig) {
 			r.pass(30 * time.Second)
 			r.clock = r.clock.Add(3 * time.Hour)
 			r.daemon()
@@ -294,8 +296,8 @@ func TestGroomFollow(t *testing.T) {
 			done(r)
 			r.pass(time.Minute)
 		}, lines: 2},
-		{name: "no ownership", text: result, steps: func(r *runRig) { done(r); r.owns = false; r.pass(time.Minute) }, state: wire.GroomRunning},
-		{name: "a discard while the daemon reads", text: result, steps: func(r *runRig) {
+		{name: "no ownership", text: groomResult, steps: func(r *groomRunRig) { done(r); r.owns = false; r.pass(time.Minute) }, state: wire.GroomRunning},
+		{name: "a discard while the daemon reads", text: groomResult, steps: func(r *groomRunRig) {
 			r.m.read = func() {
 				rec := r.review()
 				rec.At = rec.At.Add(time.Second)
@@ -304,7 +306,7 @@ func TestGroomFollow(t *testing.T) {
 			done(r)
 			r.pass(time.Minute)
 		}, state: wire.GroomRunning},
-		{name: "a second result after ask again", text: "nothing", steps: func(r *runRig) {
+		{name: "a second result after ask again", text: "nothing", steps: func(r *groomRunRig) {
 			done(r)
 			r.pass(time.Minute)
 			r.clock = r.clock.Add(time.Minute)
@@ -317,7 +319,7 @@ func TestGroomFollow(t *testing.T) {
 			if err := r.runs.AskAgain(r.t.Context(), "FAKE"); err == nil {
 				r.t.Fatal("ask again while it runs")
 			}
-			r.m.text = result
+			r.m.text = groomResult
 			r.session("s1", wire.PhaseWorking)
 			r.clock = r.clock.Add(time.Minute)
 			done(r)
@@ -328,7 +330,7 @@ func TestGroomFollow(t *testing.T) {
 		}, lines: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRunRig(t)
+			r := newGroomRunRig(t)
 			r.m.text = tc.text
 			_, err := r.runs.Start(t.Context(), "FAKE", groom.Scope{StaleDays: 14})
 			r.must(err)
@@ -347,7 +349,7 @@ func TestGroomFollow(t *testing.T) {
 		})
 	}
 	t.Run("a session that does not show", func(t *testing.T) {
-		r := newRunRig(t)
+		r := newGroomRunRig(t)
 		_, err := r.runs.Start(t.Context(), "FAKE", groom.Scope{})
 		r.must(err)
 		r.book = session.NewBook("mbp", nil, func() time.Time { return r.clock })
@@ -385,7 +387,7 @@ func TestGroomReviewSize(t *testing.T) {
 		{name: "a long text with no result", text: strings.Repeat("x", 100_000), fail: "The agent gave no result.", reply: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRunRig(t)
+			r := newGroomRunRig(t)
 			r.m.text = tc.text
 			_, err := r.runs.Start(t.Context(), "FAKE", groom.Scope{})
 			r.must(err)

@@ -1,4 +1,4 @@
-package review_test
+package poll_test
 
 import (
 	"encoding/json"
@@ -13,7 +13,6 @@ import (
 	codereview "github.com/oversire/cli/internal/code/review"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
 
@@ -26,7 +25,7 @@ type writesRig struct {
 
 func newWritesRig(t *testing.T) *writesRig {
 	t.Helper()
-	p := newPulls(t, setup{})
+	p := newPulls(t, pullSettings{})
 	projects, err := p.tracker.Projects(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +41,7 @@ func newWritesRig(t *testing.T) *writesRig {
 		t.Fatal(err)
 	}
 	p.loadItems()
-	e := review.NewFoldRig(t, "FAKE-2", "FAKE-3")
+	e := newFoldRig(t, "FAKE-2", "FAKE-3")
 	host := serveReviews(t, e, webserver.ReviewDeps{Acts: p.book}, webserver.Caller{Loopback: true}, nil)
 	return &writesRig{pulls: p, e: e, base: "http://" + host}
 }

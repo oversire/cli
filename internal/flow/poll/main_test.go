@@ -1,4 +1,4 @@
-package review
+package poll_test
 
 import (
 	"testing"

@@ -1,4 +1,4 @@
-package catalog_test
+package poll_test
 
 import (
 	"context"
@@ -23,19 +23,15 @@ import (
 
 var who = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 
-type noRows struct{}
-
-func (noRows) Add(context.Context, wire.EventDraft) {}
-
-type vendors struct {
+type catalogVendors struct {
 	ids  []wire.AccountID
 	p    map[wire.AccountID]provider.Provider
 	code *providertest.FakeCodeHost // answers for each owner
 }
 
-func (v *vendors) Accounts() []wire.AccountID { return slices.Clone(v.ids) }
+func (v *catalogVendors) Accounts() []wire.AccountID { return slices.Clone(v.ids) }
 
-func (v *vendors) Layer(id wire.AccountID) provider.Layer {
+func (v *catalogVendors) Layer(id wire.AccountID) provider.Layer {
 	switch p, _ := v.Provider(context.Background(), id); p.(type) {
 	case provider.Tracker:
 		return provider.LayerTracker
@@ -45,7 +41,7 @@ func (v *vendors) Layer(id wire.AccountID) provider.Layer {
 	return provider.LayerCI
 }
 
-func (v *vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+func (v *catalogVendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
 	if p, ok := v.p[id]; ok {
 		return p, nil
 	}
@@ -55,37 +51,37 @@ func (v *vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provi
 	return nil, errors.New("no account")
 }
 
-func (v *vendors) add(id wire.AccountID, p provider.Provider) {
+func (v *catalogVendors) add(id wire.AccountID, p provider.Provider) {
 	v.ids = append(v.ids, id)
 	v.p[id] = p
 }
 
-// tracker is a fake tracker with its own list of projects.
-type tracker struct {
+// catalogTracker is a fake catalogTracker with its own list of projects.
+type catalogTracker struct {
 	*providertest.FakeTracker
 	list *[]provider.Project
 }
 
-func (t tracker) Projects(context.Context) ([]provider.Project, error) { return *t.list, t.Err }
+func (t catalogTracker) Projects(context.Context) ([]provider.Project, error) { return *t.list, t.Err }
 
-func project(account, id, key string) provider.Project {
+func catalogProject(account, id, key string) provider.Project {
 	a := wire.AccountID{Provider: "fake-tracker", ID: account}
 	return provider.Project{Ref: wire.ProjectRef{Account: a, ID: id, Key: key}, Identifier: key, Title: key, URL: "https://tracker.fake/" + key}
 }
 
-func (v *vendors) tracker(account string, projects ...provider.Project) tracker {
-	t := tracker{providertest.NewFakeTracker(), &projects}
+func (v *catalogVendors) tracker(account string, projects ...provider.Project) catalogTracker {
+	t := catalogTracker{providertest.NewFakeTracker(), &projects}
 	v.add(wire.AccountID{Provider: "fake-tracker", ID: account}, t)
 	return t
 }
 
-func newVendors() *vendors {
-	v := &vendors{p: map[wire.AccountID]provider.Provider{}, code: providertest.NewFakeCodeHost()}
+func newCatalogVendors() *catalogVendors {
+	v := &catalogVendors{p: map[wire.AccountID]provider.Provider{}, code: providertest.NewFakeCodeHost()}
 	v.add(wire.AccountID{Provider: "fake-code", ID: "fake"}, v.code)
 	return v
 }
 
-func newSettings(t *testing.T, section settings.Section, values map[string]any) *settings.Book {
+func catalogSettings(t *testing.T, section settings.Section, values map[string]any) *settings.Book {
 	t.Helper()
 	b, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}})
 	if err != nil {
@@ -140,12 +136,12 @@ func (s shown) text() string {
 }
 
 func TestCatalog(t *testing.T) {
-	v := newVendors()
-	old := project("a", "p2", "OLD")
+	v := newCatalogVendors()
+	old := catalogProject("a", "p2", "OLD")
 	old.Closed = true
-	a := v.tracker("a", project("a", "p1", "FAKE"), old)
-	b := v.tracker("b", project("b", "p9", "FAKE"), project("b", "p3", "DEMO"))
-	set := newSettings(t, settings.Projects, map[string]any{"picked": []any{"b/p9", "a/p1", "a/p2"}, "allOf": []any{"b"}})
+	a := v.tracker("a", catalogProject("a", "p1", "FAKE"), old)
+	b := v.tracker("b", catalogProject("b", "p9", "FAKE"), catalogProject("b", "p3", "DEMO"))
+	set := catalogSettings(t, settings.Projects, map[string]any{"picked": []any{"b/p9", "a/p1", "a/p2"}, "allOf": []any{"b"}})
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	path := filepath.Join(t.TempDir(), "catalog.json")
 	puts := make(chan json.RawMessage, 10)
@@ -185,7 +181,7 @@ func TestCatalog(t *testing.T) {
 	}{
 		{name: "the first read", want: first},
 		{name: "a young list stays", after: time.Hour,
-			setup: func() { *b.list = append(*b.list, project("b", "p4", "NEW")) }, want: first},
+			setup: func() { *b.list = append(*b.list, catalogProject("b", "p4", "NEW")) }, want: first},
 		{name: "a list of a day is read again", after: 24 * time.Hour,
 			want: "b/p9=FAKE b/p3=DEMO b/p4=NEW | a: FAKE | b: FAKE DEMO NEW"},
 		{name: "a failed account keeps its list", after: 25 * time.Hour,
@@ -193,7 +189,7 @@ func TestCatalog(t *testing.T) {
 			want:  "b/p9=FAKE b/p3=DEMO | a: FAKE (no network) | b: FAKE DEMO"},
 		{name: "a new account", setup: func() { a.Err = nil },
 			change: func(book *catalog.Book) {
-				v.tracker("c", project("c", "p1", "CAR"))
+				v.tracker("c", catalogProject("c", "p1", "CAR"))
 				book.AccountsChanged([]wire.AccountID{{Provider: "fake-tracker", ID: "c"}})
 			},
 			want: "b/p9=FAKE b/p3=DEMO | a: FAKE | b: FAKE DEMO | c: CAR"},
@@ -226,10 +222,10 @@ func TestCatalog(t *testing.T) {
 }
 
 func TestTrack(t *testing.T) {
-	v := newVendors()
-	v.tracker("a", project("a", "p1", "FAKE"), project("a", "p2", "DEMO"))
-	v.tracker("b", project("b", "p9", "FAKE"))
-	set := newSettings(t, settings.Repos, nil)
+	v := newCatalogVendors()
+	v.tracker("a", catalogProject("a", "p1", "FAKE"), catalogProject("a", "p2", "DEMO"))
+	v.tracker("b", catalogProject("b", "p9", "FAKE"))
+	set := catalogSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
 		Capabilities: provider.Capabilities, Put: func(context.Context, json.RawMessage) error { return nil }})
 	if err := book.Refresh(t.Context(), ""); err != nil {
@@ -280,9 +276,9 @@ func TestTrack(t *testing.T) {
 // A project of the built-in tracker that you untrack stays in the store.
 // A restore changes the tickets while the daemon is off, so a young list of the built-in account is read again.
 func TestRunReadsTheBuiltinList(t *testing.T) {
-	v := newVendors()
+	v := newCatalogVendors()
 	home := v.tracker(provider.BuiltinAccount)
-	set := newSettings(t, settings.Repos, nil)
+	set := catalogSettings(t, settings.Repos, nil)
 	puts := make(chan json.RawMessage, 10)
 	path := filepath.Join(t.TempDir(), "catalog.json")
 	open := func() *catalog.Book {
@@ -292,7 +288,7 @@ func TestRunReadsTheBuiltinList(t *testing.T) {
 	if err := open().Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	*home.list = append(*home.list, project(provider.BuiltinAccount, "p1", "APP"))
+	*home.list = append(*home.list, catalogProject(provider.BuiltinAccount, "p1", "APP"))
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	go func() { _ = open().Run(ctx) }()
@@ -308,9 +304,9 @@ func TestRunReadsTheBuiltinList(t *testing.T) {
 
 func TestTrackBuiltin(t *testing.T) {
 	b, _, _, _ := builtintest.Open(t, "APP")
-	v := newVendors()
+	v := newCatalogVendors()
 	v.add(builtintest.Account, b)
-	set := newSettings(t, settings.Repos, nil)
+	set := catalogSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
 		Capabilities: provider.Capabilities, Put: func(context.Context, json.RawMessage) error { return nil }})
 	if err := book.Refresh(t.Context(), ""); err != nil {
@@ -343,9 +339,9 @@ func TestTrackBuiltin(t *testing.T) {
 
 func TestCreateProject(t *testing.T) {
 	b, _, _, _ := builtintest.Open(t, "APP")
-	v := newVendors()
+	v := newCatalogVendors()
 	v.add(builtintest.Account, b)
-	set := newSettings(t, settings.Repos, nil)
+	set := catalogSettings(t, settings.Repos, nil)
 	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
 		Capabilities: provider.Capabilities, Put: func(context.Context, json.RawMessage) error { return nil }})
 	if err := book.Refresh(t.Context(), ""); err != nil {
