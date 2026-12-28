@@ -3,9 +3,12 @@ package proc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +104,44 @@ func TestLoggedKilledHasTheSignal(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `err="signal: killed"`) || strings.Contains(buf.String(), "exit=") {
 		t.Fatal(buf.String())
+	}
+}
+
+func TestLocalRun(t *testing.T) {
+	unix(t)
+	big := strings.Repeat("0123456789abcdef", 1<<16) // more than a pipe holds
+	open, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	for _, tc := range []struct {
+		name, script, in string
+		out, errOut      string
+		code             int
+	}{
+		{name: "no stdin", script: "cat; echo end", out: "end\n"},
+		{name: "all of stdin", script: "cat", in: big, out: big},
+		{name: "a child that does not read stdin", script: "echo done", in: big, out: "done\n"},
+		{name: "a failure keeps both streams", script: "echo a; echo b >&2; exit 7", out: "a\n", errOut: "b\n", code: 7},
+		{name: "no file of this process goes to the child", script: "test ! -e /dev/fd/" + strconv.Itoa(int(open.Fd())) + " && echo closed", out: "closed\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var in []byte
+			if tc.in != "" {
+				in = []byte(tc.in)
+			}
+			out, errOut, err := Local{}.Run(t.Context(), "sh", []string{"-c", tc.script}, in)
+			code := 0
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				code = exit.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != tc.out || string(errOut) != tc.errOut || code != tc.code {
+				t.Errorf("%d bytes, stderr %q, exit %d", len(out), errOut, code)
+			}
+		})
 	}
 }

@@ -35,7 +35,7 @@ func (Local) Run(ctx context.Context, exe string, args []string, stdin []byte) (
 	}
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
-	err := cmd.Run()
+	err := run(ctx, cmd)
 	return out.Bytes(), errOut.Bytes(), err
 }
 

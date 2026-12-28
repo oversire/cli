@@ -9,6 +9,7 @@ ignore ./web/node_modules
 
 require (
 	github.com/coder/websocket v1.8.14
+	github.com/ebitengine/purego v0.11.3
 	github.com/google/uuid v1.6.0
 	github.com/oversire/arbor v0.3.0
 	github.com/trebi-ai/agent-visor v0.15.0
@@ -25,7 +26,6 @@ require (
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
-	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/evanw/esbuild v0.28.2 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
