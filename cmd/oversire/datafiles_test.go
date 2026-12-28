@@ -257,7 +257,7 @@ func (h *releaseHome) start() *dataFiles {
 func (h *releaseHome) backUp(dbs *dataFiles, folder string) backup.Status {
 	var s settings.Settings
 	s.Backup.Folder = folder
-	b := h.c.openBackup(h.data, "mbp", dbs.core, nil, func() settings.Settings { return s })
+	b := openBackup(h.data, "mbp", dbs.core, nil, func() settings.Settings { return s }, h.c.log)
 	if folder != "" {
 		_, _ = b.Run(h.t.Context()) // the status has the fault
 	}
