@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/conduct"
@@ -405,23 +406,34 @@ func TestKeepHooksRepairsAtStart(t *testing.T) {
 
 func TestClearOpenCodePaneIDs(t *testing.T) {
 	data := t.TempDir()
-	path := filepath.Join(data, "sessions.json")
+	db, err := corestore.Open(t.Context(), filepath.Join(data, "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 	now := time.Now()
 	clock := func() time.Time { return now }
-	book := session.NewBook("mbp", path, nil, clock)
+	kept := func() *session.Book {
+		b := session.NewBook("mbp", nil, clock)
+		if err := b.Keep(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	book := kept()
 	st := session.PhaseWorking
 	book.Apply(session.Patch{ID: "A", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
 	book.Apply(session.Patch{ID: "B", Source: session.FromOrca, At: now, Runtime: ptr(agent.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S2"), State: &st})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := clearOpenCodePaneIDs(book, data, log); err != nil {
+	if err := clearOpenCodePaneIDs(t.Context(), book, data, log); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(data, "opencode-pane-ids.cleared")); err != nil {
 		t.Fatal(err)
 	}
-	reload := session.NewBook("mbp", path, nil, clock)
+	reload := kept()
 	if s, _ := reload.Get("A"); s.HarnessSession != "" {
 		t.Fatalf("A %+v", s)
 	}
@@ -430,10 +442,10 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	}
 	reload.Apply(session.Patch{ID: "C", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S3"), State: &st})
-	if err := reload.Save(true); err != nil {
+	if err := reload.Save(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := clearOpenCodePaneIDs(reload, data, log); err != nil {
+	if err := clearOpenCodePaneIDs(t.Context(), reload, data, log); err != nil {
 		t.Fatal(err)
 	}
 	if s, _ := reload.Get("C"); s.HarnessSession != "S3" {

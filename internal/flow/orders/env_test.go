@@ -94,7 +94,7 @@ func (f *paneRuntimes) Do(ctx context.Context, o orders.WorkOrder) (*session.Wor
 
 func envRig(env orders.Env) (*orders.Runner, *paneRuntimes, *session.Book) {
 	rts := &paneRuntimes{}
-	book := session.NewBook("mba", "", nil, func() time.Time { return now })
+	book := session.NewBook("mba", nil, func() time.Time { return now })
 	r := orders.NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]orders.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 	if env != nil {
 		r.WithEnv(env)

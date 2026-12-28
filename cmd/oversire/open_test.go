@@ -51,7 +51,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan fleet.OpenRoute {
 	info := func() notify.DaemonInfo {
 		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract, Features: []string{fleet.FeatureLinks}}
 	}
-	srv := webserver.NewServer(cfg, info, nil, events, session.NewBook("mbp", "", events, nil), nil)
+	srv := webserver.NewServer(cfg, info, nil, events, session.NewBook("mbp", events, nil), nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp.tail8ed2.ts.net:7690" }
 	o := webserver.NewOpener(srv, oneGroup{}, noEvents{}, time.Now)

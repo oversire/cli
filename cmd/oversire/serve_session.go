@@ -29,8 +29,11 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	if err := hints.Keep(ctx, rows); err != nil {
 		c.log.Warn("events: read the kept hints", "err", err)
 	}
-	book := session.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), sessionHints{hints, pageSignals}, time.Now)
-	if err := clearOpenCodePaneIDs(book, data, c.log); err != nil {
+	book := session.NewBook(cfg.Machine(), sessionHints{hints, pageSignals}, time.Now)
+	if err := book.Keep(ctx, dbs.core); err != nil {
+		c.log.Warn("sessions: read the kept sessions", "err", err)
+	}
+	if err := clearOpenCodePaneIDs(ctx, book, data, c.log); err != nil {
 		c.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
 	}
 	runner.WithKeys(book)
@@ -45,7 +48,10 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	capt := session.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
-	accounts := session.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
+	accounts := session.NewAccounts(book, time.Now).WithEvents(capt)
+	if err := accounts.Keep(ctx, dbs.core); err != nil {
+		c.log.Warn("sessions: read the account records", "err", err)
+	}
 	watch := sessionhooks.NewWatch(time.Now)
 	sessionRows := session.NewSessionRows(capt)
 	userHome, _ := os.UserHomeDir()
@@ -167,13 +173,13 @@ func (c *cli) keepHooks(i *sessionhooks.Installer) func(context.Context) error {
 }
 
 // clearOpenCodePaneIDs removes the OpenCode pane ids that old hook calls wrote, once, with a marker file.
-func clearOpenCodePaneIDs(book *session.Book, data string, log *slog.Logger) error {
+func clearOpenCodePaneIDs(ctx context.Context, book *session.Book, data string, log *slog.Logger) error {
 	marker := filepath.Join(data, "opencode-pane-ids.cleared")
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}
 	ids := book.ClearHookHarnessSessions()
-	if err := book.Save(true); err != nil {
+	if err := book.Save(ctx, true); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(data, 0o700); err != nil {

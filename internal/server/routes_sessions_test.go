@@ -3,7 +3,6 @@ package server_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +14,10 @@ import (
 func TestSessionAccountRoutes(t *testing.T) {
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	dir := t.TempDir()
-	book := session.NewBook("mini", filepath.Join(dir, "sessions.json"), nil, clock)
+	book := session.NewBook("mini", nil, clock)
 	state, harness, account := session.PhaseWorking, "h1", "claude:btd"
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: now, HarnessSession: &harness, State: &state, DefinedAccount: &account})
-	a := session.NewAccounts(filepath.Join(dir, "session-accounts.json"), book, clock)
+	a := session.NewAccounts(book, clock)
 	// The routes through a mux, so the path values are set.
 	mux := http.NewServeMux()
 	for _, rt := range server.SessionAccountRoutes(a) {
@@ -56,8 +54,8 @@ func TestSessionAccountRoutes(t *testing.T) {
 }
 
 func TestAccountRoutesLoopbackOnly(t *testing.T) {
-	book := session.NewBook("mini", "", nil, nil)
-	a := session.NewAccounts(filepath.Join(t.TempDir(), "session-accounts.json"), book, nil)
+	book := session.NewBook("mini", nil, nil)
+	a := session.NewAccounts(book, nil)
 	loop, net := http.NewServeMux(), http.NewServeMux()
 	for _, rt := range server.SessionAccountRoutes(a) {
 		if rt.Access != server.LoopbackOnly {

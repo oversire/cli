@@ -1,7 +1,6 @@
 package session
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/oversire/cli/internal/agent"
@@ -9,7 +8,7 @@ import (
 )
 
 func TestBookReport(t *testing.T) {
-	b, _ := newBook(filepath.Join(t.TempDir(), "sessions.json"))
+	b, _ := newBook()
 	ref := SessionRef{Workspace: WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "local"}, ID: "app/oversire-1"}, ID: "s-1"}
 	rs := RunnerSession{ID: "s-1", Runner: "mbp", Session: ref, Order: "wo-1", Agent: "claude", Repo: "/src/app", Branch: "oversire-1",
 		State: SessionWaitingPermission, StartedAt: at(0), UpdatedAt: at(0),
@@ -48,17 +47,15 @@ func TestBookReport(t *testing.T) {
 }
 
 func TestEndRunnerSessions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.json")
-	b, _ := newBook(path)
+	db := openDB(t)
+	b, _ := keptBook(t, db)
 	for _, id := range []string{"s-live", "s-lost"} {
 		b.Report(RunnerSession{ID: id, Agent: "claude", State: SessionWorking, StartedAt: at(0), UpdatedAt: at(0)})
 	}
 	b.Apply(Patch{ID: "hook-1", Source: FromHook, State: ptr(PhaseWorking)})
-	if err := b.Save(true); err != nil {
-		t.Fatal(err)
-	}
+	save(t, b)
 	// The daemon restarts. The runtime knows only s-live.
-	b, _ = newBook(path)
+	b, _ = keptBook(t, db)
 	b.EndRunnerSessions(func(id string) bool { return id == "s-live" })
 	if s, _ := b.Get("s-live"); s.State != PhaseWorking {
 		t.Fatalf("live: %+v", s)

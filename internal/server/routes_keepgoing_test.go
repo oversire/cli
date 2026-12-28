@@ -40,7 +40,7 @@ func (silentQuestions) Touch(string) {}
 func keepGoingRig(t *testing.T) (*approve.Switches, func(method, path, body string) *httptest.ResponseRecorder) {
 	t.Helper()
 	clock := func() time.Time { return t0 }
-	book := session.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", nil, clock)
 	limited, done := session.PhaseLimited, session.PhaseDone
 	resets := t0.Add(time.Hour)
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: t0, State: &limited,

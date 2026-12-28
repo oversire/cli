@@ -56,7 +56,7 @@ func keyed(id, key string) orders.WorkOrder {
 
 func keyRig() (*orders.Runner, *slowRuntimes, *session.Book) {
 	rts := &slowRuntimes{}
-	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", nil, func() time.Time { return now })
 	r := orders.NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]orders.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 	return r.WithKeys(book), rts, book
 }

@@ -23,7 +23,7 @@ func (noLog) Append(wire.ProviderEvent) {}
 
 // session gives a session book with one working session of FAKE-3.
 func session() *sessionbook.Book {
-	book := sessionbook.NewBook("mbp", "", noLog{}, func() time.Time { return now })
+	book := sessionbook.NewBook("mbp", noLog{}, func() time.Time { return now })
 	key, prompt, state := "FAKE-3", "Fix the hinge of the door", wire.PhaseWorking
 	book.Apply(sessionbook.Patch{ID: "claude:s1", Key: &key, Prompt: &prompt, State: &state})
 	return book
