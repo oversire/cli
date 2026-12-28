@@ -27,7 +27,7 @@ Each family of commands has its own file in `internal/cli/`. A new family adds o
 1. Make `<family>.go`. Add a usage const and a method of `*CLI`, for example `(*CLI).session`. Add one row to `families()` in `cli.go`. Take a free `order`. `UsageText()` joins the usage of the families by `order`. A new command of the family `agent` is one row in `agentCmds()` in `agent.go`.
 2. Make `<family>_test.go`. Add each daemon route of the family to `routeCovers` in `parity_test.go`. A route that is a protocol goes in `internalRoutes` with its reason.
 3. Keep `testdata/usage.golden`. Each line of that file must stay in the usage text, in the same order. Change a line there only when you change that line of the usage.
-4. `main()` in `cmd/oversire` runs `ticket`, `hook`, `visor` and `digest` before `Dispatch`. Their families have no `run`.
+4. `main()` in `cmd/oversire` runs `hook`, `visor`, `arbor worker`, `ticket` and `digest` before `Dispatch`. The families `visor`, `ticket` and `digest` thus have no `run`. `hook` has no family.
 
 Test a command with `testCLI`, `appDaemon` and `fakeApp`. See `epic_test.go` and `item_test.go`. A test that needs an adapter gets it from `TestAdapters` (see `export_test.go`). A test that starts the real daemon stays in `cmd/oversire`.
 
@@ -37,7 +37,7 @@ A command gets what it cannot import from `cli.Options`: `cmd/oversire` sets the
 
 ## Types, methods, functions
 
-The sections from here to the end hold for `internal/`. The old tree keeps its form until its module replaces it.
+The sections from here to the end hold for `internal/`.
 
 - If several functions share the same first argument of type `T` / `*T`, they belong on `T` as methods.
 - If the shared first argument is an interface (e.g. `Connection`), do not force a method. Put shared behavior on the embedded base struct (e.g. `BaseConn`), or keep the function package-level.
@@ -155,10 +155,10 @@ return fmt.Errorf("save user %s: %w", id, err)
 
 `internal/imports_test.go` holds these rules:
 
-- A file in `internal/` imports from this module only `internal/`. One exception: `internal/ai` also imports `contract`, which holds only embedded data.
+- A file in `internal/` imports from this module only `internal/`. One exception: `internal/ai` also imports `contract`, which holds the prompts and the types of the cloud messages.
 - In `core`, the order is `obs`, `store`, `event`, `app`. A package imports only the packages before it. `core` imports no module.
 - `core/config`, `core/secret`, `core/proc`, `core/shellcmd` and `core/gitremote` import only `core/obs` and each other. `store`, `event` and `app` do not import them.
-- The order of the modules is `settings`, `fleet`, `vendors`, `agent`, `session`, `ai`, `tracker`, `code`, `checks`, `usage`, `artifact`, `flow`, `notify`. A module imports only `core` and the modules before it.
+- The order of the modules is `backup`, `settings`, `fleet`, `vendors`, `agent`, `session`, `ai`, `tracker`, `code`, `checks`, `usage`, `artifact`, `flow`, `notify`. A module imports only `core` and the modules before it.
 - `adapter`, `server` and `cli` import `core` and modules, and not each other. One exception: a test file of `internal/cli` can import `internal/server`.
 - An external test package (`package foo_test`) of a module can also import `adapter` and `server`: it drives the module as a client.
 - From outside `internal/`, only `cmd/oversire`, `cmd/plane-move` and test files import `internal/adapter/...`.

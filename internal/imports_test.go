@@ -14,7 +14,7 @@ import (
 
 const module = "github.com/oversire/cli/"
 
-// The full lists of the folders of internal/, also of folders that do not exist yet. Each list is in import order.
+// The full lists of the folders of internal/. Each list is in import order.
 var (
 	coreOrder = []string{"core/obs", "core/store", "core/event", "core/app"}
 	// coreBase holds the packages that import only core/obs and each other.
@@ -92,7 +92,7 @@ func broken(files []goFile) []string {
 			case local == "internal/adapter/adaptertest" && !strings.HasSuffix(f.path, "_test.go"):
 				out = append(out, f.path+" imports "+local+": only a test imports it")
 			case !ours:
-			case from == "ai" && local == "contract": // the prompts: the package holds only embedded data
+			case from == "ai" && local == "contract": // contract holds the prompts and the types of the cloud messages
 			case inside && to == "":
 				out = append(out, f.path+" imports "+local+": internal/ imports only internal/")
 			// An external test is a client of its package. It can drive the package through the edges.
@@ -175,7 +175,7 @@ func TestImportRules(t *testing.T) {
 		{"a command imports the adapter tests", "cmd/oversire/providers.go", "internal/adapter/adaptertest", 1},
 		{"a folder with an unknown name", "internal/misc/misc.go", "internal/core/obs", 1},
 		{"a core folder with an unknown name", "internal/core/util/util.go", "internal/core/obs", 1},
-		{"a module that does not exist yet", "internal/flow/flow.go", "internal/tracker", 0},
+		{"a module imports an earlier one", "internal/flow/flow.go", "internal/tracker", 0},
 		{"a base package imports a base package", "internal/core/gitremote/remote.go", "internal/core/proc", 0},
 		{"a folder below a unit", "internal/adapter/plane/api.go", "internal/adapter/httpx", 0},
 		{"cmd/oversire imports an adapter", "cmd/oversire/serve.go", "internal/adapter/github", 0},
