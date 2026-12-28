@@ -13,20 +13,21 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 // relTracker is a tracker whose relations the test sets. It records who asked for each key.
 type relTracker struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	mu    sync.Mutex
 	by    map[string][]string // key → the keys that block it
 	out   map[string][]string // key → the keys that it blocks
@@ -35,10 +36,10 @@ type relTracker struct {
 	calls []string // "user KEY" or "low KEY"
 }
 
-func (t *relTracker) Relations(ctx context.Context, ref wire.ItemRef) ([]wire.ItemRelation, error) {
+func (t *relTracker) Relations(ctx context.Context, ref sessionbook.ItemRef) ([]source.ItemRelation, error) {
 	t.mu.Lock()
 	who := "low "
-	if provider.IsUser(ctx) {
+	if vendorbook.IsUser(ctx) {
 		who = "user "
 	}
 	t.calls = append(t.calls, who+ref.Key)
@@ -48,12 +49,12 @@ func (t *relTracker) Relations(ctx context.Context, ref wire.ItemRef) ([]wire.It
 	if failed {
 		return nil, errors.New("timeout")
 	}
-	var out []wire.ItemRelation
+	var out []source.ItemRelation
 	for _, k := range by {
-		out = append(out, wire.ItemRelation{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: ref.Project, ID: k, Key: k}})
+		out = append(out, source.ItemRelation{Kind: source.RelBlockedBy, Item: sessionbook.ItemRef{Project: ref.Project, ID: k, Key: k}})
 	}
 	for _, k := range blocks {
-		out = append(out, wire.ItemRelation{Kind: wire.RelBlocks, Item: wire.ItemRef{Project: ref.Project, ID: k, Key: k}})
+		out = append(out, source.ItemRelation{Kind: source.RelBlocks, Item: sessionbook.ItemRef{Project: ref.Project, ID: k, Key: k}})
 	}
 	return out, nil
 }
@@ -92,7 +93,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
+	r := &planRig{tracker: &relTracker{FakeTracker: adaptertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
 		path: filepath.Join(dir, "relations.json")}
 	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: now, Changed: func() {
 		if r.board != nil {
@@ -153,15 +154,15 @@ func (r *planRig) loadRelations() {
 
 // demoSignals are the signals of the demo plan: 421 waits for an answer, 425 and 460 are in work.
 func demoSignals() work.Signals {
-	return work.SignalsOf([]wire.DaemonSession{
-		{ID: "s1", Key: "work:OVERSIRE-425", State: wire.PhaseWorking},
-		{ID: "s2", Key: "runbook:r1:ship", Cwd: "/src/.wt/oversire-460/cli", State: wire.PhaseStarting},
-		{ID: "s3", Key: "plan:OVERSIRE-421+OVERSIRE-999", State: wire.PhaseDone},
-		{ID: "s4", Key: "refine:OVERSIRE-431", State: wire.PhaseWorking},
-		{ID: "s5", Key: "enhance:OVERSIRE-440", State: wire.PhaseWaiting},
-		{ID: "s6", Key: "work:OVERSIRE-450", State: wire.PhaseWaiting},
-		{ID: "s7", Key: "work:OVERSIRE-450", State: wire.PhaseWorking},
-	}, []wire.DaemonQuestion{{ID: "q1", Session: "s3"}})
+	return work.SignalsOf([]sessionbook.DaemonSession{
+		{ID: "s1", Key: "work:OVERSIRE-425", State: sessionbook.PhaseWorking},
+		{ID: "s2", Key: "runbook:r1:ship", Cwd: "/src/.wt/oversire-460/cli", State: sessionbook.PhaseStarting},
+		{ID: "s3", Key: "plan:OVERSIRE-421+OVERSIRE-999", State: sessionbook.PhaseDone},
+		{ID: "s4", Key: "refine:OVERSIRE-431", State: sessionbook.PhaseWorking},
+		{ID: "s5", Key: "enhance:OVERSIRE-440", State: sessionbook.PhaseWaiting},
+		{ID: "s6", Key: "work:OVERSIRE-450", State: sessionbook.PhaseWaiting},
+		{ID: "s7", Key: "work:OVERSIRE-450", State: sessionbook.PhaseWorking},
+	}, []sessionbook.DaemonQuestion{{ID: "q1", Session: "s3"}})
 }
 
 func TestEpicReads(t *testing.T) {
@@ -170,7 +171,7 @@ func TestEpicReads(t *testing.T) {
 	all.loadRelations()
 	for _, tc := range []struct {
 		name, id, args string
-		status         wire.AppCallStatus
+		status         app.AppCallStatus
 		summary        string
 		data           string // the fields that the data has
 		fresh          bool   // no relation is loaded yet
@@ -226,22 +227,22 @@ func TestEpicReads(t *testing.T) {
 					{"key":"OPS-42","status":"Backlog","blockers":["OPS-43"],"external":["OPS-1","OPS-45"]}]}`},
 		{name: "a key that names an epic", id: "epic.scope", args: `{"key":"ops-50"}`,
 			data: `{"kind":"epic","epic":"e-jira","shortId":"OPS-50","item":"OPS-50","leaves":[{"key":"OPS-50"},{"key":"OPS-51"}]}`},
-		{name: "one ticket", id: "epic.scope", args: `{"key":"OPS-45"}`, status: wire.AppCallNotAllowed,
+		{name: "one ticket", id: "epic.scope", args: `{"key":"OPS-45"}`, status: app.AppCallNotAllowed,
 			summary: "OPS-45 is one ticket. A run of one ticket is a Ship."},
-		{name: "scope of nothing", id: "epic.scope", args: `{}`, status: wire.AppCallNotAllowed, summary: "Give an epic or the key of a parent item."},
-		{name: "scope of two", id: "epic.scope", args: `{"epic":"rd","key":"OPS-40"}`, status: wire.AppCallNotAllowed, summary: "Give an epic or a key, not both."},
-		{name: "scope of an unknown item", id: "epic.scope", args: `{"key":"ops-77"}`, status: wire.AppCallNotAllowed, summary: "OverSire has no loaded item OPS-77."},
-		{name: "one start of two ids", id: "epic.show", args: `{"epic":"bec97f"}`, status: wire.AppCallNotAllowed,
+		{name: "scope of nothing", id: "epic.scope", args: `{}`, status: app.AppCallNotAllowed, summary: "Give an epic or the key of a parent item."},
+		{name: "scope of two", id: "epic.scope", args: `{"epic":"rd","key":"OPS-40"}`, status: app.AppCallNotAllowed, summary: "Give an epic or a key, not both."},
+		{name: "scope of an unknown item", id: "epic.scope", args: `{"key":"ops-77"}`, status: app.AppCallNotAllowed, summary: "OverSire has no loaded item OPS-77."},
+		{name: "one start of two ids", id: "epic.show", args: `{"epic":"bec97f"}`, status: app.AppCallNotAllowed,
 			summary: "bec97f matches 2 epics: OPS abec97f Twin one, OPS bbec97f Twin two. Give more characters or the project."},
-		{name: "one start of two ids in a project", id: "epic.show", args: `{"epic":"bec97f","project":"OPS"}`, status: wire.AppCallNotAllowed,
+		{name: "one start of two ids in a project", id: "epic.show", args: `{"epic":"bec97f","project":"OPS"}`, status: app.AppCallNotAllowed,
 			summary: "bec97f matches 2 epics: OPS abec97f Twin one, OPS bbec97f Twin two. Give more characters."},
 		{name: "a longer start", id: "epic.show", args: `{"epic":"bbec97f"}`, data: `{"title":"Twin two"}`},
-		{name: "no epic", id: "epic.show", args: `{"epic":"Nope"}`, status: wire.AppCallNotAllowed, summary: "No loaded project has an epic Nope."},
-		{name: "no epic in the project", id: "epic.plan", args: `{"epic":"Chain","project":"OVERSIRE"}`, status: wire.AppCallNotAllowed,
+		{name: "no epic", id: "epic.show", args: `{"epic":"Nope"}`, status: app.AppCallNotAllowed, summary: "No loaded project has an epic Nope."},
+		{name: "no epic in the project", id: "epic.plan", args: `{"epic":"Chain","project":"OVERSIRE"}`, status: app.AppCallNotAllowed,
 			summary: "OVERSIRE has no epic Chain. It has: rd Review desk, cs Cloud store, rb Runbooks v2, ep Epics, mc Mobile client, " +
 				"c2 Contract v2, pl Planner cloud, ln Linear tracker, gl GitLab host."},
-		{name: "plan of nothing", id: "epic.plan", args: `{}`, status: wire.AppCallNotAllowed, summary: "Give the project or an epic."},
-		{name: "unknown project", id: "epic.list", args: `{"project":"NONE"}`, status: wire.AppCallNotAllowed, summary: "OverSire has no loaded project NONE."},
+		{name: "plan of nothing", id: "epic.plan", args: `{}`, status: app.AppCallNotAllowed, summary: "Give the project or an epic."},
+		{name: "unknown project", id: "epic.list", args: `{"project":"NONE"}`, status: app.AppCallNotAllowed, summary: "OverSire has no loaded project NONE."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := all
@@ -253,11 +254,11 @@ func TestEpicReads(t *testing.T) {
 			if res.Status != cmpStatus(tc.status) || tc.summary != "" && res.Summary != tc.summary {
 				t.Fatalf("got %s %q", res.Status, res.Summary)
 			}
-			if res.Status == wire.AppCallOK {
+			if res.Status == app.AppCallOK {
 				// The data is that of the contract type, with no other field.
-				into := map[string]any{"epic.list": &[]wire.EpicRow{}, "epic.show": &wire.EpicView{}}[tc.id]
+				into := map[string]any{"epic.list": &[]work.EpicRow{}, "epic.show": &work.EpicView{}}[tc.id]
 				if into != nil {
-					if err := wire.Decode(res.Data, into); err != nil {
+					if err := app.Decode(res.Data, into); err != nil {
 						t.Errorf("%v\n%s", err, res.Data)
 					}
 				}
@@ -306,11 +307,11 @@ func TestRelations(t *testing.T) {
 		keys = append(keys, key(n))
 	}
 	project := func(changed time.Time) source.TrackerRead {
-		ref := wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}
-		read := source.TrackerRead{Summary: provider.Project{Ref: ref, Identifier: "FAKE"}, FetchedAt: time.Now(),
-			StatusOptions: []provider.StatusOption{{ID: "todo", Group: "unstarted"}, {ID: "done", Group: "completed"}}}
+		ref := sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}
+		read := source.TrackerRead{Summary: source.Project{Ref: ref, Identifier: "FAKE"}, FetchedAt: time.Now(),
+			StatusOptions: []source.StatusOption{{ID: "todo", Group: "unstarted"}, {ID: "done", Group: "completed"}}}
 		for n := 1; n <= count+1; n++ {
-			i := provider.Item{ID: key(n), Key: key(n), StatusOptionID: "todo", UpdatedAt: changed}
+			i := source.Item{ID: key(n), Key: key(n), StatusOptionID: "todo", UpdatedAt: changed}
 			if n > count {
 				i.StatusOptionID = "done"
 			}

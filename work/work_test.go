@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks/checkstest"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
@@ -23,40 +27,38 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 var now = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 
 func device() string { return "mbp" }
 
-type vendors struct{ p provider.Provider }
+type vendors struct{ p vendorbook.Adapter }
 
-func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (v vendors) Provider(context.Context, vendorbook.AccountID) (vendorbook.Adapter, error) {
 	return v.p, nil
 }
 func (vendors) Name(string) string          { return "Fake" }
 func (vendors) Emitted(string, string) bool { return false }
 
 // silent is a tracker that does not answer for comments and timelines.
-type silent struct{ *providertest.FakeTracker }
+type silent struct{ *adaptertest.FakeTracker }
 
-func (silent) Comments(context.Context, wire.ItemRef) ([]provider.Comment, error) {
+func (silent) Comments(context.Context, sessionbook.ItemRef) ([]source.Comment, error) {
 	return nil, errors.New("timeout")
 }
 
-func (silent) Timeline(context.Context, wire.ItemRef, []provider.StatusOption, string) ([]provider.ActivityEntry, error) {
+func (silent) Timeline(context.Context, sessionbook.ItemRef, []source.StatusOption, string) ([]source.ActivityEntry, error) {
 	return nil, errors.New("timeout")
 }
 
 type noRows struct{}
 
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
 // bare is a tracker with no capability.
-type bare struct{ provider.Tracker }
+type bare struct{ source.Tracker }
 
 type rig struct {
 	t        *testing.T
@@ -64,7 +66,7 @@ type rig struct {
 	store    *fleet.Records
 	settings *settings.Book
 
-	f        *providertest.FakeTracker
+	f        *adaptertest.FakeTracker
 	receipts work.Receipts // of the linked batches
 	board    *work.Board
 	docs     *poll.Book
@@ -75,15 +77,15 @@ type rig struct {
 	mu       sync.Mutex
 	log      []string // the marks and reads that the board asks for
 	onRead   func() error
-	reads    []wire.VendorRefresh // the same reads, as values
-	failed   []wire.VendorFailure // the failed places of each read
-	onHLC    func()               // runs one time, while the store gives a write its clock
-	sessions []wire.DaemonSession // the sessions of the board
+	reads    []vendorbook.VendorRefresh  // the same reads, as values
+	failed   []vendorbook.VendorFailure  // the failed places of each read
+	onHLC    func()                      // runs one time, while the store gives a write its clock
+	sessions []sessionbook.DaemonSession // the sessions of the board
 }
 
 // newRig loads the fake project: FAKE-1 done with a long body, FAKE-2 with the sub-item FAKE-3, the pending intake item
 // FAKE-5 and the snoozed intake item FAKE-7. wrap changes the adapter that the board gets.
-func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider) *rig {
+func newRig(t *testing.T, wrap func(*adaptertest.FakeTracker) vendorbook.Adapter) *rig {
 	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
@@ -107,24 +109,24 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 
-	f := providertest.NewFakeTracker()
+	f := adaptertest.NewFakeTracker()
 	projects, err := f.Projects(ctx)
 	must(err)
 	p := projects[0]
-	ref := func(id string) wire.ItemRef { return wire.ItemRef{Project: p.Ref, ID: id} }
+	ref := func(id string) sessionbook.ItemRef { return sessionbook.ItemRef{Project: p.Ref, ID: id} }
 	long, title := strings.Repeat("0123456789012345678901234567890\n", 1000), "Fix the door"
-	must(f.Update(ctx, ref("i1"), wire.ItemPatch{BodyMarkdown: &long}))
-	_, err = f.Create(ctx, p.Ref, provider.ItemDraft{Title: "Fix a door", Status: "doing", Parent: "i2", Priority: "high",
+	must(f.Update(ctx, ref("i1"), source.ItemPatch{BodyMarkdown: &long}))
+	_, err = f.Create(ctx, p.Ref, source.ItemDraft{Title: "Fix a door", Status: "doing", Parent: "i2", Priority: "high",
 		Labels: []string{"bug"}, BodyMarkdown: "The door is open.\nClose it."})
 	must(err)
-	must(f.Update(ctx, ref("i3"), wire.ItemPatch{Title: &title, Assignees: []string{"me"}}))
+	must(f.Update(ctx, ref("i3"), source.ItemPatch{Title: &title, Assignees: []string{"me"}}))
 	must(f.Comment(ctx, ref("i3"), "Look at the hinge."))
 	must(f.AddLink(ctx, ref("i3"), "https://example.com/pr/1", ""))
-	_, _, err = f.CreateIntake(ctx, p.Ref, provider.ItemDraft{Title: "Intake one", BodyMarkdown: "The window sticks.", Labels: []string{"bug"}})
+	_, _, err = f.CreateIntake(ctx, p.Ref, source.ItemDraft{Title: "Intake one", BodyMarkdown: "The window sticks.", Labels: []string{"bug"}})
 	must(err)
-	_, later, err := f.CreateIntake(ctx, p.Ref, provider.ItemDraft{Title: "Intake two"})
+	_, later, err := f.CreateIntake(ctx, p.Ref, source.ItemDraft{Title: "Intake two"})
 	must(err)
-	must(f.Triage(ctx, p.Ref, later, provider.IntakeAction{Kind: "snooze", Until: now.AddDate(0, 1, 0)}))
+	must(f.Triage(ctx, p.Ref, later, source.IntakeAction{Kind: "snooze", Until: now.AddDate(0, 1, 0)}))
 	_, err = f.CreateLabel(ctx, p.Ref, "bug", "#ff0000")
 	must(err)
 
@@ -136,8 +138,8 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	must(err)
 	intake, err := f.Intake(ctx, p.Ref)
 	must(err)
-	at := func(id string) *provider.Item {
-		return &items[slices.IndexFunc(items, func(i provider.Item) bool { return i.ID == id })]
+	at := func(id string) *source.Item {
+		return &items[slices.IndexFunc(items, func(i source.Item) bool { return i.ID == id })]
 	}
 	r.store, r.settings, r.f = oplog, set, f
 	// FAKE-1 has no creation time.
@@ -145,25 +147,25 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 
 	d := poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	for n, diff := range []source.ItemDiff{
-		{ItemID: "i1", Change: provider.ItemChange{Kind: "closed"}},
-		{ItemID: "i2", Change: provider.ItemChange{Kind: "added"}},
-		{ItemID: "i3", Change: provider.ItemChange{Kind: "status", From: "Todo", To: "In Progress"}},
+		{ItemID: "i1", Change: source.ItemChange{Kind: "closed"}},
+		{ItemID: "i2", Change: source.ItemChange{Kind: "added"}},
+		{ItemID: "i3", Change: source.ItemChange{Kind: "status", From: "Todo", To: "In Progress"}},
 	} {
 		must(d.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Index: index, Intake: intake,
-			FetchedAt: now.Add(time.Duration(n-2) * time.Minute), Me: wire.PersonRef{ID: "me", Name: "Me"}, HasPriority: true},
+			FetchedAt: now.Add(time.Duration(n-2) * time.Minute), Me: vendorbook.PersonRef{ID: "me", Name: "Me"}, HasPriority: true},
 			[]source.ItemDiff{diff}))
 	}
 	read := now
-	must(fleet.NewCollection[wire.ReadMark](oplog, wire.CollectionReadMarks, device).Put("FAKE-1", wire.ReadMark{ID: "FAKE-1", ReadAt: &read}))
+	must(fleet.NewCollection[work.ReadMark](oplog, work.CollectionReadMarks, device).Put("FAKE-1", work.ReadMark{ID: "FAKE-1", ReadAt: &read}))
 
-	var adapter provider.Provider = f
+	var adapter vendorbook.Adapter = f
 	if wrap != nil {
 		adapter = wrap(f)
 	}
 	r.docs = d
 	r.writer = sessionbook.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.board = work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
-		Refresh: r.refresh, Sessions: func() []wire.DaemonSession { return r.sessions }, Now: func() time.Time {
+		Refresh: r.refresh, Sessions: func() []sessionbook.DaemonSession { return r.sessions }, Now: func() time.Time {
 			if r.onNow != nil {
 				r.onNow()
 			}
@@ -177,11 +179,11 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 func (r *rig) actions(dir string, clock func() time.Time) {
 	oplog, set := r.store, r.settings
 	bindings := binding.NewIndex("mbp", nil)
-	oplog.OnApply(func(ops []wire.StoreOp, _ int) { bindings.Apply(ops) })
+	oplog.OnApply(func(ops []fleet.StoreOp, _ int) { bindings.Apply(ops) })
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: set, Now: clock,
-		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows: func(ctx context.Context, who event.Actor, row wire.EventDraft) error {
-			r.board.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
+		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),
+		Rows: func(ctx context.Context, who event.Actor, row event.Draft) error {
+			r.board.Wrote(ctx, who, "worktree", &row, vendorbook.VendorRefresh{})
 			return nil
 		}})
 	r.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Human: "fritz@example.com"})
@@ -194,14 +196,14 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
 	r.book.Add(writes.Intake.Actions()...)
 	r.book.Add(writes.Items.Actions()...)
-	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
-	r.book.Add(views.NewPeople(r.board, r.docs, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
+	machines := func() []fleet.GroupMember { return []fleet.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
+	r.book.Add(views.NewPeople(r.board, r.docs, repos{checkstest.NewFakeCI(), adaptertest.NewFakeCodeHost()}, machines).Actions()...)
 }
 
 // track adds a repo to the tracked repos.
 func (r *rig) track(repo string) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Repos, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, settings.Repos, func(v map[string]any) error {
 		v["repos"] = []any{repo}
 		return nil
 	})
@@ -211,9 +213,9 @@ func (r *rig) track(repo string) {
 }
 
 // call runs the action as a CLI does.
-func (r *rig) call(id, args string) (wire.AppCallResult, any) {
+func (r *rig) call(id, args string) (app.AppCallResult, any) {
 	r.t.Helper()
-	res, err := r.book.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
+	res, err := r.book.Command(r.t.Context(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args)})
 	if err != nil {
 		r.t.Fatalf("%s: %v", id, err)
 	}
@@ -247,8 +249,8 @@ func holds(want, got any) bool {
 }
 
 func TestReads(t *testing.T) {
-	asSilent := func(f *providertest.FakeTracker) provider.Provider { return silent{f} }
-	asBare := func(f *providertest.FakeTracker) provider.Provider { return bare{f} }
+	asSilent := func(f *adaptertest.FakeTracker) vendorbook.Adapter { return silent{f} }
+	asBare := func(f *adaptertest.FakeTracker) vendorbook.Adapter { return bare{f} }
 	northStar := func(r *rig) {
 		err := fleet.NewCollection[map[string]any](r.store, "memory", device).Put("vision-fake/p1", map[string]any{
 			"id": "vision-fake/p1", "scope": "project", "text": "One small door.", "kind": "vision", "source": "user",
@@ -259,7 +261,7 @@ func TestReads(t *testing.T) {
 		}
 	}
 	review := func(r *rig) {
-		err := r.settings.EditProject(r.t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+		err := r.settings.EditProject(r.t.Context(), event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 			project["categories"] = map[string]any{"doing": "review"}
 			return []string{"categories"}, nil
 		})
@@ -270,19 +272,19 @@ func TestReads(t *testing.T) {
 	tracked := func(r *rig) { r.track("fake/app") }
 	// FAKE-5 has a file, an Enhance result and two sessions.
 	worked := func(r *rig) {
-		if _, err := r.f.Attach(r.t.Context(), wire.ItemRef{ID: "w5"}, provider.Upload{Name: "log.txt", Data: []byte("x")}); err != nil {
+		if _, err := r.f.Attach(r.t.Context(), sessionbook.ItemRef{ID: "w5"}, source.Upload{Name: "log.txt", Data: []byte("x")}); err != nil {
 			r.t.Fatal(err)
 		}
-		err := fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device).Put("enhance-review:FAKE-5",
-			wire.AIOutput{ID: "enhance-review:FAKE-5", Kind: "enhance-review", Subject: "FAKE-5", Body: json.RawMessage(`{"state":"ready"}`), At: now})
+		err := fleet.NewCollection[ai.AIOutput](r.store, "ai-outputs", device).Put("enhance-review:FAKE-5",
+			ai.AIOutput{ID: "enhance-review:FAKE-5", Kind: "enhance-review", Subject: "FAKE-5", Body: json.RawMessage(`{"state":"ready"}`), At: now})
 		if err != nil {
 			r.t.Fatal(err)
 		}
-		r.sessions = []wire.DaemonSession{{ID: "e1", Key: "enhance:FAKE-5", State: wire.PhaseWorking},
-			{ID: "s1", Key: "plan:FAKE-5", State: wire.PhaseWorking}}
+		r.sessions = []sessionbook.DaemonSession{{ID: "e1", Key: "enhance:FAKE-5", State: sessionbook.PhaseWorking},
+			{ID: "s1", Key: "plan:FAKE-5", State: sessionbook.PhaseWorking}}
 	}
 	const (
-		no     = wire.AppCallNotAllowed
+		no     = app.AppCallNotAllowed
 		noItem = "Give the key of an item, for example OVERSIRE-12."
 		one    = `{"items":[{"id":"in6","workItemId":"w5","project":"FAKE","title":"Intake one","status":"pending","key":"FAKE-5","author":"me"}],"total":1}`
 		two    = `{"items":[{"id":"in8","workItemId":"w7","status":"snoozed","key":"FAKE-7","snoozedUntil":"2026-11-01T12:00:00Z"}],"total":1}`
@@ -291,9 +293,9 @@ func TestReads(t *testing.T) {
 		name    string
 		id      string
 		args    string
-		wrap    func(*providertest.FakeTracker) provider.Provider
+		wrap    func(*adaptertest.FakeTracker) vendorbook.Adapter
 		setup   func(*rig)
-		status  wire.AppCallStatus // empty: ok
+		status  app.AppCallStatus // empty: ok
 		summary string
 		data    string // empty: no data
 	}{
@@ -414,55 +416,55 @@ func TestReads(t *testing.T) {
 	}
 }
 
-func cmpStatus(s wire.AppCallStatus) wire.AppCallStatus {
+func cmpStatus(s app.AppCallStatus) app.AppCallStatus {
 	if s == "" {
-		return wire.AppCallOK
+		return app.AppCallOK
 	}
 	return s
 }
 
-type rows struct{ got []wire.EventDraft }
+type rows struct{ got []event.Draft }
 
-func (r *rows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, error) {
+func (r *rows) Append(_ context.Context, ds []event.Draft) ([]event.Record, error) {
 	r.got = append(r.got, ds...)
 	return nil, nil
 }
 
 func TestBoardWrote(t *testing.T) {
-	read := wire.VendorRefresh{Projects: []wire.ProjectRef{{Account: wire.AccountID{Provider: "plane", ID: "a"}, ID: "p1"}}}
-	person := event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
-	row := &wire.EventDraft{Kind: "comment.created", Item: "FAKE-2", Summary: "Look."}
+	read := vendorbook.VendorRefresh{Projects: []sessionbook.ProjectRef{{Account: vendorbook.AccountID{Provider: "plane", ID: "a"}, ID: "p1"}}}
+	person := event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
+	row := &event.Draft{Kind: "comment.created", Item: "FAKE-2", Summary: "Look."}
 	const id = "app:mbp:FAKE-2:comment:1790856000000"
 	for _, tc := range []struct {
 		name  string
 		who   event.Actor
-		row   *wire.EventDraft
-		r     wire.VendorRefresh
+		row   *event.Draft
+		r     vendorbook.VendorRefresh
 		fails bool
 		actor string // of the row; empty: no row
 		via   string
 		reads int
 	}{
 		{name: "human", who: person, row: row, r: read, actor: "fritz@example.com", via: "cli", reads: 1},
-		{name: "agent", who: event.Actor{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}, row: row, r: read,
+		{name: "agent", who: event.Actor{Type: event.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}, row: row, r: read,
 			actor: "claude s1", via: "cli", reads: 1},
-		{name: "paired CLI", who: event.Actor{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}, row: row, r: read,
+		{name: "paired CLI", who: event.Actor{Type: event.ActorHuman, Via: "cli@mba", Machine: "mba"}, row: row, r: read,
 			actor: "fritz@example.com", via: "cli@mba", reads: 1},
 		{name: "no row", who: person, r: read, reads: 1},
-		{name: "no place to read", who: person, row: row, r: wire.VendorRefresh{Wait: 5}, actor: "fritz@example.com", via: "cli"},
+		{name: "no place to read", who: person, row: row, r: vendorbook.VendorRefresh{Wait: 5}, actor: "fritz@example.com", via: "cli"},
 		{name: "the read fails", who: person, row: row, r: read, fails: true, actor: "fritz@example.com", via: "cli", reads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got rows
-			var reads []wire.VendorRefresh
+			var reads []vendorbook.VendorRefresh
 			writer := sessionbook.NewWriter(&got, nil, nil, "mbp", "fritz@example.com", nil)
 			board := work.NewBoard(work.Options{Rows: writer, Machine: device, Now: func() time.Time { return now },
-				Refresh: func(_ context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+				Refresh: func(_ context.Context, r vendorbook.VendorRefresh) (vendorbook.VendorRefreshAnswer, error) {
 					reads = append(reads, r)
 					if tc.fails {
-						return wire.VendorRefreshAnswer{}, errors.New("The daemon does not poll.")
+						return vendorbook.VendorRefreshAnswer{}, errors.New("The daemon does not poll.")
 					}
-					return wire.VendorRefreshAnswer{}, nil
+					return vendorbook.VendorRefreshAnswer{}, nil
 				}})
 			board.Wrote(t.Context(), tc.who, "comment", tc.row, tc.r)
 			writer.Flush(t.Context())
@@ -482,7 +484,7 @@ func TestBoardWrote(t *testing.T) {
 			if d := got.got[0]; d.ID != id || d.Actor != tc.actor || d.ActorType != tc.who.Type || d.Via != tc.via || d.Machine != "mbp" || !d.At.Equal(now) {
 				t.Errorf("row: %+v", d)
 			}
-			if err := providertest.EventRows(got.got); err != nil {
+			if err := adaptertest.EventRows(got.got); err != nil {
 				t.Error(err)
 			}
 		})

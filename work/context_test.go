@@ -13,36 +13,40 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/checks/checkstest"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 // deaf is a tracker that does not answer for relations.
-type deaf struct{ *providertest.FakeTracker }
+type deaf struct{ *adaptertest.FakeTracker }
 
-func (deaf) Relations(context.Context, wire.ItemRef) ([]wire.ItemRelation, error) {
+func (deaf) Relations(context.Context, sessionbook.ItemRef) ([]source.ItemRelation, error) {
 	return nil, errors.New("timeout")
 }
 
 // jobRepos is a CI with one failed and one passed job for each run. It counts the reads.
 type jobRepos struct {
-	*providertest.FakeCI
+	*checkstest.FakeCI
 	calls *int
 }
 
-func (c jobRepos) CI(string) (provider.CIProvider, bool) { return c, true }
-func (c jobRepos) Host(string) (provider.CodeHost, bool) { return nil, false }
-func (c jobRepos) Jobs(_ context.Context, r wire.RunRef) ([]wire.CIJob, error) {
+func (c jobRepos) CI(string) (checks.CIProvider, bool) { return c, true }
+func (c jobRepos) Host(string) (code.CodeHost, bool)   { return nil, false }
+func (c jobRepos) Jobs(_ context.Context, r checks.RunRef) ([]checks.CIJob, error) {
 	*c.calls++
-	return []wire.CIJob{{ID: "j1", Name: "test", Conclusion: "failure", URL: "https://github.com/o/r/runs/" + r.ID + "/j1"},
+	return []checks.CIJob{{ID: "j1", Name: "test", Conclusion: "failure", URL: "https://github.com/o/r/runs/" + r.ID + "/j1"},
 		{ID: "j2", Name: "lint", Conclusion: "success"}}, nil
 }
 
@@ -59,33 +63,33 @@ func addContext(r *rig, in contextFacts) (jobCalls *int) {
 		Board:     r.board,
 		Docs:      r.docs,
 		Relations: work.NewRelations(r.board, filepath.Join(r.t.TempDir(), "relations.json")),
-		Repos:     jobRepos{providertest.NewFakeCI(), jobCalls},
+		Repos:     jobRepos{checkstest.NewFakeCI(), jobCalls},
 		Bindings:  binding.NewIndex("mbp", nil),
 		Queue:     func(key string) (queue.QueueFact, bool) { q, ok := in.queue[key]; return q, ok },
 		Sessions:  func(key string) []work.SessionFact { return in.sessions[key] },
 		Questions: func(key string) []sessionbook.QuestionFact { return in.questions[key] },
-		Orders:    fleet.NewCollection[wire.WorkOrder](r.store, "work-orders", device),
+		Orders:    fleet.NewCollection[orders.WorkOrder](r.store, "work-orders", device),
 	}).Actions()...)
 	return jobCalls
 }
 
-func ciRun(id, workflow, branch, conclusion, at string) wire.CIRun {
-	return wire.CIRun{ID: id, Name: workflow, WorkflowName: workflow, DisplayTitle: "Run " + id, Status: "completed", Conclusion: conclusion,
+func ciRun(id, workflow, branch, conclusion, at string) checks.CIRun {
+	return checks.CIRun{ID: id, Name: workflow, WorkflowName: workflow, DisplayTitle: "Run " + id, Status: "completed", Conclusion: conclusion,
 		HeadBranch: branch, HeadSha: "sha" + id, URL: "https://github.com/o/r/actions/runs/" + id, UpdatedAt: at, CreatedAt: at}
 }
 
-func pull(n int, head, updated string) provider.ChangeRequest {
-	return provider.ChangeRequest{Number: n, Title: "Fix part " + head, State: "OPEN", Author: provider.ChangeAuthor{Login: "ada"},
+func pull(n int, head, updated string) code.ChangeRequest {
+	return code.ChangeRequest{Number: n, Title: "Fix part " + head, State: "OPEN", Author: code.ChangeAuthor{Login: "ada"},
 		HeadRefName: head, BaseRefName: "main", URL: "https://github.com/o/r/pull/" + head, UpdatedAt: updated, CreatedAt: updated}
 }
 
 func TestContext(t *testing.T) {
 	const at = "2026-10-01T11:00:00Z"
 	session := work.SessionFact{Machine: "mbp", Local: true, Agent: "claude", State: "working", Since: at}
-	withPR := func(head string, runs ...wire.CIRun) func(r *rig) {
+	withPR := func(head string, runs ...checks.CIRun) func(r *rig) {
 		return func(r *rig) {
 			r.track("fake/app")
-			if err := errors.Join(r.docs.PutChanges(r.t.Context(), "fake/app", []provider.ChangeRequest{pull(4, head, at)}, nil),
+			if err := errors.Join(r.docs.PutChanges(r.t.Context(), "fake/app", []code.ChangeRequest{pull(4, head, at)}, nil),
 				r.docs.PutRuns(r.t.Context(), "fake/app", runs)); err != nil {
 				r.t.Fatal(err)
 			}
@@ -93,20 +97,20 @@ func TestContext(t *testing.T) {
 	}
 	everything := func(r *rig) {
 		withPR("fake-3/door", ciRun("9", "CI", "fake-3/door", "failure", at), ciRun("8", "CI", "main", "success", at))(r)
-		ref := func(id, key string) wire.ItemRef {
-			return wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}, ID: id, Key: key,
+		ref := func(id, key string) sessionbook.ItemRef {
+			return sessionbook.ItemRef{Project: sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}, ID: id, Key: key,
 				URL: "https://tracker.fake/" + key}
 		}
-		order := wire.WorkOrder{ID: "wo-1", Runner: "box", Suggestion: "s-1", State: wire.StateHeld, CreatedAt: now,
-			Payload: wire.LaunchRequest{Repo: "/src/app", Item: &wire.ItemRef{Key: "FAKE-3"}},
-			Hold:    &wire.WorkOrderHold{Blockers: []wire.ItemRef{ref("i2", "FAKE-2")}, Since: now}}
+		order := orders.WorkOrder{ID: "wo-1", Runner: "box", Suggestion: "s-1", State: orders.StateHeld, CreatedAt: now,
+			Payload: sessionbook.LaunchRequest{Repo: "/src/app", Item: &sessionbook.ItemRef{Key: "FAKE-3"}},
+			Hold:    &orders.WorkOrderHold{Blockers: []sessionbook.ItemRef{ref("i2", "FAKE-2")}, Since: now}}
 		put := fleet.NewCollection[map[string]any](r.store, "item-areas", device).Put("a", map[string]any{"id": "a", "item": ref("i3", "FAKE-3"), "areas": []string{"cli"}, "source": "user", "updatedAt": now})
 		rec, encoded := json.Marshal(order)
 		// Only the hub writes work orders, thus the test applies the op of the hub.
-		_, ordered := r.store.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: order.ID, Op: wire.StorePut, Record: rec,
+		_, ordered := r.store.Apply([]fleet.StoreOp{{Schema: fleet.StoreSchema, Collection: "work-orders", ID: order.ID, Op: fleet.StorePut, Record: rec,
 			HLC: fmt.Sprintf("%015d-%06d-hub", now.UnixMilli(), 0), Device: "hub"}})
 		if err := errors.Join(put, encoded, ordered, r.f.Relate(r.t.Context(), ref("i3", "FAKE-3"),
-			wire.RelationPatch{Add: []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: ref("i2", "FAKE-2")}}})); err != nil {
+			source.RelationPatch{Add: []source.ItemRelation{{Kind: source.RelBlockedBy, Item: ref("i2", "FAKE-2")}}})); err != nil {
 			r.t.Fatal(err)
 		}
 	}
@@ -114,7 +118,7 @@ func TestContext(t *testing.T) {
 	manyRecords := func(r *rig) {
 		areas := fleet.NewCollection[map[string]any](r.store, "item-areas", device)
 		for _, id := range strings.Split("g b k d a l f i c h e j", " ") {
-			item := wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}, ID: "i3",
+			item := sessionbook.ItemRef{Project: sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}, ID: "i3",
 				Key: "FAKE-3", URL: "https://tracker.fake/FAKE-3"}
 			if err := areas.Put(id, map[string]any{"id": id, "item": item, "areas": []string{id}, "source": "user", "updatedAt": now}); err != nil {
 				r.t.Fatal(err)
@@ -123,7 +127,7 @@ func TestContext(t *testing.T) {
 	}
 	rows := []struct {
 		name, key string
-		wrap      func(*providertest.FakeTracker) provider.Provider
+		wrap      func(*adaptertest.FakeTracker) vendorbook.Adapter
 		setup     func(*rig)
 		facts     contextFacts
 		refused   string
@@ -133,7 +137,7 @@ func TestContext(t *testing.T) {
 	}{
 		{name: "all facts", key: "fake-3", setup: everything,
 			facts: contextFacts{sessions: map[string][]work.SessionFact{"FAKE-3": {session}},
-				questions: map[string][]sessionbook.QuestionFact{"FAKE-3": {{ID: "q1", Text: "Which door?", Items: 1, Via: wire.ViaForm, AskedAt: at}}},
+				questions: map[string][]sessionbook.QuestionFact{"FAKE-3": {{ID: "q1", Text: "Which door?", Items: 1, Via: sessionbook.ViaForm, AskedAt: at}}},
 				queue:     map[string]queue.QueueFact{"FAKE-3": {Project: "FAKE", Position: 1, Length: 2, Condition: "slot"}}},
 			summary: "FAKE-3 In Progress · 1 PR · CI failed · 1 session · 1 question · queue 1 of 2 · blocked by FAKE-2",
 			want: `{"key":"FAKE-3","item":{"key":"FAKE-3","status":"In Progress","parent":"FAKE-2","body":"The door is open.\nClose it."},
@@ -158,7 +162,7 @@ func TestContext(t *testing.T) {
 			summary: "FAKE-3 In Progress · 1 PR · CI failed",
 			want:    `{"runs":[{"failedJobs":[{}]},{"failedJobs":[{}]},{"failedJobs":[{}]},{"id":"4"}]}`, jobs: 3},
 		{name: "a long body", key: "FAKE-1", summary: "FAKE-1 Done"},
-		{name: "relations fail", key: "FAKE-3", wrap: func(f *providertest.FakeTracker) provider.Provider { return deaf{f} },
+		{name: "relations fail", key: "FAKE-3", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return deaf{f} },
 			summary: "FAKE-3 In Progress", want: `{"notes":["The relations did not load: timeout"],"blockers":[]}`},
 	}
 	for _, c := range rows {
@@ -170,7 +174,7 @@ func TestContext(t *testing.T) {
 			jobs := addContext(r, c.facts)
 			res, got := r.call("work.context", `{"key":"`+c.key+`"}`)
 			if c.refused != "" {
-				if res.Status != wire.AppCallNotAllowed || res.Summary != c.refused {
+				if res.Status != app.AppCallNotAllowed || res.Summary != c.refused {
 					t.Fatalf("%s %q", res.Status, res.Summary)
 				}
 				return
@@ -181,7 +185,7 @@ func TestContext(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if res.Status != wire.AppCallOK || res.Summary != c.summary || *jobs != c.jobs || (want != nil && !holds(want, got)) {
+			if res.Status != app.AppCallOK || res.Summary != c.summary || *jobs != c.jobs || (want != nil && !holds(want, got)) {
 				text, _ := json.MarshalIndent(got, "", "  ")
 				t.Errorf("%s %q, %d job reads\n%s", res.Status, res.Summary, *jobs, text)
 			}
@@ -196,32 +200,32 @@ func TestContext(t *testing.T) {
 
 // TestContextOfTheApp compares with the answer that the app gave for the same work (WorkContextTests).
 func TestContextOfTheApp(t *testing.T) {
-	asBare := func(f *providertest.FakeTracker) provider.Provider { return bare{f} }
+	asBare := func(f *adaptertest.FakeTracker) vendorbook.Adapter { return bare{f} }
 	r := newRig(t, asBare)
 	r.track("o/r")
 	ctx, t0 := t.Context(), time.Unix(1_790_000_000, 0).UTC()
-	item := func(id, key, title, parent, status string) provider.Item {
-		return provider.Item{ID: id, Key: key, Title: title, URL: "https://plane/" + key, ParentID: parent, StatusOptionID: status,
-			Body: "The sync drops rows.", Fields: map[string]string{provider.FieldPriority: "High"}, Assignees: []string{"ada"},
+	item := func(id, key, title, parent, status string) source.Item {
+		return source.Item{ID: id, Key: key, Title: title, URL: "https://plane/" + key, ParentID: parent, StatusOptionID: status,
+			Body: "The sync drops rows.", Fields: map[string]string{source.FieldPriority: "High"}, Assignees: []string{"ada"},
 			Labels: []string{"sync"}, UpdatedAt: t0}
 	}
-	project := provider.Project{Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "sling", Key: "SLING"},
+	project := source.Project{Ref: sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "sling", Key: "SLING"},
 		Identifier: "SLING", Title: "Sling"}
-	pr := func(n int, head, updated string) provider.ChangeRequest {
+	pr := func(n int, head, updated string) code.ChangeRequest {
 		p := pull(n, head, updated)
 		p.Title, p.URL = fmt.Sprintf("Fix part %d", n), fmt.Sprintf("https://github.com/o/r/pull/%d", n)
 		return p
 	}
-	run := func(id, branch, conclusion, at string) wire.CIRun { return ciRun(id, "CI", branch, conclusion, at) }
+	run := func(id, branch, conclusion, at string) checks.CIRun { return ciRun(id, "CI", branch, conclusion, at) }
 	err := errors.Join(
 		r.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"ada"}}`)),
 		r.docs.PutProject(ctx, source.TrackerRead{Summary: project, FetchedAt: now,
-			StatusOptions: []provider.StatusOption{{ID: "s1", Name: "Todo", Group: "unstarted"}, {ID: "s2", Name: "Done", Group: "completed"}},
-			Items: []provider.Item{item("s-1", "SLING-1", "Fix the sync", "", "s1"), item("s-2", "SLING-2", "Item 2", "s-1", "s2"),
+			StatusOptions: []source.StatusOption{{ID: "s1", Name: "Todo", Group: "unstarted"}, {ID: "s2", Name: "Done", Group: "completed"}},
+			Items: []source.Item{item("s-1", "SLING-1", "Fix the sync", "", "s1"), item("s-2", "SLING-2", "Item 2", "s-1", "s2"),
 				item("s-3", "SLING-3", "Item 3", "", "s1")}}, nil),
-		r.docs.PutChanges(ctx, "o/r", []provider.ChangeRequest{pr(11, "sling-1/fix", "2026-10-20T10:00:00Z"),
+		r.docs.PutChanges(ctx, "o/r", []code.ChangeRequest{pr(11, "sling-1/fix", "2026-10-20T10:00:00Z"),
 			pr(12, "sling-1/docs", "2026-10-21T10:00:00Z")}, nil),
-		r.docs.PutRuns(ctx, "o/r", []wire.CIRun{run("29", "sling-1/fix", "failure", "2026-10-20T10:09:00Z"),
+		r.docs.PutRuns(ctx, "o/r", []checks.CIRun{run("29", "sling-1/fix", "failure", "2026-10-20T10:09:00Z"),
 			run("22", "sling-1/docs", "success", "2026-10-20T10:02:00Z"), run("23", "main", "success", "2026-10-20T10:03:00Z")}),
 	)
 	if err != nil {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/wire"
 )
 
 func TestProjectPlanView(t *testing.T) {
@@ -43,15 +43,15 @@ func TestProjectPlanView(t *testing.T) {
 		t.Run(tc.project, func(t *testing.T) {
 			r.t = t
 			res, _ := r.call("project.plan", `{"project":"`+tc.project+`"}`)
-			var view wire.ProjectPlan
-			if res.Status != wire.AppCallOK {
+			var view work.ProjectPlan
+			if res.Status != app.AppCallOK {
 				t.Fatal(res.Summary)
 			}
-			if err := wire.Decode(res.Data, &view); err != nil {
+			if err := app.Decode(res.Data, &view); err != nil {
 				t.Fatal(err)
 			}
 			// By key, so that a row of the table names only what it tests.
-			items, epics, into := map[string]wire.PlanItem{}, map[string]wire.PlanEpic{}, map[string][]string{}
+			items, epics, into := map[string]work.PlanItem{}, map[string]work.PlanEpic{}, map[string][]string{}
 			for _, i := range view.Items {
 				items[i.Key] = i
 			}

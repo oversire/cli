@@ -6,24 +6,28 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 // noEpic is a tracker that cannot put an item in an epic.
-type noEpic struct{ *providertest.FakeTracker }
+type noEpic struct{ *adaptertest.FakeTracker }
 
-func (noEpic) SetEpic(context.Context, wire.ItemRef, string) error { return errors.New("timeout") }
+func (noEpic) SetEpic(context.Context, sessionbook.ItemRef, string) error {
+	return errors.New("timeout")
+}
 
 // slow is a tracker whose creates wait for release.
 type slow struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	calls, release chan struct{}
 }
 
-func (s slow) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {
+func (s slow) Create(ctx context.Context, p sessionbook.ProjectRef, d source.ItemDraft) (sessionbook.ItemRef, error) {
 	s.calls <- struct{}{}
 	<-s.release
 	return s.FakeTracker.Create(ctx, p, d)
@@ -32,10 +36,10 @@ func (s slow) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraf
 // ready adds the epic Big work, and gives the project a workspace root when root is set.
 func ready(r *rig, root string) {
 	r.t.Helper()
-	if _, err := r.f.CreateEpic(r.t.Context(), r.project().Ref, provider.EpicDraft{Title: "Big work"}); err != nil {
+	if _, err := r.f.CreateEpic(r.t.Context(), r.project().Ref, source.EpicDraft{Title: "Big work"}); err != nil {
 		r.t.Fatal(err)
 	}
-	err := r.settings.EditProject(r.t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+	err := r.settings.EditProject(r.t.Context(), event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = root
 		return []string{"orcaRoot"}, nil
 	})
@@ -47,13 +51,13 @@ func ready(r *rig, root string) {
 
 func TestCreate(t *testing.T) {
 	const (
-		no      = wire.AppCallNotAllowed
+		no      = app.AppCallNotAllowed
 		user    = "fritz@example.com"
 		newArgs = `{"project":"FAKE","title":"New"}`
 	)
 	type call struct {
 		id, args string
-		status   wire.AppCallStatus // empty: ok
+		status   app.AppCallStatus // empty: ok
 		summary  string
 		data     map[string]any
 	}
@@ -62,7 +66,7 @@ func TestCreate(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		wrap  func(*providertest.FakeTracker) provider.Provider
+		wrap  func(*adaptertest.FakeTracker) vendorbook.Adapter
 		root  string // empty: none
 		late  bool   // each read fails
 		calls []call
@@ -80,7 +84,7 @@ func TestCreate(t *testing.T) {
 		}, made: 1, rows: []string{"item.worktree.bound FAKE-11 " + user + ": .wt/fake-11 on mbp"},
 			check: func(t *testing.T, r *rig) {
 				i := r.item("i11")
-				if i.Body != "Text." || i.ParentID != "i2" || i.EpicID == "" || len(i.Labels) != 1 || i.Fields[provider.FieldDue] != "2026-10-03" {
+				if i.Body != "Text." || i.ParentID != "i2" || i.EpicID == "" || len(i.Labels) != 1 || i.Fields[source.FieldDue] != "2026-10-03" {
 					t.Errorf("item: %+v", i)
 				}
 			}},
@@ -92,14 +96,14 @@ func TestCreate(t *testing.T) {
 			refused(`"labels":["x"]`, "No label x. Use: bug."),
 			refused(`"dueDate":"soon"`, "dueDate must be a date as YYYY-MM-DD."),
 		}, rows: []string{}},
-		{name: "no capability", root: "/w", wrap: func(f *providertest.FakeTracker) provider.Provider { return plain{bare{f}} }, calls: []call{
+		{name: "no capability", root: "/w", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return plain{bare{f}} }, calls: []call{
 			refused(`"priority":"low"`, "Fake has no priority."),
 			refused(`"parent":"FAKE-2"`, "Fake has no sub-items."),
 			refused(`"epic":"Big work"`, "FAKE has no epics."),
 			refused(`"labels":["bug"]`, "Fake has no labels."),
 			refused(`"estimate":"M"`, "Fake has no estimates."),
 		}, rows: []string{}},
-		{name: "the epic fails", root: "/w", wrap: func(f *providertest.FakeTracker) provider.Provider { return noEpic{f} },
+		{name: "the epic fails", root: "/w", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return noEpic{f} },
 			calls: []call{{id: "item.create", args: `{"project":"FAKE","title":"New","epic":"Big work"}`,
 				summary: "FAKE-11 is made. It is not in Big work: timeout."}}, made: 1},
 		{name: "the binding fails", calls: []call{{id: "item.create", args: newArgs,
@@ -147,7 +151,7 @@ func TestCreate(t *testing.T) {
 
 	t.Run("a repeat after the caller left", func(t *testing.T) {
 		s := slow{calls: make(chan struct{}, 9), release: make(chan struct{})}
-		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { s.FakeTracker = f; return s })
+		r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { s.FakeTracker = f; return s })
 		ready(r, "/w")
 		ctx, leave := context.WithCancel(t.Context())
 		done := make(chan error, 1)

@@ -9,9 +9,10 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/adapter/signedfile"
+	"github.com/oversire/cli/internal/core/app"
 	webserver "github.com/oversire/cli/internal/server"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/wire"
 )
 
 // partsRig is a builtinRig with the item ABC-1 and the actions of the parts of an item. live holds the sessions.
@@ -32,7 +33,7 @@ func partsRig(t *testing.T) (r *builtinRig, mux *http.ServeMux, live map[string]
 func (r *builtinRig) refused(id, args string) string {
 	r.t.Helper()
 	res, err := r.run(r.t.Context(), id, args, "")
-	if err == nil && res.Status == wire.AppCallOK {
+	if err == nil && res.Status == app.AppCallOK {
 		r.t.Fatalf("%s %s passed", id, args)
 	}
 	if err != nil {
@@ -46,7 +47,7 @@ func TestItemParts(t *testing.T) {
 	r.do("claude s1", "item.comment", `{"key":"ABC-1","body":"first"}`)
 	r.do("", "item.link", `{"key":"ABC-1","url":"https://x.test/1"}`)
 	file := r.do("", "item.attach", `{"key":"ABC-1","name":"a b.txt","data":"Ynl0ZXM="}`)["id"].(string)
-	var comments []wire.ItemComment
+	var comments []work.ItemComment
 	if err := json.Unmarshal([]byte(r.read("item.comments", `{"key":"ABC-1"}`)), &comments); err != nil ||
 		len(comments) != 1 || comments[0].Body != "first" || comments[0].Agent != "claude s1" {
 		t.Fatalf("comments = %+v, %v", comments, err)
@@ -161,13 +162,13 @@ func TestDeleteRestoreArchive(t *testing.T) {
 
 func TestDeleteLiveSession(t *testing.T) {
 	r, _, live := partsRig(t)
-	live["ABC-1"] = []work.SessionFact{{Agent: "claude", Machine: "mba", State: string(wire.PhaseWorking)}}
+	live["ABC-1"] = []work.SessionFact{{Agent: "claude", Machine: "mba", State: string(sessionbook.PhaseWorking)}}
 	for _, id := range []string{"item.delete", "item.archive"} {
 		if got := r.refused(id, `{"key":"ABC-1"}`); !strings.Contains(got, "live claude session on mba") {
 			t.Errorf("%s: %s", id, got)
 		}
 	}
-	live["ABC-1"][0].State = string(wire.PhaseDone)
+	live["ABC-1"][0].State = string(sessionbook.PhaseDone)
 	r.do("", "item.delete", `{"key":"ABC-1"}`)
 }
 

@@ -9,23 +9,26 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 // noHealth is a tracker with epics and no epic health.
 type noHealth struct {
-	provider.Tracker
-	provider.EpicTracker
+	source.Tracker
+	source.EpicTracker
 }
 
 // stuck is a tracker that cannot put the item i2 in an epic.
-type stuck struct{ *providertest.FakeTracker }
+type stuck struct{ *adaptertest.FakeTracker }
 
-func (s stuck) SetEpic(ctx context.Context, i wire.ItemRef, epic string) error {
+func (s stuck) SetEpic(ctx context.Context, i sessionbook.ItemRef, epic string) error {
 	if i.ID == "i2" {
 		return errors.New("timeout")
 	}
@@ -33,7 +36,7 @@ func (s stuck) SetEpic(ctx context.Context, i wire.ItemRef, epic string) error {
 }
 
 // epic gives the epic n of the tracker.
-func (r *rig) epic(n int) provider.Epic {
+func (r *rig) epic(n int) source.Epic {
 	list, err := r.f.Epics(r.t.Context(), r.project().Ref)
 	if err != nil {
 		r.t.Fatal(err)
@@ -43,7 +46,7 @@ func (r *rig) epic(n int) provider.Epic {
 
 // bigWork adds the epic e10, Big work.
 func bigWork(r *rig) {
-	if _, err := r.f.CreateEpic(r.t.Context(), r.project().Ref, provider.EpicDraft{Title: "Big work"}); err != nil {
+	if _, err := r.f.CreateEpic(r.t.Context(), r.project().Ref, source.EpicDraft{Title: "Big work"}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.load(now)
@@ -51,13 +54,13 @@ func bigWork(r *rig) {
 
 func TestEpicWrites(t *testing.T) {
 	const (
-		no    = wire.AppCallNotAllowed
-		bad   = wire.AppCallFailed
+		no    = app.AppCallNotAllowed
+		bad   = app.AppCallFailed
 		agent = "claude s1"
 		user  = "fritz@example.com"
 	)
 	// The key of the rows of e10, which has no key at its tracker.
-	key := provider.Epic{ID: "e10", Project: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1"}}.EventKey()
+	key := source.Epic{ID: "e10", Project: sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1"}}.EventKey()
 	inEpic := func(t *testing.T, r *rig, want map[string]string) {
 		for id, epic := range want {
 			if got := r.item(id).EpicID; got != epic {
@@ -72,7 +75,7 @@ func TestEpicWrites(t *testing.T) {
 			{id: "item.setEpic", args: `{"key":"FAKE-3","epic":"Nope"}`, status: no, summary: "FAKE has no epic Nope. It has: e10 Big work."},
 		}, rows: []string{}, log: []string{"mark i3 - " + agent, "read", "mark i3 - human", "read"},
 			check: func(t *testing.T, r *rig) { inEpic(t, r, map[string]string{"i3": ""}) }},
-		{name: "no capability", wrap: func(f *providertest.FakeTracker) provider.Provider { return plain{bare{f}} }, setup: bigWork, calls: []actionCall{
+		{name: "no capability", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return plain{bare{f}} }, setup: bigWork, calls: []actionCall{
 			{id: "item.setEpic", args: `{"key":"FAKE-3","epic":"Big work"}`, status: no, summary: "Fake has no epics."},
 			{id: "epic.create", args: `{"project":"FAKE","title":"New"}`, status: no, summary: "Fake has no epics."},
 			{id: "epic.close", args: `{"epic":"Big work"}`, status: no, summary: "Fake has no epics."},
@@ -116,7 +119,7 @@ func TestEpicWrites(t *testing.T) {
 					t.Errorf("health: %q", h)
 				}
 			}},
-		{name: "no epic health", wrap: func(f *providertest.FakeTracker) provider.Provider { return noHealth{f, f} }, setup: bigWork, calls: []actionCall{
+		{name: "no epic health", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return noHealth{f, f} }, setup: bigWork, calls: []actionCall{
 			{id: "epic.update", args: `{"epic":"Big work","health":"on_track"}`, status: no, summary: "Fake has no epic health."},
 		}, rows: []string{}, log: []string{}},
 		{name: "close after the last item with no read between", setup: bigWork, calls: []actionCall{
@@ -139,7 +142,7 @@ func TestEpicWrites(t *testing.T) {
 			{id: "epic.removeItems", args: `{"project":"FAKE","keys":["FAKE-2","FAKE-1"]}`, summary: "1 item is in no epic. 1 had no epic."},
 		}, rows: []string{}, log: []string{"mark i3 - " + agent, "mark i2 - " + agent, "read", "mark i2 - human", "read"},
 			check: func(t *testing.T, r *rig) { inEpic(t, r, map[string]string{"i2": "", "i3": "e10"}) }},
-		{name: "a move fails", wrap: func(f *providertest.FakeTracker) provider.Provider { return stuck{f} }, setup: bigWork, calls: []actionCall{
+		{name: "a move fails", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return stuck{f} }, setup: bigWork, calls: []actionCall{
 			{id: "epic.addItems", args: `{"epic":"e10","keys":["FAKE-3","FAKE-2","FAKE-1"]}`, status: bad,
 				summary: "FAKE-2 did not move. timeout 1 before it moved."},
 		}, log: []string{"mark i3 - human", "read"},
@@ -148,7 +151,7 @@ func TestEpicWrites(t *testing.T) {
 
 	t.Run("a repeat of an epic update after the caller left", func(t *testing.T) {
 		s := posting{calls: make(chan struct{}, 9), release: make(chan struct{})}
-		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { s.FakeTracker = f; return s })
+		r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { s.FakeTracker = f; return s })
 		bigWork(r)
 		const args, ok = `{"epic":"e10","note":"Late."}`, "Epic Big work is updated."
 		ctx, leave := context.WithCancel(t.Context())
@@ -174,11 +177,11 @@ func TestEpicWrites(t *testing.T) {
 
 // posting is a tracker whose epic updates wait for release.
 type posting struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	calls, release chan struct{}
 }
 
-func (p posting) PostEpicUpdate(ctx context.Context, e provider.Epic, h provider.EpicHealth, markdown string) error {
+func (p posting) PostEpicUpdate(ctx context.Context, e source.Epic, h source.EpicHealth, markdown string) error {
 	p.calls <- struct{}{}
 	<-p.release
 	return p.FakeTracker.PostEpicUpdate(ctx, e, h, markdown)
@@ -186,12 +189,12 @@ func (p posting) PostEpicUpdate(ctx context.Context, e provider.Epic, h provider
 
 func TestProjectWrites(t *testing.T) {
 	const (
-		no    = wire.AppCallNotAllowed
-		bad   = wire.AppCallFailed
+		no    = app.AppCallNotAllowed
+		bad   = app.AppCallFailed
 		agent = "claude s1"
 		user  = "fritz@example.com"
 	)
-	asBare := func(f *providertest.FakeTracker) provider.Provider { return plain{bare{f}} }
+	asBare := func(f *adaptertest.FakeTracker) vendorbook.Adapter { return plain{bare{f}} }
 	memory := func(r *rig) fleet.Collection[map[string]any] {
 		return fleet.NewCollection[map[string]any](r.store, "memory", func() string { return "mini" })
 	}
@@ -248,7 +251,7 @@ func TestProjectWrites(t *testing.T) {
 		{name: "facts", setup: func(r *rig) {
 			ref, _ := json.Marshal(r.project().Ref)
 			err := memory(r).Put("fact-1", map[string]any{"id": "fact-1", "scope": "project", "text": "Tests use fakes.", "source": "user",
-				"updatedAt": "2026-10-01T08:00:00Z", "scopeRef": wire.SubjectRef{Kind: "project", Ref: ref}})
+				"updatedAt": "2026-10-01T08:00:00Z", "scopeRef": event.SubjectRef{Kind: "project", Ref: ref}})
 			if err != nil {
 				r.t.Fatal(err)
 			}
@@ -269,7 +272,7 @@ func TestProjectWrites(t *testing.T) {
 			"project.settings_changed  " + user + ": Settings of FAKE changed: memory"},
 			check: func(t *testing.T, r *rig) {
 				res, err := r.run(t.Context(), "project.memory", `{"project":"FAKE"}`, "")
-				var m wire.ProjectMemory
+				var m work.ProjectMemory
 				if err != nil || json.Unmarshal(res.Data, &m) != nil || len(m.Facts) != 1 {
 					t.Fatalf("%s %v", res.Data, err)
 				}
@@ -303,7 +306,7 @@ func TestProjectWrites(t *testing.T) {
 		}, rows: []string{}, log: []string{}},
 		{name: "refresh", calls: []actionCall{{id: "project.refresh", args: `{"project":"FAKE"}`, summary: "FAKE is loaded again."}},
 			rows: []string{}, log: []string{"read"}},
-		{name: "a refresh that the vendor fails", setup: func(r *rig) { r.failed = []wire.VendorFailure{{Place: "fake/p1", Error: "Plane is down."}} },
+		{name: "a refresh that the vendor fails", setup: func(r *rig) { r.failed = []vendorbook.VendorFailure{{Place: "fake/p1", Error: "Plane is down."}} },
 			calls: []actionCall{{id: "project.refresh", args: `{"project":"FAKE"}`, status: bad, summary: "Plane is down."}}},
 	})
 }

@@ -7,48 +7,54 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/checks/checkstest"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/insights"
 	"github.com/oversire/cli/internal/usage/usagetest"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 type noLog struct{}
 
-func (noLog) Append(wire.ProviderEvent) {}
+func (noLog) Append(vendorbook.ProviderEvent) {}
 
 // session gives a session book with one working session of FAKE-3.
 func session() *sessionbook.Book {
 	book := sessionbook.NewBook("mbp", noLog{}, func() time.Time { return now })
-	key, prompt, state := "FAKE-3", "Fix the hinge of the door", wire.PhaseWorking
+	key, prompt, state := "FAKE-3", "Fix the hinge of the door", sessionbook.PhaseWorking
 	book.Apply(sessionbook.Patch{ID: "claude:s1", Key: &key, Prompt: &prompt, State: &state})
 	return book
 }
 
 // slowTracker does not answer a search. brokenTracker fails it.
-type slowTracker struct{ *providertest.FakeTracker }
+type slowTracker struct{ *adaptertest.FakeTracker }
 
-func (slowTracker) SearchItems(ctx context.Context, _ string, _ []wire.ProjectRef, _ int) ([]provider.Item, error) {
+func (slowTracker) SearchItems(ctx context.Context, _ string, _ []sessionbook.ProjectRef, _ int) ([]source.Item, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
-type brokenTracker struct{ *providertest.FakeTracker }
+type brokenTracker struct{ *adaptertest.FakeTracker }
 
-func (brokenTracker) SearchItems(context.Context, string, []wire.ProjectRef, int) ([]provider.Item, error) {
+func (brokenTracker) SearchItems(context.Context, string, []sessionbook.ProjectRef, int) ([]source.Item, error) {
 	return nil, errors.New("503")
 }
 
 // unloaded has one more door item than the loaded project.
-type unloaded struct{ *providertest.FakeTracker }
+type unloaded struct{ *adaptertest.FakeTracker }
 
-func (u unloaded) SearchItems(ctx context.Context, query string, p []wire.ProjectRef, limit int) ([]provider.Item, error) {
+func (u unloaded) SearchItems(ctx context.Context, query string, p []sessionbook.ProjectRef, limit int) ([]source.Item, error) {
 	found, err := u.FakeTracker.SearchItems(ctx, query, p, limit)
-	return append(found, provider.Item{Key: "FAKE-99", Title: "An old door"}), err
+	return append(found, source.Item{Key: "FAKE-99", Title: "An old door"}), err
 }
 
 func TestSearch(t *testing.T) {
@@ -58,36 +64,36 @@ func TestSearch(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		args    string
-		wrap    func(*providertest.FakeTracker) provider.Provider
-		status  wire.AppCallStatus
+		wrap    func(*adaptertest.FakeTracker) vendorbook.Adapter
+		status  app.AppCallStatus
 		summary string
 		data    string
 	}{
 		{name: "loaded and live hits join", args: `{"query":"door"}`,
-			wrap:    func(f *providertest.FakeTracker) provider.Provider { return unloaded{f} },
+			wrap:    func(f *adaptertest.FakeTracker) vendorbook.Adapter { return unloaded{f} },
 			summary: `6 results for "door".`,
 			data:    `{"items":[{"key":"FAKE-3","status":"In Progress"},{"key":"FAKE-99","title":"An old door"}],` + loaded + `}`},
 		{name: "a slow source", args: `{"query":"door"}`,
-			wrap:    func(f *providertest.FakeTracker) provider.Provider { return slowTracker{f} },
+			wrap:    func(f *adaptertest.FakeTracker) vendorbook.Adapter { return slowTracker{f} },
 			summary: `5 results for "door". No answer in 0 s from: fake-tracker/fake (items).`,
 			data:    `{"slow":[{"group":"items","source":"fake-tracker/fake","reason":"timeout"}],"items":[{"key":"FAKE-3"}]}`},
 		{name: "a failed source", args: `{"query":"door"}`,
-			wrap:    func(f *providertest.FakeTracker) provider.Provider { return brokenTracker{f} },
+			wrap:    func(f *adaptertest.FakeTracker) vendorbook.Adapter { return brokenTracker{f} },
 			summary: `5 results for "door". Failed: fake-tracker/fake (items).`,
 			data:    `{"slow":[{"reason":"error"}]}`},
 		{name: "the limit", args: `{"query":"door","limit":1,"project":"FAKE"}`, summary: `4 results for "door".`,
 			data: `{"items":[{"key":"FAKE-3"}],"prs":[{"title":"Open the door"}]}`},
 		{name: "one result", args: `{"query":"hinge"}`, summary: `1 result for "hinge".`, data: `{"items":[],"prs":[]}`},
-		{name: "an empty query", args: `{"query":" "}`, status: wire.AppCallNotAllowed, summary: "The query is empty."},
+		{name: "an empty query", args: `{"query":" "}`, status: app.AppCallNotAllowed, summary: "The query is empty."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, tc.wrap)
 			r.track("fake/app")
-			host := providertest.NewFakeCodeHost()
+			host := adaptertest.NewFakeCodeHost()
 			// The host has the loaded pull request and one more.
-			var opened []provider.ChangeRequest
+			var opened []code.ChangeRequest
 			for _, title := range []string{"Open the door", "A new door"} {
-				c, err := host.OpenChange(t.Context(), host.RepoRef("fake/app"), provider.ChangeDraft{Title: title, Head: title, Base: "main"})
+				c, err := host.OpenChange(t.Context(), host.RepoRef("fake/app"), code.ChangeDraft{Title: title, Head: title, Base: "main"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -96,14 +102,14 @@ func TestSearch(t *testing.T) {
 			if err := r.docs.PutChanges(t.Context(), "fake/app", opened[:1], nil); err != nil {
 				t.Fatal(err)
 			}
-			if err := r.docs.PutRuns(t.Context(), "fake/app", []wire.CIRun{{ID: "7", DisplayTitle: "Paint the door", Status: "completed", Conclusion: "failure"}}); err != nil {
+			if err := r.docs.PutRuns(t.Context(), "fake/app", []checks.CIRun{{ID: "7", DisplayTitle: "Paint the door", Status: "completed", Conclusion: "failure"}}); err != nil {
 				t.Fatal(err)
 			}
 			wait := time.Minute // the other sources answer, also on a busy machine
 			if tc.name == "a slow source" {
 				wait = 50 * time.Millisecond
 			}
-			r.book.Add(views.NewSearch(r.board, r.docs, repos{providertest.NewFakeCI(), host}, session(), wait).Actions()...)
+			r.book.Add(views.NewSearch(r.board, r.docs, repos{checkstest.NewFakeCI(), host}, session(), wait).Actions()...)
 			res, data := r.call("search.all", tc.args)
 			if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)
@@ -153,44 +159,44 @@ func TestInsights(t *testing.T) {
 			ctx := t.Context()
 			r := newRig(t, nil)
 			r.track("fake/app")
-			run := func(id, name, status, conclusion, at string) wire.CIRun {
-				return wire.CIRun{ID: id, Name: name, Status: status, Conclusion: conclusion, UpdatedAt: at, CreatedAt: at, URL: "https://code.fake/runs/" + id}
+			run := func(id, name, status, conclusion, at string) checks.CIRun {
+				return checks.CIRun{ID: id, Name: name, Status: status, Conclusion: conclusion, UpdatedAt: at, CreatedAt: at, URL: "https://code.fake/runs/" + id}
 			}
-			mine := provider.ChangeRequest{Number: 2, Author: provider.ChangeAuthor{Login: "ann"}, CreatedAt: "2026-10-01T09:00:00Z"}
+			mine := code.ChangeRequest{Number: 2, Author: code.ChangeAuthor{Login: "ann"}, CreatedAt: "2026-10-01T09:00:00Z"}
 			err := errors.Join(
-				r.docs.PutRuns(ctx, "fake/app", []wire.CIRun{
+				r.docs.PutRuns(ctx, "fake/app", []checks.CIRun{
 					run("3", "build", "completed", "failure", "2026-10-03T12:00:00Z"),
 					run("2", "lint", "in_progress", "", tc.now.Format(time.RFC3339)),
 					run("1", "build", "completed", "success", "2026-10-02T12:00:00Z"),
 				}),
-				r.docs.PutChanges(ctx, "fake/app", []provider.ChangeRequest{mine, {Number: 3, IsDraft: true, Author: provider.ChangeAuthor{Login: "ann"}}}, nil),
+				r.docs.PutChanges(ctx, "fake/app", []code.ChangeRequest{mine, {Number: 3, IsDraft: true, Author: code.ChangeAuthor{Login: "ann"}}}, nil),
 			)
 			if err != nil {
 				t.Fatal(err)
 			}
 			log := usagetest.Open(t, func() time.Time { return tc.now })
 			friday := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
-			span := func(id string, from, to time.Duration) wire.AgentSpan {
-				return wire.AgentSpan{ID: id, Start: friday.Add(from), End: friday.Add(to), Machine: "mbp", Harness: "claude",
-					Session: "s1", Kind: wire.SpanModel, Source: wire.SpanTranscript}
+			span := func(id string, from, to time.Duration) usage.AgentSpan {
+				return usage.AgentSpan{ID: id, Start: friday.Add(from), End: friday.Add(to), Machine: "mbp", Harness: "claude",
+					Session: "s1", Kind: usage.SpanModel, Source: usage.SpanTranscript}
 			}
-			_, err = log.Usage().AppendSpans(ctx, []wire.AgentSpan{span("claude:a", 0, time.Hour), span("claude:b", 30*time.Minute, 90*time.Minute)})
+			_, err = log.Usage().AppendSpans(ctx, []usage.AgentSpan{span("claude:a", 0, time.Hour), span("claude:b", 30*time.Minute, 90*time.Minute)})
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = log.Append(ctx, []wire.EventDraft{{ID: "gh-pr:fake/app#1:merged", At: friday, Machine: "mbp", Kind: "pr.merged",
-				ActorType: wire.ActorProvider, Actor: "github", Via: "poll", Payload: json.RawMessage(`{"url":"` + merged + `"}`)}})
+			_, err = log.Append(ctx, []event.Draft{{ID: "gh-pr:fake/app#1:merged", At: friday, Machine: "mbp", Kind: "pr.merged",
+				ActorType: event.ActorProvider, Actor: "github", Via: "poll", Payload: json.RawMessage(`{"url":"` + merged + `"}`)}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			host := providertest.NewFakeCodeHost()
+			host := adaptertest.NewFakeCodeHost()
 			// The query of a search has qualifiers that the fake does not read.
-			found := searched{host, []provider.ChangeRequest{{URL: merged, UpdatedAt: "2026-10-03T12:00:00Z"},
+			found := searched{host, []code.ChangeRequest{{URL: merged, UpdatedAt: "2026-10-03T12:00:00Z"},
 				{URL: "https://code.fake/fake/other/pull/9", UpdatedAt: "2026-10-02T12:00:00Z"}}}
 			board := work.NewBoard(work.Options{Docs: r.docs, Settings: r.settings, Store: r.store, Now: func() time.Time { return tc.now }})
 			r.book.Add(insights.New(board, r.docs, hostRepos{found}, log, session()).Actions()...)
 			res, data := r.call("insights.summary", `{}`)
-			if res.Status != wire.AppCallOK || res.Summary != tc.summary {
+			if res.Status != app.AppCallOK || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %q %s", res.Status, res.Summary, tc.summary, res.Data)
 			}
 			var want any
@@ -205,24 +211,24 @@ func TestInsights(t *testing.T) {
 }
 
 type searched struct {
-	*providertest.FakeCodeHost
-	list []provider.ChangeRequest
+	*adaptertest.FakeCodeHost
+	list []code.ChangeRequest
 }
 
-func (s searched) SearchChanges(context.Context, string, int) ([]provider.ChangeRequest, error) {
+func (s searched) SearchChanges(context.Context, string, int) ([]code.ChangeRequest, error) {
 	return s.list, nil
 }
 
-type hostRepos struct{ host provider.CodeHost }
+type hostRepos struct{ host code.CodeHost }
 
-func (hostRepos) CI(string) (provider.CIProvider, bool)   { return nil, false }
-func (h hostRepos) Host(string) (provider.CodeHost, bool) { return h.host, true }
+func (hostRepos) CI(string) (checks.CIProvider, bool) { return nil, false }
+func (h hostRepos) Host(string) (code.CodeHost, bool) { return h.host, true }
 
 type repos struct {
-	ci   *providertest.FakeCI
-	host *providertest.FakeCodeHost
+	ci   *checkstest.FakeCI
+	host *adaptertest.FakeCodeHost
 }
 
-func (r repos) CI(repo string) (provider.CIProvider, bool) { return r.ci, repo == "fake/app" }
+func (r repos) CI(repo string) (checks.CIProvider, bool) { return r.ci, repo == "fake/app" }
 
-func (r repos) Host(repo string) (provider.CodeHost, bool) { return r.host, repo == "fake/app" }
+func (r repos) Host(repo string) (code.CodeHost, bool) { return r.host, repo == "fake/app" }

@@ -11,36 +11,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // stepped is a linked tracker whose create a test controls.
 type stepped struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	create func(title string) error // nil: no control
 	asked  []string                 // the reads of one item
 }
 
-func (s *stepped) Item(ctx context.Context, i wire.ItemRef) (provider.Item, error) {
+func (s *stepped) Item(ctx context.Context, i sessionbook.ItemRef) (source.Item, error) {
 	s.asked = append(s.asked, "item "+i.ID)
 	return s.FakeTracker.Item(ctx, i)
 }
 
-func (s *stepped) ItemByKey(ctx context.Context, key string) (wire.ItemRef, error) {
+func (s *stepped) ItemByKey(ctx context.Context, key string) (sessionbook.ItemRef, error) {
 	s.asked = append(s.asked, "key "+key)
 	return s.FakeTracker.ItemByKey(ctx, key)
 }
 
-func (s *stepped) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {
+func (s *stepped) Create(ctx context.Context, p sessionbook.ProjectRef, d source.ItemDraft) (sessionbook.ItemRef, error) {
 	if s.create != nil {
 		if err := s.create(d.Title); err != nil {
-			return wire.ItemRef{}, err
+			return sessionbook.ItemRef{}, err
 		}
 	}
 	return s.FakeTracker.Create(ctx, p, d)
@@ -64,7 +66,7 @@ type batchReply struct {
 	Atomic, More, Replayed bool
 	Applied                int
 	Results                []struct{ As, Action, Status, Key, Epic, Error, Note string }
-	status                 wire.AppCallStatus
+	status                 app.AppCallStatus
 	summary                string
 }
 
@@ -106,13 +108,13 @@ func (r *builtinRig) batch(id string, calls []string, more ...string) batchReply
 func (r *builtinRig) done(id string, calls ...string) batchReply {
 	r.t.Helper()
 	out := r.batch(id, calls)
-	if out.status != wire.AppCallOK {
+	if out.status != app.AppCallOK {
 		r.t.Fatalf("batch %s: %s %s", id, out.status, out.summary)
 	}
 	return out
 }
 
-func (r *builtinRig) item(key string) provider.Item {
+func (r *builtinRig) item(key string) source.Item {
 	r.t.Helper()
 	it, err := r.board.Item(key)
 	if err != nil {
@@ -133,7 +135,7 @@ func (r *builtinRig) label(names ...string) {
 		r.t.Fatal(err)
 	}
 	for _, name := range names {
-		if _, err := r.tracker.(provider.LabelManager).CreateLabel(r.t.Context(), s.Summary.Ref, name, "#112233"); err != nil {
+		if _, err := r.tracker.(source.LabelManager).CreateLabel(r.t.Context(), s.Summary.Ref, name, "#112233"); err != nil {
 			r.t.Fatal(err)
 		}
 	}
@@ -201,7 +203,7 @@ func TestBatchEpicPlan(t *testing.T) {
 		t.Errorf("second send wrote %v", rows)
 	}
 	other := r.batch("plan-of-work", calls[:1])
-	if other.status != wire.AppCallNotAllowed || !strings.Contains(other.summary, "other calls") {
+	if other.status != app.AppCallNotAllowed || !strings.Contains(other.summary, "other calls") {
 		t.Errorf("other calls = %s %s", other.status, other.summary)
 	}
 }
@@ -221,7 +223,7 @@ func TestBatchRollsBack(t *testing.T) {
 			calls = append(calls, call("item.edit", `{"key":"@i1","title":"New"}`), c.last)
 			for range 2 { // no receipt stays
 				out := r.batch("one-bad-call", calls)
-				if out.status != wire.AppCallFailed || !strings.Contains(out.summary, c.says) || out.Applied != 0 || out.Replayed {
+				if out.status != app.AppCallFailed || !strings.Contains(out.summary, c.says) || out.Applied != 0 || out.Replayed {
 					t.Fatalf("answer = %s %s %+v", out.status, out.summary, out)
 				}
 				if want := strings.Repeat("undone ", 19) + "failed"; out.states() != want {
@@ -317,7 +319,7 @@ func TestBatchSeesEarlierCalls(t *testing.T) {
 				c.setup(r)
 			}
 			out := r.batch("sees-earlier", c.calls)
-			if c.says == "" && out.status != wire.AppCallOK || c.says != "" && !strings.Contains(out.summary, c.says) {
+			if c.says == "" && out.status != app.AppCallOK || c.says != "" && !strings.Contains(out.summary, c.says) {
 				t.Fatalf("answer = %s %s", out.status, out.summary)
 			}
 			if c.check != nil {
@@ -329,7 +331,7 @@ func TestBatchSeesEarlierCalls(t *testing.T) {
 
 func startLabel(r *rig, name string) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, settings.Agents, func(v map[string]any) error {
 		v["startLabel"] = name
 		return nil
 	})
@@ -352,7 +354,7 @@ func TestBatchNames(t *testing.T) {
 		{"of a call that makes nothing", []string{named("a", "item.start", `{"key":"ABC-1"}`), call("item.start", `{"key":"@a"}`)},
 			"no earlier call makes @a"},
 	} {
-		if out := r.batch("some-names", c.calls); out.status != wire.AppCallNotAllowed || !strings.Contains(out.summary, c.says) {
+		if out := r.batch("some-names", c.calls); out.status != app.AppCallNotAllowed || !strings.Contains(out.summary, c.says) {
 			t.Errorf("%s: %s %s", c.name, out.status, out.summary)
 		}
 	}
@@ -382,7 +384,7 @@ func TestBatchRefuses(t *testing.T) {
 		{"a worktree", []string{call("item.create", `{"project":"ABC","title":"x","worktree":"here"}`)}, "takes no worktree"},
 		{"no calls", nil, "Give 1 to 500 calls"},
 	} {
-		if out := r.batch("is-refused", c.calls); out.status != wire.AppCallNotAllowed || !strings.Contains(out.summary, c.says) {
+		if out := r.batch("is-refused", c.calls); out.status != app.AppCallNotAllowed || !strings.Contains(out.summary, c.says) {
 			t.Errorf("%s: %s %s", c.name, out.status, out.summary)
 		}
 	}
@@ -409,7 +411,7 @@ func TestBatchBinds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newBuiltinRig(t, "ABC")
-			err := r.settings.EditProject(t.Context(), event.Actor{Type: wire.ActorHuman}, "ABC", func(project, _ map[string]any) ([]string, error) {
+			err := r.settings.EditProject(t.Context(), event.Actor{Type: event.ActorHuman}, "ABC", func(project, _ map[string]any) ([]string, error) {
 				project["orcaRoot"] = c.root
 				return []string{"orcaRoot"}, nil
 			})
@@ -417,7 +419,7 @@ func TestBatchBinds(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := r.batch("with-folders", c.calls, c.more)
-			bindings, err := fleet.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device).All()
+			bindings, err := fleet.NewCollection[binding.WorktreeBinding](r.store, binding.CollectionWorktreeBindings, device).All()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -437,16 +439,16 @@ func TestBatchDryRun(t *testing.T) {
 	create := named("a", "item.create", `{"project":"ABC","title":"One"}`)
 	bad := r.batch("try-it-first", []string{create, call("item.setStatus", `{"key":"@a","status":"Nowhere"}`), call("item.start", `{"key":"@a"}`),
 		call("item.start", `{"key":"ABC-9"}`)}, `,"dryRun":true`)
-	if bad.status != wire.AppCallFailed || bad.states() != "ok failed ok failed" || bad.Applied != 0 {
+	if bad.status != app.AppCallFailed || bad.states() != "ok failed ok failed" || bad.Applied != 0 {
 		t.Errorf("errors = %s %q", bad.status, bad.states())
 	}
 	stale := r.batch("try-it-first", []string{create, call("item.edit", `{"key":"@a","title":"New"}`),
 		call("item.edit", `{"key":"@a","title":"Late","revision":1}`)}, `,"dryRun":true`)
-	if stale.status != wire.AppCallFailed || stale.states() != "ok ok failed" {
+	if stale.status != app.AppCallFailed || stale.states() != "ok ok failed" {
 		t.Errorf("an error of the store = %s %q", stale.status, stale.states())
 	}
 	good := r.batch("try-it-first", []string{create}, `,"dryRun":true`)
-	if good.status != wire.AppCallOK || good.summary != "The batch is good. Nothing changed." || good.Replayed {
+	if good.status != app.AppCallOK || good.summary != "The batch is good. Nothing changed." || good.Replayed {
 		t.Errorf("good = %s %s", good.status, good.summary)
 	}
 	if rows := r.changes(); len(rows) != 0 {
@@ -523,7 +525,7 @@ func TestBatchLinked(t *testing.T) {
 		calls := []string{create("a", "new one"), call("item.setStatus", `{"key":"@a","status":"done"}`), create("b", "new bad"),
 			call("item.start", `{"key":"@b"}`), create("c", "new slow"), create("d", "new last")}
 		first := r.batch("for-a-linked-one", calls)
-		if first.Atomic || !first.More || first.Replayed || first.status != wire.AppCallFailed || first.Applied != 3 ||
+		if first.Atomic || !first.More || first.Replayed || first.status != app.AppCallFailed || first.Applied != 3 ||
 			first.states() != "ok ok failed notRun ok notRun" || !strings.Contains(first.summary, "Send the same batch again") {
 			t.Fatalf("first = %s %s %+v", first.status, first.summary, first)
 		}
@@ -549,7 +551,7 @@ func TestBatchLinked(t *testing.T) {
 		if got := r.titles(); got != "map[new last:1 new one:1 new slow:1]" {
 			t.Errorf("items = %s", got)
 		}
-		if other := r.batch("for-a-linked-one", calls[:1]); other.status != wire.AppCallNotAllowed {
+		if other := r.batch("for-a-linked-one", calls[:1]); other.status != app.AppCallNotAllowed {
 			t.Errorf("other calls = %s %s", other.status, other.summary)
 		}
 	})
@@ -562,7 +564,7 @@ func TestBatchLinked(t *testing.T) {
 			return nil
 		}
 		calls := []string{create("a", "new one"), create("b", "new two"), create("c", "new three")}
-		if out := r.batch("stops-in-a-call", calls); out.status != wire.AppCallFailed || out.summary != "the daemon stops" {
+		if out := r.batch("stops-in-a-call", calls); out.status != app.AppCallFailed || out.summary != "the daemon stops" {
 			t.Fatalf("first = %s %s", out.status, out.summary)
 		}
 		r.saved.down.Store(false)

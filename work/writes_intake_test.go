@@ -8,28 +8,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
 // desk is a tracker that notes the intake writes. It takes comments on intake work items and updates, and it can fail.
 type desk struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	got             *[]string
 	comment, triage error
 }
 
-func (d desk) Comment(_ context.Context, i wire.ItemRef, markdown string) error {
+func (d desk) Comment(_ context.Context, i sessionbook.ItemRef, markdown string) error {
 	if d.comment == nil {
 		*d.got = append(*d.got, "comment "+i.ID+" "+markdown)
 	}
 	return d.comment
 }
 
-func (d desk) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem, a provider.IntakeAction) error {
+func (d desk) Triage(ctx context.Context, p sessionbook.ProjectRef, i source.IntakeItem, a source.IntakeAction) error {
 	if d.triage != nil {
 		return d.triage
 	}
@@ -58,11 +60,11 @@ func (d desk) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeIt
 
 // creating is a tracker whose new intake items wait for release.
 type creating struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	calls, release chan struct{}
 }
 
-func (c creating) CreateIntake(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, provider.IntakeItem, error) {
+func (c creating) CreateIntake(ctx context.Context, p sessionbook.ProjectRef, d source.ItemDraft) (sessionbook.ItemRef, source.IntakeItem, error) {
 	c.calls <- struct{}{}
 	<-c.release
 	return c.FakeTracker.CreateIntake(ctx, p, d)
@@ -81,15 +83,15 @@ func pending(t *testing.T, r *rig) []string {
 
 func TestIntakeWrites(t *testing.T) {
 	const (
-		no    = wire.AppCallNotAllowed
-		bad   = wire.AppCallFailed
+		no    = app.AppCallNotAllowed
+		bad   = app.AppCallFailed
 		user  = "fritz@example.com"
 		agent = "claude s1"
 		one   = `"project":"FAKE","id":"FAKE-5"`
 	)
 	var got []string
-	noted := func(comment, triage error) func(*providertest.FakeTracker) provider.Provider {
-		return func(f *providertest.FakeTracker) provider.Provider {
+	noted := func(comment, triage error) func(*adaptertest.FakeTracker) vendorbook.Adapter {
+		return func(f *adaptertest.FakeTracker) vendorbook.Adapter {
 			got = nil
 			return desk{f, &got, comment, triage}
 		}
@@ -118,7 +120,7 @@ func TestIntakeWrites(t *testing.T) {
 	withRoot := func(r *rig) { ready(r, "/w") }
 	startLabel := func(name string) func(*rig) {
 		return func(r *rig) {
-			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
+			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, settings.Agents, func(v map[string]any) error {
 				v["startLabel"] = name
 				return nil
 			})
@@ -144,7 +146,7 @@ func TestIntakeWrites(t *testing.T) {
 			calls: []actionCall{{id: "intake.accept", args: `{` + one + `,"queue":true,"comment":"Go."}`, summary: "Accept FAKE-5: Intake one."}},
 			check: func(t *testing.T, r *rig) {
 				all, _ := r.f.Labels(t.Context(), r.project().Ref)
-				n := slices.IndexFunc(all, func(o provider.StatusOption) bool { return o.Name == "go" })
+				n := slices.IndexFunc(all, func(o source.StatusOption) bool { return o.Name == "go" })
 				if n < 0 {
 					t.Fatalf("no label go: %+v", all)
 				}
@@ -203,7 +205,7 @@ func TestIntakeWrites(t *testing.T) {
 			refuse("intake.edit", `{`+one+`,"priority":"big"}`, "No priority big. Use: Urgent, High, Medium, Low, None."),
 			refuse("intake.create", `{"project":"FAKE","title":"New","priority":"big"}`, "No priority big. Use: Urgent, High, Medium, Low, None."),
 		}, rows: []string{}, log: []string{}, check: reached(all)},
-		{name: "no intake", wrap: func(f *providertest.FakeTracker) provider.Provider { got = nil; return bare{f} }, calls: []actionCall{
+		{name: "no intake", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { got = nil; return bare{f} }, calls: []actionCall{
 			refuse("intake.accept", `{`+one+`}`, "Fake has no intake."),
 			refuse("intake.create", `{"project":"FAKE","title":"New"}`, "Fake has no intake."),
 		}, rows: []string{}, log: []string{}},
@@ -230,7 +232,7 @@ func TestIntakeWrites(t *testing.T) {
 
 	t.Run("a repeat of a create after the caller left", func(t *testing.T) {
 		s := creating{calls: make(chan struct{}, 9), release: make(chan struct{})}
-		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { s.FakeTracker = f; return s })
+		r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { s.FakeTracker = f; return s })
 		const args, ok = `{"project":"FAKE","title":"New"}`, "FAKE-10 is in the intake."
 		ctx, leave := context.WithCancel(t.Context())
 		done := make(chan error, 1)

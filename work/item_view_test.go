@@ -19,16 +19,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	vendorbook "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 var pictureRE = regexp.MustCompile(`\]\((pic-\d+)\)`)
@@ -42,11 +44,11 @@ func picturesOf(markdown string) (out []string) {
 
 // pictured is a tracker with pictures in the Markdown. Its links do not load.
 type pictured struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	base string
 }
 
-func (pictured) Links(context.Context, wire.ItemRef) ([]string, error) {
+func (pictured) Links(context.Context, sessionbook.ItemRef) ([]string, error) {
 	return nil, errors.New("no answer")
 }
 
@@ -60,37 +62,37 @@ func (pictured) AssetIDs(markdown string) []string { return picturesOf(markdown)
 func strict[T any](t *testing.T, r *rig, id, args string) (v T) {
 	t.Helper()
 	res, _ := r.call(id, args)
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		t.Fatalf("%s: %s %s", id, res.Status, res.Summary)
 	}
-	if err := wire.Decode(res.Data, &v); err != nil {
+	if err := app.Decode(res.Data, &v); err != nil {
 		t.Fatalf("%s: %v\n%s", id, err, res.Data)
 	}
 	return v
 }
 
 func TestPageReads(t *testing.T) {
-	r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { return pictured{FakeTracker: f} })
+	r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { return pictured{FakeTracker: f} })
 	ctx := t.Context()
 	projects, err := r.f.Projects(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := projects[0].Ref
-	ref := wire.ItemRef{Project: p, ID: "i3", Key: "FAKE-3"}
-	if _, err := r.f.Attach(ctx, ref, provider.Upload{Name: "a.png", MimeType: "image/png", Data: []byte("x")}); err != nil {
+	ref := sessionbook.ItemRef{Project: p, ID: "i3", Key: "FAKE-3"}
+	if _, err := r.f.Attach(ctx, ref, source.Upload{Name: "a.png", MimeType: "image/png", Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.f.Comment(ctx, ref, "![shot](pic-1)"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.f.Relate(ctx, ref, wire.RelationPatch{Add: []wire.ItemRelation{{Kind: wire.RelBlockedBy,
-		Item: wire.ItemRef{Project: p, ID: "i1", Key: "FAKE-1"}}}}); err != nil {
+	if err := r.f.Relate(ctx, ref, source.RelationPatch{Add: []source.ItemRelation{{Kind: source.RelBlockedBy,
+		Item: sessionbook.ItemRef{Project: p, ID: "i1", Key: "FAKE-1"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.call("item.favorite", `{"key":"FAKE-3"}`)
 
-	view := strict[wire.ItemView](t, r, "item.get", `{"key":"fake-3","full":true}`)
+	view := strict[work.ItemView](t, r, "item.get", `{"key":"fake-3","full":true}`)
 	got, err := json.Marshal([]any{view.Favorite, len(view.Comments), view.Images, view.Notes, view.Relations,
 		view.ParentInfo, len(view.Siblings), view.Attachments[0].URL != ""})
 	if err != nil {
@@ -102,7 +104,7 @@ func TestPageReads(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("view %s\nwant %s", got, want)
 	}
-	if plain := strict[wire.ItemView](t, r, "item.get", `{"key":"FAKE-3"}`); plain.Comments != nil || plain.ParentInfo != nil {
+	if plain := strict[work.ItemView](t, r, "item.get", `{"key":"FAKE-3"}`); plain.Comments != nil || plain.ParentInfo != nil {
 		t.Errorf("without full: %+v", plain)
 	}
 
@@ -116,7 +118,7 @@ func TestPageReads(t *testing.T) {
 		{`{"updatedSince":"` + time.Now().AddDate(1, 0, 0).Format(time.RFC3339) + `"}`, nil},
 	} {
 		var keys []string
-		for _, row := range strict[wire.ItemList](t, r, "item.list", tc.args).Items {
+		for _, row := range strict[work.ItemList](t, r, "item.list", tc.args).Items {
 			keys = append(keys, row.Key)
 			if row.Key == "FAKE-2" && (row.SubTotal != 1 || row.SubDone != 0 || row.StatusID != "todo") {
 				t.Errorf("row %+v", row)
@@ -129,12 +131,12 @@ func TestPageReads(t *testing.T) {
 			t.Errorf("%s: %v", tc.args, keys)
 		}
 	}
-	if res, _ := r.call("item.list", `{"updatedSince":"soon"}`); res.Status != wire.AppCallNotAllowed {
+	if res, _ := r.call("item.list", `{"updatedSince":"soon"}`); res.Status != app.AppCallNotAllowed {
 		t.Errorf("status %s", res.Status)
 	}
 
-	list := strict[wire.ProjectList](t, r, "project.list", `{}`)
-	want2 := []wire.ProjectRow{{Identifier: "FAKE", Name: "Fake project", Account: "fake", Vendor: "fake-tracker",
+	list := strict[work.ProjectList](t, r, "project.list", `{}`)
+	want2 := []work.ProjectRow{{Identifier: "FAKE", Name: "Fake project", Account: "fake", Vendor: "fake-tracker",
 		URL: "https://tracker.fake/FAKE", Open: 2, InProgress: 1}}
 	if !slices.Equal(list.Projects, want2) {
 		t.Errorf("projects %+v", list.Projects)
@@ -149,7 +151,7 @@ func TestItemDraft(t *testing.T) {
 	for _, tc := range []struct {
 		name, args, reply string
 		err               error
-		status            wire.AppCallStatus
+		status            app.AppCallStatus
 		want              string // the data
 		asked             []string
 	}{
@@ -160,10 +162,10 @@ func TestItemDraft(t *testing.T) {
 			reply: "```json\n" + `{"title":"T","fields":{"priority":"high","Size":"XL"}}` + "\n```",
 			want:  `{"title":"T","fields":{"Priority":"High"}}`, asked: []string{"- Priority: Urgent, High, Medium, Low"}},
 		{name: "tidy", args: `{"mode":"tidy","body":"notes"}`, reply: "```\nClean notes.\n```", want: `{"body":"Clean notes."}`, asked: []string{""}},
-		{name: "no engine", args: `{"mode":"tidy","body":"x"}`, err: ai.ErrNotConfigured, status: wire.AppCallNotAllowed},
-		{name: "no title in the reply", args: `{"mode":"draft","title":"x"}`, reply: "{}", status: wire.AppCallNotAllowed},
-		{name: "no note", args: `{"mode":"draft"}`, status: wire.AppCallNotAllowed},
-		{name: "a bad mode", args: `{"mode":"other","title":"x"}`, status: wire.AppCallNotAllowed},
+		{name: "no engine", args: `{"mode":"tidy","body":"x"}`, err: ai.ErrNotConfigured, status: app.AppCallNotAllowed},
+		{name: "no title in the reply", args: `{"mode":"draft","title":"x"}`, reply: "{}", status: app.AppCallNotAllowed},
+		{name: "no note", args: `{"mode":"draft"}`, status: app.AppCallNotAllowed},
+		{name: "a bad mode", args: `{"mode":"other","title":"x"}`, status: app.AppCallNotAllowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			engine.reply, engine.err, engine.got = tc.reply, tc.err, nil
@@ -200,12 +202,12 @@ func TestItemImages(t *testing.T) {
 		io.WriteString(w, png)
 	}))
 	defer assets.Close()
-	r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { return pictured{f, assets.URL} })
+	r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { return pictured{f, assets.URL} })
 	projects, err := r.f.Projects(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := wire.ItemRef{Project: projects[0].Ref, ID: "i3", Key: "FAKE-3"}
+	ref := sessionbook.ItemRef{Project: projects[0].Ref, ID: "i3", Key: "FAKE-3"}
 	for _, id := range []string{"pic-1", "pic-2"} {
 		if err := r.f.Comment(t.Context(), ref, "![shot]("+id+")"); err != nil {
 			t.Fatal(err)
@@ -263,7 +265,7 @@ func many(t *testing.T, r *rig, id string, full bool, keys ...string) (d readDat
 		t.Fatal(err)
 	}
 	res, _ := r.call(id, string(raw))
-	if res.Status != wire.AppCallOK {
+	if res.Status != app.AppCallOK {
 		t.Fatalf("%s: %s %s", id, res.Status, res.Summary)
 	}
 	if err := json.Unmarshal(res.Data, &d); err != nil {
@@ -274,48 +276,48 @@ func many(t *testing.T, r *rig, id string, full bool, keys ...string) (d readDat
 
 // lister gives the details of many items with one call, and counts each call for a detail of an item.
 type lister struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	calls *atomic.Int64
 	text  *string // the comment of each item
 }
 
-func (l lister) Details(_ context.Context, items []wire.ItemRef) (map[string]provider.ItemDetail, error) {
+func (l lister) Details(_ context.Context, items []sessionbook.ItemRef) (map[string]source.ItemDetail, error) {
 	l.calls.Add(1)
-	out := map[string]provider.ItemDetail{}
+	out := map[string]source.ItemDetail{}
 	for _, i := range items {
-		out[i.Key] = provider.ItemDetail{Comments: []provider.Comment{{ID: "c1", Body: *l.text}},
-			Files: []provider.Attachment{{ID: "f1", Name: "a.txt", URL: "https://x.test/a.txt"}}}
+		out[i.Key] = source.ItemDetail{Comments: []source.Comment{{ID: "c1", Body: *l.text}},
+			Files: []source.Attachment{{ID: "f1", Name: "a.txt", URL: "https://x.test/a.txt"}}}
 	}
 	return out, nil
 }
 
-func (l lister) Comments(context.Context, wire.ItemRef) ([]provider.Comment, error) {
+func (l lister) Comments(context.Context, sessionbook.ItemRef) ([]source.Comment, error) {
 	l.calls.Add(1)
 	return nil, nil
 }
 
-func (l lister) Links(context.Context, wire.ItemRef) ([]string, error) {
+func (l lister) Links(context.Context, sessionbook.ItemRef) ([]string, error) {
 	l.calls.Add(1)
 	return nil, nil
 }
 
-func (l lister) Attachments(context.Context, wire.ItemRef) ([]provider.Attachment, error) {
+func (l lister) Attachments(context.Context, sessionbook.ItemRef) ([]source.Attachment, error) {
 	l.calls.Add(1)
 	return nil, nil
 }
 
-func (l lister) AttachmentURL(context.Context, wire.ItemRef, provider.Attachment) (string, error) {
+func (l lister) AttachmentURL(context.Context, sessionbook.ItemRef, source.Attachment) (string, error) {
 	l.calls.Add(1)
 	return "", nil
 }
 
 // counted runs hook in each read of the comments.
 type counted struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	hook *func()
 }
 
-func (c counted) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comment, error) {
+func (c counted) Comments(ctx context.Context, i sessionbook.ItemRef) ([]source.Comment, error) {
 	(*c.hook)()
 	return c.FakeTracker.Comments(ctx, i)
 }
@@ -323,9 +325,9 @@ func (c counted) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comme
 // fill adds items to the fake tracker until the project has total items, and gives their keys.
 func fill(t *testing.T, r *rig, total int) (keys []string) {
 	t.Helper()
-	list := func() []wire.ItemRow { return strict[wire.ItemList](t, r, "item.list", `{"limit":1000}`).Items }
+	list := func() []work.ItemRow { return strict[work.ItemList](t, r, "item.list", `{"limit":1000}`).Items }
 	for n := len(list()); n < total; n++ {
-		if _, err := r.f.Create(t.Context(), r.project().Ref, provider.ItemDraft{Title: "More"}); err != nil {
+		if _, err := r.f.Create(t.Context(), r.project().Ref, source.ItemDraft{Title: "More"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -374,7 +376,7 @@ func TestItemsByKeys(t *testing.T) {
 
 	t.Run("one call for all details", func(t *testing.T) {
 		calls, text := &atomic.Int64{}, "short"
-		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { return lister{f, calls, &text} })
+		r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { return lister{f, calls, &text} })
 		keys := fill(t, r, 50)
 		for _, n := range []int{2, 50} {
 			calls.Store(0)
@@ -393,7 +395,7 @@ func TestItemsByKeys(t *testing.T) {
 
 	t.Run("one call for each item", func(t *testing.T) {
 		hook := func() {}
-		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { return counted{f, &hook} })
+		r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { return counted{f, &hook} })
 		keys := fill(t, r, 25)
 		if d, _ := many(t, r, "item.get", false, keys...); !slices.Equal(d.keys(), keys[:20]) || !slices.Equal(d.More, keys[20:]) {
 			t.Errorf("%v, more %v", d.keys(), d.More)
@@ -428,7 +430,7 @@ func TestItemsByKeys(t *testing.T) {
 			{`{"key":"FAKE-99"}`, "OverSire has no loaded item FAKE-99."},
 		} {
 			for _, id := range []string{"item.get", "item.markdown"} {
-				if res, _ := r.call(id, tc.args); res.Status != wire.AppCallNotAllowed || res.Summary != tc.summary {
+				if res, _ := r.call(id, tc.args); res.Status != app.AppCallNotAllowed || res.Summary != tc.summary {
 					t.Errorf("%s %.40s: %s %s", id, tc.args, res.Status, res.Summary)
 				}
 			}
@@ -448,7 +450,7 @@ func TestPutFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	off := false
-	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp", Contract: wire.DaemonContract} }
+	info := func() notify.DaemonInfo { return notify.DaemonInfo{Machine: "mbp", Contract: fleet.DaemonContract} }
 	log := vendorbook.NewHints(1)
 	srv := webserver.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessionbook.NewBook("mbp", log, nil), nil)
 	srv.Log = slog.New(slog.DiscardHandler)

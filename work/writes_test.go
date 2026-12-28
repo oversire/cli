@@ -14,15 +14,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 )
 
-func (r *rig) refresh(_ context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+func (r *rig) refresh(_ context.Context, vr vendorbook.VendorRefresh) (vendorbook.VendorRefreshAnswer, error) {
 	r.mu.Lock()
 	r.reads = append(r.reads, vr)
 	r.mu.Unlock()
@@ -33,9 +35,9 @@ func (r *rig) refresh(_ context.Context, vr wire.VendorRefresh) (wire.VendorRefr
 		r.note("read")
 	}
 	if r.onRead != nil {
-		return wire.VendorRefreshAnswer{}, r.onRead()
+		return vendorbook.VendorRefreshAnswer{}, r.onRead()
 	}
-	return wire.VendorRefreshAnswer{Done: true, Failed: r.failed}, nil
+	return vendorbook.VendorRefreshAnswer{Done: true, Failed: r.failed}, nil
 }
 
 func (r *rig) note(line string) {
@@ -44,7 +46,7 @@ func (r *rig) note(line string) {
 	r.log = append(r.log, line)
 }
 
-func (r *rig) project() provider.Project {
+func (r *rig) project() source.Project {
 	list, err := r.f.Projects(r.t.Context())
 	if err != nil {
 		r.t.Fatal(err)
@@ -68,7 +70,7 @@ func (r *rig) loadClosed(at time.Time, limit int) {
 	intake, _ := r.f.Intake(ctx, p.Ref)
 	epics, _ := r.f.Epics(ctx, p.Ref)
 	err := r.docs.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Index: index, Intake: intake,
-		Epics: epics, FetchedAt: at, Me: wire.PersonRef{ID: "me", Name: "Me"}, HasPriority: true}, nil)
+		Epics: epics, FetchedAt: at, Me: vendorbook.PersonRef{ID: "me", Name: "Me"}, HasPriority: true}, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -76,8 +78,8 @@ func (r *rig) loadClosed(at time.Time, limit int) {
 }
 
 // item gives the item of the tracker.
-func (r *rig) item(id string) provider.Item {
-	i, err := r.f.Item(r.t.Context(), wire.ItemRef{ID: id})
+func (r *rig) item(id string) source.Item {
+	i, err := r.f.Item(r.t.Context(), sessionbook.ItemRef{ID: id})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -91,24 +93,24 @@ func (r *rig) written() []string {
 	for _, d := range r.rows.got {
 		out = append(out, fmt.Sprintf("%s %s %s: %s", d.Kind, d.Item, d.Actor, d.Summary))
 	}
-	if err := providertest.EventRows(r.rows.got); err != nil {
+	if err := adaptertest.EventRows(r.rows.got); err != nil {
 		r.t.Error(err)
 	}
 	return out
 }
 
 // run is call for an agent, or for a person at a CLI.
-func (r *rig) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	return r.book.Command(ctx, event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+func (r *rig) run(ctx context.Context, id, args, agent string) (app.AppCallResult, error) {
+	return r.book.Command(ctx, event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 }
 
 // flaky is a tracker whose writes of one item fail.
 type flaky struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	id string
 }
 
-func (f flaky) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) error {
+func (f flaky) Update(ctx context.Context, i sessionbook.ItemRef, p source.ItemPatch) error {
 	if i.ID == f.id {
 		return errors.New("timeout")
 	}
@@ -118,26 +120,26 @@ func (f flaky) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) err
 // plain is a tracker with no capability and no capability flag.
 type plain struct{ bare }
 
-func (plain) Flags() []provider.Capability { return nil }
+func (plain) Flags() []vendorbook.Capability { return nil }
 
 // elsewhere finds each key in another account.
-type elsewhere struct{ *providertest.FakeTracker }
+type elsewhere struct{ *adaptertest.FakeTracker }
 
-func (elsewhere) ItemByKey(context.Context, string) (wire.ItemRef, error) {
-	return wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "other"}}, ID: "x", Key: "ZED-1"}, nil
+func (elsewhere) ItemByKey(context.Context, string) (sessionbook.ItemRef, error) {
+	return sessionbook.ItemRef{Project: sessionbook.ProjectRef{Account: vendorbook.AccountID{Provider: "plane", ID: "other"}}, ID: "x", Key: "ZED-1"}, nil
 }
 
 func TestItemWrites(t *testing.T) {
 	ctx := context.Background()
 	const (
-		no    = wire.AppCallNotAllowed
+		no    = app.AppCallNotAllowed
 		agent = "claude s1"
 		user  = "fritz@example.com"
 	)
-	asBare := func(f *providertest.FakeTracker) provider.Provider { return plain{bare{f}} }
+	asBare := func(f *adaptertest.FakeTracker) vendorbook.Adapter { return plain{bare{f}} }
 	// deep adds FAKE-9 below FAKE-3.
 	deep := func(r *rig) {
-		if _, err := r.f.Create(ctx, r.project().Ref, provider.ItemDraft{Title: "Deeper", Parent: "i3"}); err != nil {
+		if _, err := r.f.Create(ctx, r.project().Ref, source.ItemDraft{Title: "Deeper", Parent: "i3"}); err != nil {
 			t.Fatal(err)
 		}
 		r.load(now)
@@ -146,7 +148,7 @@ func TestItemWrites(t *testing.T) {
 	labelled := func(r *rig) {
 		labels, _ := r.f.Labels(ctx, r.project().Ref)
 		_, _ = r.f.CreateLabel(ctx, r.project().Ref, "ui", "#00ff00")
-		_ = r.f.Update(ctx, wire.ItemRef{ID: "i3"}, wire.ItemPatch{Labels: []string{labels[0].ID}})
+		_ = r.f.Update(ctx, sessionbook.ItemRef{ID: "i3"}, source.ItemPatch{Labels: []string{labels[0].ID}})
 	}
 	big := base64.StdEncoding.EncodeToString(make([]byte, 10<<20+1))
 	runWrites(t, []writeCase{
@@ -173,8 +175,8 @@ func TestItemWrites(t *testing.T) {
 			calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, agent: agent, summary: "FAKE-2 is Done."}},
 			rows:  []string{"item.state_changed FAKE-2 " + agent + ": Todo → Done"},
 			log:   []string{"mark i2 done " + agent, "mark i3 - " + agent, "mark i10 - " + agent, "read"}},
-		{name: "one sub-item fails", wrap: func(f *providertest.FakeTracker) provider.Provider { return flaky{f, "i3"} }, setup: deep,
-			calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, status: wire.AppCallFailed,
+		{name: "one sub-item fails", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return flaky{f, "i3"} }, setup: deep,
+			calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, status: app.AppCallFailed,
 				summary: "Could not set 1 of 3 items to Done"}},
 			rows: []string{"item.state_changed FAKE-2 " + user + ": Todo → Done"}, log: []string{"mark i2 done human", "mark i10 - human", "read"}},
 		{name: "the parent closes after the last sub-item with no read between", calls: []actionCall{
@@ -221,8 +223,8 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.update", args: `{"key":"FAKE-3","startDate":"2026-02-30"}`, status: no, summary: "startDate must be a date as YYYY-MM-DD."},
 		}, rows: []string{}, check: func(t *testing.T, r *rig) {
 			i := r.item("i3")
-			rel, _ := r.f.Relations(ctx, wire.ItemRef{ID: "i3"})
-			if i.Title != "New" || i.ParentID != "" || i.Fields[provider.FieldDue] != "2026-10-02" || len(rel) != 1 {
+			rel, _ := r.f.Relations(ctx, sessionbook.ItemRef{ID: "i3"})
+			if i.Title != "New" || i.ParentID != "" || i.Fields[source.FieldDue] != "2026-10-02" || len(rel) != 1 {
 				t.Errorf("item: %+v %v", i, rel)
 			}
 		}},
@@ -259,7 +261,7 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.closeSubItems", args: `{"key":"FAKE-2","keys":["fake-3"]}`, summary: "1 sub-item of FAKE-2 closed."},
 			{id: "item.closeSubItems", args: `{"key":"FAKE-2"}`, status: no, summary: "FAKE-2 has no open sub-items to close."},
 		}, rows: []string{}, log: []string{"mark i3 - human", "read"}, check: func(t *testing.T, r *rig) {
-			list, _ := r.f.Comments(ctx, wire.ItemRef{ID: "i3"})
+			list, _ := r.f.Comments(ctx, sessionbook.ItemRef{ID: "i3"})
 			if r.item("i3").StatusOptionID != "done" || list[len(list)-1].Body != "OverSire closed this sub-item with its parent FAKE-2." {
 				t.Errorf("sub-item: %+v", list)
 			}
@@ -271,11 +273,11 @@ func TestItemWrites(t *testing.T) {
 				summary: "No relation kind after. Use: blockedBy, blocks, relatesTo, duplicate."},
 			{id: "item.relate", args: `{"key":"FAKE-2","kind":"blocks","other":"FAKE-99"}`, status: no, summary: "Fake has no item FAKE-99."},
 		}, rows: []string{}, check: func(t *testing.T, r *rig) {
-			if rel, _ := r.f.Relations(ctx, wire.ItemRef{ID: "i2"}); len(rel) != 0 {
+			if rel, _ := r.f.Relations(ctx, sessionbook.ItemRef{ID: "i2"}); len(rel) != 0 {
 				t.Errorf("relations: %v", rel)
 			}
 		}},
-		{name: "relate over two accounts", wrap: func(f *providertest.FakeTracker) provider.Provider { return elsewhere{f} },
+		{name: "relate over two accounts", wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return elsewhere{f} },
 			calls: []actionCall{{id: "item.relate", args: `{"key":"FAKE-2","kind":"blocks","other":"ZED-1"}`, status: no,
 				summary: "Relations work only inside one tracker workspace. FAKE-2 is in fake-tracker:fake, ZED-1 is in plane:other."}}},
 		{name: "link", calls: []actionCall{
@@ -314,7 +316,7 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.markRead", args: `{"key":"FAKE-3"}`, agent: agent, status: no, summary: "An agent cannot run item.markRead. Ask the user to run it."},
 			{id: "item.markRead", args: `{"key":"FAKE-3"}`, summary: "FAKE-3 is read."},
 		}, rows: []string{}, check: func(t *testing.T, r *rig) {
-			m, ok, err := fleet.NewCollection[wire.ReadMark](r.store, wire.CollectionReadMarks, device).Get("FAKE-3")
+			m, ok, err := fleet.NewCollection[work.ReadMark](r.store, work.CollectionReadMarks, device).Get("FAKE-3")
 			if !ok || err != nil || m.ReadAt == nil {
 				t.Errorf("mark: %+v %v", m, err)
 			}
@@ -324,14 +326,14 @@ func TestItemWrites(t *testing.T) {
 
 type actionCall struct {
 	id, args, agent string
-	status          wire.AppCallStatus // empty: ok
+	status          app.AppCallStatus // empty: ok
 	summary         string
 }
 
 // writeCase is one row of a table of writes: the calls, then the rows, the marks and reads, and a check.
 type writeCase struct {
 	name  string
-	wrap  func(*providertest.FakeTracker) provider.Provider
+	wrap  func(*adaptertest.FakeTracker) vendorbook.Adapter
 	setup func(*rig)
 	calls []actionCall
 	rows  []string // nil: not checked
@@ -368,13 +370,13 @@ func runWrites(t *testing.T, cases []writeCase) {
 
 // held is a tracker whose comments wait for release, and fail when fail is set.
 type held struct {
-	*providertest.FakeTracker
+	*adaptertest.FakeTracker
 	calls   chan struct{}
 	release chan struct{}
 	fail    *bool
 }
 
-func (h held) Comment(ctx context.Context, i wire.ItemRef, markdown string) error {
+func (h held) Comment(ctx context.Context, i sessionbook.ItemRef, markdown string) error {
 	h.calls <- struct{}{}
 	<-h.release
 	if *h.fail {
@@ -403,7 +405,7 @@ func TestFinish(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := held{calls: make(chan struct{}, 9), release: make(chan struct{}), fail: &tc.fail}
-			r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { h.FakeTracker = f; return h })
+			r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { h.FakeTracker = f; return h })
 			var got []string
 			answer := func(agent string) chan string {
 				out := make(chan string, 1)
@@ -455,7 +457,7 @@ func TestFinish(t *testing.T) {
 				}
 			}
 			// The writes of a caller that left end before the rig closes.
-			list, _ := r.f.Comments(t.Context(), wire.ItemRef{ID: "i3"})
+			list, _ := r.f.Comments(t.Context(), sessionbook.ItemRef{ID: "i3"})
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("answers: %q", got)
 			}
@@ -486,8 +488,8 @@ func TestFinish(t *testing.T) {
 }
 
 func TestShow(t *testing.T) {
-	made := provider.Item{ID: "i50", Key: "FAKE-50", Title: "Made", StatusOptionID: "todo", Fields: map[string]string{}}
-	epic := provider.Epic{ID: "e50", Title: "Made epic"}
+	made := source.Item{ID: "i50", Key: "FAKE-50", Title: "Made", StatusOptionID: "todo", Fields: map[string]string{}}
+	epic := source.Epic{ID: "e50", Title: "Made epic"}
 	get := func(r *rig) string {
 		res, _ := r.call("item.get", `{"key":"FAKE-50"}`)
 		return res.Summary
@@ -504,14 +506,14 @@ func TestShow(t *testing.T) {
 		{"a read that does not have it keeps it", func() { r.load(now.Add(time.Minute)) }, func() string { return get(r) }, "FAKE-50: Made"},
 		{"a write shows on it", func() {
 			r.at = now.Add(2 * time.Minute)
-			r.board.Show(p, "i50", func(i *provider.Item) { i.Title = "New" })
+			r.board.Show(p, "i50", func(i *source.Item) { i.Title = "New" })
 		},
 			func() string { return get(r) }, "FAKE-50: New"},
 		{"a read 5 minutes later drops it", func() { r.load(now.Add(6 * time.Minute)) }, func() string { return get(r) },
 			"OverSire has no loaded item FAKE-50."},
 		{"a write shows before its read", func() {
 			r.at = now.Add(10 * time.Minute)
-			r.board.Show(p, "i3", func(i *provider.Item) { i.Title = "Shown" })
+			r.board.Show(p, "i3", func(i *source.Item) { i.Title = "Shown" })
 			r.load(now.Add(9 * time.Minute))
 		}, func() string { i, _ := r.board.Item("FAKE-3"); return i.Item.Title }, "Shown"},
 		{"a later read wins", func() { r.load(now.Add(11 * time.Minute)) },

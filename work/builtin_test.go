@@ -15,35 +15,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/poll"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/internal/usage"
-
-	corestore "github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/internal/flow/poll"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage"
 	vendorbook "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // linkedDesk gives the fake tracker for each account that is not the built-in one.
 type linkedDesk struct {
 	*vendorbook.Desk
-	linked provider.Provider
+	linked vendorbook.Adapter
 }
 
-func (d linkedDesk) Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error) {
+func (d linkedDesk) Provider(ctx context.Context, id vendorbook.AccountID) (vendorbook.Adapter, error) {
 	if id == builtintest.Account {
 		return d.Desk.Provider(ctx, id)
 	}
@@ -90,7 +88,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 
-	linked := providertest.NewFakeTracker()
+	linked := adaptertest.NewFakeTracker()
 	saved := &receipts{Store: tracker.New(db, log, dir, time.Now)}
 	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked, receipts: saved}, tracker: adapter, events: rows,
 		saved: saved, linked: &stepped{FakeTracker: linked}}
@@ -101,14 +99,14 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	projects, err := adapter.Projects(ctx)
 	must(err)
 	plan := poll.Plan{TrackerEvery: 30 * time.Minute, ItemLimit: 100}
-	var refs []wire.ProjectRef
+	var refs []sessionbook.ProjectRef
 	for _, p := range projects {
 		plan.Projects, refs = append(plan.Projects, poll.Project{Project: p}), append(refs, p.Ref)
 	}
 	cursors := vendorbook.OpenCursors(ctx, db)
 	poller := poll.NewPoller(poll.PollerConfig{Registry: registry, Accounts: accounts.List, Desk: desk, Plan: func() poll.Plan { return plan },
 		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
-	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+	refresh := func(ctx context.Context, vr vendorbook.VendorRefresh) (vendorbook.VendorRefreshAnswer, error) {
 		vr.Wait = 30
 		r.mu.Lock()
 		r.reads = append(r.reads, vr)
@@ -134,7 +132,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	})
 	// The poller starts in its goroutine.
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
-		answer, err := refresh(ctx, wire.VendorRefresh{Projects: refs})
+		answer, err := refresh(ctx, vendorbook.VendorRefresh{Projects: refs})
 		if err == nil && answer.Done && len(answer.Failed) == 0 {
 			return r
 		}
@@ -148,7 +146,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 func (r *builtinRig) do(agent, id, args string) map[string]any {
 	r.t.Helper()
 	res, err := r.run(r.t.Context(), id, args, agent)
-	if err != nil || res.Status != wire.AppCallOK {
+	if err != nil || res.Status != app.AppCallOK {
 		r.t.Fatalf("%s %s: %s %s %v", id, args, res.Status, res.Summary, err)
 	}
 	var data map[string]any
@@ -161,10 +159,10 @@ func (r *builtinRig) do(agent, id, args string) map[string]any {
 }
 
 // view gives item.get with the full data.
-func (r *builtinRig) view(key string) wire.ItemView {
+func (r *builtinRig) view(key string) work.ItemView {
 	r.t.Helper()
 	raw, err := json.Marshal(r.do("", "item.get", fmt.Sprintf(`{"key":%q,"full":true}`, key)))
-	var v wire.ItemView
+	var v work.ItemView
 	if err == nil {
 		err = json.Unmarshal(raw, &v)
 	}
@@ -294,7 +292,7 @@ func acrossRig(t *testing.T) *builtinRig {
 func (r *builtinRig) read(id, args string) string {
 	r.t.Helper()
 	res, err := r.run(r.t.Context(), id, args, "")
-	if err != nil || res.Status != wire.AppCallOK {
+	if err != nil || res.Status != app.AppCallOK {
 		r.t.Fatalf("%s %s: %s %s %v", id, args, res.Status, res.Summary, err)
 	}
 	return string(res.Data)
@@ -487,9 +485,9 @@ func TestLinkedBlockerStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	away := wire.ItemRef{ID: "gone", Key: "FAKE-99", Project: r.project().Ref}
-	if err := r.tracker.(provider.RelationManager).Relate(t.Context(), item.Ref(),
-		wire.RelationPatch{Add: []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: away}}}); err != nil {
+	away := sessionbook.ItemRef{ID: "gone", Key: "FAKE-99", Project: r.project().Ref}
+	if err := r.tracker.(source.RelationManager).Relate(t.Context(), item.Ref(),
+		source.RelationPatch{Add: []source.ItemRelation{{Kind: source.RelBlockedBy, Item: away}}}); err != nil {
 		t.Fatal(err)
 	}
 	// The relation came with no write of the board, so a new list of relations reads it.
@@ -501,7 +499,7 @@ func TestLinkedBlockerStates(t *testing.T) {
 
 func TestAttachFiles(t *testing.T) {
 	r := newBuiltinRig(t, "ABC")
-	keeper := r.tracker.(provider.BytesKeeper)
+	keeper := r.tracker.(source.BytesKeeper)
 	put := func(content string) string {
 		t.Helper()
 		sha := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
@@ -535,7 +533,7 @@ func TestAttachFiles(t *testing.T) {
 		{`{"key":"ABC-1","name":"a","data":"aGk=","files":` + files(one) + `}`, "Give name and data, or files, not both."},
 		{`{"key":"ABC-1"}`, "Give the file name."},
 	} {
-		if res, _ := r.call("item.attach", tc.args); res.Status != wire.AppCallNotAllowed || res.Summary != tc.summary {
+		if res, _ := r.call("item.attach", tc.args); res.Status != app.AppCallNotAllowed || res.Summary != tc.summary {
 			t.Errorf("%s: %s %s", tc.args, res.Status, res.Summary)
 		}
 	}
@@ -553,7 +551,7 @@ func TestAttachFiles(t *testing.T) {
 	}
 	r.do("", "item.attach", `{"key":"FAKE-1","files":`+files(two)+`}`)
 	item := r.item("FAKE-1")
-	sent, err := r.f.Attachments(t.Context(), wire.ItemRef{ID: item.ID})
+	sent, err := r.f.Attachments(t.Context(), sessionbook.ItemRef{ID: item.ID})
 	if err != nil || len(sent) != 1 || sent[0].Name != "f0.txt" || sent[0].Size != len("two") {
 		t.Errorf("sent %+v, %v", sent, err)
 	}
@@ -566,7 +564,7 @@ func TestBuiltinSubItems(t *testing.T) {
 	r.do("", "item.create", `{"project":"ABC","title":"One","parent":"ABC-1"}`)
 	r.do("", "item.create", `{"project":"ABC","title":"Two","parent":"ABC-2"}`)
 	r.do("", "epic.create", `{"project":"ABC","title":"Big work"}`)
-	all := func(what string, want func(wire.ItemView) bool) {
+	all := func(what string, want func(work.ItemView) bool) {
 		t.Helper()
 		for _, key := range []string{"ABC-2", "ABC-3"} {
 			if v := r.view(key); !want(v) {
@@ -576,19 +574,19 @@ func TestBuiltinSubItems(t *testing.T) {
 	}
 
 	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-2","ABC-3"]}`)
-	all("add", func(v wire.ItemView) bool { return v.Epic != "" })
+	all("add", func(v work.ItemView) bool { return v.Epic != "" })
 	r.do("", "item.setStatus", `{"key":"ABC-1","status":"done","subItems":true}`)
-	all("status", func(v wire.ItemView) bool { return v.Status == "Done" })
+	all("status", func(v work.ItemView) bool { return v.Status == "Done" })
 	r.do("", "item.setStatus", `{"key":"ABC-1","status":"todo","subItems":false}`)
 	r.do("", "item.setStatus", `{"key":"ABC-2","status":"todo"}`)
 	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
 	r.done("close-and-move", call("item.setStatus", `{"key":"ABC-1","status":"done","subItems":true}`),
 		call("epic.removeItems", `{"project":"ABC","keys":["ABC-2","ABC-3"]}`))
-	all("batch", func(v wire.ItemView) bool { return v.Status == "Done" && v.Epic == "" })
+	all("batch", func(v work.ItemView) bool { return v.Status == "Done" && v.Epic == "" })
 	r.do("", "item.setStatus", `{"key":"ABC-2","status":"todo"}`)
 	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
 	r.do("", "item.closeSubItems", `{"key":"ABC-1"}`)
-	all("close", func(v wire.ItemView) bool { return v.Status == "Done" && len(v.Comments) == 1 })
+	all("close", func(v work.ItemView) bool { return v.Status == "Done" && len(v.Comments) == 1 })
 }
 
 // oldRig has a built-in project with 400 closed items. The first items are older than all that the board loads: ABC-1
@@ -614,12 +612,12 @@ func oldRig(t *testing.T) *builtinRig {
 	}
 	project := open.Project.Summary.Ref
 	statuses, err := r.tracker.Statuses(t.Context(), project)
-	done := slices.IndexFunc(statuses, func(o provider.StatusOption) bool { return o.Name == "Done" })
+	done := slices.IndexFunc(statuses, func(o source.StatusOption) bool { return o.Name == "Done" })
 	if err != nil || done < 0 {
 		t.Fatal(statuses, err)
 	}
 	for n := range 400 {
-		if _, err := r.tracker.Create(t.Context(), project, provider.ItemDraft{Title: fmt.Sprintf("Closed %d", n),
+		if _, err := r.tracker.Create(t.Context(), project, source.ItemDraft{Title: fmt.Sprintf("Closed %d", n),
 			Status: statuses[done].ID}); err != nil {
 			t.Fatal(err)
 		}
@@ -669,13 +667,13 @@ func TestOldBuiltinItem(t *testing.T) {
 	r.has("item.history", `{"key":"ABC-3"}`, `"itemKey":"ABC-3"`)
 	r.has("item.markdown", `{"keys":["ABC-1","ABC-3","ABC-999"]}`, `"missing":["ABC-999"]`, "Old parent", "Old sibling")
 	ups := work.NewCatchUps(r.board, work.CatchUpDeps{
-		Rows:      func(context.Context, wire.EventQuery) (wire.EventPage, error) { return wire.EventPage{}, nil },
-		NotPushed: func(context.Context) []wire.NotPushed { return nil },
-		Status:    func(string) *wire.CatchStatus { return nil },
+		Rows:      func(context.Context, event.EventQuery) (event.EventPage, error) { return event.EventPage{}, nil },
+		NotPushed: func(context.Context) []work.NotPushed { return nil },
+		Status:    func(string) *work.CatchStatus { return nil },
 		AI:        &fakeAI{},
-		Outputs:   ai.NewOutputs(fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), time.Now),
+		Outputs:   ai.NewOutputs(fleet.NewCollection[ai.AIOutput](r.store, "ai-outputs", device), time.Now),
 	})
-	if up, err := ups.CatchUp(t.Context(), "abc-1"); err != nil || len(up.Board) < 2 || !slices.ContainsFunc(up.Board, func(row wire.CatchRow) bool { return row.Title == "Old child" }) {
+	if up, err := ups.CatchUp(t.Context(), "abc-1"); err != nil || len(up.Board) < 2 || !slices.ContainsFunc(up.Board, func(row work.CatchRow) bool { return row.Title == "Old child" }) {
 		t.Errorf("the catch-up of ABC-1 = %+v %v", up.Board, err)
 	}
 
@@ -715,7 +713,7 @@ func TestOldBuiltinItem(t *testing.T) {
 	out := r.batch("old-items", []string{call("item.setStatus", `{"key":"ABC-2","status":"done"}`),
 		call("item.setStatus", `{"key":"ABC-1","status":"todo"}`), call("item.setStatus", `{"key":"ABC-3","status":"todo"}`),
 		call("item.setStatus", `{"key":"ABC-1","status":"done"}`)})
-	if out.status == wire.AppCallOK || !strings.Contains(fmt.Sprint(out), "ABC-1 has 1 open sub-item") {
+	if out.status == app.AppCallOK || !strings.Contains(fmt.Sprint(out), "ABC-1 has 1 open sub-item") {
 		t.Errorf("the batch = %+v", out)
 	}
 }
@@ -753,7 +751,7 @@ func TestOldLinkedItemReads(t *testing.T) {
 
 	// An item that is new since the read is not in the index.
 	load()
-	made, err := r.f.Create(t.Context(), r.project().Ref, provider.ItemDraft{Title: "New", Status: "done"})
+	made, err := r.f.Create(t.Context(), r.project().Ref, source.ItemDraft{Title: "New", Status: "done"})
 	if err != nil {
 		t.Fatal(err)
 	}

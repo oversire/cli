@@ -14,20 +14,19 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // journey builds event rows. ago is the time before the clock of the board.
 type journey struct {
 	now  time.Time
-	rows []wire.Event
+	rows []event.Record
 }
 
-func (j *journey) add(ago time.Duration, kind, item string, actor wire.ActorType, summary, payload string) *wire.Event {
+func (j *journey) add(ago time.Duration, kind, item string, actor event.ActorType, summary, payload string) *event.Record {
 	n := len(j.rows) + 1
-	j.rows = append(j.rows, wire.Event{Seq: int64(n), EventDraft: wire.EventDraft{ID: "s" + strconv.Itoa(n), At: j.now.Add(-ago),
+	j.rows = append(j.rows, event.Record{Seq: int64(n), EventDraft: event.Draft{ID: "s" + strconv.Itoa(n), At: j.now.Add(-ago),
 		Kind: kind, Item: item, ActorType: actor, Actor: "who", Session: "ses", Summary: summary, Payload: json.RawMessage(payload)}})
 	return &j.rows[n-1]
 }
@@ -35,12 +34,12 @@ func (j *journey) add(ago time.Duration, kind, item string, actor wire.ActorType
 type fakeAI struct {
 	reply string
 	err   error
-	got   []wire.AITask
+	got   []ai.AITask
 }
 
-func (f *fakeAI) Run(_ context.Context, t wire.AITask) (wire.AIResult, error) {
+func (f *fakeAI) Run(_ context.Context, t ai.AITask) (ai.AIResult, error) {
 	f.got = append(f.got, t)
-	return wire.AIResult{Text: f.reply}, f.err
+	return ai.AIResult{Text: f.reply}, f.err
 }
 
 type catchRig struct {
@@ -48,7 +47,7 @@ type catchRig struct {
 	ups       *work.CatchUps
 	journey   journey
 	ai        fakeAI
-	notPushed []wire.NotPushed
+	notPushed []work.NotPushed
 }
 
 // newCatchRig gives FAKE-2 the sub-items FAKE-3 (open), FAKE-20 and FAKE-21 (both closed).
@@ -59,24 +58,24 @@ func newCatchRig(t *testing.T) *catchRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, i := range []provider.Item{{ID: "i20", Key: "FAKE-20", Title: "Events table"}, {ID: "i21", Key: "FAKE-21", Title: "Docs"}} {
+	for _, i := range []source.Item{{ID: "i20", Key: "FAKE-20", Title: "Events table"}, {ID: "i21", Key: "FAKE-21", Title: "Docs"}} {
 		i.ParentID, i.StatusOptionID = "i2", "done"
 		r.board.ShowItem(projects[0].Ref, i)
 	}
 	r.journey.now = r.at
 	r.ups = work.NewCatchUps(r.board, work.CatchUpDeps{
-		Rows: func(_ context.Context, q wire.EventQuery) (wire.EventPage, error) {
-			return wire.EventPage{Events: r.journey.rows}, nil
+		Rows: func(_ context.Context, q event.EventQuery) (event.EventPage, error) {
+			return event.EventPage{Events: r.journey.rows}, nil
 		},
-		NotPushed: func(context.Context) []wire.NotPushed { return r.notPushed },
-		Status:    func(string) *wire.CatchStatus { return nil },
+		NotPushed: func(context.Context) []work.NotPushed { return r.notPushed },
+		Status:    func(string) *work.CatchStatus { return nil },
 		AI:        &r.ai,
-		Outputs:   ai.NewOutputs(fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), func() time.Time { return r.at }),
+		Outputs:   ai.NewOutputs(fleet.NewCollection[ai.AIOutput](r.store, "ai-outputs", device), func() time.Time { return r.at }),
 	})
 	return r
 }
 
-func (r *catchRig) get() wire.CatchUp {
+func (r *catchRig) get() work.CatchUp {
 	r.t.Helper()
 	got, err := r.ups.CatchUp(r.t.Context(), "fake-2")
 	if err != nil {
@@ -90,7 +89,7 @@ func (r *catchRig) look(ago time.Duration) {
 	r.t.Helper()
 	at := r.at
 	r.at = at.Add(-ago)
-	if err := r.ups.Seen(r.t.Context(), "FAKE-2", event.Actor{Type: wire.ActorHuman, Via: "web"}); err != nil {
+	if err := r.ups.Seen(r.t.Context(), "FAKE-2", event.Actor{Type: event.ActorHuman, Via: "web"}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.at = at
@@ -100,49 +99,49 @@ const hour = time.Hour
 
 // shipped: FAKE-3 merged and released, FAKE-20 waits for review round 2 after your look, then CI failed and passed.
 func shipped(j *journey) {
-	j.add(100*hour, "review.approved", "FAKE-3", wire.ActorHuman, "Approved 3", `{"kind":"code"}`)
-	j.add(99*hour, "pr.merged", "FAKE-3", wire.ActorProvider, "cli#88 merged", `{}`)
-	j.add(98*hour, "release.published", "FAKE-2", wire.ActorProvider, "v0.14.0", `{"tag":"v0.14.0","items":["fake-3"]}`)
-	j.add(30*hour, "question.answered", "FAKE-20", wire.ActorHuman, "SQLite", `{"question":"One store."}`)
-	j.add(29*hour, "review.ready", "FAKE-20", wire.ActorAgent, "Review of 20 is ready", `{"kind":"code","round":1}`)
-	j.add(28*hour, "review.submitted", "FAKE-20", wire.ActorHuman, "Keep the comments in SQLite.", `{"kind":"code"}`)
+	j.add(100*hour, "review.approved", "FAKE-3", event.ActorHuman, "Approved 3", `{"kind":"code"}`)
+	j.add(99*hour, "pr.merged", "FAKE-3", event.ActorProvider, "cli#88 merged", `{}`)
+	j.add(98*hour, "release.published", "FAKE-2", event.ActorProvider, "v0.14.0", `{"tag":"v0.14.0","items":["fake-3"]}`)
+	j.add(30*hour, "question.answered", "FAKE-20", event.ActorHuman, "SQLite", `{"question":"One store."}`)
+	j.add(29*hour, "review.ready", "FAKE-20", event.ActorAgent, "Review of 20 is ready", `{"kind":"code","round":1}`)
+	j.add(28*hour, "review.submitted", "FAKE-20", event.ActorHuman, "Keep the comments in SQLite.", `{"kind":"code"}`)
 	// Your last look is here.
-	j.add(10*hour, "git.commit", "FAKE-20", wire.ActorAgent, "Keep the comments", `{}`)
-	j.add(9*hour, "ci.completed", "FAKE-20", wire.ActorProvider, "cli test #1 failed: TestMerge", `{"conclusion":"failure","failed":[{}]}`)
-	j.add(8*hour, "git.commit", "FAKE-20", wire.ActorAgent, "Fix the merge", `{}`)
-	j.add(7*hour, "ci.completed", "FAKE-20", wire.ActorProvider, "cli test #2 passed", `{"conclusion":"success"}`)
-	j.add(6*hour, "review.ready", "FAKE-20", wire.ActorAgent, "Review of 20 is ready, round 2", `{"kind":"code","round":2}`)
-	j.add(5*hour, "release.published", "FAKE-2", wire.ActorProvider, "cli v0.9.2", `{"tag":"cli v0.9.2","items":["FAKE-20"]}`)
+	j.add(10*hour, "git.commit", "FAKE-20", event.ActorAgent, "Keep the comments", `{}`)
+	j.add(9*hour, "ci.completed", "FAKE-20", event.ActorProvider, "cli test #1 failed: TestMerge", `{"conclusion":"failure","failed":[{}]}`)
+	j.add(8*hour, "git.commit", "FAKE-20", event.ActorAgent, "Fix the merge", `{}`)
+	j.add(7*hour, "ci.completed", "FAKE-20", event.ActorProvider, "cli test #2 passed", `{"conclusion":"success"}`)
+	j.add(6*hour, "review.ready", "FAKE-20", event.ActorAgent, "Review of 20 is ready, round 2", `{"kind":"code","round":2}`)
+	j.add(5*hour, "release.published", "FAKE-2", event.ActorProvider, "cli v0.9.2", `{"tag":"cli v0.9.2","items":["FAKE-20"]}`)
 }
 
 func TestCatchUp(t *testing.T) {
 	works := func(j *journey) {
-		j.add(2*hour, "review.submitted", "FAKE-20", wire.ActorHuman, "Rename the table.", `{}`)
-		j.add(hour, "turn.started", "FAKE-20", wire.ActorAgent, "Turn 6", `{"turn":6}`)
+		j.add(2*hour, "review.submitted", "FAKE-20", event.ActorHuman, "Rename the table.", `{}`)
+		j.add(hour, "turn.started", "FAKE-20", event.ActorAgent, "Turn 6", `{"turn":6}`)
 	}
 	for _, tc := range []struct {
 		name      string
 		rows      func(*journey)
 		look      time.Duration // 0: no look
-		notPushed []wire.NotPushed
+		notPushed []work.NotPushed
 		now       string // mark, key, action and text
 		board     []string
 		pending   []string
-		lines     []wire.CatchMark
-		counts    wire.CatchCounts
+		lines     []work.CatchMark
+		counts    work.CatchCounts
 		folded    bool
 		words     string
 		decided   []string
 	}{
 		{name: "your review waits", rows: shipped, look: 20 * hour,
-			notPushed: []wire.NotPushed{{Repo: "cli", Base: "main", Ahead: 2, Items: []string{"fake-20"}},
+			notPushed: []work.NotPushed{{Repo: "cli", Base: "main", Ahead: 2, Items: []string{"fake-20"}},
 				{Repo: "docs", Base: "main", Ahead: 4}},
 			now: "yours FAKE-20 reviewCode Your turn: 20: code review round 2 · not merged",
 			board: []string{"FAKE-20 yours code review round 2 · not merged [cli v0.9.2]", "FAKE-21 merged done []",
 				"FAKE-3 merged merged Sun [v0.14.0]"},
 			pending: []string{"review Review 20, code review round 2.", "notPushed Not pushed: cli main +2"},
-			lines:   []wire.CatchMark{wire.CatchFailed, wire.CatchYours, wire.CatchRelease},
-			counts:  wire.CatchCounts{Commits: 2, CIFails: 1, CIFixed: 1, Releases: 1},
+			lines:   []work.CatchMark{work.CatchFailed, work.CatchYours, work.CatchRelease},
+			counts:  work.CatchCounts{Commits: 2, CIFails: 1, CIFixed: 1, Releases: 1},
 			words:   "Keep the comments in SQLite.", decided: []string{"Approved 3", "SQLite"}},
 		{name: "an agent works and nothing is new", rows: works, look: time.Minute,
 			now:    "works FAKE-20  Agent works on 20 · turn 6",
@@ -150,14 +149,14 @@ func TestCatchUp(t *testing.T) {
 			folded: true, words: "Rename the table."},
 		{name: "a question and no look", look: 0,
 			rows: func(j *journey) {
-				j.add(hour, "wait.started", "FAKE-3", wire.ActorAgent, "Which port?", `{"reason":"question"}`)
+				j.add(hour, "wait.started", "FAKE-3", event.ActorAgent, "Which port?", `{"reason":"question"}`)
 			},
 			now:     "yours FAKE-3 answer Your turn: 3: waits for your question",
 			board:   []string{"FAKE-20 merged done []", "FAKE-21 merged done []", "FAKE-3 yours waits for your question []"},
 			pending: []string{"question Answer 3: waits for your question."}},
 		{name: "a failed CI", look: 0,
 			rows: func(j *journey) {
-				j.add(hour, "ci.completed", "", wire.ActorProvider, "cli test #1 failed: TestMerge", `{"conclusion":"failure","failed":[{}]}`)
+				j.add(hour, "ci.completed", "", event.ActorProvider, "cli test #1 failed: TestMerge", `{"conclusion":"failure","failed":[{}]}`)
 			},
 			now:   "failed FAKE-2  FAKE-2: CI failed: TestMerge",
 			board: []string{"FAKE-20 merged done []", "FAKE-21 merged done []", "FAKE-3 todo no events []"}},
@@ -171,7 +170,7 @@ func TestCatchUp(t *testing.T) {
 			tc.rows(&r.journey)
 			got := r.get()
 			var board, pending, decided []string
-			var lines []wire.CatchMark
+			var lines []work.CatchMark
 			for _, b := range got.Board {
 				board = append(board, b.Key+" "+string(b.Mark)+" "+b.Note+" ["+strings.Join(b.Ships, ",")+"]")
 			}
@@ -214,7 +213,7 @@ func TestSeen(t *testing.T) {
 	if n := len(r.rows.got); n != 1 || r.rows.got[0].Kind != "item.viewed" || r.rows.got[0].Item != "FAKE-2" {
 		t.Fatalf("rows %+v", r.rows.got)
 	}
-	mark, _, err := fleet.NewCollection[wire.ReadMark](r.store, wire.CollectionReadMarks, device).Get("FAKE-2")
+	mark, _, err := fleet.NewCollection[work.ReadMark](r.store, work.CollectionReadMarks, device).Get("FAKE-2")
 	if err != nil || mark.LookedAt == nil || !mark.LookedAt.Equal(r.at) {
 		t.Fatalf("mark %+v, %v", mark, err)
 	}
@@ -231,7 +230,7 @@ func TestRecap(t *testing.T) {
 	}
 	r.look(20 * hour)
 	shipped(&r.journey)
-	r.journey.add(4*hour, "prompt.submitted", "FAKE-20", wire.ActorHuman, "my secret prompt", `{}`).Private = true
+	r.journey.add(4*hour, "prompt.submitted", "FAKE-20", event.ActorHuman, "my secret prompt", `{}`).Private = true
 
 	for _, tc := range []struct {
 		name string
@@ -276,7 +275,7 @@ func TestRecap(t *testing.T) {
 		t.Fatalf("recap %+v", got.Recap)
 	}
 	choice := got.Pending[len(got.Pending)-1]
-	if choice.Kind != wire.CatchPendingChoice || choice.Key != "FAKE-20" || choice.Text != "Comments stay in SQLite." || choice.Event != "s7" {
+	if choice.Kind != work.CatchPendingChoice || choice.Key != "FAKE-20" || choice.Text != "Comments stay in SQLite." || choice.Event != "s7" {
 		t.Fatalf("choice %+v", choice)
 	}
 	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", "other"); !app.NotFound.Of(err) {
@@ -285,11 +284,11 @@ func TestRecap(t *testing.T) {
 	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", choice.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.get(); got.Recap == nil || slices.ContainsFunc(got.Pending, func(p wire.CatchPending) bool { return p.ID != "" }) {
+	if got := r.get(); got.Recap == nil || slices.ContainsFunc(got.Pending, func(p work.CatchPending) bool { return p.ID != "" }) {
 		t.Fatalf("after confirm %+v", got.Pending)
 	}
 
-	r.journey.add(hour, "git.commit", "FAKE-20", wire.ActorAgent, "One more", `{}`)
+	r.journey.add(hour, "git.commit", "FAKE-20", event.ActorAgent, "One more", `{}`)
 	if got := r.get(); got.Recap != nil {
 		t.Fatalf("new rows make the recap old: %+v", got.Recap)
 	}
