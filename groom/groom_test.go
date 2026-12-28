@@ -167,7 +167,8 @@ type rig struct {
 	rows     *rows
 	writer   *session.Writer
 	reviews  *ai.Outputs
-	app, dir string // the config folder of the app and the folder of the journals
+	app      string        // the config folder of the app
+	db       *corestore.DB // core.db
 	g        *groom.Groom
 	acts     *webserver.ActionBook
 	now      time.Time
@@ -179,7 +180,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &rig{t: t, app: filepath.Join(dir, "app"), dir: filepath.Join(dir, "groom"), rows: &rows{}, items: map[string]wire.ItemRef{},
+	r := &rig{t: t, app: filepath.Join(dir, "app"), rows: &rows{}, items: map[string]wire.ItemRef{},
 		now: time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC),
 		statuses: []provider.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}, {ID: "doing", Name: "In Progress", Group: "started"},
 			{ID: "done", Name: "Done", Group: "completed"}, {ID: "dropped", Name: "Cancelled", Group: "cancelled"}},
@@ -211,7 +212,8 @@ func newRig(t *testing.T) *rig {
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
+	r.db = fleettest.DB(t, dir)
+	oplog := fleet.NewRecords(r.db, webserver.RecordShapes(), time.Now)
 	r.oplog = oplog
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
@@ -224,7 +226,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
-	r.g = groom.New(r.board, groom.NewJournal(r.dir, automation.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
+	r.g = groom.New(r.board, groom.NewJournal(r.db, automation.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.g.Actions()...)
 	r.publish()
@@ -459,7 +461,9 @@ func TestGroom(t *testing.T) {
 			rows: []string{"FAKE-9: Done: r"}},
 		{name: "no old values, no write", before: func(r *rig) {
 			r.apply(line("vague", "FAKE-2", ""), review)
-			r.must(os.Chmod(filepath.Join(r.dir, "FAKE.jsonl"), 0o400))
+			_, err := r.db.ExecContext(r.t.Context(), `CREATE TRIGGER stop BEFORE INSERT ON docs
+				WHEN NEW.kind = 'tracker.groom' BEGIN SELECT RAISE(ABORT, 'stop'); END`)
+			r.must(err)
 		}, lines: done, more: review,
 			failed: map[string]string{"done:FAKE-2": "OverSire cannot save the old values. Nothing changed."}},
 		{name: "open sub-items", before: func(r *rig) {
@@ -592,12 +596,8 @@ func TestUndo(t *testing.T) {
 					t.Error(r.item("FAKE-2").Body, r.item("FAKE-3").StatusOptionID, r.pending())
 				}
 			}},
-		{name: "a half last line", before: func(r *rig) {
+		{name: "the same review adds to the journal", before: func(r *rig) {
 			r.apply(done, review)
-			f, err := os.OpenFile(filepath.Join(r.dir, "FAKE.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
-			r.must(err)
-			_, err = f.WriteString(`{"type":"entry","entry":{"key":"FA`)
-			r.must(errors.Join(err, f.Close()))
 			r.apply(line("obsolete", "FAKE-3", ""), review)
 		}, undone: []string{"FAKE-2", "FAKE-3"}},
 		{name: "the journal of the app", before: func(r *rig) {
@@ -665,11 +665,50 @@ func TestUndo(t *testing.T) {
 	}
 }
 
+// The journal of a Groom that an old daemon wrote: Undo works after the copy.
+func TestMoveState(t *testing.T) {
+	r := newRig(t)
+	two, status := r.items["FAKE-2"], "done"
+	r.must(r.f.FakeTracker.Update(r.t.Context(), two, wire.ItemPatch{Status: &status}))
+	r.publish()
+	project, err := json.Marshal(r.p.Ref)
+	r.must(err)
+	ref, err := json.Marshal(two)
+	r.must(err)
+	data := t.TempDir()
+	// A stop of the old daemon left a half line.
+	old := fmt.Appendf(nil, `{"type":"begin","at":"2026-10-01T10:00:00Z","project":%s,"review":"2026-10-01T09:00:00.25Z"}
+{"type":"entry","at":"2026-10-01T10:00:01Z","entry":{"key":"FAKE-2","ref":%s,"status":"todo"}}
+{"type":"written","at":"2026-10-01T10:00:02Z","key":"FAKE-2"}
+{"type":"entry","entry":{"key":"FA`, project, ref)
+	r.must(os.MkdirAll(filepath.Join(data, "groom"), 0o700))
+	write := func() {
+		r.must(os.WriteFile(filepath.Join(data, "groom", "FAKE.jsonl"), old, 0o600))
+		r.must(groom.MoveState(t.Context(), data, r.db))
+	}
+	// A file that does not read does not stop the start.
+	r.must(os.Mkdir(filepath.Join(data, "groom", "ACME.jsonl"), 0o700))
+	write()
+	// The same review adds to the copied journal.
+	r.apply(line("obsolete", "FAKE-3", ""), review)
+	r.publish()
+	out, err := r.undo()
+	r.must(err)
+	if !slices.Equal(out.Undone, []string{"FAKE-2", "FAKE-3"}) || r.item("FAKE-2").StatusOptionID != "todo" {
+		t.Fatalf("%+v %s", out, r.item("FAKE-2").StatusOptionID)
+	}
+	// A second start copies nothing: the undone journal does not come back.
+	write()
+	if _, err := r.undo(); err == nil || err.Error() != "No Groom to undo in FAKE." {
+		t.Error(err)
+	}
+}
+
 // TestGroomLineIsAtomic runs Groom on the ticket store of the daemon: a line that fails changes nothing.
 func TestGroomLineIsAtomic(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	b, _, _, _ := builtintest.Open(t, "ABC")
+	b, _, core, _ := builtintest.Open(t, "ABC")
 	r := &rig{t: t, items: map[string]wire.ItemRef{}}
 	projects, err := b.Projects(ctx)
 	r.must(err)
@@ -704,7 +743,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(err)
 	r.must(book.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
-	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
+	g := groom.New(board, groom.NewJournal(core, automation.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
 		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(g.Actions()...)

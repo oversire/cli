@@ -4,7 +4,6 @@ package enhance
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,7 +18,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
@@ -38,6 +37,9 @@ const (
 	bodyMax    = 6000
 	orderTTL   = 30 * time.Minute
 )
+
+// The document of the automatic start in core.db. Its id is the name of the old file.
+const memoryKind, memoryID = "tracker.enhance", "enhance"
 
 // Launcher starts and stops a session on a runtime of this machine (orders.Runner).
 type Launcher interface {
@@ -59,7 +61,7 @@ type Options struct {
 	Reviews   *ai.Outputs
 	Owns      func() bool     // this daemon owns the automatic work
 	Polled    <-chan struct{} // a signal after each poll
-	Path      string          // the file of the automatic start
+	DB        *store.DB       // core.db
 	Now       func() time.Time
 	Log       *slog.Logger
 }
@@ -68,12 +70,24 @@ type Options struct {
 type Enhance struct {
 	o        Options
 	turns    *Turns
-	mu       sync.Mutex // one read and write of the file at a time
+	docs     *store.Docs
+	mu       sync.Mutex // one read and write of the memory at a time
 	applying sync.Mutex // one Apply at a time
 }
 
 func New(o Options) *Enhance {
-	return &Enhance{o: o, turns: NewTurns(o.Sessions, o.Questions, o.Runtimes, o.Now, o.Log)}
+	return &Enhance{o: o, turns: NewTurns(o.Sessions, o.Questions, o.Runtimes, o.Now, o.Log), docs: o.DB.Docs(memoryKind)}
+}
+
+// MoveState copies <data>/enhance.json into core.db, one time.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	err := db.Docs(memoryKind).Copy(ctx, data, "enhance.json", nil)
+	// A file that does not read is an empty memory. It does not stop the start.
+	if _, unread := errors.AsType[*fs.PathError](err); unread {
+		slog.WarnContext(ctx, "enhance: copy of the old file", "err", err)
+		return nil
+	}
+	return err
 }
 
 // Session is a started session.
@@ -111,7 +125,7 @@ func (e *Enhance) Start(ctx context.Context, project, item string) (Session, err
 	}
 	// The automatic start does not start the item a second time.
 	if s.intake != nil {
-		if err := e.tried(*s.intake); err != nil {
+		if err := e.tried(ctx, *s.intake); err != nil {
 			e.o.Log.Warn("enhance: mark the item", "item", s.key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
@@ -352,7 +366,7 @@ func (e *Enhance) auto(ctx context.Context) error {
 		return nil
 	}
 	// The first pass saves the time of the first start, also when the switch is off.
-	m, err := e.memory(nil)
+	m, err := e.memory(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -379,7 +393,7 @@ func (e *Enhance) auto(ctx context.Context) error {
 				return nil
 			}
 			// The mark goes first: a restart does not pay a second time.
-			if err := e.tried(i); err != nil {
+			if err := e.tried(ctx, i); err != nil {
 				return err
 			}
 			if len(strings.Fields(s.body)) >= vagueWords {
@@ -412,39 +426,34 @@ func (m memory) takes(i source.IntakeItem, now time.Time) bool {
 	return !tried && now.Sub(i.CreatedAt) < autoAge && !i.CreatedAt.Before(m.Since)
 }
 
-// memory is the file of the automatic start.
+// memory is the document of the automatic start.
 type memory struct {
 	Since time.Time            `json:"since"` // the first start
 	Tried map[string]time.Time `json:"tried"` // by intake id: when the item was made
 }
 
-func (e *Enhance) tried(i source.IntakeItem) error {
-	_, err := e.memory(func(m *memory) { m.Tried[i.ID] = i.CreatedAt })
+func (e *Enhance) tried(ctx context.Context, i source.IntakeItem) error {
+	_, err := e.memory(ctx, func(m *memory) { m.Tried[i.ID] = i.CreatedAt })
 	return err
 }
 
-// memory reads the file. It writes a new file, and the file after a change.
-func (e *Enhance) memory(change func(*memory)) (memory, error) {
+// memory reads the document. It writes a new document, and the document after a change.
+func (e *Enhance) memory(ctx context.Context, change func(*memory)) (memory, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// A mark must be saved also when the caller stops: the item does not start two times.
+	ctx = context.WithoutCancel(ctx)
 	m := memory{Tried: map[string]time.Time{}}
-	data, err := os.ReadFile(e.o.Path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		m.Since = e.o.Now()
-	case err != nil:
+	found, err := e.docs.Get(ctx, memoryID, &m)
+	if err != nil || found && change == nil {
 		return m, err
-	default:
-		if err := json.Unmarshal(data, &m); err != nil || change == nil {
-			return m, err
-		}
+	}
+	if !found {
+		m.Since = e.o.Now()
 	}
 	if change != nil {
 		change(&m)
 	}
 	maps.DeleteFunc(m.Tried, func(_ string, made time.Time) bool { return e.o.Now().Sub(made) >= autoAge })
-	if data, err = json.Marshal(m); err != nil {
-		return m, err
-	}
-	return m, config.WriteFile(e.o.Path, data, 0o600)
+	return m, e.docs.Put(ctx, memoryID, m)
 }

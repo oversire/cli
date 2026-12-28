@@ -97,9 +97,13 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 		return
 	}
 	c.mu.Lock()
-	c.load()
+	err := c.load(ctx)
 	after, tools := c.state.VisorSeq[t.Session], c.tools
 	c.mu.Unlock()
+	if err != nil {
+		c.o.Log.WarnContext(ctx, "usage: write the visor spans", "err", err)
+		return
+	}
 	got, ok := c.o.Visor.SessionSpans(ctx, t.Session, after)
 	if !ok {
 		return
@@ -133,7 +137,7 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 		c.o.Log.WarnContext(ctx, "usage: write the visor spans", "err", err)
 		return
 	}
-	c.storeVisorSeq(t.Session, got.Seq)
+	c.storeVisorSeq(ctx, t.Session, got.Seq)
 }
 
 // visorKind gives r the kind, the name and the model of the visor span. A span type with no kind gives false.
@@ -155,15 +159,16 @@ func visorKind(r *usage.AgentSpan, sp agentvisor.Span, tools spankind.Tools, cwd
 	return true
 }
 
-func (c *Capture) storeVisorSeq(sessionID string, seq uint64) {
+func (c *Capture) storeVisorSeq(ctx context.Context, sessionID string, seq uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.VisorSeq == nil {
-		c.state.VisorSeq = map[string]uint64{}
+	if old, ok := c.state.VisorSeq[sessionID]; !ok || old != seq {
+		c.state.VisorSeq[sessionID] = seq
+		if err := c.o.DB.Docs(visorSeqKind).Put(context.WithoutCancel(ctx), sessionID, seq); err != nil {
+			c.o.Log.WarnContext(ctx, "usage: save the state", "err", err)
+		}
 	}
-	c.state.VisorSeq[sessionID] = seq
-	c.dirty = true
-	c.saveLocked(true)
+	c.saveHeld(ctx)
 }
 
 func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []usage.TokenUsage {

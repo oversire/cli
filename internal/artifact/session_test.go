@@ -441,12 +441,16 @@ func TestRowCarriesTheLink(t *testing.T) {
 		t.Fatalf("%v rows %+v detail %+v", err, rows[0].Session, det.Artifact.Session)
 	}
 	// A daemon older than the link wrote this file: no session key.
-	path := filepath.Join(e.root, "records.json")
+	data := t.TempDir()
+	path := filepath.Join(data, "artifacts", "records.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	old := `{"v":2,"records":{"old-7k2q":{"id":"old-7k2q","name":"old","kind":"html","versions":[],"target":"mac","copies":{},"tracker":{},"comments":0,"updatedAt":"2026-12-18T12:00:00Z","linkToken":"abc"}}}`
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := artifact.OpenBook(path)
+	b, err := artifact.OpenBook(openState(t, data))
 	if err != nil {
 		t.Fatal(err)
 	}

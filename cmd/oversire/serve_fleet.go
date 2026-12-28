@@ -104,9 +104,9 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 
 // buildOutbox builds the event outbox and the retie.
 func (c *cli) buildOutbox(ctx context.Context, p *parts) error {
-	data, rows, store := p.data, p.rows, p.store
+	rows, store := p.rows, p.store
 	outbox := events.NewOutbox(rows, store, nil, c.log)
-	retier := usagestore.NewRetier(rows.Usage(), outbox.Member, filepath.Join(data, "retie.json"), c.log).
+	retier := usagestore.NewRetier(rows.Usage(), outbox.Member, c.log).
 		WithPhases(transcript.PhaseRulesVersion, transcript.SubagentPhase)
 	p.outbox, p.retier = outbox, retier
 	return nil

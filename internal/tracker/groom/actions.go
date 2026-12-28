@@ -54,7 +54,7 @@ func (g *Groom) apply(ctx context.Context, c app.Call) (app.Answer, error) {
 		if err != nil {
 			return app.Answer{}, err
 		}
-		last, err := g.j.read(p.Summary.Ref.Key)
+		last, err := g.j.read(ctx, p.Summary.Ref.Key)
 		if err != nil {
 			return app.Answer{}, err
 		}

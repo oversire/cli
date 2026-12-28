@@ -363,7 +363,7 @@ type parts struct {
 func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *fleet.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	// Before the hints and the listeners: no caller sees the files before the move ends.
-	dbs, err := openDataFiles(ctx, data, c.log)
+	dbs, err := openDataFiles(ctx, data, c.paths.Dir, c.log)
 	if err != nil {
 		return nil, err
 	}

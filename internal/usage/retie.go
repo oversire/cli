@@ -4,11 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +13,17 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 )
+
+// The kind and the id of the document of telemetry.db that holds the rule versions of the last full passes.
+const (
+	retieKind = "usage.retie"
+	retieID   = "retie"
+)
+
+// MoveState copies <data>/retie.json to telemetry.db, one time. The old file stays.
+func MoveState(ctx context.Context, data string, telemetry *store.DB) error {
+	return telemetry.Docs(retieKind).Copy(ctx, data, "retie.json", nil)
+}
 
 // RetieResult counts the sessions that changed, and the span rows and the usage rows that changed.
 type RetieResult struct{ Sessions, Spans, Usage int }
@@ -357,13 +365,12 @@ func ActorSession(actor string) (harness, session string, ok bool) {
 // Retier ties the touched sessions again on the home daemon (OVERSIRE-928). New span rows, new usage rows, agent item rows
 // and manual tie rows touch their session.
 type Retier struct {
-	store     *Store
-	member    func() bool
-	statePath string
-	log       *slog.Logger
-	wait      time.Duration // the pass runs wait after the last touch
-	most      time.Duration // and at most most after the first touch
-	cancel    []func()
+	store  *Store
+	member func() bool
+	log    *slog.Logger
+	wait   time.Duration // the pass runs wait after the last touch
+	most   time.Duration // and at most most after the first touch
+	cancel []func()
 
 	mu      sync.Mutex
 	touched map[string]bool
@@ -374,11 +381,11 @@ type Retier struct {
 	phaseFn  PhaseFunc
 }
 
-func NewRetier(store *Store, member func() bool, statePath string, log *slog.Logger) *Retier {
+func NewRetier(store *Store, member func() bool, log *slog.Logger) *Retier {
 	if log == nil {
 		log = slog.Default()
 	}
-	r := &Retier{store: store, member: member, statePath: statePath, log: log, wait: 5 * time.Second, most: time.Minute,
+	r := &Retier{store: store, member: member, log: log, wait: 5 * time.Second, most: time.Minute,
 		touched: map[string]bool{}, poke: make(chan struct{}, 1)}
 	r.cancel = append(r.cancel,
 		store.SubscribeSpans(func(rows []AgentSpan) {
@@ -412,7 +419,7 @@ func (r *Retier) touchRows(rows []event.Row) {
 	}
 }
 
-// WithPhases runs the phase pass one time on home when version is newer than the state file.
+// WithPhases runs the phase pass one time on home when version is newer than the stored one.
 func (r *Retier) WithPhases(version int, phase PhaseFunc) *Retier {
 	r.phaseVer, r.phaseFn = version, phase
 	return r
@@ -447,7 +454,7 @@ func (r *Retier) take() []string {
 	return out
 }
 
-// Run runs one full pass on the home when the rules are newer than the state file, then the passes of the touched sessions.
+// Run runs one full pass on the home when the rules are newer than the stored ones, then the passes of the touched sessions.
 // On a member it drops the touches. It logs the errors of a pass and returns nil when ctx is done.
 func (r *Retier) Run(ctx context.Context) error {
 	defer func() {
@@ -493,14 +500,12 @@ type retieState struct {
 	Phases int `json:"phases,omitempty"`
 }
 
-// fullPass runs RetieAll when the state file holds older rules, then Rephase when it holds older phases.
+// fullPass runs RetieAll when the state holds older rules, then Rephase when it holds older phases.
 // The tie pass runs first, so the phase pass uses the new ties. It tells if the state is current.
 func (r *Retier) fullPass(ctx context.Context) bool {
 	var st retieState
-	if b, err := os.ReadFile(r.statePath); err == nil {
-		_ = json.Unmarshal(b, &st) // a broken file is an old state
-	} else if !errors.Is(err, os.ErrNotExist) {
-		r.log.WarnContext(ctx, "usage: read the tie state", "err", err)
+	if _, err := r.store.telemetry.Docs(retieKind).Get(ctx, retieID, &st); err != nil {
+		r.log.WarnContext(ctx, "usage: read the tie state", "err", err) // a broken document is an old state
 	}
 	rulesNow, phasesNow := st.Rules, st.Phases
 	rulesOld := rulesNow < RulesVersion
@@ -520,7 +525,7 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 		r.log.InfoContext(ctx, "usage: tied all sessions again", "rules", RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
 			"usage", res.Usage, "took", time.Since(start).Round(time.Millisecond))
 		rulesNow = RulesVersion
-		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
+		r.saveState(ctx, retieState{Rules: rulesNow, Phases: phasesNow})
 	}
 	if phaseOld {
 		start := time.Now()
@@ -534,22 +539,14 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 		r.log.InfoContext(ctx, "usage: gave all subagents their phase again", "phases", r.phaseVer, "subagents", res.Subagents,
 			"usage", res.Usage, "spans", res.Spans, "took", time.Since(start).Round(time.Millisecond))
 		phasesNow = r.phaseVer
-		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
+		r.saveState(ctx, retieState{Rules: rulesNow, Phases: phasesNow})
 	}
 	return rulesNow >= RulesVersion && (r.phaseVer == 0 || phasesNow >= r.phaseVer)
 }
 
-func (r *Retier) saveState(st retieState) {
-	b, _ := json.Marshal(st)
-	tmp := r.statePath + ".tmp"
-	err := os.MkdirAll(filepath.Dir(r.statePath), 0o700)
-	if err == nil {
-		err = os.WriteFile(tmp, b, 0o600)
-	}
-	if err == nil {
-		err = os.Rename(tmp, r.statePath)
-	}
-	if err != nil {
-		r.log.Warn("usage: save the tie state", "err", err)
+// saveState also saves when ctx is done: the pass is complete.
+func (r *Retier) saveState(ctx context.Context, st retieState) {
+	if err := r.store.telemetry.Docs(retieKind).Put(context.WithoutCancel(ctx), retieID, st); err != nil {
+		r.log.WarnContext(ctx, "usage: save the tie state", "err", err)
 	}
 }

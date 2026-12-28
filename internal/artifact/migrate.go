@@ -5,21 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/oversire/cli/internal/core/config"
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 )
-
-// MigrateReport says what the migration of a v1 book did.
-type MigrateReport struct {
-	Moved   int
-	Renamed map[string]string
-}
 
 // v1Record is a record of the v1 book, with the ticket key that the old rule used in the id.
 type v1Record struct {
@@ -28,21 +22,23 @@ type v1Record struct {
 	Record
 }
 
-// Migrate moves a v1 records file to the v2 book: each record gets its own id, its name, its
-// ticket and its project. The store folders, the comments and the portable copies move with
-// it; the link tokens stay, so /artifacts/<token> keeps working. A v2 book returns at once. A
-// second run after a crash skips a store folder that already moved.
-func Migrate(root string, now func() time.Time) (MigrateReport, error) {
-	rep := MigrateReport{Renamed: map[string]string{}}
+// readRecords gives the records of the records file of root, with its bytes raw. A v1 book (a bare map) is converted
+// first: each record gets its own id, its name, its ticket and its project. The store folders, the comments and the
+// portable copies move with it; the link tokens stay, so /artifacts/<token> keeps working. The file becomes a v2
+// book, so a second try after a crash has the same ids.
+func readRecords(root string, raw []byte) (map[string]Record, error) {
+	var file bookFile
+	if err := json.Unmarshal(raw, &file); err == nil && file.V == 2 {
+		return file.Records, nil
+	}
 	path := filepath.Join(root, "records.json")
-	old, raw, err := readV1(path)
-	if err != nil || raw == nil {
-		return rep, err
+	var old map[string]v1Record
+	if err := json.Unmarshal(raw, &old); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	// A copy of the v1 book, so a crash before the rename loses nothing.
-	v1 := filepath.Join(root, "records.v1.json")
-	if err := config.WriteFile(v1, raw, 0o600); err != nil {
-		return rep, err
+	if err := config.WriteFile(filepath.Join(root, "records.v1.json"), raw, 0o600); err != nil {
+		return nil, err
 	}
 	made := map[string]bool{}
 	names := map[string]bool{}
@@ -51,51 +47,30 @@ func Migrate(root string, now func() time.Time) (MigrateReport, error) {
 		v1rec := old[legacy]
 		name := v1Name(v1rec, names)
 		names[name] = true
-		if v1rec.Name != name {
-			rep.Renamed[legacy] = name
-		}
 		id, err := NewID(Slug(name), made, nil)
 		if err != nil {
-			return rep, err
+			return nil, err
 		}
 		made[id] = true
 		records[id] = v1rec.v2(id, name, legacy)
 		if err := moveV1Files(root, legacy, id); err != nil {
-			return rep, err
+			return nil, err
 		}
 	}
 	if err := migrateComments(root, old, records); err != nil {
-		return rep, err
+		return nil, err
 	}
-	if now == nil {
-		now = time.Now
-	}
-	_ = now()
-	b := &Book{path: path, records: records}
-	if err := b.Save(); err != nil {
-		return rep, err
-	}
-	rep.Moved = len(records)
-	return rep, nil
-}
-
-// readV1 reads the records file at path. raw is nil for no file and for a v2 book.
-func readV1(path string) (old map[string]v1Record, raw []byte, err error) {
-	raw, err = os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil
-	}
+	raw, err := json.MarshalIndent(bookFile{V: 2, Records: records}, "", "  ")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var file bookFile
-	if err := json.Unmarshal(raw, &file); err == nil && file.V == 2 {
-		return nil, nil, nil
+	if err := config.WriteFile(path, raw, 0o600); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &old); err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	if len(records) > 0 {
+		log.Printf("artifact: moved %d records of the v1 book to the v2 book", len(records))
 	}
-	return old, raw, nil
+	return records, nil
 }
 
 // v1Order gives the ids of a v1 book in the order of the ticket key, then of the name.

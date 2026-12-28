@@ -19,6 +19,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
 )
@@ -173,15 +174,17 @@ func (c *Capture) processTranscript(ctx context.Context, t agentwire.Transcript,
 	}
 	root := c.rootOf(next)
 	c.link(t, next.Info, lastUserText(evs))
+	var rows []usage.TokenUsage
+	var spans []usage.AgentSpan
 	// The rows of an oversire session of a different harness than Claude come from its visor.
 	if t.Harness == agentwire.Claude || !c.skipVisor(ctx, root) {
-		if err := c.writeTranscript(ctx, t, next, evs, idx, backfill); err != nil {
-			return err
-		}
+		rows, spans = c.transcriptRows(t, next, evs, idx, backfill), c.transcriptSpans(t, next, evs, idx)
+	}
+	closed := closedToolEvents(spans, refusedSpans(t, next, evs))
+	if err := c.writeRead(ctx, key, newKey, next, rows, spans, closed); err != nil {
+		return fmt.Errorf("write the rows of %s: %w", t.Path, err)
 	}
 	c.storeTranscriptState(key, newKey, next)
-	c.dirty = true
-	c.saveLocked(false)
 	return nil
 }
 
@@ -217,18 +220,25 @@ func lastUserText(evs []agentwire.TranscriptEvent) string {
 	return text
 }
 
-// writeTranscript writes the rows and the spans of a read, and puts the held spans into its tool spans.
-func (c *Capture) writeTranscript(ctx context.Context, t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent,
-	idx ledgerIndex, backfill bool) error {
-	if err := c.appendRows(ctx, c.transcriptRows(t, st, evs, idx, backfill)); err != nil {
-		return fmt.Errorf("write usage of %s: %w", t.Path, err)
+// writeRead writes the rows and the spans of a read with the new state of its file, in one transaction. The held
+// spans that a tool span of the read holds go into it too.
+func (c *Capture) writeRead(ctx context.Context, oldKey, key string, st transcriptState, rows []usage.TokenUsage,
+	spans []usage.AgentSpan, closed []toolSpan) error {
+	c.hmu.Lock()
+	defer c.hmu.Unlock()
+	children, rest := c.adopt(closed, c.held)
+	err := c.o.Store.AppendRead(ctx, rows, c.validSpans(ctx, append(spans, children...)), func(tx *store.Tx) error {
+		if len(children) > 0 {
+			if err := c.o.DB.Docs(captureKind).PutTx(tx, heldID, rest); err != nil {
+				return err
+			}
+		}
+		return c.saveTranscriptTx(tx, oldKey, key, st)
+	})
+	if err == nil && len(children) > 0 {
+		c.held = rest
 	}
-	spans := c.transcriptSpans(t, st, evs, idx)
-	if err := c.appendSpans(ctx, spans); err != nil {
-		return fmt.Errorf("write spans of %s: %w", t.Path, err)
-	}
-	c.adoptHeld(ctx, closedToolEvents(spans, refusedSpans(t, st, evs)))
-	return nil
+	return err
 }
 
 // refusedSpans gives the span ids of the tool calls that did not run.
@@ -246,9 +256,6 @@ func refusedSpans(t agentwire.Transcript, st transcriptState, evs []agentwire.Tr
 }
 
 func (c *Capture) storeTranscriptState(oldKey, newKey string, st transcriptState) {
-	if c.state.Transcripts == nil {
-		c.state.Transcripts = map[string]transcriptState{}
-	}
 	if oldKey != newKey {
 		delete(c.state.Transcripts, oldKey)
 	}
@@ -426,7 +433,10 @@ func (c *Capture) linkFor(ctx context.Context, s session.DaemonSession) (string,
 func (c *Capture) readForLink(ctx context.Context, list []agentwire.Transcript) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(ctx); err != nil {
+		c.o.Log.DebugContext(ctx, "usage: link transcripts", "err", err)
+		return
+	}
 	c.loadTools()
 	idx := c.index()
 	for _, t := range list {
@@ -440,7 +450,7 @@ func (c *Capture) readForLink(ctx context.Context, list []agentwire.Transcript) 
 			c.o.Log.DebugContext(ctx, "usage: link transcript", "path", t.Path, "err", err)
 		}
 	}
-	c.saveLocked(true)
+	c.saveHeld(ctx)
 }
 
 // linkForWithin runs linkFor with the fill budget. A late read gives no link.
@@ -745,7 +755,9 @@ func (c *Capture) SyncTranscript(ctx context.Context, harness, harnessSession, f
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(ctx); err != nil {
+		return fmt.Errorf("usage sync: %w", err)
+	}
 	c.loadTools()
 	idx := c.index()
 	var errs []error
@@ -759,7 +771,7 @@ func (c *Capture) SyncTranscript(ctx context.Context, harness, harnessSession, f
 			errs = append(errs, err)
 		}
 	}
-	c.saveLocked(true)
+	c.saveHeld(ctx)
 	return errors.Join(errs...)
 }
 

@@ -2,9 +2,7 @@
 package transcript
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -18,8 +16,8 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/internal/usage"
 )
@@ -27,7 +25,6 @@ import (
 const (
 	scanEvery = 2 * time.Minute
 	quietFor  = 10 * time.Minute
-	saveEvery = time.Second
 	// batchWindow groups the ledger records of one batch plan: they differ by milliseconds.
 	batchWindow = 2 * time.Second
 	appendChunk = usage.MaxUsageAppend
@@ -44,6 +41,8 @@ type RowStore interface {
 	UsageModel(ctx context.Context, f usage.UsageSumFilter) (string, error)
 	AppendSpans(ctx context.Context, rows []usage.AgentSpan) ([]usage.AgentSpan, error)
 	Spans(ctx context.Context, f usage.SpanFilter) ([]usage.AgentSpan, int64, bool, error)
+	// AppendRead writes the rows, the spans and what save writes in one transaction.
+	AppendRead(ctx context.Context, rows []usage.TokenUsage, spans []usage.AgentSpan, save func(*store.Tx) error) error
 }
 
 type SessionLookup interface {
@@ -85,34 +84,13 @@ type CaptureOptions struct {
 	ClaudeJSON string
 	// Transcripts are the stored-session homes of Claude, Codex, omp and OpenCode.
 	Transcripts []TranscriptHome
-	// StatePath is <data>/usage-state.json.
-	StatePath string
-	Backfill  time.Duration
-	Clock     func() time.Time
+	// DB is telemetry.db, the file of Store. It holds the state of the capture.
+	DB       *store.DB
+	Backfill time.Duration
+	Clock    func() time.Time
 	// After is time.After. Tests replace it.
 	After func(time.Duration) <-chan time.Time
 	Log   *slog.Logger
-}
-
-type fileState struct {
-	Offset  int64     `json:"offset"`
-	Size    int64     `json:"size"`
-	ModTime time.Time `json:"modTime"`
-}
-
-type captureState struct {
-	Backfilled time.Time `json:"backfilled"`
-	// SpansBackfilled is the time of the one read from the start of each file, for the spans of old sessions.
-	SpansBackfilled time.Time            `json:"spansBackfilled,omitzero"`
-	Files           map[string]fileState `json:"files,omitempty"`
-	// TranscriptsBackfilled is the time of the one read of the stored session files for the backfill window.
-	TranscriptsBackfilled time.Time `json:"transcriptsBackfilled,omitzero"`
-	// Transcripts is the cursor and info of each stored session, keyed by <origin>:<session id>.
-	Transcripts map[string]transcriptState `json:"transcripts,omitempty"`
-	// VisorSeq is the seq of the last span read for each oversire session.
-	VisorSeq map[string]uint64 `json:"visorSeq,omitempty"`
-	// Held are the hook and command spans that wait for the tool span that holds them.
-	Held []heldSpan `json:"held,omitempty"`
 }
 
 // Capture reads the session files of the machine (Claude, Codex, omp, OpenCode) and writes the usage and span rows.
@@ -138,8 +116,6 @@ type Capture struct {
 	mu     sync.Mutex
 	state  captureState
 	loaded bool
-	saved  time.Time
-	dirty  bool
 	// tools has the MCP servers of this scan.
 	tools spankind.Tools
 }
@@ -209,11 +185,14 @@ func (c *Capture) Run(ctx context.Context) error {
 // firstRead reads the backfills that the state does not have.
 func (c *Capture) firstRead(ctx context.Context) error {
 	c.mu.Lock()
-	c.load()
+	err := c.load(ctx)
 	backfilled := !c.state.Backfilled.IsZero()
 	spansBackfilled := !c.state.SpansBackfilled.IsZero()
 	transcriptsBackfilled := !c.state.TranscriptsBackfilled.IsZero()
 	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	if backfilled && spansBackfilled && transcriptsBackfilled {
 		return nil
 	}
@@ -234,8 +213,9 @@ func (c *Capture) firstRead(ctx context.Context) error {
 	if !transcriptsBackfilled {
 		c.state.TranscriptsBackfilled = now
 	}
-	c.dirty = true
-	c.saveLocked(true)
+	if err := c.o.DB.Docs(captureKind).Put(context.WithoutCancel(ctx), backfillID, c.state.backfillTimes); err != nil {
+		c.o.Log.WarnContext(ctx, "usage: save the state", "err", err)
+	}
 	return nil
 }
 
@@ -257,12 +237,14 @@ func (c *Capture) scan(ctx context.Context, backfill, rescan bool) error {
 	_ = rescan
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.load()
+	if err := c.load(ctx); err != nil {
+		return err
+	}
 	c.loadTools()
 	idx := c.index()
 	errs := []error{c.scanTranscripts(ctx, idx, backfill)}
-	c.prune()
-	c.saveLocked(true)
+	c.prune(ctx)
+	c.saveHeld(ctx)
 	return errors.Join(errs...)
 }
 
@@ -369,120 +351,4 @@ func repoOf(cwd string) string {
 		}
 	}
 	return cwd
-}
-
-func (c *Capture) load() {
-	if c.loaded {
-		return
-	}
-	c.loaded = true
-	c.state = captureState{Files: map[string]fileState{}, Transcripts: map[string]transcriptState{}}
-	// The spans that came before the load stay after the spans of the file.
-	defer func() {
-		c.hmu.Lock()
-		c.held = append(c.state.Held, c.held...)
-		c.hmu.Unlock()
-	}()
-	b, err := os.ReadFile(c.o.StatePath)
-	if err != nil {
-		return
-	}
-	if err := json.Unmarshal(b, &c.state); err != nil {
-		c.o.Log.Warn("usage: the state file is not valid, the read starts again", "err", err)
-		c.state = captureState{Files: map[string]fileState{}, Transcripts: map[string]transcriptState{}}
-	}
-	if c.state.Transcripts == nil {
-		c.state.Transcripts = map[string]transcriptState{}
-	}
-	c.migrateFiles()
-}
-
-// migrateFiles moves the old per-file Claude offsets into transcript cursors once.
-func (c *Capture) migrateFiles() {
-	if len(c.state.Files) == 0 {
-		return
-	}
-	for path, old := range c.state.Files {
-		key, st, ok := claudeStateFromFile(path, old)
-		if !ok {
-			continue
-		}
-		if _, exists := c.state.Transcripts[key]; !exists {
-			c.state.Transcripts[key] = st
-		}
-		c.dirty = true
-	}
-	c.state.Files = nil
-}
-
-// claudeStateFromFile makes the transcript state of an old per-file Claude entry.
-func claudeStateFromFile(path string, old fileState) (string, transcriptState, bool) {
-	base := filepath.Base(path)
-	if !strings.HasSuffix(base, ".jsonl") {
-		return "", transcriptState{}, false
-	}
-	dir := filepath.Dir(path)
-	if filepath.Base(dir) == "subagents" && strings.HasPrefix(base, "agent-") {
-		agent := strings.TrimSuffix(strings.TrimPrefix(base, "agent-"), ".jsonl")
-		parent := filepath.Base(filepath.Dir(dir))
-		if agent == "" || parent == "" || parent == "." || parent == string(filepath.Separator) {
-			return "", transcriptState{}, false
-		}
-		return "claude:" + agent, transcriptState{Harness: digest.Claude, Session: agent,
-			Cursor: agentwire.TranscriptCursor{Offset: old.Offset}, Size: old.Size, ModTime: old.ModTime,
-			Info: agentwire.TranscriptInfo{ID: agent, Parent: parent, Root: parent, Agent: agent}}, true
-	}
-	session := strings.TrimSuffix(base, ".jsonl")
-	if session == "" || session == "." {
-		return "", transcriptState{}, false
-	}
-	return "claude:" + session, transcriptState{Harness: digest.Claude, Session: session,
-		Cursor: agentwire.TranscriptCursor{Offset: old.Offset}, Size: old.Size, ModTime: old.ModTime,
-		Info: agentwire.TranscriptInfo{ID: session}}, true
-}
-
-func (c *Capture) prune() {
-	old := c.o.Clock().Add(-2 * cmp.Or(c.o.Backfill, 30*24*time.Hour))
-	for p, st := range c.state.Transcripts {
-		if st.ModTime.Before(old) {
-			delete(c.state.Transcripts, p)
-			c.dirty = true
-		}
-	}
-}
-
-func (c *Capture) saveLocked(force bool) {
-	c.hmu.Lock()
-	if c.heldDirty {
-		c.dirty, c.heldDirty = true, false
-	}
-	c.state.Held = slices.Clone(c.held)
-	c.hmu.Unlock()
-	if !c.dirty || c.o.StatePath == "" {
-		return
-	}
-	now := c.o.Clock()
-	if !force && now.Sub(c.saved) < saveEvery {
-		return
-	}
-	b, err := json.Marshal(c.state)
-	if err == nil {
-		err = writeFile(c.o.StatePath, b)
-	}
-	if err != nil {
-		c.o.Log.Warn("usage: save the state", "err", err)
-		return
-	}
-	c.saved, c.dirty = now, false
-}
-
-func writeFile(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

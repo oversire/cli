@@ -109,12 +109,13 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	p.runbooks.Groups = bindings.GroupPath
 	stepRoutes := webserver.NewRunbookRuns(p.runbooks, func() string { _, home := store.Info(); return home }).Routes()
 	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
-	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, worker.NewRows(capt).OnChange, time.Now).
+	workerStore := worker.NewStore(p.dbs.core)
+	workers := worker.NewEngine(workerStore, book, reg, review.NewGit(c.cmds), runner, reg, worker.NewRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, webserver.PaceHomeReader(nil), capt))
 	workers.Log = c.log
 	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
-	paceReg := pace.NewRegistry(paceBook, data, book, workerFolder(filepath.Join(data, "worker-sessions")), paceRuns{p.runbooks}, time.Now)
+	paceReg := pace.NewRegistry(paceBook, p.dbs.core, book, paceRecords{workerStore}, paceRuns{p.runbooks}, time.Now)
 	paceReg.Log = c.log
 	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
 	paceGate.Log = c.log
@@ -196,12 +197,11 @@ func (p paceBind) bound(b pace.Bound) {
 	_, _, _ = p.e.BindByKey(b.Key, patch, event.Actor{Type: event.ActorSystem})
 }
 
-// workerFolder reads the records of the worker folder at each call. The worker engine keeps its own store of the
-// same folder and reads it one time, so the pace registry does not share that cache.
-type workerFolder string
+// paceRecords gives the pace the records of the store of the worker engine.
+type paceRecords struct{ store *worker.Store }
 
-func (d workerFolder) List() ([]pace.WorkerRecord, error) {
-	records, err := worker.NewStore(string(d)).List()
+func (p paceRecords) List() ([]pace.WorkerRecord, error) {
+	records, err := p.store.List()
 	var out []pace.WorkerRecord
 	for _, r := range records {
 		out = append(out, pace.WorkerRecord{Session: r.Session, Harness: r.Harness, Item: r.Item(), State: pace.WorkerState(r.State), UpdatedAt: r.UpdatedAt})

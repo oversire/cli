@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -113,10 +112,10 @@ func tokenOfShare(t *testing.T, u string) string {
 }
 
 // TestShareBookMakeListRevoke: the book makes, lists and revokes a share, a second revoke
-// writes nothing, and the book reloads from its file.
+// writes nothing, and the book reloads from the database.
 func TestShareBookMakeListRevoke(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "shares.json")
-	b, err := artifact.NewShareBook(path, time.Now)
+	db := openState(t, t.TempDir())
+	b, err := artifact.NewShareBook(db, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +148,8 @@ func TestShareBookMakeListRevoke(t *testing.T) {
 	if _, _, err := b.Revoke("acme-142.ui-preview", "s-nope"); err == nil {
 		t.Fatal("an unknown id gave no error")
 	}
-	// The book reloads from its file, with the end of the share.
-	again, err := artifact.NewShareBook(path, time.Now)
+	// The book reloads from the database, with the end of the share.
+	again, err := artifact.NewShareBook(db, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

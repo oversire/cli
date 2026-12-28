@@ -111,7 +111,7 @@ The home daemon writes the `limits.*` rows of the agent accounts (`agent-account
 - A refused call with no window at 100%: the window with the highest `usedPercent` becomes `reached`. With no windows, the window ref is `rejected`, and `<resetsAt>` is the Unix seconds of the first refused read.
 - A change of the levels writes `settings.changed` with `section: limits`, `keys` from `warnAt` and `highAt`, and `from` (the machine of the change).
 
-The home daemon computes the pace of each agent account (`pace.json`): it compares the use of each window with a pace line. It writes `pace.changed` when the state of an account changes between `on_pace`, `ahead`, `at_reserve` and `failed`. The actor is `pace` (type system), `via: daemon`. The start gate writes `pace.held` when it holds a new automatic start.
+The home daemon computes the pace of each agent account: it compares the use of each window with a pace line. It writes `pace.changed` when the state of an account changes between `on_pace`, `ahead`, `at_reserve` and `failed`. The actor is `pace` (type system), `via: daemon`. The start gate writes `pace.held` when it holds a new automatic start.
 
 - The id of `pace.changed` is `pace:<account>:<to>:<unix s of the change>`. `<to>` is the new state.
 - The id of `pace.held` is `pace:held:<item>:<account>:<until unix s or ->`.

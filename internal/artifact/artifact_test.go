@@ -200,6 +200,7 @@ type env struct {
 	events   *fakeEvents
 	changes  *fakeChanges
 	comments *artifact.CommentStore
+	db       *store.DB
 	sender   *fakeSender
 	// now and onChange are the clock and the change function of the comment store.
 	now      func() time.Time
@@ -288,6 +289,35 @@ type fakeClock struct{ at atomic.Int64 }
 // advance moves the clock by d.
 func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 
+// openState opens a new core.db and copies the old files of <data>/artifacts into it, as a daemon does at its start.
+func openState(t *testing.T, data string) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := artifact.MoveState(context.Background(), data, db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// newService gives a service on root and db with no other part.
+func newService(t *testing.T, root string, db *store.DB) *artifact.Service {
+	t.Helper()
+	comments := artifact.NewCommentStore(db, nil, nil)
+	host, drafts, err := artifact.NewHost(root, artifact.HostParts{Comments: comments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := artifact.NewService(artifact.Deps{DB: db, Root: root, Machine: "mbp", Store: drafts, Host: host, Web: func() string { return webBase }, Comments: comments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
@@ -299,21 +329,12 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 			t.Errorf("the daemon would drop these rows: %v", bad)
 		}
 	})
-	var err error
-	e.comments, err = artifact.OpenCommentStore(root, func() time.Time { return e.now() }, func(ch artifact.CommentChange) { e.onChange(ch) })
+	e.db = openState(t, t.TempDir())
+	e.comments = artifact.NewCommentStore(e.db, func() time.Time { return e.now() }, func(ch artifact.CommentChange) { e.onChange(ch) })
+	pageData, err := artifact.NewPageData(e.db, root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = e.comments.Close() })
-	shares, err := artifact.NewShareBook(filepath.Join(root, "shares.json"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pageData, err := artifact.OpenPageData(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pageData.Close() })
 	host, store, err := artifact.NewHost(root, artifact.HostParts{Comments: e.comments,
 		Handlers: map[artifacts.Capability]artifacts.Handler{artifacts.CapDB: pageData, artifacts.CapAssets: pageData.Assets(), artifacts.CapUser: artifact.User{Name: "Fritz"}},
 		Allow: func(ctx context.Context, c artifacts.Cap) error {
@@ -325,8 +346,8 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc, err = artifact.NewService(artifact.Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		Link: e.app.link, Events: e.events, Changed: e.changes.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
+	e.svc, err = artifact.NewService(artifact.Deps{DB: e.db, Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
+		Link: e.app.link, Events: e.events, Changed: e.changes.add, MaxBytes: maxBytes, Sessions: e.book, Sender: e.sender, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +490,7 @@ func TestPutStoresVersionsInOrder(t *testing.T) {
 	if det.Artifact.Path != filepath.Join(e.root, "store", det.Artifact.ID, "2") || det.Artifact.Machine != "mbp" {
 		t.Fatalf("row %+v", det.Artifact)
 	}
-	book, err := artifact.OpenBook(filepath.Join(e.root, "records.json"))
+	book, err := artifact.OpenBook(e.db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,9 +802,9 @@ func TestTargetsPush(t *testing.T) {
 			}
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(e.root, "targets.json"))
-	if err != nil || !strings.Contains(string(raw), `"claude:btd"`) {
-		t.Fatalf("targets.json %v %s", err, raw)
+	// A new start reads the targets.
+	if got := newService(t, e.root, e.db).Targets(); got.Projects["ACME"] != "claude:btd" {
+		t.Fatalf("the targets after a start: %+v", got)
 	}
 	got := httptest.NewRecorder()
 	v1Mux(e).ServeHTTP(got, httptest.NewRequest(http.MethodGet, "/v1/artifact-targets", nil))
@@ -796,24 +817,16 @@ func TestTargetsPush(t *testing.T) {
 func TestStartWithDamagedTargets(t *testing.T) {
 	for name, content := range map[string]string{"empty": "", "cut": `{"projects":{"AC`} {
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
+			data := t.TempDir()
+			root := filepath.Join(data, "artifacts")
 			file := filepath.Join(root, "targets.json")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			comments, err := artifact.OpenCommentStore(root, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = comments.Close() })
-			host, store, err := artifact.NewHost(root, artifact.HostParts{Comments: comments})
-			if err != nil {
-				t.Fatal(err)
-			}
-			svc, err := artifact.NewService(artifact.Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Comments: comments})
-			if err != nil {
-				t.Fatal(err)
-			}
+			svc := newService(t, root, openState(t, data))
 			if got := svc.Targets().Projects; got == nil || len(got) != 0 {
 				t.Fatalf("targets %v", got)
 			}

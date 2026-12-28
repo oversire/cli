@@ -212,7 +212,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
 	acts.Add(webserver.NewCleanupActions(cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Log: c.log})).Actions()...)
-	dbs, err := openDataFiles(t.Context(), t.TempDir(), c.log)
+	dbs, err := openDataFiles(t.Context(), t.TempDir(), c.paths.Dir, c.log)
 	if err != nil {
 		t.Fatal(err)
 	}

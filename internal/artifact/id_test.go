@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -158,12 +159,15 @@ func TestListRecentOrder(t *testing.T) {
 }
 
 // v1Root makes the files of a v1 daemon: a bare book, store folders, portable copies and
-// comments keyed by the old id.
+// comments keyed by the old id. It gives <data>/artifacts.
 func v1Root(t *testing.T, records map[string]artifact.V1Record) string {
 	t.Helper()
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "artifacts")
 	raw, err := json.Marshal(records)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "records.json"), raw, 0o600); err != nil {
@@ -198,13 +202,10 @@ func TestMigrateV1Book(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "comments.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := artifact.Migrate(root, time.Now)
-	if err != nil || rep.Moved != 2 || len(rep.Renamed) != 1 {
-		t.Fatalf("%+v %v", rep, err)
-	}
-	book, err := artifact.OpenBook(filepath.Join(root, "records.json"))
-	if err != nil {
-		t.Fatal(err)
+	db := openState(t, filepath.Dir(root))
+	book, err := artifact.OpenBook(db)
+	if err != nil || len(book.Records()) != 2 {
+		t.Fatalf("%+v %v", book, err)
 	}
 	var first, second artifact.Record
 	for _, rec := range book.Records() {
@@ -246,10 +247,12 @@ func TestMigrateV1Book(t *testing.T) {
 	if len(moved) != 1 || moved[first.ID][0].ArtifactID != first.ID || moved[first.ID][0].ID != "c1" {
 		t.Fatalf("comments %s", raw)
 	}
-	// A second run changes nothing.
-	rep2, err := artifact.Migrate(root, time.Now)
-	if err != nil || rep2.Moved != 0 || len(rep2.Renamed) != 0 {
-		t.Fatalf("second run %+v %v", rep2, err)
+	// A second start changes nothing.
+	if err := artifact.MoveState(context.Background(), filepath.Dir(root), db); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := artifact.OpenBook(db); err != nil || !reflect.DeepEqual(again.Records(), book.Records()) {
+		t.Fatalf("second start %v", err)
 	}
 }
 
@@ -264,11 +267,7 @@ func TestMigrateResumes(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "store", "ui-preview-1111", "1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := artifact.Migrate(root, time.Now)
-	if err != nil || rep.Moved != 1 {
-		t.Fatalf("%+v %v", rep, err)
-	}
-	book, err := artifact.OpenBook(filepath.Join(root, "records.json"))
+	book, err := artifact.OpenBook(openState(t, filepath.Dir(root)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,19 +289,7 @@ func TestStableLinkAfterMigration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "store", "acme-142.ui-preview", "1", "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	comments, err := artifact.OpenCommentStore(root, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = comments.Close() })
-	host, store, err := artifact.NewHost(root, artifact.HostParts{Comments: comments})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, err := artifact.NewService(artifact.Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Comments: comments})
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc := newService(t, root, openState(t, filepath.Dir(root)))
 	w := httptest.NewRecorder()
 	webserver.NewArtifactRoutes(svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+strings.Repeat("d", 32), nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
