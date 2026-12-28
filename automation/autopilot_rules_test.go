@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/queue"
@@ -311,14 +312,15 @@ func TestLimits(t *testing.T) {
 		{"an account with room", []wire.AgentAccount{account("free", 5, 193, wire.AgentLevelOK)}, []string{"claude"}, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			page := wire.AgentAccountsPage{Accounts: c.accounts}
-			clock := func() time.Time { return decideAt }
-			book, err := pace.NewBook(pace.BookOptions{Settings: pace.NewStore(filepath.Join(dir, "pace.json"), clock), Accounts: &paceAccounts{page},
-				Events: paceRows{}, StatePath: filepath.Join(dir, "state.json"), Clock: clock})
+			db, err := corestore.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { _ = db.Close() })
+			page := wire.AgentAccountsPage{Accounts: c.accounts}
+			clock := func() time.Time { return decideAt }
+			book := pace.NewBook(pace.BookOptions{Settings: pace.NewStore(db, clock), Accounts: &paceAccounts{page},
+				Events: paceRows{}, DB: db, Clock: clock})
 			got := automation.Limits(page, book, func(wire.AgentAccount) []string { return c.agents }, decideAt)
 			var lines []string
 			for _, l := range got {

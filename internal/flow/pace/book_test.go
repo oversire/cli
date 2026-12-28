@@ -10,6 +10,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -42,28 +43,33 @@ type rig struct {
 	now      time.Time
 	settings *Store
 	book     *Book
-	state    string
+	db       *store.DB
+}
+
+func testDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{acc: &fakeAccounts{}, ev: &fakeEvents{}, now: t0}
 	r.acc.reach = func(_, _ string, _ float64) *time.Time { return nil }
-	r.settings = NewStore(filepath.Join(t.TempDir(), "pace.json"), func() time.Time { return r.now })
-	r.state = filepath.Join(t.TempDir(), "pace-state.json")
-	r.open(t)
+	r.db = testDB(t)
+	r.settings = NewStore(r.db, func() time.Time { return r.now })
+	r.open()
 	return r
 }
 
-// open makes the book of the rig. A second call is a restart on the same files.
-func (r *rig) open(t *testing.T) {
-	t.Helper()
-	book, err := NewBook(BookOptions{Settings: r.settings, Accounts: r.acc, Events: r.ev, StatePath: r.state,
+// open makes the book of the rig. A second call is a restart on the same database.
+func (r *rig) open() {
+	r.book = NewBook(BookOptions{Settings: r.settings, Accounts: r.acc, Events: r.ev, DB: r.db,
 		Machine: func() string { return "mini" }, Clock: func() time.Time { return r.now }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.book = book
 }
 
 // signaled is true when the watch has a signal now.
@@ -120,7 +126,7 @@ func TestBookKeepsTheLastStateOverARestart(t *testing.T) {
 	r.book.Page("")
 	r.ev.take()
 	r.now = t0.Add(time.Minute)
-	r.open(t)
+	r.open()
 	if page := r.book.Page(""); len(page.Accounts) != 1 {
 		t.Fatalf("page %+v", page)
 	}

@@ -35,7 +35,7 @@ func (c *cli) programSchema(ctx context.Context) (map[string]int, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	f, err := openDataFiles(ctx, dir, c.log)
+	f, err := openDataFiles(ctx, dir, dir, c.log)
 	if err != nil {
 		return nil, err
 	}

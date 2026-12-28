@@ -88,12 +88,8 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The pace of the agent accounts (OVERSIRE-1144). The settings and the last states are on home only.
-	paceSettings := pace.NewStore(c.paths.Pace(), time.Now)
-	paceBook, err := pace.NewBook(pace.BookOptions{Settings: paceSettings, Accounts: accLedger, Events: capt,
-		StatePath: filepath.Join(data, "pace-state.json"), Machine: cfg.Machine})
-	if err != nil {
-		return err
-	}
+	paceSettings := pace.NewStore(p.dbs.core, time.Now)
+	paceBook := pace.NewBook(pace.BookOptions{Settings: paceSettings, Accounts: accLedger, Events: capt, DB: p.dbs.core, Machine: cfg.Machine})
 	accSecrets := agentaccount.NewSecretReader(secretValues, probe, logins, cfg.Machine, filepath.Join(data, "agent-accounts", "probe"), time.Now)
 	accSecrets.Log = c.log
 	secretHome.OnChange = accSecrets.Kick

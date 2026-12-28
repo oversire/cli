@@ -4,12 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -17,8 +14,8 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -41,16 +38,16 @@ type Events interface {
 }
 
 type BookOptions struct {
-	Settings  *Store
-	Accounts  Accounts
-	Events    Events
-	StatePath string // <data>/pace-state.json
-	Machine   func() string
-	Clock     func() time.Time
-	Log       *slog.Logger
+	Settings *Store
+	Accounts Accounts
+	Events   Events
+	DB       *store.DB // core.db
+	Machine  func() string
+	Clock    func() time.Time
+	Log      *slog.Logger
 }
 
-// bookState is the file StatePath on home: the last state of each account. It keeps the hysteresis and the
+// bookState is the document "book" on home: the last state of each account. It keeps the hysteresis and the
 // time of each change over a restart.
 type bookState struct {
 	Version int                  `json:"version"`
@@ -68,7 +65,7 @@ type Book struct {
 	settings *Store
 	accounts Accounts
 	events   Events
-	path     string
+	docs     *store.Docs
 	machine  func() string
 	clock    func() time.Time
 	log      *slog.Logger
@@ -81,11 +78,11 @@ type Book struct {
 	states map[string]PaceState // the last evaluation, by account id
 }
 
-// NewBook reads the state file. Only a write error of a new file is an error. After a change of the settings,
-// the store signals the watchers.
-func NewBook(o BookOptions) (*Book, error) {
-	b := &Book{settings: o.Settings, accounts: o.Accounts, events: o.Events, path: o.StatePath, machine: o.Machine, clock: o.Clock, log: o.Log,
-		states: map[string]PaceState{}}
+// NewBook reads the last states. A bad document gives a warning and an empty state. After a change of the
+// settings, the store signals the watchers.
+func NewBook(o BookOptions) *Book {
+	b := &Book{settings: o.Settings, accounts: o.Accounts, events: o.Events, docs: o.DB.Docs(stateKind), machine: o.Machine, clock: o.Clock,
+		log: o.Log, states: map[string]PaceState{}}
 	if b.clock == nil {
 		b.clock = time.Now
 	}
@@ -98,13 +95,15 @@ func NewBook(o BookOptions) (*Book, error) {
 	if b.settings != nil {
 		b.settings.OnChange = b.signal
 	}
-	var found bool
-	if b.last, found = loadLast(b.path, b.log); !found {
-		if err := b.save(b.last); err != nil {
-			return nil, err
-		}
+	var st bookState
+	if _, err := b.docs.Get(context.Background(), bookID, &st); err != nil {
+		b.log.Warn("pace: cannot read the state; it starts empty", "err", err)
+		st.Last = nil
 	}
-	return b, nil
+	if b.last = st.Last; b.last == nil {
+		b.last = map[string]lastState{}
+	}
+	return b
 }
 
 // SetGroup gives the book the group. On a member the book does nothing.
@@ -112,31 +111,6 @@ func (b *Book) SetGroup(g agentaccount.Group) { b.group = g }
 
 // Machine is the name of this machine.
 func (b *Book) Machine() string { return b.machine() }
-
-// loadLast reads the state file. found is false for a missing file. A bad file gives a warning and an empty state.
-func loadLast(path string, log *slog.Logger) (last map[string]lastState, found bool) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]lastState{}, false
-	}
-	if err != nil {
-		log.Warn("pace: cannot read the state file; it starts empty", "path", path, "err", err)
-		return map[string]lastState{}, true
-	}
-	st := bookState{}
-	if err := json.Unmarshal(data, &st); err != nil {
-		log.Warn("pace: the state file is not valid; it starts empty", "path", path, "err", err)
-		return map[string]lastState{}, true
-	}
-	if st.Last == nil {
-		st.Last = map[string]lastState{}
-	}
-	return st.Last, true
-}
-
-func (b *Book) save(last map[string]lastState) error {
-	return config.WriteJSON(b.path, bookState{Version: stateVersion, Last: last})
-}
 
 // Page evaluates each account now. It keeps the new states, writes the pace.changed rows and gives the page.
 // account filters the accounts to one id.
@@ -239,7 +213,7 @@ type changedPayload struct {
 	Until       *time.Time `json:"until,omitempty"`
 }
 
-// evaluate computes the page of all accounts at now. It keeps the new states and their times in the state file.
+// evaluate computes the page of all accounts at now. It keeps the new states and their times in core.db.
 // A change of state signals the watchers; a change between two paced states also writes a pace.changed row.
 // On a member it gives an empty page.
 func (b *Book) evaluate() PacePage {
@@ -261,7 +235,7 @@ func (b *Book) evaluate() PacePage {
 	}
 	e.forget()
 	if e.dirty {
-		if err := b.save(e.last); err != nil {
+		if err := b.docs.Put(context.Background(), bookID, bookState{Version: stateVersion, Last: e.last}); err != nil {
 			b.log.Warn("pace: cannot save the state", "err", err)
 		}
 	}
@@ -288,7 +262,7 @@ type evaluation struct {
 	last   map[string]lastState // the last states, which the pass changes
 	states map[string]PaceState // the accounts of the pass
 	rows   []event.Draft
-	dirty  bool // last is not as in the state file
+	dirty  bool // last is not as in core.db
 	moved  bool // a state changed
 }
 

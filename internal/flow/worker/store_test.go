@@ -2,26 +2,38 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/core/store"
 )
 
-func TestStoreReadsTheFolderOnce(t *testing.T) {
-	dir := t.TempDir()
-	if err := NewStore(dir).Save(Record{Session: "s1"}); err != nil {
+func testDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewStore(dir)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestStoreReadsTheDatabaseOnce(t *testing.T) {
+	db := testDB(t)
+	if err := NewStore(db).Save(Record{Session: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	b := NewStore(db)
 	if rec, err := b.Load("s1"); err != nil || rec.Session != "s1" {
 		t.Fatalf("%+v %v", rec, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "s2.json"), []byte(`{"session":"s2"}`), 0o600); err != nil {
+	if err := db.Docs(stateKind).Put(t.Context(), "s2", Record{Session: "s2"}); err != nil {
 		t.Fatal(err)
 	}
 	if all, err := b.List(); err != nil || len(all) != 1 || all[0].Session != "s1" {
@@ -30,7 +42,7 @@ func TestStoreReadsTheFolderOnce(t *testing.T) {
 }
 
 func TestStoreLoadGivesACopy(t *testing.T) {
-	s := NewStore(t.TempDir())
+	s := NewStore(testDB(t))
 	in := Record{Session: "s1", Cursors: map[string]int{"a": 1}, Escalation: &Escalation{Question: "Q", Reason: ReasonBudget}}
 	if err := s.Save(in); err != nil {
 		t.Fatal(err)
@@ -55,48 +67,75 @@ func TestStoreLoadGivesACopy(t *testing.T) {
 }
 
 func TestStoreSaveErrorKeepsTheOldRecord(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a read-only folder")
-	}
-	dir := t.TempDir()
-	s := NewStore(dir)
+	db := testDB(t)
+	s := NewStore(db)
 	if err := s.Save(Record{Session: "s1", Note: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o500); err != nil {
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Chmod(dir, 0o700) }()
 	if err := s.Save(Record{Session: "s1", Note: "b"}); err == nil {
-		t.Fatal("Save in a read-only folder must fail")
+		t.Fatal("Save in a closed database must fail")
 	}
 	if rec, err := s.Load("s1"); err != nil || rec.Note != "a" {
 		t.Fatalf("%+v %v", rec, err)
 	}
 }
 
-func TestStoreBadFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "s1.json"), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
+func TestMoveState(t *testing.T) {
+	data, db := t.TempDir(), testDB(t)
+	move := func() *Store {
+		t.Helper()
+		if err := MoveState(t.Context(), data, db); err != nil {
+			t.Fatal(err)
+		}
+		return NewStore(db)
 	}
-	s := NewStore(dir)
-	if all, err := s.List(); err != nil || len(all) != 0 {
+	if all, err := move().List(); err != nil || len(all) != 0 {
+		t.Fatalf("no old folder: %+v %v", all, err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		dir := filepath.Join(data, "worker-sessions")
+		if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("s1.json", "{")
+	write("s2.json", `{"session":"s2","key":"work:X-2","state":"working","cursors":{"overseer":4},"escalation":{"reason":"pace","at":"2026-12-01T09:00:00Z"}}`)
+	write("s3.json.tmp", `{"session":"s3"}`)
+	write(".s4.json", `{"session":"s4"}`)
+
+	s := move()
+	all, err := s.List()
+	if err != nil || len(all) != 1 || all[0].Session != "s2" || all[0].State != StateWorking || all[0].Cursors["overseer"] != 4 ||
+		all[0].Escalation == nil || all[0].Escalation.Reason != ReasonPace {
 		t.Fatalf("%+v %v", all, err)
 	}
+	// A damaged file stays damaged until the next Save.
 	if _, err := s.Load("s1"); err == nil || !strings.HasPrefix(err.Error(), "s1.json:") {
 		t.Fatalf("%v", err)
 	}
-	if err := s.Save(Record{Session: "s1"}); err != nil {
+	if err := s.Save(Record{Session: "s1", Note: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	if rec, err := s.Load("s1"); err != nil || rec.Session != "s1" {
 		t.Fatalf("%+v %v", rec, err)
 	}
+
+	write("s1.json", `{"session":"s1","note":"old"}`)
+	write("s2.json", `{"session":"s2","note":"old"}`)
+	again := move()
+	for id, want := range map[string]string{"s1": "new", "s2": ""} {
+		if rec, err := again.Load(id); err != nil || rec.Note != want {
+			t.Errorf("a second start copied %s: %+v %v", id, rec, err)
+		}
+	}
 }
 
 func TestStoreListOrder(t *testing.T) {
-	s := NewStore(t.TempDir())
+	s := NewStore(testDB(t))
 	for _, id := range []string{"b", "a", "a-b"} {
 		if err := s.Save(Record{Session: id, Key: "work:X-1", UpdatedAt: t0}); err != nil {
 			t.Fatal(err)
@@ -112,7 +151,7 @@ func TestStoreListOrder(t *testing.T) {
 }
 
 func TestStoreBadSessionID(t *testing.T) {
-	s := NewStore(t.TempDir())
+	s := NewStore(testDB(t))
 	if _, err := s.Load("../x"); err == nil || !strings.Contains(err.Error(), "bad session id") {
 		t.Fatalf("%v", err)
 	}
@@ -122,7 +161,8 @@ func TestStoreBadSessionID(t *testing.T) {
 }
 
 func TestStoreConcurrentCalls(t *testing.T) {
-	s := NewStore(t.TempDir())
+	db := testDB(t)
+	s := NewStore(db)
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {
 		wg.Add(1)
@@ -153,7 +193,7 @@ func TestStoreConcurrentCalls(t *testing.T) {
 		if err != nil || rec.Session != id || rec.Note == "" {
 			t.Fatalf("%+v %v", rec, err)
 		}
-		disk, err := NewStore(s.dir).Load(id)
+		disk, err := NewStore(db).Load(id)
 		if err != nil || disk.Note != rec.Note {
 			t.Fatalf("memory %q, disk %q, %v", rec.Note, disk.Note, err)
 		}

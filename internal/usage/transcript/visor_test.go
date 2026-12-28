@@ -175,7 +175,7 @@ func spanRig(t *testing.T, s session.DaemonSession, spans ...agentvisor.Span) (*
 
 func (r *rig) visorCapture(fv *fakeVisor) *Capture {
 	return NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Ledger: r.ledger, Places: r.places, Machine: "mini",
-		Projects: r.root, StatePath: r.statePth, Visor: fv, Clock: func() time.Time { return r.clock }})
+		Projects: r.root, DB: r.db, Visor: fv, Clock: func() time.Time { return r.clock }})
 }
 
 // vspan is a closed visor span of the session v-pane-1 that starts d before now and lasts 10 seconds.
@@ -308,7 +308,7 @@ func TestFillVisorSession(t *testing.T) {
 	r := newRig(t)
 	r.book[paneID] = session.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "codex", HarnessSession: codexHS}
 	fv := &fakeVisor{ok: true, total: agentvisor.Usage{Input: 100, Output: 50, CacheRead: 7, CacheCreation: 30, CacheCreation1h: 10}}
-	c := NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Machine: "mini", Projects: r.root, StatePath: r.statePth, Visor: fv,
+	c := NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Machine: "mini", Projects: r.root, DB: r.db, Visor: fv,
 		Clock: func() time.Time { return now }})
 	sess := r.book[paneID]
 

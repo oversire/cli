@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -495,11 +497,21 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 
 // The pace gets the facts of the worker records and of the runs, and its escalation has the reason pace.
 func TestPaceReadsWorkersAndRuns(t *testing.T) {
-	dir, at := t.TempDir(), time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-	if err := worker.NewStore(dir).Save(worker.Record{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: at}); err != nil {
+	db, err := corestore.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := workerFolder(dir).List()
+	t.Cleanup(func() { _ = db.Close() })
+	store, at := worker.NewStore(db), time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	records := paceRecords{store}
+	if got, err := records.List(); err != nil || len(got) != 0 {
+		t.Fatalf("no record: %+v, %v", got, err)
+	}
+	if err := store.Save(worker.Record{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	// The pace sees a write of the engine at once: they have one store.
+	got, err := records.List()
 	want := []pace.WorkerRecord{{Session: "w1", Harness: "claude", Item: "OVERSIRE-1", State: pace.WorkerWorking, UpdatedAt: at}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("records %+v, %v", got, err)
@@ -517,6 +529,139 @@ func TestPaceReadsWorkersAndRuns(t *testing.T) {
 			t.Errorf("%s: %q %v", id, key, ok)
 		}
 	}
+}
+
+// A parked worker wakes after a restart, and the pace decides the same before and after it (OVERSIRE-1432).
+func TestParkedWorkerWakesAfterARestart(t *testing.T) {
+	const account, id = "opencode-9c4e7a1b3d5f2ad8", "w1"
+	data, config := t.TempDir(), t.TempDir()
+	now := time.Date(2026, 12, 21, 9, 5, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	resets := now.Add(193 * time.Minute)
+	accounts := &paceAccounts{}
+	use := func(percent float64) {
+		accounts.set(agent.AgentAccount{ID: account, Harness: "opencode", ReadAt: now, Source: agent.AgentSourceProbe,
+			Limits: &agent.AgentLimits{Windows: []agent.AgentLimitWindow{{Key: "custom", Minutes: 300, UsedPercent: percent, ResetsAt: &resets}}}})
+	}
+	sessions := session.NewBook("mbp", nil, clock)
+	sessions.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: ptr(agent.RuntimeOversire), Harness: ptr("claude"), Key: ptr("work:OVERSIRE-1"),
+		State: ptr(session.PhaseWaiting), Reason: ptr(session.ReasonTurnEnd)})
+	sessions.SetAccount(id, account)
+	workers := &spyWaker{wakes: make(chan string, 1)}
+
+	type daemon struct {
+		book  *pace.Book
+		waker *pace.Waker
+		store *worker.Store
+		stop  func()
+	}
+	start := func() daemon {
+		t.Helper()
+		dbs, err := openDataFiles(t.Context(), data, config, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		book := pace.NewBook(pace.BookOptions{Settings: pace.NewStore(dbs.core, clock), Accounts: accounts, DB: dbs.core, Clock: clock})
+		store := worker.NewStore(dbs.core)
+		reg := pace.NewRegistry(book, dbs.core, sessions, paceRecords{store}, nil, clock)
+		waker := pace.NewWaker(book, reg, sessions, noPlan{}, nil, workers, nil, nil,
+			func() session.AfterLimitSettings { return session.AfterLimitSettings{Cap: 3} }, clock)
+		return daemon{book, waker, store, func() {
+			if err := dbs.close(); err != nil {
+				t.Fatal(err)
+			}
+		}}
+	}
+	// run runs the waker of d until done is true.
+	run := func(d daemon, done func() bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan error)
+		go func() { ended <- d.waker.Run(ctx) }()
+		for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the waker did not do the step")
+			}
+		}
+		cancel()
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before := start()
+	if err := before.store.Save(worker.Record{Session: id, Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	use(80)
+	before.book.Page("")
+	run(before, func() bool { s, _ := sessions.Get(id); return s.State == session.PhaseLimited })
+	// 32% is in the margin over the line: the account stays ahead only because it was ahead at 45%.
+	for _, percent := range []float64{45, 32} {
+		use(percent)
+		before.book.Page("")
+	}
+	hold, held := before.book.Hold(account, pace.PaceWorkDelegated)
+	if !held || hold.State != pace.PaceAhead {
+		t.Fatalf("hold before the restart: %+v %v", hold, held)
+	}
+	before.stop()
+
+	after := start()
+	defer after.stop()
+	if got, ok := after.book.Hold(account, pace.PaceWorkDelegated); !ok || !reflect.DeepEqual(got, hold) {
+		t.Fatalf("hold after the restart: %+v, before %+v", got, hold)
+	}
+	use(20)
+	after.book.Page("")
+	var woke string
+	run(after, func() bool {
+		select {
+		case woke = <-workers.wakes:
+			return true
+		default:
+			return false
+		}
+	})
+	if !strings.HasPrefix(woke, id+": continue: the pace is back. Ticket OVERSIRE-1.") {
+		t.Fatalf("wake %q", woke)
+	}
+}
+
+type paceAccounts struct {
+	mu   sync.Mutex
+	page agent.AgentAccountsPage
+}
+
+func (a *paceAccounts) set(account agent.AgentAccount) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.page.Accounts = []agent.AgentAccount{account}
+}
+
+func (a *paceAccounts) Page() agent.AgentAccountsPage {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.page
+}
+
+func (a *paceAccounts) ReachAt(string, string, float64) *time.Time { return nil }
+
+type noPlan struct{}
+
+func (noPlan) PlanPace(string, time.Time, string) (session.DaemonSession, error) {
+	return session.DaemonSession{}, nil
+}
+func (noPlan) Expect(string, string) {}
+
+type spyWaker struct {
+	pace.WorkerWaker
+	wakes chan string
+}
+
+func (s *spyWaker) Wake(_ context.Context, ref, text string) error {
+	s.wakes <- ref + ": " + text
+	return nil
 }
 
 type spyAsks struct {
