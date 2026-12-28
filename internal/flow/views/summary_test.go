@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/adaptertest"
@@ -87,43 +88,42 @@ func TestSearch(t *testing.T) {
 		{name: "an empty query", args: `{"query":" "}`, status: app.AppCallNotAllowed, summary: "The query is empty."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, tc.wrap)
-			r.track("fake/app")
-			host := adaptertest.NewFakeCodeHost()
-			// The host has the loaded pull request and one more.
-			var opened []code.ChangeRequest
-			for _, title := range []string{"Open the door", "A new door"} {
-				c, err := host.OpenChange(t.Context(), host.RepoRef("fake/app"), code.ChangeDraft{Title: title, Head: title, Base: "main"})
-				if err != nil {
+			// The clock of the bubble moves only when each source blocks, thus the wait ends only the slow one.
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, tc.wrap)
+				r.track("fake/app")
+				host := adaptertest.NewFakeCodeHost()
+				// The host has the loaded pull request and one more.
+				var opened []code.ChangeRequest
+				for _, title := range []string{"Open the door", "A new door"} {
+					c, err := host.OpenChange(t.Context(), host.RepoRef("fake/app"), code.ChangeDraft{Title: title, Head: title, Base: "main"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					opened = append(opened, c)
+				}
+				if err := r.docs.PutChanges(t.Context(), "fake/app", opened[:1], nil); err != nil {
 					t.Fatal(err)
 				}
-				opened = append(opened, c)
-			}
-			if err := r.docs.PutChanges(t.Context(), "fake/app", opened[:1], nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := r.docs.PutRuns(t.Context(), "fake/app", []checks.CIRun{{ID: "7", DisplayTitle: "Paint the door", Status: "completed", Conclusion: "failure"}}); err != nil {
-				t.Fatal(err)
-			}
-			wait := time.Minute // the other sources answer, also on a busy machine
-			if tc.name == "a slow source" {
-				wait = 50 * time.Millisecond
-			}
-			r.book.Add(views.NewSearch(r.board, r.docs, repos{checkstest.NewFakeCI(), host}, session(), wait).Actions()...)
-			res, data := r.call("search.all", tc.args)
-			if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
-				t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)
-			}
-			if tc.data == "" {
-				return
-			}
-			var want any
-			if err := json.Unmarshal([]byte(tc.data), &want); err != nil {
-				t.Fatal(err)
-			}
-			if !holds(want, data) {
-				t.Fatalf("data: %s", res.Data)
-			}
+				if err := r.docs.PutRuns(t.Context(), "fake/app", []checks.CIRun{{ID: "7", DisplayTitle: "Paint the door", Status: "completed", Conclusion: "failure"}}); err != nil {
+					t.Fatal(err)
+				}
+				r.book.Add(views.NewSearch(r.board, r.docs, repos{checkstest.NewFakeCI(), host}, session(), 50*time.Millisecond).Actions()...)
+				res, data := r.call("search.all", tc.args)
+				if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
+					t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)
+				}
+				if tc.data == "" {
+					return
+				}
+				var want any
+				if err := json.Unmarshal([]byte(tc.data), &want); err != nil {
+					t.Fatal(err)
+				}
+				if !holds(want, data) {
+					t.Fatalf("data: %s", res.Data)
+				}
+			})
 		})
 	}
 }
