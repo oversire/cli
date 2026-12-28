@@ -208,15 +208,6 @@ func TestWriteBack(t *testing.T) {
 					w.t.Errorf("label writes: %d", w.f.writes)
 				}
 			}},
-		{name: "the file of the app", want: "doing [] links=0 blocks=1",
-			run: func(w *writeRig) {
-				w.appFile("writeback.json", `{"FAKE-1":{"links":["`+prURL+`","`+runURL+`"],"label":"session:working","block":"old","commented":true}}`, 0)
-				w.session("FAKE-1", wire.PhaseWorking)
-				w.look()
-				if !strings.Contains(w.memory("writeback"), `"commented": true`) {
-					w.t.Errorf("memory: %s", w.memory("writeback"))
-				}
-			}},
 		{name: "a new binding, then the same one", want: "doing [] links=0 blocks=1",
 			has: "- Worktree: `" + abs("/w/fake-1") + "` on mbp\n- Branch: `feat`\n- Open in OverSire: oversire://item/FAKE-1",
 			run: func(w *writeRig) {

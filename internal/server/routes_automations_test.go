@@ -13,8 +13,7 @@ import (
 
 func TestMemory(t *testing.T) {
 	newMemory := func(t *testing.T) *automation.Memory {
-		dir := t.TempDir()
-		return automation.NewMemory(filepath.Join(dir, "automation"), automation.NewAdopter("", filepath.Join(dir, "adopted.json")))
+		return automation.NewMemory(filepath.Join(t.TempDir(), "automation"))
 	}
 	old := newMemory(t)
 	if err := old.Save("guard", map[string]int{"n": 1}); err != nil {

@@ -1249,7 +1249,7 @@ The daemon of the home runs the automatic work while it holds the lease `automat
 | Session summary | A session that ends its work gets one AI comment on its item. One item gets one comment. | `oversire settings set agents writeBack.sessionComment=false` and `oversire settings set aiJobs sessionSummary=false` (both on) |
 | Binds | A worktree of a machine of the group with changes and a sure guess of its item is bound to it. A guess from a branch name alone does not count. It also binds the review folders of the sub-items and writes the parents again. | None |
 
-Each job keeps what it did in a file of `<data>/automation` (`guard.json`, `epics.json`, `flaky.json` and `writeback.json`). The marks of the flaky workflows are records `ci-flaky` of `ai-outputs`. It writes the file before it writes to the tracker. A file that is not valid stops its job, and the log names the file. Each job takes the marks of the files of the old app (`parent-guard.json`, `epic-autoclose.json`, `ci-assist.json` and `writeback.json` in `~/.config/oversire`) when they changed. A new home copies the files with `GET /v1/automations/memory` (member, daemons only, internal).
+Each job keeps what it did in a file of `<data>/automation` (`guard.json`, `epics.json`, `flaky.json` and `writeback.json`). The marks of the flaky workflows are records `ci-flaky` of `ai-outputs`. It writes the file before it writes to the tracker. A file that is not valid stops its job, and the log names the file. A new home copies the files with `GET /v1/automations/memory` (member, daemons only, internal).
 
 A home that never had the old app starts with the defaults. They act when the first tracker account is there: the parent guard, the close of done epics, the flaky re-run (`oversire settings set aiJobs flaky=false`), the write-back (`oversire settings set agents writeBack.enabled=false`) and the start label `agent` (`oversire settings set agents startLabel=`).
 
@@ -2123,7 +2123,7 @@ The layout:
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
-| `internal/flow/automation` | The automatic jobs of the home daemon, their memory files and the take of the memory files of the app. |
+| `internal/flow/automation` | The automatic jobs of the home daemon and their memory files. |
 | `internal/flow/snap` | The screenshot baskets of the home: their types, their folder, the pictures of a send and the send. |
 | `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
 | `internal/flow/views` | The views of the work that also read CI runs and pull requests: the context of an item, the search and the people. |

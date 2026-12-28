@@ -2,7 +2,6 @@ package automation_test
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -152,13 +151,6 @@ func TestFlaky(t *testing.T) {
 			r.since = r.now
 			r.learnt(time.Hour)
 			r.run("3", "b", "failure", 1, 9*time.Minute)
-			r.look()
-		}},
-		{name: "the old file of the app", reruns: []string{"4"}, takes: true, marked: true, run: func(r *flakyRig) {
-			apple := r.now.Sub(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)).Seconds()
-			r.appFile("ci-assist.json", fmt.Sprintf(`{"flaky":{"o/app|test":%f},"retried":["https://code.fake/runs/3"]}`, apple), 0)
-			r.run("3", "b", "failure", 1, time.Minute)
-			r.run("4", "c", "failure", 1, time.Minute)
 			r.look()
 		}},
 	} {

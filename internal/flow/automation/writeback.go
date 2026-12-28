@@ -3,7 +3,6 @@ package automation
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -41,7 +40,7 @@ type PullRequest struct {
 	code.ChangeRequest
 }
 
-// written is what OverSire wrote to one item. The fields are those of writeback.json of the app.
+// written is what OverSire wrote to one item.
 type written struct {
 	Links     []string  `json:"links,omitempty"`
 	Label     string    `json:"label,omitempty"`
@@ -65,28 +64,12 @@ func (m *writeBackMemory) item(key string, now time.Time) *written {
 	return m.Items[key]
 }
 
-// writeBack changes writeback.json, after it took the file of the app.
-func (m *Memory) writeBack(now time.Time, change func(*writeBackMemory)) (writeBackMemory, error) {
+// writeBack changes writeback.json.
+func (m *Memory) writeBack(change func(*writeBackMemory)) (writeBackMemory, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	v := writeBackMemory{Items: map[string]*written{}, Active: map[string]string{}}
 	if err := m.Load("writeback", &v); err != nil {
-		return v, err
-	}
-	err := m.adopt("writeback", "writeback.json", &v, func(data []byte) error {
-		var old map[string]written
-		if err := json.Unmarshal(data, &old); err != nil {
-			return err
-		}
-		for key, o := range old {
-			have := v.item(key, now)
-			have.Links = slices.Compact(slices.Sorted(slices.Values(append(have.Links, o.Links...))))
-			have.Label, have.Block = cmp.Or(have.Label, o.Label), cmp.Or(have.Block, o.Block)
-			have.Commented = have.Commented || o.Commented
-		}
-		return nil
-	})
-	if err != nil {
 		return v, err
 	}
 	change(&v)
@@ -147,7 +130,7 @@ func NewWriteBack(d Deps, w func() map[string]WorkState, bindings *binding.Index
 func (w *WriteBack) Look(ctx context.Context) error {
 	now := w.d.Now()
 	cfg := w.d.Settings.Now().Agents.WriteBack
-	mem, err := w.d.Memory.writeBack(now, func(m *writeBackMemory) {
+	mem, err := w.d.Memory.writeBack(func(m *writeBackMemory) {
 		if m.Since.IsZero() {
 			m.Since = now.Add(-time.Hour)
 		}
@@ -181,7 +164,7 @@ func (w *WriteBack) Look(ctx context.Context) error {
 			}
 		}
 	}
-	_, err = w.d.Memory.writeBack(now, func(m *writeBackMemory) {
+	_, err = w.d.Memory.writeBack(func(m *writeBackMemory) {
 		for _, key := range open {
 			if e := m.Items[key]; e != nil {
 				e.Seen = now.Truncate(24 * time.Hour)
@@ -340,7 +323,7 @@ func (x *itemWrite) first(ctx context.Context, links []string, labels source.Lab
 
 // remember changes the entry of the item. A mark goes to the disk before the vendor call.
 func (x *itemWrite) remember(change func(*written)) error {
-	_, err := x.w.d.Memory.writeBack(x.w.d.Now(), func(m *writeBackMemory) { change(m.item(x.it.Item.Key, x.w.d.Now())) })
+	_, err := x.w.d.Memory.writeBack(func(m *writeBackMemory) { change(m.item(x.it.Item.Key, x.w.d.Now())) })
 	return err
 }
 

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/tracker/work"
 
@@ -167,7 +166,6 @@ type rig struct {
 	rows     *rows
 	writer   *session.Writer
 	reviews  *ai.Outputs
-	app      string        // the config folder of the app
 	db       *corestore.DB // core.db
 	g        *groom.Groom
 	acts     *webserver.ActionBook
@@ -180,7 +178,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &rig{t: t, app: filepath.Join(dir, "app"), rows: &rows{}, items: map[string]wire.ItemRef{},
+	r := &rig{t: t, rows: &rows{}, items: map[string]wire.ItemRef{},
 		now: time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC),
 		statuses: []provider.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}, {ID: "doing", Name: "In Progress", Group: "started"},
 			{ID: "done", Name: "Done", Group: "completed"}, {ID: "dropped", Name: "Cancelled", Group: "cancelled"}},
@@ -226,7 +224,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
-	r.g = groom.New(r.board, groom.NewJournal(r.db, automation.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
+	r.g = groom.New(r.board, groom.NewJournal(r.db, clock), r.reviews)
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.g.Actions()...)
 	r.publish()
@@ -600,26 +598,6 @@ func TestUndo(t *testing.T) {
 			r.apply(done, review)
 			r.apply(line("obsolete", "FAKE-3", ""), review)
 		}, undone: []string{"FAKE-2", "FAKE-3"}},
-		{name: "the journal of the app", before: func(r *rig) {
-			two, status := r.items["FAKE-2"], "done"
-			r.must(r.f.FakeTracker.Update(r.t.Context(), two, wire.ItemPatch{Status: &status}))
-			ref, err := json.Marshal(two)
-			r.must(err)
-			project, err := json.Marshal(r.p.Ref)
-			r.must(err)
-			r.must(os.MkdirAll(filepath.Join(r.app, "store"), 0o700))
-			r.must(os.WriteFile(filepath.Join(r.app, "store", "groom-journal.json"), fmt.Appendf(nil,
-				`{%q:{"id":%[1]q,"project":%s,"at":"2026-10-01T10:00:00Z","entries":[
-				{"key":"FAKE-2","ref":%s,"status":"todo","parent":{},"triaged":false,"added":[],"writtenAt":"2026-10-01T10:00:05Z"},
-				{"key":"FAKE-3","ref":%[3]s,"status":"doing","triaged":false,"added":[]}]}}`, r.p.Ref.StoreKey(), project, ref), 0o600))
-		}, undone: []string{"FAKE-2"},
-			check: func(t *testing.T, r *rig) {
-				var last []groom.Last
-				r.must(r.run("groom.last", `{}`, &last))
-				if r.item("FAKE-2").StatusOptionID != "todo" || len(last) != 0 {
-					t.Error(r.item("FAKE-2").StatusOptionID, last)
-				}
-			}},
 		{name: "200 items with long descriptions", before: func(r *rig) {
 			var lines []string
 			for range 100 {
@@ -743,7 +721,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(err)
 	r.must(book.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
-	g := groom.New(board, groom.NewJournal(core, automation.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
+	g := groom.New(board, groom.NewJournal(core, time.Now),
 		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(g.Actions()...)

@@ -33,7 +33,6 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/code/binding"
-	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/automation"
@@ -174,7 +173,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	var memory *automation.Memory
 	var flaky *automation.Flaky
 	p.auto, memory, flaky, p.pilot = openAutomations(automation.Deps{Board: p.board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
-		data, c.paths.Dir, automationParts{
+		data, automationParts{
 			runs:    repoRuns,
 			marks:   fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
@@ -294,13 +293,9 @@ type automationParts struct {
 }
 
 // openAutomations makes the automatic jobs of the home daemon and their memory. The keeper runs them while this daemon
-// holds the automation lease. appHome is the folder of the daemon in the folder of the app.
-func openAutomations(d automation.Deps, data, appHome string, p automationParts) (*automation.Runner, *automation.Memory, *automation.Flaky, *automation.Pilot) {
-	appDir := filepath.Dir(appHome)
-	if config.Home() != "" {
-		appDir = "" // a test daemon takes no file of the app
-	}
-	d.Memory = automation.NewMemory(filepath.Join(data, "automation"), automation.NewAdopter(appDir, filepath.Join(data, "adopted.json")))
+// holds the automation lease.
+func openAutomations(d automation.Deps, data string, p automationParts) (*automation.Runner, *automation.Memory, *automation.Flaky, *automation.Pilot) {
+	d.Memory = automation.NewMemory(filepath.Join(data, "automation"))
 	var runner *automation.Runner
 	d.Since = func() time.Time { return runner.Since() }
 	d.Now = time.Now

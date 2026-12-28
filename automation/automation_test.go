@@ -181,30 +181,30 @@ type source interface {
 }
 
 type rig struct {
-	t         *testing.T
-	f         *tracker
-	src       source
-	p         wire.ProjectRef
-	board     *work.Board
-	docs      *docs.Book
-	settings  *settings.Book
-	writer    *session.Writer
-	rows      *rows
-	app, data string
-	now       time.Time
-	since     time.Time
-	owns      bool
-	oplog     *fleet.Records
-	vendor    *vendors
-	bindings  *binding.Index
-	binds     *binding.Binder
+	t        *testing.T
+	f        *tracker
+	src      source
+	p        wire.ProjectRef
+	board    *work.Board
+	docs     *docs.Book
+	settings *settings.Book
+	writer   *session.Writer
+	rows     *rows
+	data     string
+	now      time.Time
+	since    time.Time
+	owns     bool
+	oplog    *fleet.Records
+	vendor   *vendors
+	bindings *binding.Index
+	binds    *binding.Binder
 }
 
 // newRig has the fake project. FAKE-1 is in progress and has the open sub-item FAKE-3.
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &rig{t: t, rows: &rows{}, app: filepath.Join(dir, "app"), data: filepath.Join(dir, "data"), owns: true,
+	r := &rig{t: t, rows: &rows{}, data: filepath.Join(dir, "data"), owns: true,
 		now: time.Date(2026, 10, 1, 11, 0, 0, 0, time.UTC), since: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)}
 	clock := func() time.Time { return r.now }
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
@@ -295,18 +295,8 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 // deps are new for each call, as after a restart: the memory is in its files.
 func (r *rig) deps() automation.Deps {
 	return automation.Deps{Board: r.board, Since: func() time.Time { return r.since }, Settings: r.settings,
-		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), automation.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
+		Memory: automation.NewMemory(filepath.Join(r.data, "automation")),
 		Owns:   func() bool { return r.owns }, Now: func() time.Time { return r.now }, Log: slog.Default()}
-}
-
-// appFile writes a file of the app, with a time that is later than the take before.
-func (r *rig) appFile(name, body string, age time.Duration) {
-	r.t.Helper()
-	path := filepath.Join(r.app, name)
-	r.must(os.MkdirAll(r.app, 0o700))
-	r.must(os.WriteFile(path, []byte(body), 0o600))
-	at := time.Now().Add(-age)
-	r.must(os.Chtimes(path, at, at))
 }
 
 // lose removes a memory file, as on a new home.
@@ -335,8 +325,6 @@ func TestParentGuard(t *testing.T) {
 		r.poll()
 		return look(r)
 	}
-	// apple is a date of a file of the app: the seconds since 2001. This one is 2026-09-30.
-	const apple = "812419200"
 	for _, c := range []struct {
 		name             string
 		run              func(r *rig) error
@@ -399,22 +387,6 @@ func TestParentGuard(t *testing.T) {
 		{name: "a time-out keeps the mark", status: "done", writes: 1, marks: []string{"i1"}, fails: true, run: func(r *rig) error {
 			r.f.fail = provider.Transport(context.DeadlineExceeded)
 			return closeIt(r)
-		}},
-		{name: "the old file of the app gives the last open state", status: "todo", writes: 1, comments: 1, marks: []string{"i1"}, run: func(r *rig) error {
-			r.appFile("parent-guard.json", `{"lastOpen":{"i1":"todo"},"reopened":{}}`, 0)
-			r.status("i1", "done")
-			r.poll()
-			return look(r)
-		}},
-		{name: "a mark of the app", status: "done", marks: []string{"i1"}, run: func(r *rig) error {
-			r.appFile("parent-guard.json", `{"reopened":{"i1":`+apple+`}}`, 0)
-			return closeIt(r)
-		}},
-		{name: "a newer file of the app after a roll back adds its marks and removes none", status: "doing", writes: 1, comments: 1, marks: []string{"i1", "i9"}, run: func(r *rig) error {
-			r.appFile("parent-guard.json", `{}`, time.Hour)
-			r.must(closeIt(r))
-			r.appFile("parent-guard.json", `{"reopened":{"i9":`+apple+`}}`, 0)
-			return look(r)
 		}},
 		{name: "a bad memory file stops the job", status: "done", fails: true, run: func(r *rig) error {
 			r.must(os.MkdirAll(filepath.Join(r.data, "automation"), 0o700))
@@ -548,10 +520,6 @@ func TestEpicClose(t *testing.T) {
 		}},
 		{name: "a time-out keeps the mark", state: provider.EpicActive, writes: 1, marked: true, fails: true, run: func(r *rig, _ provider.Epic) error {
 			r.f.fail = provider.Transport(context.DeadlineExceeded)
-			return ready(r)
-		}},
-		{name: "a mark of the app", state: provider.EpicActive, marked: true, run: func(r *rig, e provider.Epic) error {
-			r.appFile("epic-autoclose.json", `{"closed":{"`+r.p.StoreKey()+`/`+e.ID+`":812419200}}`, 0)
 			return ready(r)
 		}},
 	} {
