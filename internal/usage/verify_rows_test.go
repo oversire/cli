@@ -1,4 +1,4 @@
-package capture
+package usage_test
 
 import (
 	"context"

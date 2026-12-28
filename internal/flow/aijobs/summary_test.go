@@ -1,4 +1,4 @@
-package ask
+package aijobs_test
 
 import (
 	"context"
