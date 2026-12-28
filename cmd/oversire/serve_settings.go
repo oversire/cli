@@ -22,7 +22,6 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/code/catalog"
-	"github.com/oversire/cli/internal/core/config"
 
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/event"
@@ -43,26 +42,14 @@ type homeSettings struct {
 	desk        *vendors.Desk
 }
 
-// openSettings opens the book. A new book takes the values that the app has on this machine.
+// openSettings opens the book.
 func (dm *daemon) openSettings(machine string, rows settings.Rows, keeper *fleet.Keeper) *homeSettings {
 	book, err := settings.Open(settings.Options{Path: dm.paths.Settings(), Machine: machine, Rows: rows,
 		Peers: peer.New(http.DefaultClient), Log: dm.log})
 	if err != nil {
 		dm.log.Warn("settings: the daemon keeps the file and refuses each change", "err", err)
 	}
-	h := &homeSettings{log: dm.log, book: book, keeper: keeper}
-	// A daemon with a home override (a test or a second daemon) does not read the config of the app.
-	app := ""
-	if config.Home() == "" {
-		app = filepath.Join(filepath.Dir(dm.paths.Dir), "config.json")
-	}
-	if err := book.ImportEngine(app); err != nil {
-		dm.log.Warn("settings: import the AI engine", "err", err)
-	}
-	if err := book.ImportNotices(app); err != nil {
-		dm.log.Warn("settings: import the notification settings", "err", err)
-	}
-	return h
+	return &homeSettings{log: dm.log, book: book, keeper: keeper}
 }
 
 // openCatalog makes the catalog book.

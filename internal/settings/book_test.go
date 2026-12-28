@@ -1,12 +1,10 @@
 package settings_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -174,22 +172,6 @@ func TestEngineAddress(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
 		}
-	}
-	// The import of the app config takes the keys of the engine one time, and sets no address.
-	fresh, app := newRig(t), filepath.Join(t.TempDir(), "config.json")
-	for _, config := range []string{`{"ai":{"model":"m1","baseURL":"https://app.example","verified":"x","maxTokens":99}}`, `{"ai":{"model":"m2"}}`} {
-		if err := os.WriteFile(app, []byte(config), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := fresh.book.ImportEngine(app); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e := fresh.book.Now().Engine
-	raw, _ := os.ReadFile(fresh.path)
-	if _, _, ok := fresh.book.EngineAddress(); ok || e.Model != "m1" || e.MaxTokens != 99 || e.Format != "openai" ||
-		bytes.Contains(raw, []byte("verified")) || fresh.book.Usable() {
-		t.Errorf("%+v %s", e, raw)
 	}
 }
 

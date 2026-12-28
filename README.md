@@ -1080,7 +1080,7 @@ The text output is the summary of the result, then a table for `epic list`, `epi
 
 ### Shared settings
 
-The daemon of the home keeps the settings that all clients share, in `settings.json` (OVERSIRE-1253, package `internal/settings`). The sections: `repos`, `ci`, `projects`, `linking`, `agents`, `aiJobs`, `sessions` and `engine`. A new file takes the values of the old Mac app on this Mac, when they are there.
+The daemon of the home keeps the settings that all clients share, in `settings.json` (OVERSIRE-1253, package `internal/settings`). The sections: `repos`, `ci`, `projects`, `linking`, `agents`, `aiJobs`, `sessions`, `engine`, `snap`, `notices` and `backup`. A new file starts with the defaults.
 
 | Command | What it does |
 |---|---|
