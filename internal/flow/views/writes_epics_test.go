@@ -1,4 +1,4 @@
-package work_test
+package views_test
 
 import (
 	"context"
@@ -287,7 +287,7 @@ func TestProjectWrites(t *testing.T) {
 			res, err := r.run(t.Context(), "project.trackerSettings", `{"project":"FAKE"}`, "")
 			var got work.TrackerSettings
 			var fixture, again any
-			raw, ferr := os.ReadFile("../contract/fixtures/project-tracker-settings/plane.json")
+			raw, ferr := os.ReadFile("../../../contract/fixtures/project-tracker-settings/plane.json")
 			if ferr != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal(raw, &fixture) != nil {
 				t.Fatal(ferr)
 			}

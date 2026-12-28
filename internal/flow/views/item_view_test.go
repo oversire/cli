@@ -1,4 +1,4 @@
-package work_test
+package views_test
 
 import (
 	"context"
@@ -24,8 +24,6 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
@@ -450,9 +448,8 @@ func TestPutFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	off := false
-	info := func() notify.DaemonInfo { return notify.DaemonInfo{Machine: "mbp", Contract: fleet.DaemonContract} }
 	log := vendorbook.NewHints(1)
-	srv := webserver.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessionbook.NewBook("mbp", log, nil), nil)
+	srv := webserver.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, nil, nil, log, sessionbook.NewBook("mbp", log, nil), nil)
 	srv.Log = slog.New(slog.DiscardHandler)
 	srv.Handle(webserver.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
 	done := make(chan struct{})
