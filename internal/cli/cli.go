@@ -419,7 +419,7 @@ func (c *CLI) setup(ctx context.Context) (config.Config, error) {
 			return config.Config{}, err
 		}
 		for _, n := range notes {
-			c.log.WarnContext(ctx, n)
+			c.log.Warn(n) //nolint:sloglint // the line of a command has no trace
 		}
 	}
 	cfg, ok, err := c.paths.LoadConfig()
@@ -441,12 +441,12 @@ func (c *CLI) setup(ctx context.Context) (config.Config, error) {
 		if err := c.paths.SaveConfig(cfg); err != nil {
 			return cfg, err
 		}
-		c.log.InfoContext(ctx, "machine name set", "name", cfg.Name)
+		c.log.Info("machine name set", "name", cfg.Name) //nolint:sloglint // the line of a command has no trace
 	}
 	if c.level != nil {
 		l, err := cfg.LogLevel(os.Getenv("OVERSIRE_LOG_LEVEL"))
 		if err != nil {
-			c.log.WarnContext(ctx, "log level", "err", err)
+			c.log.Warn("log level", "err", err) //nolint:sloglint // the line of a command has no trace
 		}
 		c.level.Set(l)
 	}
