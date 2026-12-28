@@ -14,6 +14,7 @@ import (
 
 	agentpkg "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/checkstest"
@@ -140,7 +141,7 @@ func TestWatchesRoutesForwardBody(t *testing.T) {
 
 func TestNotifierRoutes(t *testing.T) {
 	homeFake := &notifyHome{}
-	n := ci.NewNotifier(homeFake, homeFake, homeFake, homeFake, t.TempDir(), time.Now)
+	n := ci.NewNotifier(homeFake, homeFake, homeFake, homeFake, fleettest.DB(t, t.TempDir()), time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = n.Resume(ctx); close(done) }()

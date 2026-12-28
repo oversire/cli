@@ -2,7 +2,10 @@ package ci
 
 import (
 	"database/sql"
+	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,7 +40,7 @@ func TestBookKeepsRunsFor35Days(t *testing.T) {
 		t.Error("the run of day -36 stays")
 	}
 	var n int
-	if err := e.book.db.QueryRow("SELECT COUNT(*) FROM jobs").Scan(&n); err != nil || n != 0 {
+	if err := e.book.read().QueryRow("SELECT COUNT(*) FROM ci_jobs").Scan(&n); err != nil || n != 0 {
 		t.Errorf("the jobs of the old run stay: %d %v", n, err)
 	}
 }
@@ -112,41 +115,171 @@ func TestBookHistoryRangeAndWorkflow(t *testing.T) {
 	}
 }
 
-func TestBookMigratesOldSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ci.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := `{"id":"1","name":"ci","displayTitle":"","status":"completed","conclusion":"success","headBranch":"main","headSha":"abc","event":"push","url":"","updatedAt":"2026-11-20T10:00:00Z","createdAt":"2026-11-20T09:50:00Z","number":1}`
-	_, err = db.Exec(`CREATE TABLE runs (repo TEXT NOT NULL, id TEXT NOT NULL, attempt INTEGER NOT NULL, body TEXT NOT NULL,
+// The tables of the ci.db of the first release.
+const oldCI = `
+	CREATE TABLE runs (repo TEXT NOT NULL, id TEXT NOT NULL, attempt INTEGER NOT NULL, body TEXT NOT NULL,
 		updated INTEGER NOT NULL, PRIMARY KEY (repo, id));
-		INSERT INTO runs VALUES ('o/r', '1', 1, '` + old + `', 1795168200000)`)
+	CREATE TABLE logs (repo TEXT NOT NULL, job TEXT NOT NULL, run TEXT NOT NULL, lines TEXT NOT NULL,
+		complete INTEGER NOT NULL, fetched INTEGER NOT NULL, PRIMARY KEY (repo, job));
+	CREATE TABLE workflows (repo TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);
+	INSERT INTO runs VALUES ('o/r', '1', 1, '{"id":"1","status":"completed"}', 1795168200000),
+		('o/r', '2', 3, '{"id":"2","status":"completed"}', 1795168300000);
+	INSERT INTO logs VALUES ('o/r', 'j1', '1', '["line"]', 1, 1795168200000);
+	INSERT INTO workflows VALUES ('o/r', '{"repo":"o/r"}', 1795168200000);`
+
+// The later releases added the tables of the history, and then these columns of runs one by one.
+const (
+	oldCIHistory = `
+	CREATE TABLE jobs (repo TEXT NOT NULL, id TEXT NOT NULL, run TEXT NOT NULL, attempt INTEGER NOT NULL,
+		name TEXT NOT NULL, status TEXT NOT NULL, conclusion TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL,
+		completed INTEGER NOT NULL, runner TEXT NOT NULL, labels TEXT NOT NULL, steps_json TEXT NOT NULL, seen INTEGER NOT NULL,
+		PRIMARY KEY (repo, id));
+	CREATE TABLE history_days (repo TEXT NOT NULL, day TEXT NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (repo, day));
+	INSERT INTO jobs VALUES ('o/r', 'j1', '1', 1, 'test', 'completed', 'success', 1, 2, 3, 'mac', '["a"]', '[]', 4),
+		('o/r', 'j2', '2', 3, 'lint', 'completed', 'failure', 5, 6, 7, '', 'null', 'null', 8);
+	INSERT INTO history_days VALUES ('o/r', '2026-11-20', 1), ('o/r', '2026-11-21', 0);`
+	oldCIPart = `
+	ALTER TABLE runs ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE runs ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
+	UPDATE runs SET created = 10, started = 11 WHERE id = '2';`
+	oldCIRest = `
+	ALTER TABLE runs ADD COLUMN tree TEXT NOT NULL DEFAULT '';
+	ALTER TABLE runs ADD COLUMN workflow TEXT NOT NULL DEFAULT '';
+	ALTER TABLE runs ADD COLUMN workflow_path TEXT NOT NULL DEFAULT '';
+	ALTER TABLE runs ADD COLUMN workflow_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE runs ADD COLUMN event TEXT NOT NULL DEFAULT '';
+	CREATE INDEX runs_created ON runs(repo, created);
+	UPDATE runs SET tree = 't', workflow = 'ci', workflow_path = 'p', workflow_id = '9', event = 'push' WHERE id = '2';`
+)
+
+// tableRows gives each row of a table as its columns and values, in the order of the first two columns.
+func tableRows(t *testing.T, db *sql.DB, table string) (out []map[string]any) {
+	t.Helper()
+	rows, err := db.Query("SELECT * FROM " + table + " ORDER BY 1, 2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
-	b, err := Open(path, func() time.Time { return t0 })
+	defer rows.Close()
+	names, _ := rows.Columns()
+	for rows.Next() {
+		values, into := make([]any, len(names)), make([]any, len(names))
+		for i := range values {
+			into[i] = &values[i]
+		}
+		if err := rows.Scan(into...); err != nil {
+			t.Fatal(err)
+		}
+		row := map[string]any{}
+		for i, n := range names {
+			row[n] = values[i]
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestMoveBook(t *testing.T) {
+	copied := []string{"runs", "jobs", "history_days", "workflows"}
+	for _, c := range []struct {
+		name string
+		old  string
+		rows []int // of the tables in copied
+	}{
+		{"the first release", oldCI, []int{2, 0, 0, 1}},
+		{"a migration that stopped", oldCI + oldCIHistory + oldCIPart, []int{2, 2, 2, 1}},
+		{"the last release", oldCI + oldCIHistory + oldCIPart + oldCIRest, []int{2, 2, 2, 1}},
+		{"no old file", "", []int{0, 0, 0, 0}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			data := t.TempDir()
+			var old *sql.DB
+			if c.old != "" {
+				var err error
+				if old, err = sql.Open("sqlite", "file:"+filepath.Join(data, "ci.db")); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = old.Close() })
+				if _, err := old.Exec(c.old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db := testDB(t, data)
+			b := NewBook(db, nil)
+			check := func() {
+				t.Helper()
+				for i, table := range copied {
+					got := tableRows(t, b.read(), "ci_"+table)
+					if len(got) != c.rows[i] {
+						t.Fatalf("%s: %v", table, got)
+					}
+					if len(got) == 0 {
+						continue
+					}
+					for n, was := range tableRows(t, old, table) {
+						for column, v := range got[n] {
+							// A column that the old file does not have is empty.
+							if w, ok := was[column]; ok && v != w || !ok && v != int64(0) && v != "" {
+								t.Errorf("%s row %d %s: %v, was %v", table, n, column, v, w)
+							}
+						}
+					}
+				}
+				if logs := tableRows(t, b.read(), "ci_logs"); len(logs) != 0 {
+					t.Error("the logs are a cache", logs)
+				}
+			}
+			check()
+			// A second start copies nothing.
+			if old != nil {
+				if _, err := old.Exec(`INSERT INTO runs (repo, id, attempt, body, updated) VALUES ('o/r', '3', 1, '{}', 1)`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := MoveBook(t.Context(), data, db, slog.New(slog.DiscardHandler)); err != nil {
+				t.Fatal(err)
+			}
+			if old != nil {
+				if _, err := old.Exec(`DELETE FROM runs WHERE id = '3'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check()
+		})
+	}
+}
+
+// A copy that fails does not stop the start. The next one keeps the rows that the documents wrote in between.
+func TestMoveBookAgainAfterAFailure(t *testing.T) {
+	data := t.TempDir()
+	file := filepath.Join(data, "ci.db")
+	if err := os.WriteFile(file, []byte(strings.Repeat("not a database ", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := testDB(t, data)
+	b := NewBook(db, func() time.Time { return t0 })
+	if err := b.PutRuns("o/r", []checks.CIRun{histRun("1", "ci", sha1, "newer", -day)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", "file:"+file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
-	var tree string
-	var created int64
-	if err := b.db.QueryRow("SELECT tree, created FROM runs").Scan(&tree, &created); err != nil || tree != "" || created != 0 {
-		t.Fatalf("the new columns are empty: %q %d %v", tree, created, err)
-	}
-	hist, err := b.History(HistoryQuery{})
-	if err != nil || len(hist) != 1 || hist[0].Run.ID != "1" {
-		t.Fatalf("%v %+v", err, hist)
-	}
-	if err := b.PutRuns("o/r", []checks.CIRun{histRun("2", "ci", "def", "t9", -day)}); err != nil {
+	defer old.Close()
+	if _, err := old.Exec(oldCI); err != nil {
 		t.Fatal(err)
 	}
-	if b2, err := Open(path, nil); err != nil {
-		t.Fatalf("a second open: %v", err)
-	} else {
-		b2.Close()
+	if err := MoveBook(t.Context(), data, db, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	got := tableRows(t, b.read(), "ci_runs")
+	if len(got) != 2 || got[0]["tree"] != "newer" || got[1]["id"] != "2" {
+		t.Fatal(got)
 	}
 }
 

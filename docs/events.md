@@ -54,6 +54,8 @@ Both files also have the tables `docs` and `copies` (`internal/core/store/docs.g
 
 `core.db` also has the Verify ledger (`verify_*`), the findings (`finding_*`) and the test maps (`testmap_*`). The first start copies `verify.db`, `findings.db`, `testmaps.db` and `testmaps-cache.json` of an older release into it. The old files stay, and no daemon writes them again.
 
+`telemetry.db` also has the CI history (`ci_*`). The first start copies `ci.db` of an older release into it, with the same rule.
+
 An older daemon kept all tables in `<data>/events.db`. A daemon moves this file one time, at its start, before it opens the port.
 
 - Each seq and each event id stays the same. The rows that wait for the home still wait.
