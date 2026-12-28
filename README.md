@@ -672,8 +672,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
 | `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
 | `oversire item close-sub-items <KEY> [--only KEY]...` | Set the open sub-items to done, each with a comment. The parent stays open. `item done --sub-items` also closes the parent. A human runs it. |
-| `oversire item send <KEY> [ID]` | Send the changes of a Plane or Big Timer item that the tracker does not have yet. With `ID` it also tries a refused change again. See "Unsent changes" in `docs/adding-a-provider.md`. |
-| `oversire item drop-change <KEY> <ID>` | Delete a change that the tracker does not have, or that it refused. `item show` gives the ids. |
+| `oversire item send <KEY> [ID]` | Send the changes of a Plane or Big Timer item that the tracker does not have yet. With `ID` it also tries a refused change again. `--epic EPIC` in place of the key sends those of an epic. See "Unsent changes" in `docs/adding-a-provider.md`. |
+| `oversire item drop-change <KEY> <ID>` | Delete a change that the tracker does not have, or that it refused. `item show` gives the ids. `--epic EPIC` in place of the key deletes a change of an epic, and `epic show` gives its ids. |
 | `oversire app run <action> ['<json args>']` | Run one action of the daemon (`POST /v1/actions/{id}`), with its args as a JSON object. |
 | `oversire app open [<KEY\|route>] [--on <machine>] [--json]` | The same as `oversire open`. With no page, it opens the start page. |
 | `oversire app login-item [on\|off\|status]` | Open the shim at login, or show the state. The command runs the app of 2.0 or later in `/Applications` or `~/Applications`. With an older app it changes nothing and exits with 1. Exit 3: the app is not on this Mac. |

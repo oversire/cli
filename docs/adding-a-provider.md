@@ -138,11 +138,13 @@ Add the descriptor to the `checks.NewRegistry` call in `cmd/oversire/providers.g
 
 ## Unsent changes
 
-A change of an item of a linked tracker (status, priority, labels, assignees, fields, comment) goes into a list in `core.db` (`tracker.unsent`) first. The command waits about 2 seconds for the tracker. Then it answers, and the daemon of the home sends the change later.
+A change of an item or an epic of a linked tracker goes into a list in `core.db` (`tracker.unsent`) first. The command waits about 2 seconds for the tracker. Then it answers, and the daemon of the home sends the change later. These changes use the list: status, priority, labels, assignees, fields, comment, relations, a link, a file, the epic of an item, an epic and its update, and the triage of an intake item.
 
+- These writes go direct: a new item, intake item, epic or label, and the delete of an intake item.
 - "No answer" is `vendors.NoAnswer`: `ErrTransport`, `ErrRateLimited`, a time limit, or an error whose code is a status of 500 or more. Each other error is a refusal. Thus an adapter gives the status as the code of a 5xx answer.
-- The changes of one item go in order. A try with no answer waits 30 s, then double, at most 10 min.
-- Before a comment goes a second time, the daemon reads the comments of the item.
-- A refusal after the answer of the command writes the row `item.change_refused`. `item send KEY ID` tries it again. `item drop-change KEY ID` deletes it.
+- The changes of one item or epic go in order. A try with no answer waits 30 s, then double, at most 10 min.
+- Before a change goes a second time, the daemon reads the tracker: the comments, the relations, the links, the files or the pending intake items. A field, the epic of an item and an epic change go again with no read.
+- A file goes into the store of the home first. The list has only its hash. The clean of the store keeps the bytes while the list has the change.
+- A refusal after the answer of the command writes the row `item.change_refused`. `item send KEY ID` tries it again. `item drop-change KEY ID` deletes it. For an epic, use `--epic EPIC` in place of the key. A refused triage does not stay: the item is in the intake again.
 - The home does not move while changes wait. A restore of a backup deletes the list.
 - An older daemon after a downgrade does not read the list. The changes stay in the file, and the next update sends them. They can then overwrite newer data at the tracker.
