@@ -43,6 +43,8 @@ const (
 const (
 	seenEvery = time.Minute     // the smallest step of a device LastSeen
 	seenSave  = 5 * time.Minute // the smallest time between two writes of group.json for LastSeen only
+	offMisses = 2               // the pulls with no answer after which a machine is off
+	offAfter  = 2 * seenSave    // a member with a LastSeen this much older than the newest one was off
 )
 
 // Secrets keeps the group secret (secret.Store). The value goes to child processes on stdin only.
@@ -148,6 +150,7 @@ func (s *Roster) Load() error {
 	defer s.mu.Unlock()
 	g := normalize(st.Group, s.clock())
 	s.g, s.key, s.prev, s.rekeying = &g, key, prev, st.Rekeying
+	s.missBeforeStart()
 	if st.PrevUntil != nil {
 		s.prevUntil = *st.PrevUntil
 	}
@@ -159,6 +162,24 @@ func (s *Roster) Load() error {
 		}
 	}
 	return nil
+}
+
+// missBeforeStart counts each member that was off when group.json was written as off now, until its first sign of
+// life. Its LastSeen is much older than the newest one in the file. The clock does not count: this machine can be off
+// for days. The caller holds the lock.
+func (s *Roster) missBeforeStart() {
+	var newest *time.Time
+	for _, m := range s.g.Members {
+		newest = later(newest, m.LastSeen)
+	}
+	for _, d := range s.g.Devices {
+		newest = later(newest, d.LastSeen)
+	}
+	for _, m := range s.g.Members {
+		if m.LastSeen != nil && newest.Sub(*m.LastSeen) > offAfter {
+			s.misses[m.Machine] = offMisses
+		}
+	}
 }
 
 // EnsureCreated makes a group of one when there is no group: a new secret, home is this machine, and self is the first member.
@@ -402,7 +423,7 @@ func (s *Roster) missed(machine string) {
 func (s *Roster) off(machine string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.misses[machine] >= 2
+	return s.misses[machine] >= offMisses
 }
 
 // DeviceSeen sets the LastSeen of a device after a call with its credential. The time moves in steps of one minute.

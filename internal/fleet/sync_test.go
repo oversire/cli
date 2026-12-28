@@ -45,6 +45,7 @@ var peerDo = fleet.PeerDo(peer.New(http.DefaultClient))
 // route like server.Server does. loop acts as its loopback listener.
 type node struct {
 	name   string
+	path   string // group.json
 	store  *fleet.Roster
 	joins  *fleet.Joins
 	syncer *fleet.Syncer
@@ -73,7 +74,7 @@ func newNode(t *testing.T, name string, clock *fakeClock) *node { return newNode
 // newNodeV makes a node that runs daemon version.
 func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	t.Helper()
-	n := &node{name: name, secrets: newSecrets()}
+	n := &node{name: name, path: filepath.Join(t.TempDir(), "group.json"), secrets: newSecrets()}
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	n.netMux = netMux
 	n.loop = httptest.NewServer(loopMux)
@@ -86,7 +87,7 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	t.Cleanup(func() { n.loop.Close(); n.net.Close() })
 	port := n.net.Listener.Addr().(*net.TCPAddr).Port
 
-	n.store = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), n.secrets, peer.New(http.DefaultClient), clock.Now)
+	n.store = fleet.NewRoster(n.path, n.secrets, peer.New(http.DefaultClient), clock.Now)
 	self := fleet.GroupMember{Machine: name, Host: "127.0.0.1", Addrs: []string{"127.0.0.1"}, Port: port, Roles: []string{"serve"}, Version: version}
 	if err := n.store.EnsureCreated(self); err != nil {
 		t.Fatal(err)
@@ -815,6 +816,45 @@ func TestCallOfAMachineThatIsOff(t *testing.T) {
 		goesOut("two failed pulls", http.MethodPost, true)
 		back.do()
 		goesOut(back.name, http.MethodGet, true)
+	}
+}
+
+// After a restart, a read of a machine that was off before it does not go out. A machine that this one saw until its
+// own stop counts as on, also after a long time.
+func TestCallAfterARestart(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		off  bool // b is off for some time before the restart of a
+	}{{"b was off", true}, {"both were on", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			clock := newClock()
+			a, b, other := newNode(t, "a", clock), newNode(t, "b", clock), newNode(t, "c", clock)
+			join(t, a, b)
+			join(t, a, other)
+			b.netMux.HandleFunc("/v1/x", func(w http.ResponseWriter, _ *http.Request) {
+				webserver.WriteJSON(w, http.StatusOK, struct{}{})
+			})
+			rounds(t.Context(), 1, a)
+			b.down.Store(c.off)
+			clock.Add(time.Hour)
+			rounds(t.Context(), 1, a)
+			a.store.DeviceSeen(other.store.SelfDevice()) // writes group.json
+			b.down.Store(false)
+			clock.Add(48 * time.Hour)
+
+			again := fleet.NewRoster(a.path, a.secrets, peer.New(http.DefaultClient), clock.Now)
+			if err := again.Load(); err != nil {
+				t.Fatal(err)
+			}
+			read := func() error { return again.Call(t.Context(), "b", http.MethodGet, "/v1/x", nil, nil) }
+			if err := read(); errors.Is(err, fleet.ErrDown) != c.off {
+				t.Errorf("the first read: %v", err)
+			}
+			again.Seen("b")
+			if err := read(); err != nil {
+				t.Errorf("after a sign of life: %v", err)
+			}
+		})
 	}
 }
 
