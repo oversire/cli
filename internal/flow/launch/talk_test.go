@@ -245,13 +245,12 @@ func TestStartOnMachine(t *testing.T) {
 	if err := json.Unmarshal(res.Data, &data); err != nil || res.Summary != "Order "+data.ID+" starts FAKE-1 on mini. Read it with order.get." {
 		t.Fatalf("%s %q %s", res.Status, res.Summary, res.Data)
 	}
-	var got app.AppCallResult
-	for range 200 {
-		if got = r.call("order.get", `{"machine":"mini","id":"`+data.ID+`"}`, ""); got.Summary == "The order is done." {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-r.mini.kept: // mini has the result of the order
+	case <-time.After(30 * time.Second):
+		t.Fatal("the order does not end on mini")
 	}
+	got := r.call("order.get", `{"machine":"mini","id":"`+data.ID+`"}`, "")
 	if got.Summary != "The order is done." || !strings.Contains(string(got.Data), `"paneKey":"p1"`) {
 		t.Fatalf("%q %s", got.Summary, got.Data)
 	}
