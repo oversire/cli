@@ -147,13 +147,12 @@ func (d *stateDocs) load(ctx context.Context, log *slog.Logger) (st state, found
 }
 
 // save writes the documents that changed and deletes those that are gone, in one transaction.
-func (d *stateDocs) save(ctx context.Context, st state) error {
-	next, err := st.documents()
-	if err != nil || maps.EqualFunc(next, d.saved, bytes.Equal) {
-		return err
+func (d *stateDocs) save(ctx context.Context, next map[string][]byte) error {
+	if maps.EqualFunc(next, d.saved, bytes.Equal) {
+		return nil
 	}
 	docs := d.db.Docs(ledgerKind)
-	err = d.db.Tx(ctx, func(tx *store.Tx) error {
+	err := d.db.Tx(ctx, func(tx *store.Tx) error {
 		for id, body := range next {
 			if !bytes.Equal(body, d.saved[id]) {
 				if err := docs.PutTx(tx, id, json.RawMessage(body)); err != nil {

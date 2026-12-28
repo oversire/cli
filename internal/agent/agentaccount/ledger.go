@@ -54,6 +54,7 @@ type Ledger struct {
 
 	defined DefinedSource
 
+	saving   sync.Mutex // held for a write of docs. A read of the ledger never waits for it.
 	mu       sync.Mutex
 	st       state
 	accounts []agent.AgentAccount // merged, sorted by level rank, harness and id
@@ -89,7 +90,7 @@ func OpenLedger(ctx context.Context, o LedgerOptions) (*Ledger, error) {
 	l.st = st
 	l.rebuild(l.clock())
 	if !found {
-		if err := l.saveLocked(ctx); err != nil {
+		if err := l.save(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -103,9 +104,10 @@ func (l *Ledger) Merge(ctx context.Context, r agent.AgentAccountReport) (agent.A
 	now := l.clock()
 	l.st.Machines[r.Machine] = snapshot{Report: r, SeenAt: now}
 	l.dropMachines(now)
-	rows, err := l.apply(ctx, now)
+	rows := l.apply(now)
 	page := l.pageLocked()
 	l.mu.Unlock()
+	err := l.save(ctx)
 	l.emit(ctx, rows)
 	return page, err
 }
@@ -114,8 +116,9 @@ func (l *Ledger) Merge(ctx context.Context, r agent.AgentAccountReport) (agent.A
 func (l *Ledger) SetSecrets(ctx context.Context, rows []agent.AgentAccount) {
 	l.mu.Lock()
 	l.st.Secrets = append([]agent.AgentAccount{}, rows...)
-	events, err := l.apply(ctx, l.clock())
+	events := l.apply(l.clock())
 	l.mu.Unlock()
+	err := l.save(ctx)
 	l.emit(ctx, events)
 	if err != nil {
 		l.log.WarnContext(ctx, "agentaccount: cannot save the secret accounts", "err", err)
@@ -204,16 +207,24 @@ func (l *Ledger) dropMachines(now time.Time) {
 	})
 }
 
-// apply merges the rows again, finds the crossings and saves. It gives the rows to emit after the unlock.
-func (l *Ledger) apply(ctx context.Context, now time.Time) ([]event.Draft, error) {
+// apply merges the rows again and finds the crossings. It gives the rows to emit after the save. The caller holds mu.
+func (l *Ledger) apply(now time.Time) []event.Draft {
 	l.rebuild(now)
-	rows := l.crossings(now)
-	return rows, l.saveLocked(ctx)
+	return l.crossings(now)
 }
 
-// saveLocked ends also when the caller stops the wait: the list in memory has the change.
-func (l *Ledger) saveLocked(ctx context.Context) error {
-	if err := l.docs.save(context.WithoutCancel(ctx), l.st); err != nil {
+// save writes the state of this moment. It ends also when the caller stops the wait: the list in memory has the
+// change. The caller does not hold mu.
+func (l *Ledger) save(ctx context.Context) error {
+	l.saving.Lock()
+	defer l.saving.Unlock()
+	l.mu.Lock()
+	next, err := l.st.documents()
+	l.mu.Unlock()
+	if err == nil {
+		err = l.docs.save(context.WithoutCancel(ctx), next)
+	}
+	if err != nil {
 		return fmt.Errorf("agentaccount: cannot save the ledger: %w", err)
 	}
 	return nil

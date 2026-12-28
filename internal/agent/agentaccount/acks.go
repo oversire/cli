@@ -40,10 +40,10 @@ func (l *Ledger) Ack(ctx context.Context, req agent.AgentAccountAckRequest, by A
 	} else {
 		res.Acks, rows = l.addAcks(targets, req, by, now)
 	}
-	if len(rows) > 0 {
-		err = l.saveLocked(ctx)
-	}
 	l.mu.Unlock()
+	if len(rows) > 0 {
+		err = l.save(ctx)
+	}
 	l.emit(ctx, rows)
 	return res, err
 }
@@ -130,8 +130,9 @@ func (l *Ledger) SetLevels(ctx context.Context, in agent.AgentLimitLevels, by Ac
 		Payload:   payload(map[string]any{"section": "limits", "keys": keys, "from": from}),
 	}
 	l.st.Levels = in
-	rows, err := l.apply(ctx, now)
+	rows := l.apply(now)
 	l.mu.Unlock()
+	err := l.save(ctx)
 	l.emit(ctx, append([]event.Draft{changed}, rows...))
 	return in, err
 }

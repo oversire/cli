@@ -422,6 +422,37 @@ func TestWatcherWorktrees(t *testing.T) {
 	}
 }
 
+// TestWorktreesDuringAWrite reads the worktrees while the scan waits for the writer of core.db.
+func TestWorktreesDuringAWrite(t *testing.T) {
+	t.Parallel()
+	root, _, mk := setup(t, nil)
+	git(t, filepath.Join(root, "app"), "worktree", "add", "-q", "-b", "quick", filepath.Join(root, "quick"))
+	w := mk()
+	scanned, read := make(chan struct{}), make(chan struct{})
+	err := w.db.Tx(t.Context(), func(*store.Tx) error {
+		go func() {
+			defer close(scanned)
+			w.Scan(context.Background())
+		}()
+		go func() {
+			defer close(read)
+			for len(w.Worktrees()) == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		select {
+		case <-read:
+		case <-time.After(30 * time.Second):
+			t.Error("the read waits for the write")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-scanned
+}
+
 // TestExpectedRemoval gives the row of a removal the actor that was told before it.
 func TestExpectedRemoval(t *testing.T) {
 	t.Parallel()

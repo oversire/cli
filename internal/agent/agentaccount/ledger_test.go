@@ -3,6 +3,7 @@ package agentaccount
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -465,6 +466,37 @@ func TestSecretsJoinTheMerge(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+// TestPageDuringAWrite reads the page while a report waits for the writer of core.db.
+func TestPageDuringAWrite(t *testing.T) {
+	tl := newTestLedger(t)
+	merged, read := make(chan error, 1), make(chan struct{})
+	err := tl.db.Tx(t.Context(), func(*store.Tx) error {
+		go func() {
+			_, err := tl.Merge(context.Background(), agent.AgentAccountReport{Machine: self, Accounts: []agent.AgentAccount{{ID: "claude:a", Harness: "claude"}}, At: tl.now})
+			merged <- err
+		}()
+		go func() {
+			defer close(read)
+			for len(tl.Page().Accounts) == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		select {
+		case <-read:
+		case <-time.After(30 * time.Second):
+			t.Error("the page waits for the write")
+		}
+		return nil
+	})
+	if err := errors.Join(err, <-merged); err != nil {
+		t.Fatal(err)
+	}
+	tl.open()
+	if n := len(tl.Page().Accounts); n != 1 {
+		t.Errorf("after a restart: %d accounts", n)
+	}
+}
 
 func TestPageHasDefined(t *testing.T) {
 	f := newDefs(t)

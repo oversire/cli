@@ -2,6 +2,7 @@ package fleet_test
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,6 +94,49 @@ func TestRestartKeepsHolder(t *testing.T) {
 	}
 	if _, err := again.Acquire("automations", req("b", false)); !errors.Is(err, fleet.ErrLeaseHeld) {
 		t.Fatalf("after restart another holder: %v", err)
+	}
+}
+
+// TestReadDuringAWrite reads the lease while a new holder waits for the writer of core.db.
+func TestReadDuringAWrite(t *testing.T) {
+	_, c, db := newBook(t)
+	var asks atomic.Int32
+	asked := make(chan struct{})
+	b := fleet.NewLeaseBook(db, func() time.Time {
+		if asks.Add(1) == 2 { // the second Acquire
+			close(asked)
+		}
+		return c.now
+	})
+	if _, err := b.Acquire("automations", req("a", false)); err != nil {
+		t.Fatal(err)
+	}
+	taken, read := make(chan error, 1), make(chan fleet.Lease, 1)
+	err := db.Tx(t.Context(), func(*store.Tx) error {
+		go func() {
+			_, err := b.Acquire("automations", req("b", true))
+			taken <- err
+		}()
+		<-asked
+		go func() {
+			l, _ := b.Get("automations")
+			read <- l
+		}()
+		select {
+		case l := <-read:
+			if l.Holder != "a" {
+				t.Errorf("before the write is complete: %+v", l)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("the read waits for the write")
+		}
+		return nil
+	})
+	if err := errors.Join(err, <-taken); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok := b.Get("automations"); !ok || l.Holder != "b" || l.Epoch != 2 {
+		t.Errorf("after the write: %+v %v", l, ok)
 	}
 }
 

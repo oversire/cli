@@ -121,6 +121,8 @@ type Watcher struct {
 
 	onPush []func(ctx context.Context, p Push)
 
+	scanning sync.Mutex // held for a whole scan, with its save. A read never waits for the save.
+
 	mu    sync.Mutex
 	repos map[string]*repoState // by common git folder
 	dirty map[string]bool       // the repositories with a change that is not saved
@@ -277,6 +279,14 @@ func (w *Watcher) Refresh(ctx context.Context) {
 // Scan reads the new reflog lines and the worktree changes of each repository and writes their rows.
 // The first read of a repository only sets the cursors.
 func (w *Watcher) Scan(ctx context.Context) int {
+	w.scanning.Lock()
+	defer w.scanning.Unlock()
+	rows := w.scan(ctx)
+	w.save(ctx)
+	return rows
+}
+
+func (w *Watcher) scan(ctx context.Context) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	rows := 0
@@ -327,7 +337,6 @@ func (w *Watcher) Scan(ctx context.Context) int {
 	if w.notify != nil {
 		w.notify.Watch(dirs)
 	}
-	w.save(ctx)
 	return rows
 }
 
@@ -558,7 +567,7 @@ func (w *Watcher) worktreeRow(ctx context.Context, t worktree, kind string, at t
 }
 
 // save writes the changed repositories, also when the caller stops: their rows are out. A failed write stays for the
-// next scan.
+// next scan. Only a scan changes the repositories, so the caller holds scanning and not mu.
 func (w *Watcher) save(ctx context.Context) {
 	if len(w.dirty) == 0 {
 		return
