@@ -9,27 +9,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // pilot adds the Autopilot switch to the table of the rig. change sets the parts that a test fakes.
 func (r *rig) pilot(change ...func(*queue.AutopilotOptions)) *queue.Autopilot {
 	o := queue.AutopilotOptions{Queue: r.q, Board: r.board, Settings: r.set, Books: r.books, Machine: "mbp",
-		Records: fleet.NewCollection[wire.QueueAutopilot](r.oplog, "queue-autopilot", device),
-		Items:   fleet.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
-		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
-		Rows: func(context.Context, string) ([]wire.Event, error) {
-			r.rows.mu.Lock()
-			defer r.rows.mu.Unlock()
-			var out []wire.Event
-			for _, d := range r.rows.drafts {
-				if d.Kind == wire.KindAutopilotItemStarted {
-					out = append(out, wire.Event{EventDraft: d})
+		Records: fleet.NewCollection[queue.QueueAutopilot](r.oplog, "queue-autopilot", device),
+		Items:   fleet.NewCollection[queue.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
+		Global:  fleet.NewCollection[queue.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
+		Rows: func(context.Context, string) ([]event.Record, error) {
+			var out []event.Record
+			for _, d := range r.rows.Drafts() {
+				if d.Kind == queue.KindAutopilotItemStarted {
+					out = append(out, event.Record{EventDraft: d})
 				}
 			}
 			return out, nil
@@ -66,7 +66,7 @@ func status[T any](r *rig, id, args string) T {
 	r.t.Helper()
 	res := r.call(id, args, "")
 	var out T
-	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &out) != nil {
+	if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &out) != nil {
 		r.t.Fatal(id, res.Status, res.Summary)
 	}
 	return out
@@ -75,9 +75,9 @@ func status[T any](r *rig, id, args string) T {
 func TestAutopilot(t *testing.T) {
 	r := newRig(t)
 	r.pilot()
-	kinds := []string{wire.KindAutopilotTurnedOn, wire.KindAutopilotTurnedOff, wire.KindAutopilotPaused, wire.KindAutopilotResumed,
-		wire.KindAutopilotDeclined, wire.KindAutopilotPausedAll, wire.KindAutopilotResumedAll, wire.KindAutopilotItemSkipped,
-		wire.KindProjectSettingsChanged}
+	kinds := []string{queue.KindAutopilotTurnedOn, queue.KindAutopilotTurnedOff, queue.KindAutopilotPaused, queue.KindAutopilotResumed,
+		queue.KindAutopilotDeclined, queue.KindAutopilotPausedAll, queue.KindAutopilotResumedAll, queue.KindAutopilotItemSkipped,
+		settings.KindProjectSettingsChanged}
 	seen := len(r.summaries(kinds...))
 	const fk = `{"project":"FAKE"`
 	for _, row := range []struct {
@@ -161,9 +161,9 @@ func TestAutopilot(t *testing.T) {
 			seen = len(r.summaries(kinds...))
 		}
 		res := r.call(row.id, row.args, row.agent)
-		want := wire.AppCallOK
+		want := app.AppCallOK
 		if row.refused {
-			want = wire.AppCallNotAllowed
+			want = app.AppCallNotAllowed
 		}
 		if res.Status != want || res.Summary != row.want {
 			t.Fatalf("%s %s: %s %q, want %q", row.id, row.args, res.Status, res.Summary, row.want)
@@ -181,7 +181,7 @@ func TestAutopilotStatus(t *testing.T) {
 	r.read()
 	a := r.pilot()
 	r.call("autopilot.set", `{"project":"FAKE","on":true,"slots":2}`, "")
-	st := status[wire.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`)
+	st := status[queue.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`)
 	if st.State != "on" || st.Slots != 2 || st.RunsOn != "mbp" || st.Ready == 0 || st.Waiting == 0 || len(st.Next) != 5 || st.ForecastEnd == "" ||
 		st.Running != nil || st.Limited != nil || st.Note != "" || st.Refusal != "" {
 		t.Fatalf("%+v", st)
@@ -194,7 +194,7 @@ func TestAutopilotStatus(t *testing.T) {
 	old.Mode = "off"
 	put(r, "queue-autopilot", pk, old)
 	r.call("autopilot.set", `{"project":"FAKE","on":true}`, "claude")
-	if st := status[wire.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`); st.State != "off" || st.Ask == nil || st.Ask.State != "waits" {
+	if st := status[queue.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`); st.State != "off" || st.Ask == nil || st.Ask.State != "waits" {
 		t.Fatalf("%+v", st)
 	}
 	// The status shows an answer for 10 minutes.
@@ -204,7 +204,7 @@ func TestAutopilotStatus(t *testing.T) {
 		ask   bool
 	}{{9 * time.Minute, true}, {11 * time.Minute, false}} {
 		r.at = now.Add(row.after)
-		if st := status[wire.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`); (st.Ask != nil) != row.ask {
+		if st := status[queue.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`); (st.Ask != nil) != row.ask {
 			t.Fatalf("%s: %+v", row.after, st.Ask)
 		}
 	}
@@ -213,30 +213,31 @@ func TestAutopilotStatus(t *testing.T) {
 	// The parts that the engine gives: a limit, a hold of the pace and a run on another machine.
 	reset := now.Add(2 * time.Hour)
 	r.pilot(func(o *queue.AutopilotOptions) {
-		o.Limits = func() []wire.AutopilotLimited {
-			return []wire.AutopilotLimited{{Agent: "claude", ResetsAt: &reset}, {Agent: "codex", ResetsAt: &reset, Why: "ahead"}}
+		o.Limits = func() []queue.AutopilotLimited {
+			return []queue.AutopilotLimited{{Agent: "claude", ResetsAt: &reset}, {Agent: "codex", ResetsAt: &reset, Why: "ahead"}}
 		}
-		o.Holds = func(string) []wire.AutopilotHold {
-			return []wire.AutopilotHold{{Step: "ship", Agents: []string{"codex"}}, {Step: "plan", Agents: []string{"claude"}}}
+		o.Holds = func(string) []queue.AutopilotHold {
+			return []queue.AutopilotHold{{Step: "ship", Agents: []string{"codex"}}, {Step: "plan", Agents: []string{"claude"}}}
 		}
-		o.Runs = func(context.Context) ([]wire.RunbookRun, error) {
-			return []wire.RunbookRun{{Item: wire.ItemRef{Key: "FAKE-1"}, Machine: "mini", WorkDir: "/w/.wt/fake-1", Current: "b",
-				Runbook: wire.Runbook{ID: "ship", Steps: []wire.RunbookStep{{ID: "a"}, {ID: "b", Name: "Review", Agent: "codex"}}}}}, nil
+		o.Runs = func(context.Context) ([]runbook.RunbookRun, error) {
+			return []runbook.RunbookRun{{Item: session.ItemRef{Key: "FAKE-1"}, Machine: "mini", WorkDir: "/w/.wt/fake-1", Current: "b",
+				Runbook: settings.Runbook{ID: "ship", Steps: []settings.RunbookStep{{ID: "a"}, {ID: "b", Name: "Review", Agent: "codex"}}}}}, nil
 		}
 	})
 	r.call("autopilot.set", `{"project":"FAKE","on":true}`, "")
-	item := func(n, state string) wire.QueueAutopilotItem {
-		return wire.QueueAutopilotItem{Key: "FAKE-" + n, Project: pk, Step: "ship", State: state, StartedAt: now.Add(-time.Hour), UpdatedAt: now}
+	item := func(n, state string) queue.QueueAutopilotItem {
+		return queue.QueueAutopilotItem{Key: "FAKE-" + n, Project: pk, Step: "ship", State: state, StartedAt: now.Add(-time.Hour), UpdatedAt: now}
 	}
-	for _, i := range []wire.QueueAutopilotItem{item("1", "running"), item("2", "waits"), item("3", "merged"), item("4", "running")} {
+	for _, i := range []queue.QueueAutopilotItem{item("1", "running"), item("2", "waits"), item("3", "merged"), item("4", "running")} {
 		put(r, "queue-autopilot-items", i.Key, i)
 	}
 	payload := json.RawMessage(`{"project":"FAKE","step":"plan","runbook":"plan"}`)
-	r.rows.Append(t.Context(), []wire.EventDraft{{Kind: wire.KindAutopilotItemStarted, Item: "FAKE-3", Payload: payload},
-		{Kind: wire.KindAutopilotItemStarted, Item: "FAKE-4", Payload: payload}})
-	st = status[wire.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`)
+	for _, key := range []string{"FAKE-3", "FAKE-4"} {
+		r.rows.Add(t.Context(), event.Draft{Kind: queue.KindAutopilotItemStarted, Item: key, Payload: payload})
+	}
+	st = status[queue.AutopilotStatus](r, "autopilot.get", `{"project":"FAKE"}`)
 	since := now.Add(-time.Hour)
-	running := []wire.AutopilotRunning{
+	running := []queue.AutopilotRunning{
 		{Key: "FAKE-1", Step: "ship", Runbook: "ship", Position: 2, Steps: 2, StepName: "Review", Agent: "codex", Group: "/w/.wt/fake-1", Since: &since},
 		{Key: "FAKE-4", Step: "ship", Runbook: "plan", Since: &since},
 	}
@@ -249,18 +250,18 @@ func TestAutopilotStatus(t *testing.T) {
 		t.Fatalf("needs you %+v", st.NeedsYou)
 	case len(st.MergedToday) != 1 || st.MergedToday[0].What != "plan+code" || st.MergedToday[0].Took != 3600:
 		t.Fatalf("merged %+v", st.MergedToday)
-	case slices.ContainsFunc(st.Next, func(n wire.AutopilotNext) bool { return n.Key == "FAKE-1" || n.Key == "FAKE-4" }):
+	case slices.ContainsFunc(st.Next, func(n queue.AutopilotNext) bool { return n.Key == "FAKE-1" || n.Key == "FAKE-4" }):
 		t.Fatalf("next %+v", st.Next)
 	}
-	o := status[wire.AutopilotOverview](r, "autopilot.list", `{"project":"FAKE"}`)
+	o := status[queue.AutopilotOverview](r, "autopilot.list", `{"project":"FAKE"}`)
 	if o.Here == nil || len(o.Projects) != 1 || o.Projects[0].Busy != 2 || o.Projects[0].NeedsYou != 1 || o.Projects[0].MergedToday != 1 {
 		t.Fatalf("%+v", o)
 	}
 	// The engine turns autopilot off when the scope is done. The row has a fixed id.
-	if was, err := a.Off(t.Context(), event.Actor{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}, "FAKE", "scope-done"); err != nil || !was {
+	if was, err := a.Off(t.Context(), event.Actor{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"}, "FAKE", "scope-done"); err != nil || !was {
 		t.Fatal(was, err)
 	}
-	if got := r.summaries(wire.KindAutopilotTurnedOff); !slices.Equal(got, []string{"Autopilot of FAKE off: the scope is done"}) {
+	if got := r.summaries(queue.KindAutopilotTurnedOff); !slices.Equal(got, []string{"Autopilot of FAKE off: the scope is done"}) {
 		t.Fatal(got)
 	}
 }
@@ -282,7 +283,7 @@ func TestPause(t *testing.T) {
 			"until 12:30": day(24, 12, 30), "until 9:00": day(25, 9, 0), "until tomorrow": day(25, 9, 0),
 			"until thu": day(31, 9, 0), "until fri": day(25, 9, 0), "Until Mon": day(28, 9, 0),
 		} {
-			st := status[wire.AutopilotStatus](r, "autopilot.pause", `{"project":"FAKE","for":"`+spec+`"}`)
+			st := status[queue.AutopilotStatus](r, "autopilot.pause", `{"project":"FAKE","for":"`+spec+`"}`)
 			if st.Until == nil || !st.Until.Equal(want) {
 				t.Fatalf("%s %s: %v, want %v", zone, spec, st.Until, want)
 			}
@@ -299,18 +300,18 @@ func TestPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	var in struct {
-		Args json.RawMessage       `json:"args"`
-		Want wire.AutopilotPreview `json:"want"`
+		Args json.RawMessage        `json:"args"`
+		Want queue.AutopilotPreview `json:"want"`
 	}
 	if err := json.Unmarshal(b, &in); err != nil {
 		t.Fatal(err)
 	}
-	got := status[wire.AutopilotPreview](r, "autopilot.preview", string(in.Args))
+	got := status[queue.AutopilotPreview](r, "autopilot.preview", string(in.Args))
 	if !reflect.DeepEqual(got, in.Want) {
 		raw, _ := json.Marshal(got)
 		t.Fatal(string(raw))
 	}
-	if o := status[wire.AutopilotOverview](r, "autopilot.list", `{}`); len(o.Projects) != 0 {
+	if o := status[queue.AutopilotOverview](r, "autopilot.list", `{}`); len(o.Projects) != 0 {
 		t.Fatal("a preview wrote a record:", o.Projects)
 	}
 	res := r.call("autopilot.preview", `{"project":"APP"}`, "")
@@ -318,7 +319,7 @@ func TestPreview(t *testing.T) {
 		t.Fatal(res.Summary)
 	}
 	r.project(func(p map[string]any) { p["review"] = map[string]any{"mode": "pr"} })
-	if pv := status[wire.AutopilotPreview](r, "autopilot.preview", `{"project":"FAKE"}`); pv.Refusal != "fake reviews code in pull requests. Autopilot merges only on the home." {
+	if pv := status[queue.AutopilotPreview](r, "autopilot.preview", `{"project":"FAKE"}`); pv.Refusal != "fake reviews code in pull requests. Autopilot merges only on the home." {
 		t.Fatal(pv.Refusal)
 	}
 }

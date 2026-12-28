@@ -2,7 +2,9 @@
 package fleettest
 
 import (
+	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,3 +31,19 @@ func Records(t testing.TB, dir string, shapes fleet.Shapes, clock func() time.Ti
 	t.Helper()
 	return fleet.NewRecords(DB(t, dir), shapes, clock)
 }
+
+// Secrets is the secret store of a test machine, in memory. Its zero value is ready.
+type Secrets struct{ m sync.Map }
+
+func (s *Secrets) Set(_ context.Context, account, value string) error {
+	s.m.Store(account, value)
+	return nil
+}
+
+func (s *Secrets) Get(_ context.Context, account string) (string, error) {
+	v, _ := s.m.Load(account)
+	out, _ := v.(string)
+	return out, nil
+}
+
+func (s *Secrets) Delete(_ context.Context, account string) { s.m.Delete(account) }

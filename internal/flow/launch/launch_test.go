@@ -19,26 +19,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/flow/flowtest"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/poll"
+	"github.com/oversire/cli/internal/flow/runbook"
 	webserver "github.com/oversire/cli/internal/server"
-	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var now = time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
@@ -47,14 +49,38 @@ func clock() time.Time { return now }
 
 // daemon is one machine behind httptest: the direct orders with a fake runtime.
 type daemon struct {
+	flowtest.Executor
 	mu     sync.Mutex
-	starts []wire.LaunchRequest
-	live   []wire.DaemonSession
+	starts []session.LaunchRequest
+	live   []session.DaemonSession
 	old    bool // it refuses an order of home
 	url    string
 	calls  []string // what a talk did on the machine
-	runs   []wire.RunbookRun
-	screen bool // it can show a terminal
+	runs   []runbook.RunbookRun
+	screen bool        // it can show a terminal
+	kept   chan string // the id of a stored order
+}
+
+// Do records the calls of a talk and each start.
+func (d *daemon) Do(_ context.Context, o orders.WorkOrder) (*session.WorkOrderResult, error) {
+	switch p := o.Payload.(type) {
+	case session.SendPayload:
+		d.did("send %s %s", p.Session.ID, p.Text)
+		return &session.WorkOrderResult{}, nil
+	case session.ReadPayload:
+		d.did("read %s %d", p.Session.ID, p.Lines)
+		return &session.WorkOrderResult{Lines: []string{"$ go test", "ok"}}, nil
+	case session.StopPayload:
+		d.did("stop %s", p.Session.ID)
+		return &session.WorkOrderResult{}, nil
+	case session.HistoryPayload:
+		d.did("history %s", p.Session.ID)
+		return &session.WorkOrderResult{Digest: &session.SessionDigest{Turns: 3}}, nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.starts = append(d.starts, o.Payload.(session.LaunchRequest))
+	return d.Started(len(d.starts)), nil
 }
 
 func (d *daemon) did(format string, a ...any) {
@@ -63,66 +89,12 @@ func (d *daemon) did(format string, a ...any) {
 	d.calls = append(d.calls, fmt.Sprintf(format, a...))
 }
 
-func (d *daemon) Has(id string) bool { return id == "oversire" }
-
-func (d *daemon) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
-	switch p := o.Payload.(type) {
-	case wire.SendPayload:
-		d.did("send %s %s", p.Session.ID, p.Text)
-		return &wire.WorkOrderResult{}, nil
-	case wire.ReadPayload:
-		d.did("read %s %d", p.Session.ID, p.Lines)
-		return &wire.WorkOrderResult{Lines: []string{"$ go test", "ok"}}, nil
-	case wire.StopPayload:
-		d.did("stop %s", p.Session.ID)
-		return &wire.WorkOrderResult{}, nil
-	case wire.HistoryPayload:
-		d.did("history %s", p.Session.ID)
-		return &wire.WorkOrderResult{Digest: &wire.SessionDigest{Turns: 3}}, nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.starts = append(d.starts, o.Payload.(wire.LaunchRequest))
-	return &wire.WorkOrderResult{PaneKey: "p1", Session: &wire.SessionRef{ID: "s" + strconv.Itoa(len(d.starts)),
-		Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "w1"}}}, nil
-}
-
-// Fill is the account env of a launch.
-func (d *daemon) Fill(_ context.Context, _ string, r wire.LaunchRequest) (wire.LaunchRequest, error) {
-	return r, nil
-}
-
-// deny is the allow list: a start of home does not ask it.
-type deny struct{}
-
-func (deny) Check(wire.WorkOrder) error { return errors.New("The allow list refuses the order.") }
-
-type journal struct {
-	mu  sync.Mutex
-	res map[string]wire.Result
-}
-
-func (j *journal) Get(id string) (wire.Result, bool) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	r, ok := j.res[id]
-	return r, ok
-}
-
-func (j *journal) Put(r wire.Result, _ wire.Op) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.res[r.Order] = r
-}
-
-func (*journal) MarkSent(string) {}
-
 // serve starts a daemon that sees each request as one of caller.
 func serve(t *testing.T, machine string, caller webserver.Caller) *daemon {
 	t.Helper()
-	d := &daemon{}
-	book := sessionbook.NewBook(machine, engine.NewHints(10), clock)
-	direct := webserver.NewDirectOrders(orders.NewRunner(d, deny{}, &journal{res: map[string]wire.Result{}}, clock).WithKeys(book).WithEnv(d),
+	d := &daemon{kept: make(chan string, 1)}
+	book := session.NewBook(machine, vendors.NewHints(10), clock)
+	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &flowtest.Journal{Kept: d.kept}, clock).WithKeys(book).WithEnv(d),
 		clock, func() string { return "mbp" })
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
@@ -136,17 +108,16 @@ func serve(t *testing.T, machine string, caller webserver.Caller) *daemon {
 		})
 	}
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
-			{ID: "oversire", Reachable: true, Capabilities: []string{"workspaces", "agentKinds"}}}})
+		webserver.WriteJSON(w, http.StatusOK, d.Runtimes())
 	})
 	mux.HandleFunc("POST /v1/files", func(w http.ResponseWriter, req *http.Request) {
-		var body wire.WorkspaceFiles
-		json.NewDecoder(req.Body).Decode(&body)
+		var body session.WorkspaceFiles
+		_ = json.NewDecoder(req.Body).Decode(&body) // a bad body shows in the recorded call
 		d.did("file %s %s", body.Files[0].Name, body.Files[0].Data)
-		webserver.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/" + body.Files[0].Name}})
+		webserver.WriteJSON(w, http.StatusOK, session.WorkspaceFilesResult{Paths: []string{"/up/" + body.Files[0].Name}})
 	})
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
+		webserver.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: d.live})
 	})
 	d.talk(mux)
 	srv := httptest.NewServer(mux)
@@ -155,83 +126,42 @@ func serve(t *testing.T, machine string, caller webserver.Caller) *daemon {
 	return d
 }
 
-type secrets struct{ m sync.Map }
-
-func (s *secrets) Set(_ context.Context, account, value string) error {
-	s.m.Store(account, value)
-	return nil
+// homeVendors also gives the built-in tracker for its account.
+type homeVendors struct {
+	flowtest.Vendors
+	home *source.Tracker
 }
 
-func (s *secrets) Get(_ context.Context, account string) (string, error) {
-	v, _ := s.m.Load(account)
-	out, _ := v.(string)
-	return out, nil
-}
-
-func (s *secrets) Delete(_ context.Context, account string) { s.m.Delete(account) }
-
-type accounts struct{}
-
-func (accounts) Account(string) (wire.AgentAccountDef, bool, error) {
-	return wire.AgentAccountDef{}, false, nil
-}
-
-// rows takes the event rows.
-type rows struct{ drafts []wire.EventDraft }
-
-func (r *rows) Add(context.Context, wire.EventDraft) {}
-
-func (r *rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
-
-func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, error) {
-	r.drafts = append(r.drafts, d...)
-	return nil, nil
-}
-
-// vendors gives the fake tracker, and the built-in tracker for its account.
-type vendors struct {
-	f    *providertest.FakeTracker
-	home *provider.Tracker
-}
-
-func (v vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+func (v homeVendors) Provider(ctx context.Context, id vendors.AccountID) (vendors.Adapter, error) {
 	if id == builtintest.Account {
 		return *v.home, nil
 	}
-	return v.f, nil
+	return v.Vendors.Provider(ctx, id)
 }
-func (vendors) Name(string) string          { return "Fake" }
-func (vendors) Emitted(string, string) bool { return false }
 
 type rig struct {
 	t                *testing.T
 	self, mini, gone *daemon
 	set              *settings.Book
-	links            fleet.Collection[wire.AgentLink]
-	bindings         fleet.Collection[wire.WorktreeBinding]
+	links            fleet.Collection[launch.AgentLink]
+	bindings         fleet.Collection[binding.WorktreeBinding]
 	acts             *webserver.ActionBook
-	rows             *rows
-	writer           *sessionbook.Writer
+	rows             *flowtest.Rows
+	writer           *session.Writer
 	noPlan           bool
-	tracker          *providertest.FakeTracker
+	tracker          *adaptertest.FakeTracker
 	docs             *poll.Book
 	read             source.TrackerRead // the loaded project
 	files            string             // the folder of the uploaded files
 	desk             *launch.Desk
-	home             provider.Tracker // the built-in tracker
-}
-
-// abs makes a Unix path of a test absolute on each system.
-func abs(path string) string {
-	out, _ := filepath.Abs(path)
-	return out
+	home             source.Tracker // the built-in tracker
 }
 
 // repoDir is the saved workspace folder of FAKE.
-var repoDir = abs("/code/fake")
+var repoDir = flowtest.Abs("/code/fake")
 
-var fake = provider.Project{Identifier: "FAKE", Title: "Fake project",
-	Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
+var fake = source.Project{Identifier: "FAKE", Title: "Fake project",
+	Ref: session.ProjectRef{Account: vendors.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
 
 // newRig is the home mbp with a member mini and a member gone that is offline. FAKE-1 and FAKE-4 are in one epic, FAKE-2
 // is a sub-item of FAKE-3.
@@ -244,20 +174,20 @@ func newRig(t *testing.T) *rig {
 		}
 	}
 	dir := t.TempDir()
-	r := &rig{t: t, rows: &rows{}, self: serve(t, "mbp", webserver.Caller{Loopback: true}),
-		mini: serve(t, "mini", webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}), gone: &daemon{},
-		tracker: providertest.NewFakeTracker(), files: filepath.Join(dir, "files")}
+	r := &rig{t: t, rows: &flowtest.Rows{}, self: serve(t, "mbp", webserver.Caller{Loopback: true}),
+		mini: serve(t, "mini", webserver.Caller{Kind: string(fleet.DeviceDaemon), Machine: "mbp"}), gone: &daemon{},
+		tracker: adaptertest.NewFakeTracker(), files: filepath.Join(dir, "files")}
 
 	m, err := corestore.Open(context.Background(), filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	d := poll.NewBook(poll.BookConfig{DB: m, Now: clock})
-	item := func(n, title, epic, parent string) provider.Item {
-		return provider.Item{ID: "i" + n, Key: "FAKE-" + n, Title: title, EpicID: epic, ParentID: parent, URL: "https://x/FAKE-" + n}
+	item := func(n, title, epic, parent string) source.Item {
+		return source.Item{ID: "i" + n, Key: "FAKE-" + n, Title: title, EpicID: epic, ParentID: parent, URL: "https://x/FAKE-" + n}
 	}
-	read := source.TrackerRead{Summary: fake, FetchedAt: now, Epics: []provider.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}},
-		Items: []provider.Item{item("1", "Fix the door", "e1", ""), item("2", "Oil it", "", "i3"), item("3", "The hinge", "", ""),
-			item("4", "Paint it", "e1", "")}, Intake: []provider.IntakeItem{}}
+	read := source.TrackerRead{Summary: fake, FetchedAt: now, Epics: []source.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}},
+		Items: []source.Item{item("1", "Fix the door", "e1", ""), item("2", "Oil it", "", "i3"), item("3", "The hinge", "", ""),
+			item("4", "Paint it", "e1", "")}, Intake: []source.IntakeItem{}}
 	must(d.PutProject(t.Context(), read, nil))
 	r.docs, r.read = d, read
 
@@ -268,48 +198,48 @@ func newRig(t *testing.T) *rig {
 		v["orca"] = map[string]any{"roots": map[string]any{fake.Ref.StoreKey(): repoDir}}
 	})
 
-	catalog := agents.NewCatalog(oplog, accounts{}, r.rows, func() string { return "mbp" }, clock)
+	catalog := agents.NewCatalog(oplog, flowtest.NoAccounts{}, r.rows, func() string { return "mbp" }, clock)
 	item1 := "{KEY}"
-	for _, def := range []wire.AgentDef{
-		{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high", Env: []wire.AgentEnvVar{{Key: "ITEM", Value: &item1}}},
+	for _, def := range []agent.AgentDef{
+		{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high", Env: []agent.AgentEnvVar{{Key: "ITEM", Value: &item1}}},
 		{Name: "bad", CLI: "claude", Command: "claude | tee log"},
 		{Name: "there", CLI: "codex", RunsOn: []string{"mini"}},
 	} {
-		_, err := catalog.Put(context.Background(), def, event.Actor{Type: wire.ActorHuman})
+		_, err := catalog.Put(context.Background(), def, event.Actor{Type: event.ActorHuman})
 		must(err)
 	}
 
-	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
+	self := fleet.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(r.self.url, "http://"))
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &fleettest.Secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
-	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "mini", Host: r.mini.url, Roles: []string{"serve"}},
+	must(machines.Adopt(fleet.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: fleet.Group{ID: "g1", Home: "mbp",
+		Members: []fleet.GroupMember{self, {Machine: "mini", Host: r.mini.url, Roles: []string{"serve"}},
 			{Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
-		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
+		Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}))
 
 	index := binding.NewIndex("mbp", nil)
-	oplog.OnApply(func(ops []wire.StoreOp, _ int) { index.Apply(ops) })
+	oplog.OnApply(func(ops []fleet.StoreOp, _ int) { index.Apply(ops) })
 	device := func() string { return "mbp" }
-	r.bindings = fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device)
-	r.links = fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device)
-	r.writer = sessionbook.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
-	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker, &r.home}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
-		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
-			return wire.VendorRefreshAnswer{}, nil
+	r.bindings = fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device)
+	r.links = fleet.NewCollection[launch.AgentLink](oplog, "agent-links", device)
+	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
+	board := work.NewBoard(work.Options{Docs: d, Vendors: homeVendors{flowtest.Vendors{Adapter: r.tracker}, &r.home}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
+		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
+			return vendors.VendorRefreshAnswer{}, nil
 		}})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock, Records: r.bindings,
-		Rows: func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
+		Rows: func(context.Context, event.Actor, event.Draft) error { return nil }})
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Agents: catalog, Binder: binder, Bindings: index, Group: machines, Links: r.links,
-		Acts: r.acts, Files: r.files, Now: clock, PlanBook: func(string) (wire.Runbook, error) {
+		Acts: r.acts, Files: r.files, Now: clock, PlanBook: func(string) (settings.Runbook, error) {
 			if r.noPlan {
-				return wire.Runbook{}, errors.New("no book")
+				return settings.Runbook{}, errors.New("no book")
 			}
-			return wire.Runbook{ID: "plan", Steps: []wire.RunbookStep{{ID: "plan", Agent: "claude"}}}, nil
+			return settings.Runbook{ID: "plan", Steps: []settings.RunbookStep{{ID: "plan", Agent: "claude"}}}, nil
 		}})
 	r.desk = desk
 	r.acts.Add(desk.Actions()...)
@@ -320,7 +250,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 	r.t.Helper()
-	_, err := r.set.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, s, func(v map[string]any) error {
+	_, err := r.set.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, s, func(v map[string]any) error {
 		change(v)
 		return nil
 	})
@@ -336,7 +266,7 @@ func (r *rig) project(values map[string]any) {
 
 func (r *rig) link(key, pane, machine string) {
 	r.t.Helper()
-	l := wire.AgentLink{Key: key, Pane: pane, Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "daemon", ID: machine}, ID: "w1"}}
+	l := launch.AgentLink{Key: key, Pane: pane, Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "daemon", ID: machine}, ID: "w1"}}
 	if err := r.links.Put(key, l); err != nil {
 		r.t.Fatal(err)
 	}
@@ -345,7 +275,7 @@ func (r *rig) link(key, pane, machine string) {
 // bind gives key the folder dir of mbp.
 func (r *rig) bind(key, dir string) {
 	r.t.Helper()
-	b := wire.WorktreeBinding{Key: key, Machine: "mbp", Root: repoDir, Group: dir, Branch: "door", Mode: wire.WorktreeOwn, Source: "link"}
+	b := binding.WorktreeBinding{Key: key, Machine: "mbp", Root: repoDir, Group: dir, Branch: "door", Mode: binding.WorktreeOwn, Source: "link"}
 	if err := r.bindings.Put(key, b); err != nil {
 		r.t.Fatal(err)
 	}
@@ -356,9 +286,9 @@ func (r *rig) sessionsOn(machine string) {
 }
 
 // call runs the action as a CLI does.
-func (r *rig) call(id, args, agent string) wire.AppCallResult {
+func (r *rig) call(id, args, agent string) app.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, app.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -369,10 +299,10 @@ const subItems = "\n\nWhen you set the parent to Done, set each finished sub-ite
 	"Leave a sub-item open only when it is not done, and say why in a comment."
 
 // request is the launch of the default agent for the item n, in its own tab.
-func request(n string, tab *wire.LaunchTab, change ...func(*wire.LaunchRequest)) wire.LaunchRequest {
+func request(n string, tab *session.LaunchTab, change ...func(*session.LaunchRequest)) session.LaunchRequest {
 	key, low := "FAKE-"+n, "fake-"+n
 	slug := map[string]string{"1": "fix-the-door", "2": "oil-it", "3": "the-hinge"}[n]
-	p := wire.LaunchRequest{Repo: repoDir, Name: key, Note: "https://x/" + key, Branch: low + "/" + slug, Key: "work:" + key,
+	p := session.LaunchRequest{Repo: repoDir, Name: key, Note: "https://x/" + key, Branch: low + "/" + slug, Key: "work:" + key,
 		Prompt: "work on https://x/" + key + " in worktree group .wt/" + low + subItems, Tab: tab, WorkDir: filepath.Join(repoDir, ".wt", low),
 		Title: key + " · claude", Agent: "claude", Profile: "claude", Command: "claude -n " + key}
 	for _, f := range change {
@@ -382,21 +312,21 @@ func request(n string, tab *wire.LaunchTab, change ...func(*wire.LaunchRequest))
 }
 
 var (
-	doors = &wire.LaunchTab{Key: "epic:e1", Title: "FAKE-E1 · Doors"}
-	hinge = &wire.LaunchTab{Key: "item:FAKE-3", Title: "FAKE-3 · The hinge"}
+	doors = &session.LaunchTab{Key: "epic:e1", Title: "FAKE-E1 · Doors"}
+	hinge = &session.LaunchTab{Key: "item:FAKE-3", Title: "FAKE-3 · The hinge"}
 )
 
 func TestStart(t *testing.T) {
-	reviewer := func(p *wire.LaunchRequest) {
+	reviewer := func(p *session.LaunchRequest) {
 		p.Profile, p.Title, p.Effort, p.Env = "reviewer", p.Name+" · reviewer", "high", map[string]string{"ITEM": p.Name}
 	}
-	door := abs("/work/door")
+	door := flowtest.Abs("/work/door")
 	for _, tc := range []struct {
 		name  string
 		setup func(*rig)
 		args  string
 		agent string // the calling agent
-		want  wire.LaunchRequest
+		want  session.LaunchRequest
 		on    string // the machine of the start
 		text  string // a refusal
 	}{
@@ -406,33 +336,33 @@ func TestStart(t *testing.T) {
 				r.project(map[string]any{"agent": "reviewer", "agentModel": "sonnet", "artifacts": "claude:btd", "prompt": "do {KEY}"})
 			},
 			args: `{"key":"FAKE-1"}`,
-			want: request("1", doors, reviewer, func(p *wire.LaunchRequest) {
+			want: request("1", doors, reviewer, func(p *session.LaunchRequest) {
 				p.Model, p.DefinedAccount, p.Prompt = "sonnet", "claude:btd", "do FAKE-1"+subItems
 			})},
 		{name: "the agent argument, an item with a parent",
 			setup: func(r *rig) { r.project(map[string]any{"agent": "reviewer", "agentModel": "sonnet"}) },
 			args:  `{"key":"FAKE-2","agent":"codex","model":"gpt"}`,
-			want: request("2", hinge, func(p *wire.LaunchRequest) {
+			want: request("2", hinge, func(p *session.LaunchRequest) {
 				p.Agent, p.Profile, p.Command, p.Title, p.Model = "codex", "codex", "codex", "FAKE-2 · codex", "gpt"
 			})},
 		{name: "an agent kind of Orca, an item alone", args: `{"key":"FAKE-3","agent":"orca:opencode"}`,
-			want: request("3", &wire.LaunchTab{Key: "item:FAKE-3", Title: "FAKE-3"}, func(p *wire.LaunchRequest) {
+			want: request("3", &session.LaunchTab{Key: "item:FAKE-3", Title: "FAKE-3"}, func(p *session.LaunchRequest) {
 				p.Agent, p.RuntimeAgent, p.Profile, p.Command, p.Title = "opencode", "opencode", "orca:opencode", "", "FAKE-3 · opencode"
 			})},
 		{name: "a note goes after the prompt", args: `{"key":"FAKE-1","note":"Fix the red check."}`,
-			want: request("1", doors, func(p *wire.LaunchRequest) { p.Prompt += "\n\nFix the red check." })},
+			want: request("1", doors, func(p *session.LaunchRequest) { p.Prompt += "\n\nFix the red check." })},
 		{name: "an own workspace", args: `{"key":"FAKE-1","in":"workspace"}`,
-			want: request("1", nil, func(p *wire.LaunchRequest) { p.WorkDir, p.Title, p.Branch = "", "", "" })},
+			want: request("1", nil, func(p *session.LaunchRequest) { p.WorkDir, p.Title, p.Branch = "", "", "" })},
 		{name: "a bound folder",
 			setup: func(r *rig) {
-				err := r.bindings.Put("FAKE-1", wire.WorktreeBinding{Key: "FAKE-1", Machine: "mbp", Root: repoDir, Group: door,
-					Branch: "door", Mode: wire.WorktreeOwn, Source: "link"})
+				err := r.bindings.Put("FAKE-1", binding.WorktreeBinding{Key: "FAKE-1", Machine: "mbp", Root: repoDir, Group: door,
+					Branch: "door", Mode: binding.WorktreeOwn, Source: "link"})
 				if err != nil {
 					r.t.Fatal(err)
 				}
 			},
 			args: `{"key":"FAKE-1"}`,
-			want: request("1", doors, func(p *wire.LaunchRequest) {
+			want: request("1", doors, func(p *session.LaunchRequest) {
 				p.WorkDir, p.Branch, p.Prompt = door, "door", "work on https://x/FAKE-1 in worktree group "+door+subItems
 			})},
 		{name: "the sessions on a second machine", setup: func(r *rig) { r.sessionsOn("mini") }, args: `{"key":"FAKE-1"}`, on: "mini",
@@ -458,7 +388,7 @@ func TestStart(t *testing.T) {
 			}
 			res := r.call("session.start", tc.args, tc.agent)
 			if tc.text != "" {
-				if res.Status == wire.AppCallOK || res.Summary != tc.text || len(r.self.starts)+len(r.mini.starts) != 0 {
+				if res.Status == app.AppCallOK || res.Summary != tc.text || len(r.self.starts)+len(r.mini.starts) != 0 {
 					t.Fatalf("%s %q", res.Status, res.Summary)
 				}
 				return
@@ -467,7 +397,7 @@ func TestStart(t *testing.T) {
 			if tc.on != "" {
 				on, d = tc.on, r.mini
 			}
-			if res.Status != wire.AppCallOK || len(d.starts) != 1 {
+			if res.Status != app.AppCallOK || len(d.starts) != 1 {
 				t.Fatalf("%s %q, %d starts", res.Status, res.Summary, len(d.starts))
 			}
 			if got := d.starts[0]; !reflect.DeepEqual(got, tc.want) {
@@ -488,12 +418,12 @@ func TestStart(t *testing.T) {
 
 func TestStartTwice(t *testing.T) {
 	r := newRig(t)
-	if res := r.call("session.start", `{"key":"FAKE-1"}`, ""); res.Status != wire.AppCallOK {
+	if res := r.call("session.start", `{"key":"FAKE-1"}`, ""); res.Status != app.AppCallOK {
 		t.Fatal(res.Summary)
 	}
 	res := r.call("session.start", `{"key":"FAKE-1","model":"opus"}`, "")
 	const want = "FAKE-1 has a live session on this Mac already, so no new session started. OverSire shows that session. Stop it to start a new one."
-	if res.Status != wire.AppCallNotAllowed || res.Summary != want || len(r.self.starts) != 1 {
+	if res.Status != app.AppCallNotAllowed || res.Summary != want || len(r.self.starts) != 1 {
 		t.Fatalf("%s %q, %d starts", res.Status, res.Summary, len(r.self.starts))
 	}
 }
@@ -513,7 +443,7 @@ func TestPlan(t *testing.T) {
 		{name: "too many keys", args: `{"keys":[` + strings.Join(many, ",") + `]}`, text: "Plan together takes at most 20 items. Give fewer keys."},
 		{name: "another project", args: `{"keys":["FAKE-1","ACME-1"]}`, text: "ACME-1 is not an item of the same project."},
 		{name: "a live session", setup: func(r *rig) {
-			r.self.live = []wire.DaemonSession{{ID: "s0", Key: "work:FAKE-4", State: wire.PhaseWorking}}
+			r.self.live = []session.DaemonSession{{ID: "s0", Key: "work:FAKE-4", State: session.PhaseWorking}}
 		}, args: `{"keys":["FAKE-1","FAKE-4"]}`, text: "FAKE-4 has a live session. Stop it, or leave it out."},
 		{name: "no Plan runbook", setup: func(r *rig) { r.noPlan = true }, args: `{"keys":["FAKE-1"]}`,
 			text: "FAKE has no Plan runbook. Set Plan with in the project settings."},
@@ -526,7 +456,7 @@ func TestPlan(t *testing.T) {
 				tc.setup(r)
 			}
 			res := r.call("session.plan", tc.args, "")
-			if res.Status != wire.AppCallNotAllowed || res.Summary != tc.text || len(r.self.starts) != 0 {
+			if res.Status != app.AppCallNotAllowed || res.Summary != tc.text || len(r.self.starts) != 0 {
 				t.Fatalf("%s %q", res.Status, res.Summary)
 			}
 		})
@@ -535,13 +465,13 @@ func TestPlan(t *testing.T) {
 	t.Run("two items of one epic", func(t *testing.T) {
 		r := newRig(t)
 		res := r.call("session.plan", `{"keys":["fake-4","FAKE-1","FAKE-4"],"why":"They ship together."}`, "")
-		if res.Status != wire.AppCallOK || res.Summary != "One Plan session for FAKE-4 and FAKE-1 starts in fake." || len(r.self.starts) != 1 {
+		if res.Status != app.AppCallOK || res.Summary != "One Plan session for FAKE-4 and FAKE-1 starts in fake." || len(r.self.starts) != 1 {
 			t.Fatalf("%s %q", res.Status, res.Summary)
 		}
 		got := r.self.starts[0]
 		prompt := got.Prompt
 		got.Prompt = ""
-		want := wire.LaunchRequest{Repo: repoDir, Name: "FAKE-4", Title: "Plan · FAKE-4 +1", Key: "plan:FAKE-4+FAKE-1", Tab: doors,
+		want := session.LaunchRequest{Repo: repoDir, Name: "FAKE-4", Title: "Plan · FAKE-4 +1", Key: "plan:FAKE-4+FAKE-1", Tab: doors,
 			Agent: "claude", Profile: "claude", Command: "claude -n plan-fake-4-2"}
 		if !reflect.DeepEqual(got, want) {
 			g, _ := json.Marshal(got)
@@ -559,8 +489,8 @@ func TestPlan(t *testing.T) {
 		}
 		r.writer.Flush(t.Context())
 		var planned []string
-		for _, d := range r.rows.drafts {
-			if d.Kind == wire.KindPlanStarted {
+		for _, d := range r.rows.Drafts() {
+			if d.Kind == launch.KindPlanStarted {
 				planned = append(planned, string(d.ActorType)+" "+d.Item+" "+d.Summary+" "+string(d.Payload))
 			}
 		}
