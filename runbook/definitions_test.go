@@ -520,7 +520,7 @@ type node struct {
 func newNode(t *testing.T) *node {
 	b := runbooktest.NewBook()
 	n := &node{l: runbooktest.NewLauncher(b), c: runbooktest.NewClock(t0)}
-	n.e = runbook.NewEngine(runbook.NewStore(t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, wire.RunbookRun) {}, n.c.Now)
+	n.e = runbook.NewEngine(fleettest.DB(t, t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, wire.RunbookRun) {}, n.c.Now)
 	return n
 }
 

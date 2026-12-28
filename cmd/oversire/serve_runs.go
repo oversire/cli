@@ -100,7 +100,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	reports.add(book)
 	reports.add(direct)
 	runbookRows := runbook.NewRunRows(capt)
-	p.runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(ctx context.Context, r runbook.RunbookRun) {
+	p.runbooks = runbook.NewEngine(p.dbs.core, runner, reg, book, cfg.Machine(), func(ctx context.Context, r runbook.RunbookRun) {
 		runbookRows.OnChange(ctx, r)
 		pageSignals.Changed(webserver.SignalRuns)
 		p.auto.Wake()

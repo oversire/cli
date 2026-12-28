@@ -309,7 +309,7 @@ The home makes one copy each day and checks it. It makes no daily copy when it h
 
 The database from before stays next to the new one. The command prints its path. On a new machine, set the folder first: `oversire backup folder PATH`.
 
-A backup has `core.db` and the files of the tickets. Thus it also has the home store, the leases, the Verify runs, the findings and the test maps. It does not have the settings. It has the records, the comments, the share links and the page data of the artifacts, but not their files in `<data>/artifacts`: the versions, the drafts, the uploads, the crops, `settings.json` and `link.key`. On a new machine, a restore gives the artifact records with no files. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
+A backup has `core.db` and the files of the tickets. Thus it also has the home store, the leases, the Verify runs, the findings, the test maps and the runbook runs. It does not have the settings. It has the records, the comments, the share links and the page data of the artifacts, but not their files in `<data>/artifacts`: the versions, the drafts, the uploads, the crops, `settings.json` and `link.key`. On a new machine, a restore gives the artifact records with no files. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
 
 ### Move of the home
 
@@ -1685,7 +1685,7 @@ The daemon owns the agent runtimes of this machine: `oversire`, and `orca` when 
 
 ### Runbooks
 
-A runbook is a fixed list of steps on one item (OVERSIRE-349). Each step is one agent session in the workspace of the item, and the step ends when its agent runs `oversire step done`. When the session of a step stays done for 45 s with no verdict, the step ends and the run pauses. The wait lets a background sub-agent of Claude work on after the end of the main turn. The bodies are in `contract/schema/runbook.json`. The daemon keeps each run in `<data>/runbooks/<run>.json`, so a run goes on after a restart. A client finds these routes by the capability `runbooks` in `GET /v1/runtimes`.
+A runbook is a fixed list of steps on one item (OVERSIRE-349). Each step is one agent session in the workspace of the item, and the step ends when its agent runs `oversire step done`. When the session of a step stays done for 45 s with no verdict, the step ends and the run pauses. The wait lets a background sub-agent of Claude work on after the end of the main turn. The bodies are in `contract/schema/runbook.json`. The daemon keeps each run in `<data>/core.db`, as a document of the kind `flow.runbooks` with the run id, so a run goes on after a restart. The first start copies the old files `<data>/runbooks/<run>.json` one time. The files stay, and the daemon does not read them again. A client finds these routes by the capability `runbooks` in `GET /v1/runtimes`.
 
 The runbooks are in the shared settings (`projects.runtime.runbooks`). The daemon checks and changes them (`runbook.*` actions). When it takes the automations lease, a list with the old names gets Plan and Ship, and Fix comes one time.
 

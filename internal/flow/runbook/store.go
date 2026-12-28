@@ -1,57 +1,58 @@
 package runbook
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/store"
 )
 
-// Store keeps one JSON file for each run in its folder: <dir>/<run>.json.
-type Store struct{ dir string }
+// runsKind is the documents in core.db: one for each run, with the run id.
+const runsKind = "flow.runbooks"
 
-func NewStore(dir string) *Store { return &Store{dir: dir} }
-
-// Save writes the run.
-func (s *Store) Save(r RunbookRun) error {
-	data, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return err
+// MoveState copies each <data>/runbooks/<run>.json into core.db, one time. A file that does not read is not copied:
+// the daemon did not load it before, and the start must go on.
+func MoveState(ctx context.Context, data string, db *store.DB) error {
+	files, err := os.ReadDir(filepath.Join(data, "runbooks"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.WarnContext(ctx, "runbook load", "err", err)
 	}
-	return config.WriteFile(filepath.Join(s.dir, r.ID+".json"), data, 0o600)
-}
-
-// Load reads each run file. A bad file is in the error, and the other runs load.
-func (s *Store) Load() ([]RunbookRun, error) {
-	entries, err := os.ReadDir(s.dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []RunbookRun
-	var errs []error
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+	docs := db.Docs(runsKind)
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.dir, e.Name()))
-		var r RunbookRun
-		if err == nil {
-			err = json.Unmarshal(data, &r)
+		err := docs.Copy(ctx, data, "runbooks/"+f.Name(), nil)
+		if _, unread := errors.AsType[*fs.PathError](err); unread {
+			slog.WarnContext(ctx, "runbook load", "err", err)
+		} else if err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// load reads each run. A bad document is in the error, and the other runs load.
+func (e *Engine) load() error {
+	docs, err := e.docs.All(context.Background())
+	errs := []error{err}
+	for _, d := range docs {
+		r := &RunbookRun{}
+		err := json.Unmarshal(d.Body, r)
 		if err == nil && r.ID == "" {
 			err = errors.New("no run id")
 		}
 		if err != nil {
-			errs = append(errs, errors.New(e.Name()+": "+err.Error()))
+			errs = append(errs, errors.New(d.ID+": "+err.Error()))
 			continue
 		}
-		out = append(out, r)
+		e.runs[r.ID] = r
 	}
-	return out, errors.Join(errs...)
+	return errors.Join(errs...)
 }

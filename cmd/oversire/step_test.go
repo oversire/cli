@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
@@ -72,7 +72,7 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan runbook.RunbookR
 	srv := webserver.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
 	out := make(chan runbook.RunbookRun, 64)
-	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(t.TempDir(), "runbooks")), &bookLauncher{book: book}, onePicker{}, book, "mbp",
+	engine := runbook.NewEngine(fleettest.DB(t, t.TempDir()), &bookLauncher{book: book}, onePicker{}, book, "mbp",
 		func(_ context.Context, r runbook.RunbookRun) { out <- r }, nil)
 	engine.Log = c.log
 	srv.Handle(webserver.NewRunbookRuns(engine, func() string { return "" }).Routes()...)

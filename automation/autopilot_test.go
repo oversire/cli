@@ -187,11 +187,9 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	views := fleet.NewRoster(filepath.Join(r.data, "views.json"), secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(views.EnsureCreated(members[0]))
 	for i, member := range members {
-		dir := filepath.Join(r.data, member.Machine)
 		m := &sessionsMachine{}
-		m.engine = runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), m, m, sessionBook{}, member.Machine,
-			func(context.Context, wire.RunbookRun) {}, clock)
 		_, db := eventstest.OpenCore(t, nil)
+		m.engine = runbook.NewEngine(db, m, m, sessionBook{}, member.Machine, func(context.Context, wire.RunbookRun) {}, clock)
 		m.reviews = review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 			Repos: folderRepos(root), Sessions: noSessions{}, Machine: member.Machine, Clock: clock, Bindings: index})
 		mux := http.NewServeMux()

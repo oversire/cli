@@ -12,7 +12,7 @@ var Linear = linear
 
 // RouteRig gives an engine with fakes, and a function that waits for its background work.
 func RouteRig(t *testing.T) (*Engine, func()) {
-	g := newRig(t, "")
+	g := newRig(t)
 	return g.e, g.e.wg.Wait
 }
 
