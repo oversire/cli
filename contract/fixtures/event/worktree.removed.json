@@ -10,7 +10,7 @@
   "repo": "oversire/cli",
   "machine": "mini",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "git",
   "summary": "Worktree .wt/oversire-374/cli removed",
   "payload": {

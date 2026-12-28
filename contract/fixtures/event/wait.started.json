@@ -12,7 +12,7 @@
   "corr": "wait-toolu_01Xy",
   "actorType": "agent",
   "actor": "claude/opus-5-5",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "hook",
   "summary": "Question: one gate or two?",
   "payload": {

@@ -10,7 +10,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "queue",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "daemon",
   "summary": "Held: area cli/review is claimed by OVERSIRE-373",
   "payload": {

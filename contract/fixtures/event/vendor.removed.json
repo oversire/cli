@@ -6,7 +6,7 @@
   "kind": "vendor.removed",
   "machine": "mba",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Removed plane-cli 0.2.2",
   "payload": { "vendor": "plane", "binary": "plane-cli", "version": "0.2.2" }

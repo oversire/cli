@@ -10,7 +10,7 @@
   "session": "work:OVERSIRE-597",
   "actorType": "agent",
   "actor": "claude/opus-5-5",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "cli",
   "summary": "Session holds work:OVERSIRE-597 (new)",
   "payload": {

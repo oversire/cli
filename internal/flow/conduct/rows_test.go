@@ -180,7 +180,7 @@ func eventFixture(t *testing.T, kind string) event.Record {
 }
 
 func TestConductRows(t *testing.T) {
-	st, w := usagetest.OpenWriter(t, nil, "flarco@gmail.com")
+	st, w := usagetest.OpenWriter(t, nil, "user@example.com")
 	r := conduct.NewRows(w)
 	t0 := time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
 	const conductor, worker = "opencode/ses_d69f83e8", "opencode/ses_d69e0177"

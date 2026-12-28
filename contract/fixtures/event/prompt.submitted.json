@@ -11,7 +11,7 @@
   "session": "work:OVERSIRE-374",
   "corr": "turn-9",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "hook",
   "summary": "Stop. Do not keep a fallback for old git. Require git 2.38 or later and say so in the error.",
   "payload": {

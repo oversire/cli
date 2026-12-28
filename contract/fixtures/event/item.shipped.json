@@ -9,7 +9,7 @@
   "project": "oversire",
   "machine": "mba",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Shipped: merged oversire",
   "payload": {

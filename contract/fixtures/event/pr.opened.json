@@ -11,7 +11,7 @@
   "machine": "mba",
   "provider": "github",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "poll",
   "summary": "#88 Review: merge all or none",
   "payload": {

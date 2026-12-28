@@ -6,7 +6,7 @@
   "kind": "group.home_changed",
   "machine": "mini",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "Home moved from mbp to mini: 12 records moved",
   "payload": {

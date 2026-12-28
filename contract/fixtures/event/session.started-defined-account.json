@@ -10,7 +10,7 @@
   "session": "work:OVERSIRE-881",
   "actorType": "agent",
   "actor": "claude/glm-4.6",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "hook",
   "summary": "claude/glm-4.6 started in .wt/oversire-881",
   "payload": {

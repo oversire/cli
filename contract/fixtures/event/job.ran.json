@@ -10,7 +10,7 @@
   "machine": "mba",
   "actorType": "system",
   "actor": "job:session-status",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "app@mba",
   "summary": "Session status written",
   "payload": {

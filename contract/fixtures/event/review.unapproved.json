@@ -8,7 +8,7 @@
   "project": "app",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "You withdrew the approval of round 2",
   "payload": {

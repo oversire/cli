@@ -6,7 +6,7 @@
   "kind": "account.changed",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "Cloud account cloud:oversire-cloud.example.workers.dev logged in",
   "payload": {

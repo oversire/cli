@@ -9,7 +9,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "autopilot",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "app@mbp",
   "summary": "Autopilot merged OVERSIRE-1090: oversire, cli",
   "payload": {

@@ -6,7 +6,7 @@
   "kind": "price.changed",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "cli",
   "summary": "Card zai saved (glm-5.3, glm-5.3-air)",
   "payload": {

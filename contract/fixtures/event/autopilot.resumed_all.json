@@ -6,7 +6,7 @@
   "kind": "autopilot.resumed_all",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "All projects resumed"
 }

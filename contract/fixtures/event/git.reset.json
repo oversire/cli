@@ -12,7 +12,7 @@
   "session": "work:OVERSIRE-374",
   "actorType": "agent",
   "actor": "claude/opus-5-5",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "git",
   "summary": "Reset oversire-374 to HEAD~1",
   "payload": {

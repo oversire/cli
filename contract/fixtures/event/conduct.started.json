@@ -7,7 +7,7 @@
   "item": "EPIC-7C21B1F0C2D4",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "cli",
   "summary": "Run started: 4 tickets on epic 4a44bd",
   "payload": {

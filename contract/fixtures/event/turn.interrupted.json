@@ -11,7 +11,7 @@
   "session": "work:OVERSIRE-374",
   "corr": "turn-9",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "hook",
   "summary": "You stopped the agent in turn 9",
   "payload": {

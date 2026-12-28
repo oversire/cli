@@ -12,7 +12,7 @@
   "corr": "hook:5f1c2a:stop:1796913000000:wait.started",
   "actorType": "agent",
   "actor": "claude/opus-5-5",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "hook",
   "summary": "Waits for question",
   "payload": {

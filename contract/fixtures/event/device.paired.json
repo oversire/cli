@@ -6,7 +6,7 @@
   "kind": "device.paired",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "daemon",
   "summary": "Paired oversire CLI on mba",
   "payload": {

@@ -6,7 +6,7 @@
   "kind": "autopilot.paused_all",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "All projects paused until Tue 09:00",
   "payload": {

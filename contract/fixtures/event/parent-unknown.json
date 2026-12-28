@@ -8,7 +8,7 @@
   "repo": "oversire/cli",
   "machine": "mini",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "git",
   "summary": "Fix a typo in the README",
   "payload": {

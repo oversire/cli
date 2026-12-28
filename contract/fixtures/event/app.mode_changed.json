@@ -6,7 +6,7 @@
   "kind": "app.mode_changed",
   "machine": "mba",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Mode set to Client of mbp",
   "payload": { "mode": "client", "home": "mbp" }

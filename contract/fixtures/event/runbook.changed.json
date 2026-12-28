@@ -6,7 +6,7 @@
   "kind": "runbook.changed",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Runbook ship saved: steps",
   "payload": { "runbook": "ship", "action": "saved", "fields": ["steps"] }

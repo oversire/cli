@@ -11,7 +11,7 @@
   "session": "work:OVERSIRE-374",
   "corr": "turn-1",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "hook",
   "summary": "Work on OVERSIRE-374: submit and merge. Read the plan first.",
   "payload": {

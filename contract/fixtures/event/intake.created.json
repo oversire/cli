@@ -8,7 +8,7 @@
   "machine": "mba",
   "provider": "plane",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "poll",
   "summary": "Intake: agents merge on their own",
   "payload": {

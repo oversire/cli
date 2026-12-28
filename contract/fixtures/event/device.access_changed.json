@@ -6,7 +6,7 @@
   "kind": "device.access_changed",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "daemon",
   "summary": "Changed Safari on iPhone to read and answer",
   "payload": {

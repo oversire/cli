@@ -5,7 +5,7 @@
   "seenAt": "2026-12-18T12:11:00Z",
   "kind": "artifact.default_system_set",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "cli",
   "summary": "Made acme-ds the default design system.",
   "payload": {

@@ -12,7 +12,7 @@
   "corr": "turn-14",
   "actorType": "agent",
   "actor": "claude/opus-5-5",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "hook",
   "summary": "Turn 14 started: steer",
   "payload": {

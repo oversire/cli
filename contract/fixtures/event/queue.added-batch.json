@@ -8,7 +8,7 @@
   "project": "oversire",
   "machine": "mba",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Added OVERSIRE-166 to the queue of OVERSIRE with Ship",
   "payload": { "lane": "OVERSIRE", "runbook": "ship", "position": 1, "batch": 4 }

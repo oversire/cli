@@ -11,7 +11,7 @@
   "session": "work:OVERSIRE-374",
   "corr": "wait-toolu_01Xy",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "hook",
   "summary": "Waited 25 min for you",
   "payload": {

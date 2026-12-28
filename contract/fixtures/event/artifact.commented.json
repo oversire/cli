@@ -8,7 +8,7 @@
   "project": "ACME",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "web",
   "summary": "Commented ui-preview v3 of ACME-142 (2 comments)",
   "payload": {

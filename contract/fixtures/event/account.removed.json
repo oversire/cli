@@ -6,7 +6,7 @@
   "kind": "account.removed",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "cli",
   "summary": "Account claude:zai removed",
   "payload": {

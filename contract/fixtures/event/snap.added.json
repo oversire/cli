@@ -7,7 +7,7 @@
   "project": "ACME",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "web",
   "summary": "Added a screenshot to the ACME basket",
   "payload": { "basket": "2026-12-25-101500-acme", "count": 1 }

@@ -8,7 +8,7 @@
   "project": "oversire",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "OVERSIRE-1104 skipped until the next turn on",
   "payload": {

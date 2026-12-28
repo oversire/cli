@@ -10,7 +10,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "runbook:plan-and-ship",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "daemon",
   "summary": "Step 2 Work done after 3h 20m",
   "payload": {

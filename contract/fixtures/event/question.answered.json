@@ -10,7 +10,7 @@
   "session": "plan:OVERSIRE-371",
   "corr": "wait-toolu_01Xy",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Two gates. A plan can go wrong before code exists.",
   "payload": {

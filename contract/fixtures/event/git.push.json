@@ -10,7 +10,7 @@
   "repo": "oversire/cli",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "git",
   "summary": "Pushed main to origin (5 commits)",
   "payload": {

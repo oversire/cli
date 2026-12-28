@@ -9,7 +9,7 @@
   "repo": "oversire/cli",
   "machine": "mini",
   "session": "work:OVERSIRE-633",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "actorType": "agent",
   "actor": "claude/opus-5-5",
   "via": "verify",

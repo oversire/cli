@@ -10,7 +10,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "queue",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "daemon",
   "summary": "Queue started OVERSIRE-374 in lane oversire",
   "payload": {

@@ -9,7 +9,7 @@
   "project": "oversire",
   "machine": "mba",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mba",
   "summary": "Round 1: 3 comments. Merge must be all or none.",
   "payload": {

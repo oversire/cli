@@ -7,7 +7,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "config-watch",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "app@mbp",
   "summary": "config.json changed: projects (TREBI)",
   "payload": { "parts": ["projects"], "projects": ["TREBI"] }

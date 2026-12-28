@@ -9,7 +9,7 @@
   "machine": "mbp",
   "actorType": "agent",
   "actor": "opencode/ses_d69e0177",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "cli",
   "summary": "Worker reported OVERSIRE-1071: done, 900 passed",
   "payload": {

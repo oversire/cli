@@ -8,7 +8,7 @@
   "project": "ACME",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app",
   "summary": "Revoked the share s-9z8y7x6w of ui-preview of ACME-142.",
   "payload": {

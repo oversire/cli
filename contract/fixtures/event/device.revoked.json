@@ -6,7 +6,7 @@
   "kind": "device.revoked",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "daemon",
   "summary": "Revoked oversire CLI on mba",
   "payload": {

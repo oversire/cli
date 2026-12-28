@@ -9,7 +9,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "parent-guard",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "app@mbp",
   "summary": "Done → In Progress: 3 sub-items are open",
   "payload": {

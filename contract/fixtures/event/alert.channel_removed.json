@@ -6,7 +6,7 @@
   "kind": "alert.channel_removed",
   "machine": "mbp",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "app@mbp",
   "summary": "Discord alert channel Old server removed",
   "payload": {

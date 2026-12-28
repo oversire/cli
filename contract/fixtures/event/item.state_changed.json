@@ -10,7 +10,7 @@
   "machine": "mba",
   "provider": "plane",
   "actorType": "human",
-  "actor": "flarco@gmail.com",
+  "actor": "user@example.com",
   "via": "poll",
   "summary": "In Progress → Needs Review",
   "payload": {

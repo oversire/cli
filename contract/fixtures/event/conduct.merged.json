@@ -9,7 +9,7 @@
   "machine": "mbp",
   "actorType": "agent",
   "actor": "opencode/ses_d69f83e8",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "cli",
   "summary": "Ticket merged: OVERSIRE-1071 (cli, cloud, oversire), gate 2 passed",
   "payload": {

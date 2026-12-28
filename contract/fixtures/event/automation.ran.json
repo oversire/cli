@@ -10,7 +10,7 @@
   "machine": "mbp",
   "actorType": "system",
   "actor": "automation:ci-retry",
-  "onBehalf": "flarco@gmail.com",
+  "onBehalf": "user@example.com",
   "via": "daemon",
   "summary": "Retried flaky CI run #2243",
   "payload": {
