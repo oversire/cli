@@ -12,6 +12,7 @@ import { age, type Marks, rowNotes, rowState } from './item'
 import { agents } from './reads'
 import { write } from './state'
 import { UnsentMark } from './UnsentMark'
+import './work-kit.css'
 
 // Starts a session with the agent of the project, or with an agent of the menu.
 async function start(anchor: HTMLElement, key: string, changed: () => void): Promise<void> {

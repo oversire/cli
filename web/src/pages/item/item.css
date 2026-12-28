@@ -100,6 +100,13 @@
   height: auto;
   min-height: 32px;
 }
+/* The mark of a heading goes below the title and the buttons. */
+@media (max-width: 760px) {
+  .sec > .open-mark {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
 /* The head shows the state mark only when the side column is far below. */
 @media (min-width: 761px) {
   .it-place .open-narrow {
