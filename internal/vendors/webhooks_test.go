@@ -1,4 +1,4 @@
-package hub_test
+package vendors_test
 
 import (
 	"context"
@@ -20,15 +20,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
 	"github.com/oversire/cli/internal/adapter/hub"
+	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/internal/usage/usagetest"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -40,25 +39,25 @@ const (
 
 // planeHooks is a tracker with webhooks.
 type planeHooks struct {
-	*providertest.FakeTracker
-	hooks []provider.Webhook
+	*adaptertest.FakeTracker
+	hooks []vendors.Webhook
 	made  int
 }
 
-func (p *planeHooks) Webhooks(context.Context) ([]provider.Webhook, error) {
+func (p *planeHooks) Webhooks(context.Context) ([]vendors.Webhook, error) {
 	return slices.Clone(p.hooks), nil
 }
 
-func (p *planeHooks) RegisterWebhook(_ context.Context, url string) (provider.Webhook, error) {
+func (p *planeHooks) RegisterWebhook(_ context.Context, url string) (vendors.Webhook, error) {
 	p.made++
-	h := provider.Webhook{ID: "p" + strconv.Itoa(p.made+1), URL: url, Active: true}
+	h := vendors.Webhook{ID: "p" + strconv.Itoa(p.made+1), URL: url, Active: true}
 	p.hooks = append(p.hooks, h)
 	h.Secret = "secret-of-the-plane-hook"
 	return h, nil
 }
 
 func (p *planeHooks) UnregisterWebhook(_ context.Context, id string) error {
-	p.hooks = slices.DeleteFunc(p.hooks, func(h provider.Webhook) bool { return h.ID == id })
+	p.hooks = slices.DeleteFunc(p.hooks, func(h vendors.Webhook) bool { return h.ID == id })
 	return nil
 }
 
@@ -66,9 +65,9 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-type hookRows struct{ drafts []wire.EventDraft }
+type hookRows struct{ drafts []event.Draft }
 
-func (h *hookRows) Write(_ context.Context, d wire.EventDraft) error {
+func (h *hookRows) Write(_ context.Context, d event.Draft) error {
 	h.drafts = append(h.drafts, d)
 	return nil
 }
@@ -85,7 +84,7 @@ type hooksRig struct {
 	otherOrgs   []string
 	refuseStore bool // the cloud keeps no Plane secret
 
-	code    *providertest.FakeCodeHost
+	code    *adaptertest.FakeCodeHost
 	plane   *planeHooks
 	plan    vendors.HookPlan
 	unknown bool
@@ -97,21 +96,21 @@ type hooksRig struct {
 	acts    *webserver.ActionBook
 }
 
-func (r *hooksRig) Accounts() []wire.AccountID {
-	return []wire.AccountID{{Provider: "plane", ID: "acme"}, {Provider: "bigtimer", ID: "big"},
-		{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}}
+func (r *hooksRig) Accounts() []vendors.AccountID {
+	return []vendors.AccountID{{Provider: "plane", ID: "acme"}, {Provider: "bigtimer", ID: "big"},
+		{Provider: vendors.BuiltinID, ID: vendors.BuiltinAccount}}
 }
 
-func (r *hooksRig) Layer(wire.AccountID) provider.Layer { return provider.LayerTracker }
+func (r *hooksRig) Layer(vendors.AccountID) vendors.Layer { return vendors.LayerTracker }
 
-func (r *hooksRig) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+func (r *hooksRig) Provider(_ context.Context, id vendors.AccountID) (vendors.Adapter, error) {
 	switch id.Provider {
 	case "github":
 		return r.code, nil
 	case "plane":
 		return r.plane, nil
 	}
-	return providertest.NewFakeTracker(), nil
+	return adaptertest.NewFakeTracker(), nil
 }
 
 func (r *hooksRig) health() map[string]any {
@@ -145,9 +144,9 @@ func (r *hooksRig) serve(w http.ResponseWriter, req *http.Request) {
 	case req.URL.Path == "/":
 		reply(map[string]string{"app": "oversire-cloud", "version": "5"})
 	case req.URL.Path == "/pair":
-		reply(wire.PairResult{Token: "token-a", DeviceID: "A", Role: wire.DeviceRoleClient, Account: "acct", HookRoute: "r1"})
+		reply(vendors.PairResult{Token: "token-a", DeviceID: "A", Role: vendors.DeviceRoleClient, Account: "acct", HookRoute: "r1"})
 	case req.URL.Path == "/v1/whoami":
-		reply(wire.WhoAmI{DeviceID: "A", Role: wire.DeviceRoleClient, Account: "acct", HookRoute: "r1"})
+		reply(vendors.WhoAmI{DeviceID: "A", Role: vendors.DeviceRoleClient, Account: "acct", HookRoute: "r1"})
 	case req.URL.Path == "/v1/webhook-secret":
 		reply(map[string]string{"secret": "secret-of-the-account"})
 	case req.URL.Path == "/v1/health":
@@ -183,12 +182,12 @@ func (r *hooksRig) serve(w http.ResponseWriter, req *http.Request) {
 // newHooksRig gives a home with the sign-in file, or with no sign-in when file is "".
 func newHooksRig(t *testing.T, file string) *hooksRig {
 	r := &hooksRig{t: t, cloudHooks: map[string]int{}, cloudPlane: map[string]string{}, owns: true,
-		code:  providertest.NewFakeCodeHost(),
-		plane: &planeHooks{FakeTracker: providertest.NewFakeTracker()},
+		code:  adaptertest.NewFakeCodeHost(),
+		plane: &planeHooks{FakeTracker: adaptertest.NewFakeTracker()},
 	}
 	dir := t.TempDir()
 	vault := secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
-	_, db := usagetest.OpenCore(t, time.Now)
+	db := newDB(t)
 	if file != "" {
 		if err := os.WriteFile(filepath.Join(dir, "cloud.json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)
@@ -256,8 +255,8 @@ func (r *hooksRig) follow(repos []string, workspaces ...string) {
 	synctest.Wait()
 }
 
-func (r *hooksRig) call(id, args, agent string) wire.AppCallResult {
-	res, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+func (r *hooksRig) call(id, args, agent string) coreapp.AppCallResult {
+	res, err := r.acts.Command(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}, id, coreapp.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(id, err)
 	}
@@ -265,9 +264,9 @@ func (r *hooksRig) call(id, args, agent string) wire.AppCallResult {
 }
 
 // list gives the rows of an answer as "target state detail".
-func (r *hooksRig) list(res wire.AppCallResult) []string {
+func (r *hooksRig) list(res coreapp.AppCallResult) []string {
 	var d struct{ Hooks []vendors.HookRow }
-	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &d) != nil {
+	if res.Status != coreapp.AppCallOK || json.Unmarshal(res.Data, &d) != nil {
 		r.t.Fatal(res.Status, res.Summary)
 	}
 	var out []string
@@ -300,8 +299,8 @@ func (r *hooksRig) want(writes []string, vendors string) {
 	}
 }
 
-func hookAt(id, url string, last int) provider.RepoWebhook {
-	return provider.RepoWebhook{ID: id, URL: url, Active: true, LastStatus: last}
+func hookAt(id, url string, last int) vendors.RepoWebhook {
+	return vendors.RepoWebhook{ID: id, URL: url, Active: true, LastStatus: last}
 }
 
 // The cloud cannot reach the store of the home, so it gets nothing of the built-in tracker.
@@ -324,7 +323,7 @@ func TestHooks(t *testing.T) {
 	)
 	// left sets up a repo with a hook that the cloud knows.
 	left := func(r *hooksRig) {
-		r.code.Hooks["acme/web"], r.cloudHooks["acme/web"] = []provider.RepoWebhook{hookAt("7", newURL, 200)}, 7
+		r.code.Hooks["acme/web"], r.cloudHooks["acme/web"] = []vendors.RepoWebhook{hookAt("7", newURL, 200)}, 7
 	}
 	for _, tc := range []struct {
 		name string
@@ -360,12 +359,12 @@ func TestHooks(t *testing.T) {
 			r.want([]string{registered}, "acme/web=7:new")
 		}},
 		{"a workspace that left loses its hook", signed(true, hasPlane), func(r *hooksRig) {
-			r.plane.hooks, r.cloudPlane["acme"] = []provider.Webhook{{ID: "p1", URL: planeURL, Active: true}}, "p1"
+			r.plane.hooks, r.cloudPlane["acme"] = []vendors.Webhook{{ID: "p1", URL: planeURL, Active: true}}, "p1"
 			r.follow(nil)
 			r.want([]string{"register [] []", "DELETE /v1/plane-hooks/acme"}, "")
 		}},
 		{"a Plane account that goes loses its hook, also when another machine uses it", signed(true, hasPlane), func(r *hooksRig) {
-			r.plane.hooks, r.cloudPlane["acme"] = []provider.Webhook{{ID: "p1", URL: planeURL, Active: true}}, "p1"
+			r.plane.hooks, r.cloudPlane["acme"] = []vendors.Webhook{{ID: "p1", URL: planeURL, Active: true}}, "p1"
 			r.otherOrgs = []string{"plane:acme"}
 			if err := r.hooks.Forget(context.Background(), "acme"); err != nil {
 				r.t.Error(err)
@@ -373,12 +372,12 @@ func TestHooks(t *testing.T) {
 			r.want([]string{"DELETE /v1/plane-hooks/acme"}, "")
 		}},
 		{"a hook at the old address: one hook stays", signed(true, none), func(r *hooksRig) {
-			r.code.Hooks["acme/app"] = []provider.RepoWebhook{hookAt("8", oldURL, 200), hookAt("9", newURL, 200)}
+			r.code.Hooks["acme/app"] = []vendors.RepoWebhook{hookAt("8", oldURL, 200), hookAt("9", newURL, 200)}
 			r.follow(app)
 			r.want([]string{registered, `PUT /v1/hooks/acme/app {"hookId":9}`}, "acme/app=9:new")
 		}},
 		{"a hook only at the old address moves", signed(true, none), func(r *hooksRig) {
-			r.code.Hooks["acme/app"] = []provider.RepoWebhook{hookAt("8", oldURL, 200)}
+			r.code.Hooks["acme/app"] = []vendors.RepoWebhook{hookAt("8", oldURL, 200)}
 			r.follow(app)
 			r.want([]string{registered, `PUT /v1/hooks/acme/app {"hookId":8}`}, "acme/app=8:new")
 		}},
@@ -394,11 +393,11 @@ func TestHooks(t *testing.T) {
 		}},
 		{"a wrong secret, then a repair", signed(true, hasApp), func(r *hooksRig) {
 			r.set(func() { r.plan = vendors.HookPlan{Repos: app} })
-			r.code.Hooks["acme/app"], r.cloudHooks["acme/app"] = []provider.RepoWebhook{hookAt("1", newURL, 401)}, 1
+			r.code.Hooks["acme/app"], r.cloudHooks["acme/app"] = []vendors.RepoWebhook{hookAt("1", newURL, 401)}, 1
 			if got := r.list(r.call("cloud.hooks", `{}`, "")); got[0] != "acme/app error Secret mismatch (401)" {
 				r.t.Error(got)
 			}
-			if res := r.call("cloud.repairHooks", `{}`, "claude s1"); res.Status != wire.AppCallNotAllowed {
+			if res := r.call("cloud.repairHooks", `{}`, "claude s1"); res.Status != coreapp.AppCallNotAllowed {
 				r.t.Error("an agent repaired", res.Summary)
 			}
 			if res := r.call("cloud.repairHooks", `{"targets":["acme/other"]}`, ""); res.Summary != "You do not follow acme/other." {
@@ -413,7 +412,7 @@ func TestHooks(t *testing.T) {
 		}},
 		{"Plane with no secret in the cloud, and Big Timer", signed(true, hasPlane), func(r *hooksRig) {
 			r.set(func() { r.plan = vendors.HookPlan{Workspaces: []string{"acme"}} })
-			r.plane.hooks = []provider.Webhook{{ID: "p1", URL: planeURL, Active: true}}
+			r.plane.hooks = []vendors.Webhook{{ID: "p1", URL: planeURL, Active: true}}
 			if got := r.list(r.call("cloud.hooks", `{}`, "")); !slices.Equal(got,
 				[]string{"acme error The relay has no secret. Repair it.", "big pollingOnly polls only"}) {
 				r.t.Error(got)
@@ -448,7 +447,7 @@ func TestHooks(t *testing.T) {
 			left(r)
 			r.set(func() { r.unknown = true })
 			r.follow(nil)
-			if res := r.call("cloud.repairHooks", `{}`, ""); res.Status != wire.AppCallNotAllowed {
+			if res := r.call("cloud.repairHooks", `{}`, ""); res.Status != coreapp.AppCallNotAllowed {
 				r.t.Error(res.Summary)
 			}
 			r.set(func() { r.unknown = false })
@@ -488,16 +487,16 @@ func TestHooks(t *testing.T) {
 			r.want([]string{"register [] []", registered, putApp}, "acme/app=1:new")
 		}},
 		{"the retention", signed(true, none), func(r *hooksRig) {
-			for args, want := range map[string]wire.AppCallStatus{`{"hours":0}`: wire.AppCallNotAllowed, `{"hours":721}`: wire.AppCallNotAllowed} {
+			for args, want := range map[string]coreapp.AppCallStatus{`{"hours":0}`: coreapp.AppCallNotAllowed, `{"hours":721}`: coreapp.AppCallNotAllowed} {
 				if res := r.call("cloud.setRetention", args, ""); res.Status != want {
 					r.t.Error(args, res.Summary)
 				}
 			}
-			if res := r.call("cloud.setRetention", `{"hours":48}`, "claude s1"); res.Status != wire.AppCallOK {
+			if res := r.call("cloud.setRetention", `{"hours":48}`, "claude s1"); res.Status != coreapp.AppCallOK {
 				r.t.Error(res.Summary)
 			}
 			r.want([]string{`PUT /v1/config {"retentionHours":48}`}, "")
-			if d := r.rows.drafts; len(d) != 1 || d[0].Kind != wire.KindSettingsChanged || d[0].ActorType != wire.ActorAgent ||
+			if d := r.rows.drafts; len(d) != 1 || d[0].Kind != settings.KindSettingsChanged || d[0].ActorType != event.ActorAgent ||
 				!strings.Contains(string(d[0].Payload), `"keys":["retentionHours"]`) {
 				r.t.Error(d)
 			}

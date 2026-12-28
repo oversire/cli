@@ -12,29 +12,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/usagetest"
-	"github.com/oversire/cli/wire"
 )
 
 var (
 	shim  = webserver.Caller{Loopback: true}
-	phone = webserver.Caller{DeviceID: "D-phone", Kind: string(wire.DeviceWeb), Access: wire.WebFull}
+	phone = webserver.Caller{DeviceID: "D-phone", Kind: string(fleet.DeviceWeb), Access: fleet.WebFull}
 )
 
 // screens is the server of the desk: real routes, and fake clients that record their frames.
 type screens struct {
 	*webserver.Server
 	list    []notify.Screen
-	notices []wire.Notice
+	notices []notices.Notice
 	sentTo  []uint64
 	removed []string
 }
@@ -43,16 +47,16 @@ func (s *screens) Screens() []notify.Screen { return s.list }
 
 func (s *screens) SendScreen(id uint64, msg any) bool {
 	switch f := msg.(type) {
-	case wire.NoticeFrame:
+	case notices.NoticeFrame:
 		s.notices, s.sentTo = append(s.notices, f.Notice), append(s.sentTo, id)
-	case wire.NoticeRemovedFrame:
+	case notices.NoticeRemovedFrame:
 		s.removed = append(s.removed, f.IDs...)
 	}
 	return true
 }
 
 // last gives the newest notice with the id that a client got.
-func (s *screens) last(t *testing.T, id string) wire.Notice {
+func (s *screens) last(t *testing.T, id string) notices.Notice {
 	t.Helper()
 	for _, n := range slices.Backward(s.notices) {
 		if n.ID == id {
@@ -60,10 +64,10 @@ func (s *screens) last(t *testing.T, id string) wire.Notice {
 		}
 	}
 	t.Fatalf("no notice %s in %+v", id, s.notices)
-	return wire.Notice{}
+	return notices.Notice{}
 }
 
-func labels(n wire.Notice) (out []string) {
+func labels(n notices.Notice) (out []string) {
 	for _, b := range n.Buttons {
 		out = append(out, b.Label)
 	}
@@ -78,12 +82,12 @@ type rig struct {
 	now       time.Time
 	set       settings.Settings
 	home      bool
-	state     wire.StateOwner
-	rows      []wire.NeedsRow
-	questions []wire.QuestionRow
-	problems  []wire.Problem
+	state     fleet.StateOwner
+	rows      []work.NeedsRow
+	questions []session.QuestionRow
+	problems  []problems.Problem
 	joins     []fleet.Pending
-	runs      []wire.VerifyRun
+	runs      []checks.VerifyRun
 	calls     []string // "METHOD path body" of the routes that a press ran
 	items     map[string]notices.Item
 }
@@ -116,14 +120,14 @@ func newRig(t *testing.T) *rig {
 	r.desk = notices.NewDesk(notices.Sources{
 		Log:       r.events.Log(),
 		Home:      func() bool { return r.home },
-		State:     func() wire.StateOwner { return r.state },
+		State:     func() fleet.StateOwner { return r.state },
 		Settings:  func() settings.Settings { return r.set },
-		Needs:     func(context.Context) wire.NeedsList { return wire.NeedsList{Rows: r.rows} },
-		Questions: func(context.Context) []wire.QuestionRow { return r.questions },
+		Needs:     func(context.Context) work.NeedsList { return work.NeedsList{Rows: r.rows} },
+		Questions: func(context.Context) []session.QuestionRow { return r.questions },
 		Item:      func(key string) (notices.Item, bool) { it, ok := r.items[key]; return it, ok },
-		Problems:  func() []wire.Problem { return r.problems },
+		Problems:  func() []problems.Problem { return r.problems },
 		Joins:     func() []fleet.Pending { return r.joins },
-		Runs:      func(context.Context) []wire.VerifyRun { return r.runs },
+		Runs:      func(context.Context) []checks.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
 	}, r.srv, clock)
 	return r
@@ -132,12 +136,12 @@ func newRig(t *testing.T) *rig {
 func (r *rig) step() { r.desk.Step(context.Background()) }
 
 // add writes event rows to the store, as a poll does, and runs a step.
-func (r *rig) add(t *testing.T, drafts ...wire.EventDraft) {
+func (r *rig) add(t *testing.T, drafts ...event.Draft) {
 	t.Helper()
 	for i := range drafts {
 		drafts[i].At, drafts[i].Via = r.now, "poll"
 		if drafts[i].ActorType == "" {
-			drafts[i].ActorType = wire.ActorProvider
+			drafts[i].ActorType = event.ActorProvider
 		}
 		if drafts[i].Actor == "" {
 			drafts[i].Actor = "github"
@@ -149,33 +153,33 @@ func (r *rig) add(t *testing.T, drafts ...wire.EventDraft) {
 	r.step()
 }
 
-func (r *rig) row(kind wire.NeedsKind, key, page string, acts ...wire.NeedsAct) wire.NeedsRow {
-	return wire.NeedsRow{ID: string(kind) + "|" + key, Kind: kind, Key: key, Title: "Fix it", Reason: "Why", At: r.now, Page: page, Acts: acts}
+func (r *rig) row(kind work.NeedsKind, key, page string, acts ...work.NeedsAct) work.NeedsRow {
+	return work.NeedsRow{ID: string(kind) + "|" + key, Kind: kind, Key: key, Title: "Fix it", Reason: "Why", At: r.now, Page: page, Acts: acts}
 }
 
-func ciDraft(run, conclusion string) wire.EventDraft {
+func ciDraft(run, conclusion string) event.Draft {
 	payload, _ := json.Marshal(map[string]any{"workflow": "Test", "branch": "main", "conclusion": conclusion, "durationSec": 90,
 		"failed": []map[string]string{{"job": "go", "step": "vet"}}})
-	return wire.EventDraft{ID: "github:" + run + ":1:completed", Kind: "ci.completed", Repo: "o/r", Item: "A-1", Payload: payload}
+	return event.Draft{ID: "github:" + run + ":1:completed", Kind: "ci.completed", Repo: "o/r", Item: "A-1", Payload: payload}
 }
 
-func state(id, from, to string) wire.EventDraft {
+func state(id, from, to string) event.Draft {
 	payload, _ := json.Marshal(map[string]string{"from": from, "to": to})
-	return wire.EventDraft{ID: "plane:" + id, Kind: "item.state_changed", Item: "A-1", Actor: "other", Payload: payload}
+	return event.Draft{ID: "plane:" + id, Kind: "item.state_changed", Item: "A-1", Actor: "other", Payload: payload}
 }
 
 func TestNotices(t *testing.T) {
 	r := newRig(t)
 	key := "A-1"
-	r.questions = []wire.QuestionRow{{ID: "daemon:mbp:q1", Answerable: true, Key: &key,
-		Items: []wire.QuestionRowItem{{Kind: wire.QuestionSingle, Text: "Which?", Options: []string{"rm -rf /", "Keep"}}}}}
-	r.rows = []wire.NeedsRow{r.row(wire.NeedsQuestion, "A-1", "needs/daemon:mbp:q1")}
+	r.questions = []session.QuestionRow{{ID: "daemon:mbp:q1", Answerable: true, Key: &key,
+		Items: []session.QuestionRowItem{{Kind: session.QuestionSingle, Text: "Which?", Options: []string{"rm -rf /", "Keep"}}}}}
+	r.rows = []work.NeedsRow{r.row(work.NeedsQuestion, "A-1", "needs/daemon:mbp:q1")}
 
 	// A new row gives one notice with its buttons, on the shim only. The text of the agent is in the body, never in a label.
 	r.step()
 	r.step()
 	n := r.srv.last(t, "need:A-1")
-	if len(r.srv.notices) != 1 || r.srv.sentTo[0] != 1 || n.Title != "? Question · A-1" || n.Level != wire.NoticeTimeSensitive || n.Sound ||
+	if len(r.srv.notices) != 1 || r.srv.sentTo[0] != 1 || n.Title != "? Question · A-1" || n.Level != notices.NoticeTimeSensitive || n.Sound ||
 		n.Body != "Why\n1. rm -rf /\n2. Keep" || !slices.Equal(labels(n), []string{"1", "2", "Open session", "Open"}) ||
 		n.Buttons[0].Call.Path != "/v1/notices/need:A-1/press" || n.Buttons[2].Route != "item/A-1/session" {
 		t.Fatalf("question: %+v", r.srv.notices)
@@ -198,7 +202,7 @@ func TestNotices(t *testing.T) {
 
 	// A changed item with no field names gives no notice.
 	r.set.Notices.Items.OtherFields = settings.NotifyScope{Any: true}
-	r.add(t, wire.EventDraft{ID: "plane:0", Kind: "item.updated", Item: "A-1", Actor: "other"})
+	r.add(t, event.Draft{ID: "plane:0", Kind: "item.updated", Item: "A-1", Actor: "other"})
 	if len(r.srv.notices) != 2 {
 		t.Fatalf("no fields: %+v", r.srv.notices)
 	}
@@ -212,28 +216,28 @@ func TestNotices(t *testing.T) {
 	r.now = r.now.Add(time.Minute)
 	r.add(t, state("2", "Done", "Todo"))
 	n = r.srv.last(t, "project:A-1")
-	if n.Title != "→ Todo · A-1" || n.Body != "Changed and set back. No net change." || n.Level != wire.NoticePassive {
+	if n.Title != "→ Todo · A-1" || n.Body != "Changed and set back. No net change." || n.Level != notices.NoticePassive {
 		t.Fatalf("net: %+v", n)
 	}
 
 	// Quiet hours make a notice passive and silent.
 	r.set.Notices.Sound.Asks = true
-	r.set.Notices.Quiet = wire.QuietHours{From: "00:00", To: "23:59"}
+	r.set.Notices.Quiet = settings.QuietHours{From: "00:00", To: "23:59"}
 	r.now = time.Date(2026, 12, 25, 12, 0, 0, 0, time.Local)
-	r.rows = []wire.NeedsRow{r.row(wire.NeedsInput, "A-1", "session/s-1", wire.NeedsAct{Label: "Open"})}
+	r.rows = []work.NeedsRow{r.row(work.NeedsInput, "A-1", "session/s-1", work.NeedsAct{Label: "Open"})}
 	r.step()
-	if n = r.srv.last(t, "need:A-1"); n.Level != wire.NoticePassive || n.Sound {
+	if n = r.srv.last(t, "need:A-1"); n.Level != notices.NoticePassive || n.Sound {
 		t.Fatalf("quiet: %+v", n)
 	}
-	r.set.Notices.Quiet = wire.QuietHours{}
+	r.set.Notices.Quiet = settings.QuietHours{}
 
 	// A home with no state of the automatic work tells it until the state is there.
-	r.state = wire.StateOwner{Owner: wire.OwnerNone, Text: "Automations: run oversire group take-state on mbp."}
+	r.state = fleet.StateOwner{Owner: fleet.OwnerNone, Text: "Automations: run oversire group take-state on mbp."}
 	r.step()
 	if n = r.srv.last(t, "state"); n.Title != "⚠ Automations are off" || n.Body != r.state.Text || n.Route != "settings/machines" {
 		t.Fatalf("state: %+v", n)
 	}
-	r.state = wire.StateOwner{Owner: wire.OwnerDaemon}
+	r.state = fleet.StateOwner{Owner: fleet.OwnerDaemon}
 	r.step()
 	if !slices.Contains(r.srv.removed, "state") {
 		t.Fatalf("state stays: %v", r.srv.removed)
@@ -243,9 +247,9 @@ func TestNotices(t *testing.T) {
 	// answers gets no button that does a different thing.
 	all := r.srv.list
 	r.srv.list, r.srv.notices = nil, nil
-	r.rows = []wire.NeedsRow{r.row(wire.NeedsInput, "A-2", "session/s-2")}
+	r.rows = []work.NeedsRow{r.row(work.NeedsInput, "A-2", "session/s-2")}
 	r.step()
-	reader := notify.Screen{ID: 3, Viewer: webserver.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}.Viewer(), Notices: true}
+	reader := notify.Screen{ID: 3, Viewer: webserver.Caller{Kind: string(fleet.DeviceWeb), Access: fleet.WebAnswer}.Viewer(), Notices: true}
 	r.srv.list = []notify.Screen{reader}
 	r.desk.Screen(reader)
 	r.desk.Screen(reader)
@@ -257,7 +261,7 @@ func TestNotices(t *testing.T) {
 	// A project with no agent notices, and a muted one, give none. A daemon that is not home removes all.
 	r.set.Notices.Items.AgentWaiting = false
 	r.srv.notices = nil
-	r.rows = []wire.NeedsRow{r.row(wire.NeedsInput, "B-1", "session/s-3")}
+	r.rows = []work.NeedsRow{r.row(work.NeedsInput, "B-1", "session/s-3")}
 	r.step()
 	if len(r.srv.notices) != 0 {
 		t.Fatalf("switched off: %+v", r.srv.notices)
@@ -309,11 +313,11 @@ func TestNoticeCursorWriteFails(t *testing.T) {
 
 func TestNoticePress(t *testing.T) {
 	r := newRig(t)
-	r.questions = []wire.QuestionRow{{ID: "daemon:mbp:q1", Answerable: true,
-		Items: []wire.QuestionRowItem{{Kind: wire.QuestionApprove, Text: "Delete all?"}}}}
-	question := r.row(wire.NeedsPermission, "A-1", "needs/daemon:mbp:q1")
+	r.questions = []session.QuestionRow{{ID: "daemon:mbp:q1", Answerable: true,
+		Items: []session.QuestionRowItem{{Kind: session.QuestionApprove, Text: "Delete all?"}}}}
+	question := r.row(work.NeedsPermission, "A-1", "needs/daemon:mbp:q1")
 	r.joins = []fleet.Pending{{Request: "r-1", Machine: "mini", Confirm: "1234"}}
-	r.rows = []wire.NeedsRow{question}
+	r.rows = []work.NeedsRow{question}
 	r.step()
 
 	mux := http.NewServeMux()
@@ -321,7 +325,7 @@ func TestNoticePress(t *testing.T) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	press := func(by webserver.Caller, id, button, text string, header ...string) int {
-		body, _ := json.Marshal(wire.NoticePress{Button: button, Text: text})
+		body, _ := json.Marshal(notices.NoticePress{Button: button, Text: text})
 		req := httptest.NewRequest("POST", "/v1/notices/"+id+"/press", strings.NewReader(string(body)))
 		if len(header) == 2 {
 			req.Header.Set(header[0], header[1])
@@ -330,9 +334,9 @@ func TestNoticePress(t *testing.T) {
 		mux.ServeHTTP(w, req.WithContext(webserver.WithCaller(req.Context(), by)))
 		return w.Code
 	}
-	reader := webserver.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}
-	remote := webserver.Caller{Kind: string(wire.DeviceApp), DeviceID: "D-mba", Machine: "mba"}
-	daemon := webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mini"}
+	reader := webserver.Caller{Kind: string(fleet.DeviceWeb), Access: fleet.WebAnswer}
+	remote := webserver.Caller{Kind: string(fleet.DeviceApp), DeviceID: "D-mba", Machine: "mba"}
+	daemon := webserver.Caller{Kind: string(fleet.DeviceDaemon), Machine: "mini"}
 
 	for _, tc := range []struct {
 		name       string
@@ -354,15 +358,15 @@ func TestNoticePress(t *testing.T) {
 		}
 	}
 	// A client that is not on the home machine gets no button for a join request.
-	if got := r.desk.Page(remote.Viewer()).Notices; !slices.Equal(labels(got[slices.IndexFunc(got, func(n wire.Notice) bool { return n.ID == "join-r-1" })]), []string{"Open"}) {
+	if got := r.desk.Page(remote.Viewer()).Notices; !slices.Equal(labels(got[slices.IndexFunc(got, func(n notices.Notice) bool { return n.ID == "join-r-1" })]), []string{"Open"}) {
 		t.Fatalf("remote: %+v", got)
 	}
 
 	// Each button that the daemon runs calls the route of its command. A reader can answer a question.
 	for _, tc := range []struct {
 		name   string
-		rows   []wire.NeedsRow
-		events []wire.EventDraft
+		rows   []work.NeedsRow
+		events []event.Draft
 		by     webserver.Caller
 		id     string
 		button string
@@ -372,18 +376,18 @@ func TestNoticePress(t *testing.T) {
 		{name: "answer", by: reader, id: "need:A-1", button: "approve",
 			want: `POST /v1/actions/question.answer {"args":{"answer":"Allow","id":"daemon:mbp:q1"}}`},
 		{name: "join", by: shim, id: "join-r-1", button: "approve", want: "POST /v1/group/requests/r-1/approve {}"},
-		{name: "session reply", rows: []wire.NeedsRow{r.row(wire.NeedsInput, "A-3", "session/s-3")}, by: remote, id: "need:A-3",
+		{name: "session reply", rows: []work.NeedsRow{r.row(work.NeedsInput, "A-3", "session/s-3")}, by: remote, id: "need:A-3",
 			button: "reply", text: "go on", want: `POST /v1/actions/session.send {"args":{"key":"A-3","text":"go on"}}`},
-		{name: "mention reply", rows: []wire.NeedsRow{r.row(wire.NeedsMention, "A-4", "item/A-4")}, by: shim, id: "need:A-4",
+		{name: "mention reply", rows: []work.NeedsRow{r.row(work.NeedsMention, "A-4", "item/A-4")}, by: shim, id: "need:A-4",
 			button: "reply", text: "ok", want: `POST /v1/actions/item.comment {"args":{"body":"ok","key":"A-4"}}`},
-		{name: "rerun", events: []wire.EventDraft{ciDraft("7", "failure")}, by: phone, id: "end-7", button: "re-run-failed",
+		{name: "rerun", events: []event.Draft{ciDraft("7", "failure")}, by: phone, id: "end-7", button: "re-run-failed",
 			want: `POST /v1/actions/ci.rerun {"args":{"failedOnly":true,"repo":"o/r","run":"7"}}`},
-		{name: "mark read", events: []wire.EventDraft{state("9", "Todo", "Doing")}, by: shim, id: "project:A-1", button: "mark-read",
+		{name: "mark read", events: []event.Draft{state("9", "Todo", "Doing")}, by: shim, id: "project:A-1", button: "mark-read",
 			want: `POST /v1/actions/item.markRead {"args":{"key":"A-1"}}`},
 	} {
 		r.rows = tc.rows
 		if tc.name == "answer" || tc.name == "join" {
-			r.rows = []wire.NeedsRow{question}
+			r.rows = []work.NeedsRow{question}
 		}
 		r.calls = nil
 		r.add(t, tc.events...)

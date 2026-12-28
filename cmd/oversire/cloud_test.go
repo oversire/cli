@@ -392,7 +392,7 @@ func TestHintsAccountBeforePairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	account := testAccount(t, "https://"+ln.Addr().String(), http.DefaultClient)
-	hints := &homeHints{c: c, account: account, home: func() bool { return true }, changed: func() {}, kick: make(chan struct{}, 1)}
+	hints := &homeHints{creds: hubCredentials{c.paths, c.secrets}, log: c.log, account: account, home: func() bool { return true }, changed: func() {}, kick: make(chan struct{}, 1)}
 	account.Watch(hints.restart)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

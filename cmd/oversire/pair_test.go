@@ -11,7 +11,6 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/notify/alerts"
-	"github.com/oversire/cli/internal/vendors"
 )
 
 // fakeLinkDaemon answers POST /v1/alerts/link on the port of the config.
@@ -69,25 +68,5 @@ func TestPairRunnerCodeAddsTheRunnerRole(t *testing.T) {
 	cfg, _, _ := c.paths.LoadConfig()
 	if !cfg.Has(config.RoleRunner) || link.Code != "" {
 		t.Fatalf("config %#v, link %+v", cfg, link)
-	}
-}
-
-func TestHubCredentialsKeepTheRoles(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp", MaxSessions: 3})
-	creds := hubCredentials{c}
-	if _, _, _, ok := creds.Load(context.Background()); ok {
-		t.Fatal("an unpaired daemon has a credential")
-	}
-	if err := creds.Save(context.Background(), "https://hub", vendors.PairResult{Token: "t1", DeviceID: "DEV2", Role: "reporter"}); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _, _ := c.paths.LoadConfig()
-	if cfg.Has(config.RoleRunner) || cfg.Name != "mbp" || cfg.MaxSessions != 3 || cfg.Device != "DEV2" || cfg.Hub != "https://hub" {
-		t.Fatalf("config %#v", cfg)
-	}
-	hub, device, token, ok := creds.Load(context.Background())
-	if !ok || hub != "https://hub" || device != "DEV2" || token != "t1" {
-		t.Fatal(hub, device, token, ok)
 	}
 }

@@ -31,8 +31,11 @@ const hooksUsage = `Usage:
   NAMES: claude, codex, opencode, omp (comma-separated)
 `
 
-func (c *cli) installer() *sessionhooks.Installer {
-	return sessionhooks.NewInstaller(c.home, c.exe).WithRemoved(sessionhooks.NewSettings(c.paths))
+func (c *cli) installer() *sessionhooks.Installer { return hookInstaller(c.home, c.exe, c.paths) }
+
+// hookInstaller keeps the hooks that the user removed out of the harnesses.
+func hookInstaller(home, exe string, paths config.Paths) *sessionhooks.Installer {
+	return sessionhooks.NewInstaller(home, exe).WithRemoved(sessionhooks.NewSettings(paths))
 }
 
 // hooks runs `oversire hooks <install|remove|status|ci-redirect|verify-redirect>`.

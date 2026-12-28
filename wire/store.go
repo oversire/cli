@@ -8,7 +8,6 @@ import (
 )
 
 const (
-	CollectionIgnored        = "ignored-failures"
 	CollectionReadMarks      = work.CollectionReadMarks
 	CollectionQueueLaneState = queue.CollectionQueueLaneState
 	CollectionAgentLinks     = "agent-links"

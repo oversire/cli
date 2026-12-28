@@ -315,7 +315,7 @@ func TestRemoteDepsOutputIsInTheRunLog(t *testing.T) {
 func TestLocalRunInstallsNoDeps(t *testing.T) {
 	r, runner := depsRig(t)
 	a := r.n.request(t, r.src, true, "sh", "-c", "true")
-	if got, err := waitEnd(context.Background(), r.n.b, a.Run.ID, 30*time.Second); err != nil || got.State != checks.VerifyPassed {
+	if got, err := waitEnd(context.Background(), r.n.b, a.Run.ID); err != nil || got.State != checks.VerifyPassed {
 		t.Fatalf("%v %+v", err, got)
 	}
 	if len(runner.calls("npm")) != 0 || len(runner.specs) != 1 {

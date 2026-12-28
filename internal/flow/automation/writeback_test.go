@@ -14,13 +14,16 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	trackersource "github.com/oversire/cli/internal/tracker/source"
 )
 
 const (
@@ -32,10 +35,10 @@ const (
 func (r *rig) binder() (*binding.Index, *binding.Binder) {
 	if r.bindings == nil {
 		r.bindings = binding.NewIndex("mbp", slog.Default())
-		r.oplog.OnApply(func(ops []wire.StoreOp, _ int) { r.bindings.Apply(ops) })
+		r.oplog.OnApply(func(ops []fleet.StoreOp, _ int) { r.bindings.Apply(ops) })
 		r.binds = binding.NewBinder(binding.Options{Index: r.bindings, Settings: r.settings, Now: func() time.Time { return r.now },
-			Records: fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
-			Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil },
+			Records: fleet.NewCollection[binding.WorktreeBinding](r.oplog, binding.CollectionWorktreeBindings, func() string { return "mbp" }),
+			Rows:    func(context.Context, event.Actor, event.Draft) error { return nil },
 			Item: func(key string) (binding.Subject, bool) {
 				it, err := r.board.Item(key)
 				return it.Subject(), err == nil
@@ -49,13 +52,13 @@ func (r *rig) bind(key, group string) {
 	_, b := r.binder()
 	it, err := r.board.Item(key)
 	r.must(err)
-	_, err = b.Bind(r.t.Context(), event.Actor{Type: wire.ActorHuman, Name: "ann"}, it.Subject(), binding.Request{Group: abs(group), Branch: "feat"}, "create")
+	_, err = b.Bind(r.t.Context(), event.Actor{Type: event.ActorHuman, Name: "ann"}, it.Subject(), binding.Request{Group: abs(group), Branch: "feat"}, "create")
 	r.must(err)
 }
 
 func (r *rig) switchOff(section settings.Section, key string) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, section, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: event.ActorHuman}, section, func(v map[string]any) error {
 		if block, ok := v["writeBack"].(map[string]any); ok && section == settings.Agents {
 			block[key] = !block[key].(bool)
 			return nil
@@ -68,9 +71,9 @@ func (r *rig) switchOff(section settings.Section, key string) {
 
 // plain is a tracker with no labels.
 type plain struct {
-	provider.Tracker
-	provider.LinkManager
-	provider.BlockWriter
+	trackersource.Tracker
+	trackersource.LinkManager
+	trackersource.BlockWriter
 }
 
 type writeRig struct {
@@ -92,11 +95,11 @@ func (w *writeRig) restart() {
 }
 
 // session gives the item a session in this state, with one run and one pull request.
-func (w *writeRig) session(key string, state wire.SessionPhase) {
+func (w *writeRig) session(key string, state session.SessionPhase) {
 	w.work[key] = automation.WorkState{
-		Session: &wire.DaemonSession{ID: "s1", State: state, StateSince: w.since},
-		Runs:    []wire.CIRun{{URL: runURL, Number: 9, WorkflowName: "test", Status: "completed", Conclusion: "success"}},
-		PRs:     []automation.PullRequest{{Repo: "o/r", ChangeRequest: provider.ChangeRequest{Number: 5, URL: prURL, State: "OPEN"}}},
+		Session: &session.DaemonSession{ID: "s1", State: state, StateSince: w.since},
+		Runs:    []checks.CIRun{{URL: runURL, Number: 9, WorkflowName: "test", Status: "completed", Conclusion: "success"}},
+		PRs:     []automation.PullRequest{{Repo: "o/r", ChangeRequest: code.ChangeRequest{Number: 5, URL: prURL, State: "OPEN"}}},
 	}
 }
 
@@ -107,9 +110,9 @@ func (w *writeRig) look() {
 	w.must(w.wb.Look(w.t.Context()))
 }
 
-func (w *writeRig) item(id string) (provider.Item, []string) {
+func (w *writeRig) item(id string) (trackersource.Item, []string) {
 	w.t.Helper()
-	ref := wire.ItemRef{Project: w.p, ID: id}
+	ref := session.ItemRef{Project: w.p, ID: id}
 	i, err := w.f.Item(w.t.Context(), ref)
 	w.must(err)
 	all, err := w.f.Labels(w.t.Context(), w.p)
@@ -128,7 +131,7 @@ func (w *writeRig) item(id string) (provider.Item, []string) {
 func (w *writeRig) state(id string) string {
 	w.t.Helper()
 	i, labels := w.item(id)
-	links, err := w.f.Links(w.t.Context(), wire.ItemRef{Project: w.p, ID: id})
+	links, err := w.f.Links(w.t.Context(), session.ItemRef{Project: w.p, ID: id})
 	w.must(err)
 	return fmt.Sprintf("%s %v links=%d blocks=%d", i.StatusOptionID, labels, len(links), w.f.blocks)
 }
@@ -142,7 +145,7 @@ func TestWriteBack(t *testing.T) {
 	}{
 		{name: "links, label and block one time", want: "doing [session:working] links=2 blocks=1",
 			run: func(w *writeRig) {
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
 				w.look()
 				w.restart()
@@ -155,51 +158,51 @@ func TestWriteBack(t *testing.T) {
 			run: func(w *writeRig) {
 				bug, err := w.f.CreateLabel(w.t.Context(), w.p, "bug", "#000000")
 				w.must(err)
-				w.must(w.f.FakeTracker.Update(w.t.Context(), wire.ItemRef{Project: w.p, ID: "i1"}, wire.ItemPatch{Labels: []string{bug}}))
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.must(w.f.FakeTracker.Update(w.t.Context(), session.ItemRef{Project: w.p, ID: "i1"}, trackersource.ItemPatch{Labels: []string{bug}}))
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
-				w.session("FAKE-1", wire.PhaseWaiting)
+				w.session("FAKE-1", session.PhaseWaiting)
 				w.look()
 				w.look()
 			}},
 		{name: "a label that a person removes stays away", want: "doing [] links=2 blocks=1",
 			run: func(w *writeRig) {
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
-				w.must(w.f.FakeTracker.Update(w.t.Context(), wire.ItemRef{Project: w.p, ID: "i1"}, wire.ItemPatch{Labels: []string{}}))
+				w.must(w.f.FakeTracker.Update(w.t.Context(), session.ItemRef{Project: w.p, ID: "i1"}, trackersource.ItemPatch{Labels: []string{}}))
 				w.look()
 			}},
 		{name: "the block waits two minutes", want: "doing [session:done] links=2 blocks=1",
 			run: func(w *writeRig) {
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
-				w.session("FAKE-1", wire.PhaseDone)
+				w.session("FAKE-1", session.PhaseDone)
 				w.look()
 			}},
 		{name: "no move to review with the switch off", want: "doing [session:done] links=2 blocks=1",
-			run: func(w *writeRig) { w.session("FAKE-1", wire.PhaseDone); w.look() }},
+			run: func(w *writeRig) { w.session("FAKE-1", session.PhaseDone); w.look() }},
 		{name: "a pull request moves work to review", want: "review [session:done] links=2 blocks=1",
 			run: func(w *writeRig) {
 				w.switchOff(settings.Agents, "moveToReview")
-				w.session("FAKE-1", wire.PhaseDone)
+				w.session("FAKE-1", session.PhaseDone)
 				w.look()
 				w.look()
 			}},
 		{name: "a finished item gets nothing", want: "done [] links=0 blocks=0",
 			run: func(w *writeRig) {
 				w.status("i1", "done")
-				w.session("FAKE-1", wire.PhaseDone)
+				w.session("FAKE-1", session.PhaseDone)
 				w.look()
 			}},
 		{name: "a tracker with no labels", want: "doing [] links=2 blocks=1",
 			run: func(w *writeRig) {
 				w.vendor.p = plain{w.f, w.f, w.f}
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
 			}},
 		{name: "all is there already and there is no memory", want: "doing [session:working] links=2 blocks=1",
 			run: func(w *writeRig) {
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
 				w.must(w.lose("writeback"))
 				w.restart()
@@ -212,7 +215,7 @@ func TestWriteBack(t *testing.T) {
 			run: func(w *writeRig) {
 				w.oldFile("writeback", `{"items":{"FAKE-1":{"links":["`+prURL+`","`+runURL+`"],"label":"session:working","block":"old",`+
 					`"commented":true,"seen":"2026-10-01T00:00:00Z"}},"active":{},"noted":null}`)
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
 				if !strings.Contains(w.memory("writeback"), `"commented":true`) {
 					w.t.Errorf("memory: %s", w.memory("writeback"))
@@ -254,18 +257,18 @@ func TestWriteBack(t *testing.T) {
 		{name: "the block keeps the lines of a session that ended", want: "doing [session:working] links=2 blocks=1", has: "- PR: [o/r #5]",
 			run: func(w *writeRig) {
 				w.bind("FAKE-1", "/w/fake-1")
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
 				clear(w.work)
 				w.look()
 				w.look()
 			}},
 		{name: "no ownership", want: "doing [] links=0 blocks=0",
-			run: func(w *writeRig) { w.owns = false; w.session("FAKE-1", wire.PhaseWorking); w.look() }},
+			run: func(w *writeRig) { w.owns = false; w.session("FAKE-1", session.PhaseWorking); w.look() }},
 		{name: "the write-back is off", want: "doing [] links=0 blocks=0",
 			run: func(w *writeRig) {
 				w.switchOff(settings.Agents, "enabled")
-				w.session("FAKE-1", wire.PhaseWorking)
+				w.session("FAKE-1", session.PhaseWorking)
 				w.look()
 			}},
 	} {
@@ -286,13 +289,13 @@ func TestWriteBack(t *testing.T) {
 type engine struct {
 	calls int
 	err   error
-	input wire.AIInput
+	input ai.AIInput
 }
 
-func (e *engine) RunAuto(_ context.Context, t wire.AITask) (wire.AIResult, error) {
+func (e *engine) RunAuto(_ context.Context, t ai.AITask) (ai.AIResult, error) {
 	e.calls++
 	e.input = t.Input
-	return wire.AIResult{Text: "```json\n" + `{"done":["Fixed the door."],"files":["a.go"],"decisions":[],"questions":["Ship it?"]}` + "\n```"}, e.err
+	return ai.AIResult{Text: "```json\n" + `{"done":["Fixed the door."],"files":["a.go"],"decisions":[],"questions":["Ship it?"]}` + "\n```"}, e.err
 }
 
 // The built-in tracker takes the links, the label and the review state. It has no block, so the item text stays.
@@ -300,12 +303,12 @@ func TestWriteBackBuiltin(t *testing.T) {
 	w := newWriteRig(t)
 	home, ref, ids := w.builtin()
 	w.switchOff(settings.Agents, "moveToReview") // it is off at first: this sets it on
-	w.session("APP-1", wire.PhaseWorking)
+	w.session("APP-1", session.PhaseWorking)
 	w.look()
 	w.look()
 	item, err := home.Item(t.Context(), ref)
 	w.must(err)
-	links, err := home.(provider.LinkManager).Links(t.Context(), ref)
+	links, err := home.(trackersource.LinkManager).Links(t.Context(), ref)
 	w.must(err)
 	if item.StatusOptionID != ids["Needs Review"] || !slices.Equal(item.Labels, []string{"session:working"}) ||
 		!slices.Equal(links, []string{prURL, runURL}) || item.Body != "The text." {
@@ -318,22 +321,22 @@ func TestSessionNote(t *testing.T) {
 	type note struct {
 		*rig
 		e    *engine
-		list []wire.DaemonSession
+		list []session.DaemonSession
 		job  *automation.SessionNote
 	}
 	restart := func(n *note) {
-		n.job = automation.NewSessionNote(n.deps(), func() []wire.DaemonSession { return n.list }, n.e,
-			func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {
-				return wire.SessionDigest{Last: []wire.LastTurn{{Prompt: "Fix the door", Text: "Done."}}}, nil
+		n.job = automation.NewSessionNote(n.deps(), func() []session.DaemonSession { return n.list }, n.e,
+			func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error) {
+				return session.SessionDigest{Last: []session.LastTurn{{Prompt: "Fix the door", Text: "Done."}}}, nil
 			})
 	}
-	look := func(n *note, state wire.SessionPhase) error {
-		n.list = []wire.DaemonSession{{ID: "s1", Key: "work:FAKE-1", State: state}}
+	look := func(n *note, state session.SessionPhase) error {
+		n.list = []session.DaemonSession{{ID: "s1", Key: "work:FAKE-1", State: state}}
 		return n.job.Look(n.t.Context())
 	}
 	end := func(n *note) {
-		n.must(look(n, wire.PhaseWorking))
-		n.must(look(n, wire.PhaseDone))
+		n.must(look(n, session.PhaseWorking))
+		n.must(look(n, session.PhaseDone))
 	}
 	off := func(section settings.Section, key string) func(n *note) {
 		return func(n *note) {
@@ -347,28 +350,28 @@ func TestSessionNote(t *testing.T) {
 		calls, comments int
 	}{
 		{name: "one comment", calls: 1, comments: 1, run: end},
-		{name: "a session that is done at the first look", run: func(n *note) { n.must(look(n, wire.PhaseDone)) }},
+		{name: "a session that is done at the first look", run: func(n *note) { n.must(look(n, session.PhaseDone)) }},
 		{name: "a second end of the work", calls: 1, comments: 1, run: func(n *note) { end(n); end(n) }},
 		{name: "a session that ends while the daemon is stopped", calls: 1, comments: 1, run: func(n *note) {
-			n.must(look(n, wire.PhaseWorking))
+			n.must(look(n, session.PhaseWorking))
 			restart(n)
-			n.must(look(n, wire.PhaseDone))
+			n.must(look(n, session.PhaseDone))
 		}},
 		{name: "the AI job is off", run: off(settings.AIJobs, "sessionSummary")},
 		{name: "the write-back is off", run: off(settings.Agents, "enabled")},
 		{name: "the comment is off", run: off(settings.Agents, "sessionComment")},
 		{name: "the daily limit, then the next end", calls: 2, comments: 1, run: func(n *note) {
 			n.e.err = ai.UnavailableError{Why: "The AI reached its limit."}
-			n.must(look(n, wire.PhaseWorking))
-			if err := look(n, wire.PhaseDone); !errors.As(err, new(ai.UnavailableError)) {
+			n.must(look(n, session.PhaseWorking))
+			if err := look(n, session.PhaseDone); !errors.As(err, new(ai.UnavailableError)) {
 				n.t.Errorf("error: %v", err)
 			}
-			n.must(look(n, wire.PhaseDone))
+			n.must(look(n, session.PhaseDone))
 			n.e.err = nil
 			end(n)
 		}},
 		{name: "the comment is in the tracker already", comments: 1, run: func(n *note) {
-			n.must(n.f.Comment(n.t.Context(), wire.ItemRef{Project: n.p, ID: "i1"}, comment))
+			n.must(n.f.Comment(n.t.Context(), session.ItemRef{Project: n.p, ID: "i1"}, comment))
 			end(n)
 		}},
 		{name: "no ownership", run: func(n *note) { n.owns = false; end(n) }},
@@ -377,7 +380,7 @@ func TestSessionNote(t *testing.T) {
 			n := &note{rig: newRig(t), e: &engine{}}
 			restart(n)
 			c.run(n)
-			got, err := n.f.Comments(t.Context(), wire.ItemRef{Project: n.p, ID: "i1"})
+			got, err := n.f.Comments(t.Context(), session.ItemRef{Project: n.p, ID: "i1"})
 			n.must(err)
 			if n.e.calls != c.calls || len(got) != c.comments {
 				t.Fatalf("calls %d, comments %+v", n.e.calls, got)
@@ -398,12 +401,12 @@ type group struct {
 	answers  map[string]any // by "machine route"
 }
 
-func (g group) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
+func (g group) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
-func (g group) Members() []wire.GroupMember {
-	var out []wire.GroupMember
+func (g group) Members() []fleet.GroupMember {
+	var out []fleet.GroupMember
 	for _, m := range g.machines {
-		out = append(out, wire.GroupMember{Machine: m})
+		out = append(out, fleet.GroupMember{Machine: m})
 	}
 	return out
 }
@@ -421,15 +424,15 @@ func (g group) Call(_ context.Context, machine, _, route string, _, out any) err
 }
 
 func TestBinds(t *testing.T) {
-	tree := func(path, repo, from, key string) wire.WorktreeInfo {
+	tree := func(path, repo, from, key string) binding.WorktreeInfo {
 		// git gives a path with slashes on each system.
-		return wire.WorktreeInfo{Path: filepath.ToSlash(abs(path)), Repo: repo, Branch: "feat", Ahead: 1, Guess: &wire.WorktreeGuess{Key: key, From: from}}
+		return binding.WorktreeInfo{Path: filepath.ToSlash(abs(path)), Repo: repo, Branch: "feat", Ahead: 1, Guess: &binding.WorktreeGuess{Key: key, From: from}}
 	}
 	clean := tree("/w/a/one", "one", "cwd", "FAKE-1")
 	clean.Ahead = 0
 	for _, c := range []struct {
 		name    string
-		trees   []wire.WorktreeInfo
+		trees   []binding.WorktreeInfo
 		offline bool
 		have    string // a group that FAKE-1 has before
 		owns    bool
@@ -438,16 +441,16 @@ func TestBinds(t *testing.T) {
 		parts   bool     // the review has parts
 		unix    bool     // not on Windows
 	}{
-		{name: "a guess from the path", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/a/one mbp "}},
-		{name: "a group of two repos", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "prompt", "FAKE-1"), tree("/w/a/two", "two", "prompt", "FAKE-1")},
+		{name: "a guess from the path", trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/a/one mbp "}},
+		{name: "a group of two repos", trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "prompt", "FAKE-1"), tree("/w/a/two", "two", "prompt", "FAKE-1")},
 			want: []string{"FAKE-1 /w/a mbp "}},
-		{name: "a guess from the branch", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "branch", "FAKE-1")}},
-		{name: "a worktree with no change", trees: []wire.WorktreeInfo{clean}},
-		{name: "an item with a binding", have: "/w/old", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/old mbp "}},
-		{name: "a folder of a binding", unix: true, have: "/w/a", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-3")}, want: []string{"FAKE-1 /w/a mbp "}},
-		{name: "an unknown key", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-99")}},
+		{name: "a guess from the branch", trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "branch", "FAKE-1")}},
+		{name: "a worktree with no change", trees: []binding.WorktreeInfo{clean}},
+		{name: "an item with a binding", have: "/w/old", trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/old mbp "}},
+		{name: "a folder of a binding", unix: true, have: "/w/a", trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-3")}, want: []string{"FAKE-1 /w/a mbp "}},
+		{name: "an unknown key", trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-99")}},
 		{name: "a machine that is offline", offline: true},
-		{name: "no ownership", owns: true, trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}},
+		{name: "no ownership", owns: true, trees: []binding.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}},
 		{name: "a review folder and a moved item", review: true, want: []string{"FAKE-3 /w/three mbp FAKE-1", "FAKE-4 /w/four mini FAKE-1"}},
 		{name: "a review with parts is no folder", review: true, parts: true, want: []string{"FAKE-3 /w/three mbp FAKE-1"}},
 	} {
@@ -458,7 +461,7 @@ func TestBinds(t *testing.T) {
 			r := newRig(t)
 			r.owns = !c.owns
 			x, binder := r.binder()
-			g := group{answers: map[string]any{"mbp /v1/worktrees": wire.WorktreesPage{Worktrees: c.trees}}}
+			g := group{answers: map[string]any{"mbp /v1/worktrees": binding.WorktreesPage{Worktrees: c.trees}}}
 			if c.offline {
 				g = group{machines: []string{"mini", "mbp"}, answers: g.answers}
 			}
@@ -466,19 +469,19 @@ func TestBinds(t *testing.T) {
 				r.bind("FAKE-1", c.have)
 			}
 			if c.review {
-				_, err := r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "Four", Parent: "i1"})
+				_, err := r.f.Create(t.Context(), r.p, trackersource.ItemDraft{Title: "Four", Parent: "i1"})
 				r.must(err)
 				r.poll()
 				r.bind("FAKE-3", "/w/three")
 				wrong, _ := x.Get("FAKE-3")
 				wrong.Parent = "FAKE-9"
-				r.must(fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }).Put("FAKE-3", wrong))
+				r.must(fleet.NewCollection[binding.WorktreeBinding](r.oplog, binding.CollectionWorktreeBindings, func() string { return "mbp" }).Put("FAKE-3", wrong))
 				g.machines = []string{"mbp", "mini"}
-				folder := wire.ReviewSummary{Key: "FAKE-4", Kind: wire.ReviewCode, Group: abs("/w/four"), Machine: "mini", Root: abs("/w")}
+				folder := review.ReviewSummary{Key: "FAKE-4", Kind: review.ReviewCode, Group: abs("/w/four"), Machine: "mini", Root: abs("/w")}
 				if c.parts {
-					folder.Parts = []wire.ReviewPart{{}}
+					folder.Parts = []review.ReviewPart{{}}
 				}
-				g.answers["mini /v1/reviews?kind=code"] = wire.ReviewsPage{Reviews: []wire.ReviewSummary{folder}}
+				g.answers["mini /v1/reviews?kind=code"] = review.ReviewsPage{Reviews: []review.ReviewSummary{folder}}
 			}
 			r.must(automation.NewBinds(r.deps(), g, x, binder).Look(t.Context()))
 			var got []string

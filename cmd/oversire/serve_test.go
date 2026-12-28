@@ -27,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
@@ -39,6 +40,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // TestServeFeatures starts a test daemon with its own folder and port. whoami lists the CI features,
@@ -370,13 +372,13 @@ func TestHookHealth(t *testing.T) {
 
 func TestKeepHooksOffWithHomeOverride(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	if c.keepHooks(c.installer()) != nil {
+	if c.newDaemon().keepHooks(c.installer()) != nil {
 		t.Fatal("no home must give no task")
 	}
 	c.home = t.TempDir()
 	t.Setenv("OVERSIRE_RUNNER_HOME", "")
 	t.Setenv("OVERSIRE_DAEMON_HOME", t.TempDir())
-	if c.keepHooks(c.installer()) != nil {
+	if c.newDaemon().keepHooks(c.installer()) != nil {
 		t.Fatal("a home override must give no task")
 	}
 }
@@ -388,7 +390,7 @@ func TestKeepHooksRepairsAtStart(t *testing.T) {
 	c.home = t.TempDir()
 	testExe(t, c)
 	deadHooks(t, c)
-	task := c.keepHooks(c.installer())
+	task := c.newDaemon().keepHooks(c.installer())
 	if task == nil {
 		t.Fatal("no task")
 	}
@@ -696,5 +698,25 @@ func TestFollowBindings(t *testing.T) {
 	mark := work.ReadMark{ID: "P-1"}
 	if err := fleet.NewCollection[work.ReadMark](log, work.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
 		t.Errorf("another collection: sends %d, %v", sent, err)
+	}
+}
+
+func TestHubCredentialsKeepTheRoles(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp", MaxSessions: 3})
+	creds := hubCredentials{c.paths, c.secrets}
+	if _, _, _, ok := creds.Load(context.Background()); ok {
+		t.Fatal("an unpaired daemon has a credential")
+	}
+	if err := creds.Save(context.Background(), "https://hub", vendors.PairResult{Token: "t1", DeviceID: "DEV2", Role: "reporter"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, _ := c.paths.LoadConfig()
+	if cfg.Has(config.RoleRunner) || cfg.Name != "mbp" || cfg.MaxSessions != 3 || cfg.Device != "DEV2" || cfg.Hub != "https://hub" {
+		t.Fatalf("config %#v", cfg)
+	}
+	hub, device, token, ok := creds.Load(context.Background())
+	if !ok || hub != "https://hub" || device != "DEV2" || token != "t1" {
+		t.Fatal(hub, device, token, ok)
 	}
 }

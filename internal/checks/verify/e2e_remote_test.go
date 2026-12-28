@@ -24,7 +24,7 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 	ctx := context.Background()
 	wait := func(n *node, id string) checks.VerifyRun {
 		t.Helper()
-		r, err := waitEnd(ctx, n.b, id, 30*time.Second)
+		r, err := waitEnd(ctx, n.b, id)
 		if err != nil || !r.State.Done() {
 			t.Fatalf("%v %+v", err, r)
 		}
@@ -111,7 +111,7 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 	if a.Run.Machine != "mbp" || a.Run.Requester != "mba" {
 		t.Fatalf("placed on %q for %q", a.Run.Machine, a.Run.Requester)
 	}
-	r, err := waitEnd(ctx, member.b, a.Run.ID, 30*time.Second)
+	r, err := waitEnd(ctx, member.b, a.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -122,7 +122,7 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 	if a.Run.Machine != "mba" || a.Run.Reason != "" {
 		t.Fatalf("stays on mba: %q %q", a.Run.Machine, a.Run.Reason)
 	}
-	if r, err = waitEnd(ctx, member.b, a.Run.ID, 30*time.Second); err != nil || r.State != checks.VerifyPassed || r.Machine != "mba" {
+	if r, err = waitEnd(ctx, member.b, a.Run.ID); err != nil || r.State != checks.VerifyPassed || r.Machine != "mba" {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
@@ -163,7 +163,7 @@ func TestEndToEndLinkedRepos(t *testing.T) {
 	if h.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
-	r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
+	r, err := waitEnd(ctx, member.b, h.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -198,7 +198,7 @@ func TestEndToEndLinkedRepos(t *testing.T) {
 	if p.Run.Machine != "mba" {
 		t.Fatalf("placed on %q", p.Run.Machine)
 	}
-	if r, err = waitEnd(ctx, member.b, p.Run.ID, 30*time.Second); err != nil || r.Machine != "mba" || r.Reason != "Ran here. No machine can take it. The link ../plain is not in a git repo." {
+	if r, err = waitEnd(ctx, member.b, p.Run.ID); err != nil || r.Machine != "mba" || r.Reason != "Ran here. No machine can take it. The link ../plain is not in a git repo." {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
@@ -227,7 +227,7 @@ func TestEndToEndExtraLink(t *testing.T) {
 	if h.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
-	r, err := waitEnd(context.Background(), member.b, h.Run.ID, 30*time.Second)
+	r, err := waitEnd(context.Background(), member.b, h.Run.ID)
 	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, r)
 	}
