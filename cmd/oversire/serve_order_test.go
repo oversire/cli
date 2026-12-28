@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -91,5 +93,32 @@ func TestServeOrder(t *testing.T) {
 		if !slices.Equal(list.got, list.want) {
 			t.Errorf("%s:\n got %q\nwant %q", list.name, list.got, list.want)
 		}
+	}
+}
+
+// A job that ends stops the daemon, also with no error. A job that ends after a stop does not.
+func TestServeJobEnds(t *testing.T) {
+	failed := errors.New("boom")
+	for name, c := range map[string]struct {
+		err     error
+		stopped bool
+	}{"no error": {}, "an error": {err: failed}, "after a stop": {err: failed, stopped: true}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if c.stopped {
+				cancel()
+			}
+			var causes []error
+			dm := &daemon{stop: func(cause error) { causes = append(causes, cause) }}
+			_ = dm.job("a", "ends", func(context.Context) error { return c.err }).Jobs[0].Run(ctx)
+			var want []error
+			if !c.stopped {
+				want = []error{taskEnded{c.err}}
+			}
+			if !slices.Equal(causes, want) {
+				t.Errorf("causes %v, want %v", causes, want)
+			}
+		})
 	}
 }

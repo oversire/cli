@@ -37,6 +37,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/notify/alerts"
@@ -73,6 +74,32 @@ type named[T any] struct {
 func namesOf[T any](list []named[T]) (out []string) {
 	for _, n := range list {
 		out = append(out, n.name)
+	}
+	return out
+}
+
+// job makes the module of one job of the serve role. owner is the module that owns the work. A job that ends while the
+// daemon runs stops the daemon. dm.stop stops all tasks: app.Run stops only its own jobs.
+func (dm *daemon) job(owner, name string, run func(context.Context) error) app.Module {
+	return app.Module{Name: owner, Jobs: []app.Job{{Name: name, Run: func(ctx context.Context) error {
+		err := run(ctx)
+		if ctx.Err() == nil {
+			dm.stop(taskEnded{err})
+		}
+		return err
+	}}}}
+}
+
+// taskEnded is the cause of a stop that a job of the serve role made. err is the error of the job; it can be nil.
+type taskEnded struct{ err error }
+
+func (taskEnded) Error() string { return "a task ended" }
+
+func jobNames(modules []app.Module) (out []string) {
+	for _, m := range modules {
+		for _, j := range m.Jobs {
+			out = append(out, j.Name)
+		}
 	}
 	return out
 }
@@ -348,7 +375,7 @@ type parts struct {
 	findingRunner *finding.Runner
 
 	// buildWebPrefs
-	prefTasks  []named[func(context.Context) error]
+	prefJobs   []app.Module
 	problemSet *problems.Set
 	icons      *webserver.IconRoutes
 
@@ -358,7 +385,7 @@ type parts struct {
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
-func (dm *daemon) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *fleet.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
+func (dm *daemon) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *fleet.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) (func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	// Before the hints and the listeners: no caller sees the files before the move ends.
 	dbs, err := openDataFiles(ctx, data, dm.paths.Dir, dm.log)
@@ -434,72 +461,72 @@ func (dm *daemon) serveTasks(ctx context.Context, cfg config.Config, hubToken st
 			}
 		}
 	}
-	type task = named[func(context.Context) error]
-	tasks := []task{
-		{"server", p.srv.Run},
-		{"session book", p.book.Run},
-		{"hook ingest", p.ingest.Run},
-		{"orca watcher", p.watcher.Run},
-		{"group sync", p.syncer.Run},
-		{"questions", p.asks.Run},
-		{"keep going", p.kg.Run},
-		{"spool drain", drain},
-		{"store prune", dm.pruneStore(p.oplog)},
-		{"ci index", p.ciIndex.Run},
-		{"ci watches", p.ciWatches.Run},
-		{"ci notify", p.ciNotify.Resume},
-		{"ci prune", dm.pruneCI(p.ciBook, p.findings)},
-		{"findings", p.findingRunner.Run},
-		{"runbooks", p.runbooks.Run},
-		{"reviews", p.reviews.Run},
-		{"workers", p.workers.Run},
-		{"verify broker", p.broker.Run},
-		{"verify outbox", p.verifyOutbox.Run},
-		{"verify attest", p.attestor.Run},
-		{"arbor", p.arborKeeper.Run},
-		{"artifact feedback", p.artifactSvc.Feedback().Run},
-		{"artifact crops", p.artifactSvc.Crops().Run},
-		{"push hooks", func(ctx context.Context) error { return p.hookInstaller.Run(ctx, p.gitRows.GitDirs, p.pushModes) }},
-		{"verify wrappers", func(ctx context.Context) error {
+	jobs := []app.Module{
+		dm.job("server", "server", p.srv.Run),
+		dm.job("session", "session book", p.book.Run),
+		dm.job("session", "hook ingest", p.ingest.Run),
+		dm.job("orca", "orca watcher", p.watcher.Run),
+		dm.job("fleet", "group sync", p.syncer.Run),
+		dm.job("session", "questions", p.asks.Run),
+		dm.job("session", "keep going", p.kg.Run),
+		dm.job("session", "spool drain", drain),
+		dm.job("fleet", "store prune", dm.pruneStore(p.oplog)),
+		dm.job("checks", "ci index", p.ciIndex.Run),
+		dm.job("checks", "ci watches", p.ciWatches.Run),
+		dm.job("checks", "ci notify", p.ciNotify.Resume),
+		dm.job("checks", "ci prune", dm.pruneCI(p.ciBook, p.findings)),
+		dm.job("checks", "findings", p.findingRunner.Run),
+		dm.job("flow", "runbooks", p.runbooks.Run),
+		dm.job("code", "reviews", p.reviews.Run),
+		dm.job("flow", "workers", p.workers.Run),
+		dm.job("checks", "verify broker", p.broker.Run),
+		dm.job("checks", "verify outbox", p.verifyOutbox.Run),
+		dm.job("checks", "verify attest", p.attestor.Run),
+		dm.job("code", "arbor", p.arborKeeper.Run),
+		dm.job("artifact", "artifact feedback", p.artifactSvc.Feedback().Run),
+		dm.job("artifact", "artifact crops", p.artifactSvc.Crops().Run),
+		dm.job("checks", "push hooks", func(ctx context.Context) error { return p.hookInstaller.Run(ctx, p.gitRows.GitDirs, p.pushModes) }),
+		dm.job("checks", "verify wrappers", func(ctx context.Context) error {
 			return p.wrapperSync.Run(ctx, p.gitRows.GitDirs, p.verifyHome.RepoSettings)
-		}},
-		{"event outbox", p.outbox.Run},
-		{"event retie", p.retier.Run},
-		{"alerts", p.alertReporter.Run},
-		{"cloud hints", p.cloudHints.Run},
-		{"event hints", p.hints.Run},
-		{"capture", p.capt.Run},
-		{"git watch", p.gitRows.Run},
-		{"web base", p.web.Run},
-		{"data files", func(ctx context.Context) error { return p.dbs.run(ctx, p.auto.Module(p.cfg.Machine())) }},
-		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), dm.log).Run},
-		{"account book", p.accBook.Run},
-		{"account outbox", p.accOutbox.Run},
-		{"account linker", p.linker.Run},
-		{"account secrets", func(ctx context.Context) error { return p.accSecrets.Run(ctx, p.store, p.accLedger) }},
-		{"pace book", p.paceBook.Run},
-		{"poll handover", p.handover.Run},
-		{"keeper", p.keeper.Run},
-		{"queue", p.queued.Run},
-		{"backup", backupJob(p.backups, p.dbs, p.isHome)},
+		}),
+		dm.job("server", "event outbox", p.outbox.Run),
+		dm.job("usage", "event retie", p.retier.Run),
+		dm.job("notify", "alerts", p.alertReporter.Run),
+		dm.job("vendors", "cloud hints", p.cloudHints.Run),
+		dm.job("vendors", "event hints", p.hints.Run),
+		dm.job("session", "capture", p.capt.Run),
+		dm.job("code", "git watch", p.gitRows.Run),
+		dm.job("fleet", "web base", p.web.Run),
+		dm.job("data", "data files", func(ctx context.Context) error { return p.dbs.run(ctx, p.auto.Module(p.cfg.Machine())) }),
+		dm.job("session", "approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), dm.log).Run),
+		dm.job("agent", "account book", p.accBook.Run),
+		dm.job("agent", "account outbox", p.accOutbox.Run),
+		dm.job("agent", "account linker", p.linker.Run),
+		dm.job("agent", "account secrets", func(ctx context.Context) error { return p.accSecrets.Run(ctx, p.store, p.accLedger) }),
+		dm.job("flow", "pace book", p.paceBook.Run),
+		dm.job("vendors", "poll handover", p.handover.Run),
+		dm.job("fleet", "keeper", p.keeper.Run),
+		dm.job("flow", "queue", p.queued.Run),
+		dm.job("backup", "backup", backupJob(p.backups, p.dbs, p.isHome)),
 	}
 	if p.serveCfg.UseTailscale() {
-		tasks = append(tasks, task{"https", p.https.Run})
+		jobs = append(jobs, dm.job("server", "https", p.https.Run))
 	}
-	tasks = append(tasks, task{"pace gate", p.paceGate.Run}, task{"pace wake", p.paceWake.Run}, task{"relations", p.relations.Run},
-		task{"webhooks", func(ctx context.Context) error { p.webhooks.Run(ctx); return nil }})
+	jobs = append(jobs, dm.job("flow", "pace gate", p.paceGate.Run), dm.job("flow", "pace wake", p.paceWake.Run),
+		dm.job("tracker", "relations", p.relations.Run),
+		dm.job("vendors", "webhooks", func(ctx context.Context) error { p.webhooks.Run(ctx); return nil }))
 	if p.logins != nil {
-		tasks = append(tasks, task{"account logins", func(ctx context.Context) error { return p.logins.Run(ctx, p.accBook) }})
+		jobs = append(jobs, dm.job("agent", "account logins", func(ctx context.Context) error { return p.logins.Run(ctx, p.accBook) }))
 	}
 	// A daemon with a home override (a test or a second daemon) does not read the transcripts of the user.
 	if dm.home != "" && config.Home() == "" {
-		tasks = append(tasks, task{"usage capture", p.usageCapture.Run})
+		jobs = append(jobs, dm.job("usage", "usage capture", p.usageCapture.Run))
 	}
 	if keep := dm.keepHooks(p.installer); keep != nil {
-		tasks = append(tasks, task{"hook upkeep", keep})
+		jobs = append(jobs, dm.job("session", "hook upkeep", keep))
 	}
-	tasks = append(tasks, p.prefTasks...)
-	tasks = append(tasks, task{"notices", p.noticeTask})
+	jobs = append(jobs, p.prefJobs...)
+	jobs = append(jobs, dm.job("notify", "notices", p.noticeTask))
 
 	// A change of the group runs these in this order.
 	p.store.OnChange(p.handover.Wake) // the home can change
@@ -517,10 +544,6 @@ func (dm *daemon) serveTasks(ctx context.Context, cfg config.Config, hubToken st
 		p.keeper.WithStart(step.part)
 	}
 	// TestServeOrder reads this line.
-	dm.log.Debug("serve: order", "required", required.name, "takers", namesOf(takers), "starts", namesOf(keeperSteps), "tasks", namesOf(tasks))
-	run := make([]func(context.Context) error, 0, len(tasks))
-	for _, t := range tasks {
-		run = append(run, t.part)
-	}
-	return run, nil
+	dm.log.Debug("serve: order", "required", required.name, "takers", namesOf(takers), "starts", namesOf(keeperSteps), "tasks", jobNames(jobs))
+	return func(ctx context.Context) error { return app.Run(ctx, dbs.core, dbs.rows.Log(), jobs...) }, nil
 }

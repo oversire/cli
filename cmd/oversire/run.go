@@ -54,6 +54,8 @@ type daemon struct {
 	setup      func(context.Context) (config.Config, error) // loads the config
 	newUpdater func() *selfupdate.Updater
 
+	stop context.CancelCauseFunc // cancels the context of all tasks; run sets it
+
 	// The command reads these after run.
 	moved  fleet.Result // the move that ended run, with cli.ErrMoved
 	atStop func()       // waits for work that must not stop in the middle; serveTasks sets it
@@ -154,8 +156,9 @@ func (dm *daemon) run(ctx context.Context) error {
 	reg := newRegistry(local.Runtime(), local, dm.findOrca, dm.cmds, dm.log, dm.paths.Dir)
 	dm.log.Info("daemon start", "version", version, "roles", cfg.Roles, "hub", cfg.Hub, "device", cfg.Device, "runtimes", reg.IDs(), "data", data)
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	dm.stop = cancel
 	updates := fleet.NewLoop(dm.newUpdater(), version, time.Now)
 	updates.Log = dm.log
 
@@ -194,7 +197,7 @@ func (dm *daemon) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		tasks = append(tasks, serve...)
+		tasks = append(tasks, serve)
 		defer dm.atStop()
 	}
 	// After the serve block: it sets the event sink of the loop.
@@ -215,7 +218,7 @@ func (dm *daemon) run(ctx context.Context) error {
 	select {
 	case r := <-updates.Installed():
 		dm.log.Info("daemon updated, restart", "version", r.Installed, "exe", r.Exe)
-		cancel()
+		cancel(nil)
 		for range tasks {
 			<-done
 		}
@@ -225,7 +228,7 @@ func (dm *daemon) run(ctx context.Context) error {
 		}
 		return cli.ErrRestart
 	case err = <-done:
-		cancel()
+		cancel(nil)
 		late := time.After(tasksStop)
 		for left := len(tasks) - 1; left > 0; left-- {
 			select {
@@ -236,7 +239,12 @@ func (dm *daemon) run(ctx context.Context) error {
 			}
 		}
 	}
-	cancel()
+	cancel(nil)
+	// The error of a job of the serve role that ended is the error of the daemon.
+	var ended taskEnded
+	if errors.As(context.Cause(ctx), &ended) {
+		return ended.err
+	}
 	if ctx.Err() != nil && err == nil {
 		return nil
 	}

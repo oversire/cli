@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -622,5 +623,29 @@ func TestLiveNoticeAfterRestart(t *testing.T) {
 	m.start(t)
 	if got := after("third"); !slices.Equal(got, []string{"limit:third"}) {
 		t.Errorf("after the second restart: %v", got)
+	}
+}
+
+// A task of the serve role that ends stops the daemon, with the error of that task.
+func TestLiveTaskEnds(t *testing.T) {
+	m := newLiveMachine(t)
+	// The port of the daemon is taken: the server task ends.
+	ln, err := net.Listen("tcp", strings.TrimPrefix(m.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	o, _ := m.options(t, "")
+	o.Log = slog.New(slog.NewTextHandler(m.log, nil))
+	o.Cmds = proc.NewLogged(o.Log)
+	done := make(chan error, 1)
+	go func() { done <- newDaemon(cli.New(o).DaemonDeps()).run(t.Context()) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.HasPrefix(err.Error(), "listen ") {
+			t.Errorf("daemon: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the daemon did not stop")
 	}
 }

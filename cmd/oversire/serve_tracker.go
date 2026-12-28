@@ -93,7 +93,7 @@ func (dm *daemon) buildWebPrefs(ctx context.Context, p *parts) error {
 	ciFwd, isHome, store, keeper, prefs, backups := p.ciFwd, p.isHome, p.store, p.keeper, p.prefs, p.backups
 	alertReporter, srv, desk, vendorAccounts, cloudHints, stateSync := p.alertReporter, p.srv, p.desk, p.vendorAccounts, p.cloudHints, p.stateSync
 	aiClient := p.aiClient
-	prefTasks, problemSet, icons := dm.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store,
+	prefJobs, problemSet, icons := dm.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store,
 		home: prefs, catalog: p.cat, accounts: vendorAccounts, desk: desk, poller: p.poller, cloud: cloudHints, sync: stateSync,
 		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd,
 		backup: func() string {
@@ -106,7 +106,7 @@ func (dm *daemon) buildWebPrefs(ctx context.Context, p *parts) error {
 			}
 			return backups.Status().Problem(time.Now(), items)
 		}})
-	p.prefTasks, p.problemSet, p.icons = prefTasks, problemSet, icons
+	p.prefJobs, p.problemSet, p.icons = prefJobs, problemSet, icons
 	return nil
 }
 
@@ -293,8 +293,8 @@ type forwarder interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }
 
-// serveWebPrefs adds the routes and gives the tasks, the problems and the icons.
-func (dm *daemon) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *webserver.IconRoutes) {
+// serveWebPrefs adds the routes and gives the jobs, the problems and the icons.
+func (dm *daemon) serveWebPrefs(ctx context.Context, d webPrefs) ([]app.Module, *problems.Set, *webserver.IconRoutes) {
 	self := d.cfg.Machine()
 	isHome := func() bool { _, _, home := d.store.MirrorHome(); return home }
 	if dm.logBook != nil {
@@ -381,7 +381,7 @@ func (dm *daemon) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(c
 			d.signals.Changed(webserver.SignalLooks)
 		}
 	})
-	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, iconRoutes
+	return []app.Module{dm.job("notify", "problems", set.Run), dm.job("tracker", "icons", icons.Run)}, set, iconRoutes
 }
 
 // saveLogLevel keeps the log level in the config.
