@@ -257,6 +257,13 @@ func (r *rig) basket(id string) wire.SnapBasket {
 	return k
 }
 
+func files(key string, names ...string) (out []string) {
+	for _, n := range names {
+		out = append(out, key+" "+n)
+	}
+	return out
+}
+
 var grayColor = color.NRGBA{0x80, 0x80, 0x80, 0xFF}
 
 func grayImage(w, h int) *image.NRGBA {
@@ -393,12 +400,6 @@ func catalog(t *testing.T) wire.EventCatalog {
 }
 
 func TestSnapSend(t *testing.T) {
-	files := func(key string, names ...string) (out []string) {
-		for _, n := range names {
-			out = append(out, key+" "+n)
-		}
-		return out
-	}
 	for _, tc := range []struct {
 		name  string
 		setup func(*rig)
@@ -556,6 +557,56 @@ func TestSendToBuiltin(t *testing.T) {
 	must(err)
 	if len(comments) != 1 || !strings.Contains(comments[0].Body, "Wrong total") {
 		t.Errorf("comments: %+v", comments)
+	}
+}
+
+// A send that stops at a picture keeps its target, so no later send makes a second item or comment.
+func TestSendKeepsTheTarget(t *testing.T) {
+	for _, send := range []wire.SnapSend{{To: wire.SnapToIntake}, {To: wire.SnapToItem, Key: "FAKE-1"}} {
+		t.Run(string(send.To), func(t *testing.T) {
+			r := newRig(t)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			made := func() int {
+				intake, err := r.tracker.Intake(t.Context(), fake.Ref)
+				must(err)
+				return len(intake) + len(r.tracker.comments)
+			}
+			before := made()
+			added := r.add(400, 300, url.Values{"project": {"FAKE"}})
+			file := filepath.Join(r.dir, added.Basket, added.Shot+".png")
+			good, err := os.ReadFile(file)
+			must(err)
+			must(os.WriteFile(file, []byte("no picture"), 0o600))
+			path := "/v1/snaps/" + added.Basket + "/send"
+			for _, req := range []wire.SnapSend{send, {}} {
+				if code, text := r.call("POST", path, req, nil); code == http.StatusOK {
+					t.Fatal(code, text)
+				}
+			}
+			k := r.basket(added.Basket)
+			if k.State != wire.SnapPartial || k.Key == "" || k.SentAt != nil {
+				t.Fatalf("basket: %+v", k)
+			}
+			must(os.WriteFile(file, good, 0o600))
+			var res wire.SnapSendResult
+			if code, text := r.call("POST", path, wire.SnapSend{}, &res); code != http.StatusOK || res.Basket.State != wire.SnapSent {
+				t.Fatal(code, text)
+			}
+			sent := 0
+			for _, row := range r.rows {
+				if row.Kind == wire.KindSnapSent {
+					sent++
+				}
+			}
+			if n := made() - before; n != 1 || sent != 1 || !slices.Equal(r.tracker.attached, files(k.Key, "snap-1.png", "snap-1-clean.png")) {
+				t.Errorf("made %d, rows %d, attached %v", n, sent, r.tracker.attached)
+			}
+		})
 	}
 }
 

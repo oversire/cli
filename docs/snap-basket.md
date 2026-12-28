@@ -77,6 +77,7 @@ The session uses the agent of the project. The project needs a folder in its set
 ## Failures
 
 - A failed upload gets more tries. If files still fail, the basket shows as partial. Click **Retry** on `/ui/snap`.
+- The home keeps the item of a send before it uploads a picture. If a send stops there, the basket shows as partial, and **Retry** uses the same item. **Retry** starts no agent session.
 
 ## Privacy
 
