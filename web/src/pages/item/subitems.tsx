@@ -8,7 +8,7 @@ import { Button } from '../../ui/Button'
 import { Row, Rows } from '../../ui/Rows'
 import { TextInput } from '../../ui/TextInput'
 import { StateMenu } from '../work-kit/StateMenu'
-import { UnsentMark } from '../work-kit/UnsentMark'
+import { UnsentMark } from '../work-kit/UnsentBoxes'
 import { run, useItem } from './data'
 import { openSubs, percent } from './model'
 

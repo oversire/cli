@@ -11,7 +11,7 @@ import { ItemMenu, io } from './ItemMenu'
 import { age, type Marks, rowNotes, rowState } from './item'
 import { agents } from './reads'
 import { write } from './state'
-import { UnsentMark } from './UnsentMark'
+import { UnsentMark } from './UnsentBoxes'
 import './work-kit.css'
 
 // Starts a session with the agent of the project, or with an agent of the menu.

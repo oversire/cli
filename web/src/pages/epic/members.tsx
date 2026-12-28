@@ -16,6 +16,7 @@ import { ItemMenu, io } from '../work-kit/ItemMenu'
 import { filterRows } from '../work-kit/item'
 import { itemList } from '../work-kit/reads'
 import { write } from '../work-kit/state'
+import { UnsentMark } from '../work-kit/UnsentBoxes'
 import { type Body, withEpic } from './body'
 import { memberGlyph } from './model'
 
@@ -142,7 +143,12 @@ export const Items = withEpic(function ItemsBody({ view, reload }) {
                       {item && <ItemMenu item={item} changed={reload} />}
                     </>
                   }
-                  end={<span class="s m">{m.status}</span>}
+                  end={
+                    <>
+                      {!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
+                      <span class="s m">{m.status}</span>
+                    </>
+                  }
                 />
               )
             })}

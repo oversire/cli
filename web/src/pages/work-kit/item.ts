@@ -119,3 +119,18 @@ export function age(at: string, now: Date): string {
   const days = Math.floor(minutes / (24 * 60))
   return days < 14 ? `${days}d` : `${Math.floor(days / 7)}w`
 }
+
+export function duration(ms: number): string {
+  const min = Math.round(ms / 60_000)
+  if (min < 1) return ms > 0 ? `${Math.max(1, Math.round(ms / 1000))} s` : '0 min'
+  if (min < 60) return `${min} min`
+  return `${Math.floor(min / 60)} h ${min % 60} min`
+}
+
+export const dayTime = (at: string | number): string =>
+  new Date(at).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })

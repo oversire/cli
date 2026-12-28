@@ -19,12 +19,12 @@ import { Status } from '../../ui/Status'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
 import { copy } from '../work-kit/ItemMenu'
-import { age } from '../work-kit/item'
+import { age, dayTime } from '../work-kit/item'
 import { epicList, type Label, type Person } from '../work-kit/reads'
 import { StateMenu } from '../work-kit/StateMenu'
+import { FieldMark } from '../work-kit/UnsentBoxes'
+import { unsentAt } from '../work-kit/unsent'
 import { run, useAction, useReview } from './data'
-import { dayTime, unsentAt } from './model'
-import { FieldMark } from './unsent'
 
 type Props = { item: ItemView; changed(): void }
 
@@ -135,18 +135,23 @@ function Fields({ item, changed }: Props) {
           value: (
             <>
               <StateMenu item={item} changed={changed} />
-              <FieldMark item={item} field="status" />
+              <FieldMark unsent={item.unsent} field="status" />
             </>
           ),
         },
         {
           term: 'Epic',
-          value: item.epicInfo ? (
-            <Link to={`epic/${item.project}/${encodeURIComponent(item.epicInfo.id)}`}>
-              {item.epicInfo.title}
-            </Link>
-          ) : (
-            'None'
+          value: (
+            <>
+              {item.epicInfo ? (
+                <Link to={`epic/${item.project}/${encodeURIComponent(item.epicInfo.id)}`}>
+                  {item.epicInfo.title}
+                </Link>
+              ) : (
+                'None'
+              )}
+              <FieldMark unsent={item.unsent} field="epic" />
+            </>
           ),
         },
         // The list shows the parent only while the tracker does not have it.
@@ -157,7 +162,7 @@ function Fields({ item, changed }: Props) {
                 value: (
                   <>
                     {item.parent ? <Link to={`item/${item.parent}`}>{item.parent}</Link> : 'None'}
-                    <FieldMark item={item} field="parent" />
+                    <FieldMark unsent={item.unsent} field="parent" />
                   </>
                 ),
               },
@@ -179,7 +184,7 @@ function Fields({ item, changed }: Props) {
               ) : (
                 capital(priority)
               )}
-              <FieldMark item={item} field="priority" />
+              <FieldMark unsent={item.unsent} field="priority" />
             </>
           ),
         },
@@ -188,7 +193,7 @@ function Fields({ item, changed }: Props) {
           value: (
             <>
               <Edit label="Size" value={item.estimate ?? ''} save={edit('estimate')} />
-              <FieldMark item={item} field="estimate" />
+              <FieldMark unsent={item.unsent} field="estimate" />
             </>
           ),
         },
@@ -197,7 +202,7 @@ function Fields({ item, changed }: Props) {
           value: (
             <>
               <Edit label="Start date" date value={day(item.startDate)} save={edit('startDate')} />
-              <FieldMark item={item} field="startDate" />
+              <FieldMark unsent={item.unsent} field="startDate" />
             </>
           ),
         },
@@ -206,7 +211,7 @@ function Fields({ item, changed }: Props) {
           value: (
             <>
               <Edit label="Due date" date value={day(item.dueDate)} save={edit('dueDate')} />
-              <FieldMark item={item} field="dueDate" />
+              <FieldMark unsent={item.unsent} field="dueDate" />
             </>
           ),
         },
@@ -227,7 +232,7 @@ function Fields({ item, changed }: Props) {
           value: (
             <>
               <Assignee item={item} changed={changed} />
-              <FieldMark item={item} field="assignees" />
+              <FieldMark unsent={item.unsent} field="assignees" />
             </>
           ),
         },
@@ -236,7 +241,7 @@ function Fields({ item, changed }: Props) {
           value: (
             <>
               <Labels item={item} changed={changed} />
-              <FieldMark item={item} field="labels" />
+              <FieldMark unsent={item.unsent} field="labels" />
             </>
           ),
         },

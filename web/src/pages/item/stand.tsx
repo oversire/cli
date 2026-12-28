@@ -15,10 +15,10 @@ import { Status } from '../../ui/Status'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
-import { age } from '../work-kit/item'
+import { age, dayTime } from '../work-kit/item'
 import type { statuses } from '../work-kit/reads'
 import { itemPath, post, run, useAction, useCatchUp, useProjects } from './data'
-import { checkReport, dayTime } from './model'
+import { checkReport } from './model'
 
 const MARKS: Record<string, { state: StatusKind; word: string }> = {
   merged: { state: 'pass', word: 'Merged' },

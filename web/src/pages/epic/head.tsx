@@ -11,6 +11,7 @@ import { PageHead } from '../../ui/PageHead'
 import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
 import { write } from '../work-kit/state'
+import { FieldMark, UnsentBoxes } from '../work-kit/UnsentBoxes'
 import { useEpic } from './data'
 import { endText } from './model'
 
@@ -87,23 +88,34 @@ export function Head({ params }: { params: Record<string, string> }) {
   const epic = useEpic(params)
   const view = epic.data.value
   const project = params.project ?? ''
+  const changed = () => void epic.reload()
   return (
-    <PageHead
-      title={view?.title ?? 'Epic'}
-      crumb={[
-        { to: 'work/epics', label: 'Epics' },
-        { to: `project/${project}`, label: project },
-      ]}
-      answer={view && `${view.progress.done} of ${view.progress.total} done. ${endText(view)}`}
-      actions={
-        view && (
-          <>
-            {registry().has('run') && <RunLink view={view} />}
-            {canWrite.value && <Writes view={view} changed={() => void epic.reload()} />}
-            <Views view={view} />
-          </>
-        )
-      }
-    />
+    <>
+      <PageHead
+        title={view?.title ?? 'Epic'}
+        mark={view && <FieldMark unsent={view.unsent} field="title" />}
+        crumb={[
+          { to: 'work/epics', label: 'Epics' },
+          { to: `project/${project}`, label: project },
+        ]}
+        answer={view && `${view.progress.done} of ${view.progress.total} done. ${endText(view)}`}
+        actions={
+          view && (
+            <>
+              {registry().has('run') && <RunLink view={view} />}
+              {canWrite.value && <Writes view={view} changed={changed} />}
+              <Views view={view} />
+            </>
+          )
+        }
+      />
+      {view && (
+        <UnsentBoxes
+          unsent={view.unsent}
+          of={{ project: view.project, epic: view.id }}
+          {...(canWrite.value ? { act: (id, args) => run(id, args, changed) } : {})}
+        />
+      )}
+    </>
   )
 }

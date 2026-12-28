@@ -20,6 +20,7 @@ import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
 import { epicList } from '../work-kit/reads'
 import { write } from '../work-kit/state'
+import { UnsentMark } from '../work-kit/UnsentBoxes'
 import { useItems, useSessions } from './data'
 import { agentsOn, closed, shownEpics } from './model'
 
@@ -118,6 +119,7 @@ function List({ epics, looks, runs, agents, changed }: EpicsProps) {
               showActions
               end={
                 <>
+                  {!!e.unsent?.count && <UnsentMark tracker={e.unsent.tracker} />}
                   {closed(e) && <Tag>{e.state}</Tag>}
                   <span class="s m">{endText(e)}</span>
                   {n > 0 && <span class="s m">{n === 1 ? '1 agent' : `${n} agents`}</span>}

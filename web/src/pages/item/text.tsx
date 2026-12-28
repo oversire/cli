@@ -20,10 +20,9 @@ import { age } from '../work-kit/item'
 import { base64 } from '../work-kit/NewItem'
 import { itemView } from '../work-kit/reads'
 import { write } from '../work-kit/state'
-import { UnsentMark } from '../work-kit/UnsentMark'
+import { FieldMark, UnsentMark } from '../work-kit/UnsentBoxes'
 import { canChange, run, writable } from './data'
 import { agentName, type Base, baseOf, newerText } from './model'
-import { FieldMark } from './unsent'
 
 type Props = { item: ItemView; changed(): void }
 
@@ -176,7 +175,7 @@ export function Description({ item, changed }: Props) {
   return (
     <Section
       title="Description"
-      mark={<FieldMark item={item} field="body" />}
+      mark={<FieldMark unsent={item.unsent} field="body" />}
       end={
         writable(item) &&
         !editing && (

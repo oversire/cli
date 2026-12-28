@@ -16,6 +16,7 @@ import { Select } from '../../ui/Select'
 import { TextArea } from '../../ui/TextArea'
 import { io } from '../work-kit/ItemMenu'
 import { write } from '../work-kit/state'
+import { FieldMark } from '../work-kit/UnsentBoxes'
 import { type Body, withEpic } from './body'
 import { useEvents, useTime, useUsage } from './data'
 import { burnup, duration, endText, memberGlyph, money, nowMembers, stepLine } from './model'
@@ -51,6 +52,7 @@ function Goal({ view, reload }: Pick<Body, 'view' | 'reload'>) {
   return (
     <Section
       title="Goal"
+      mark={<FieldMark unsent={view.unsent} field="goal" />}
       end={
         canWrite.value && (
           <Button small kind="ghost" onClick={() => setEditing(true)}>
@@ -150,8 +152,24 @@ function Side({ view, reload }: Pick<Body, 'view' | 'reload'>) {
     <Facts
       items={[
         { term: 'Project', value: <Link to={`project/${view.project}`}>{view.project}</Link> },
-        { term: 'Ends', value: endText(view) },
-        { term: 'Health', value: <Health view={view} reload={reload} /> },
+        {
+          term: 'Ends',
+          value: (
+            <>
+              {endText(view)}
+              <FieldMark unsent={view.unsent} field="targetDate" />
+            </>
+          ),
+        },
+        {
+          term: 'Health',
+          value: (
+            <>
+              <Health view={view} reload={reload} />
+              <FieldMark unsent={view.unsent} field="health" />
+            </>
+          ),
+        },
         { term: 'Agents', value: `${working} working` },
         { term: 'Agent time', value: <Active view={view} /> },
         { term: 'Cost', value: <Cost view={view} /> },
