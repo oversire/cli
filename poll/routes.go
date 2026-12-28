@@ -7,18 +7,17 @@ import (
 	"strings"
 
 	webserver "github.com/oversire/cli/internal/server"
-	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // Routes serves /v1/vendor-data.
 type Routes struct {
 	p   *Poller
-	h   *engine.Handover
+	h   *vendors.Handover
 	fwd *webserver.Forward
 }
 
-func NewRoutes(p *Poller, h *engine.Handover, fwd *webserver.Forward) *Routes {
+func NewRoutes(p *Poller, h *vendors.Handover, fwd *webserver.Forward) *Routes {
 	return &Routes{p: p, h: h, fwd: fwd}
 }
 
@@ -33,12 +32,12 @@ func (r *Routes) Routes() []webserver.Route {
 
 func (r *Routes) get(w http.ResponseWriter, _ *http.Request) {
 	d := r.h.State()
-	webserver.WriteJSON(w, http.StatusOK, wire.VendorDataState{Ready: d.Ready, Polling: d.Poll, Reader: d.Reader,
+	webserver.WriteJSON(w, http.StatusOK, vendors.VendorDataState{Ready: d.Ready, Polling: d.Poll, Reader: d.Reader,
 		Missing: d.Missing, Accounts: r.p.Accounts()})
 }
 
 func (r *Routes) refresh(w http.ResponseWriter, req *http.Request) {
-	var in wire.VendorRefresh
+	var in vendors.VendorRefresh
 	if !webserver.Decode(w, req, 1<<20, "bad json: ", &in) {
 		return
 	}
@@ -63,7 +62,7 @@ func (r *Routes) refresh(w http.ResponseWriter, req *http.Request) {
 
 // resolve checks a request against the plan. A project with no id is found by its key. A request that names
 // nothing gets each project and repo of the plan.
-func (r *Routes) resolve(in *wire.VendorRefresh) error {
+func (r *Routes) resolve(in *vendors.VendorRefresh) error {
 	for _, m := range in.Marks {
 		if m.Kind != "item" && m.Kind != "epic" && m.Kind != "run" {
 			return errors.New("The mark kind " + m.Kind + " is not known.")

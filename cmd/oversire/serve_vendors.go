@@ -133,8 +133,8 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 	itemOf := reviewItems(plan, feed.Changes)
 	landing := review.NewLanding(review.LandingOptions{Board: p.board, Docs: feed, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
 	var keepers *ci.Keepers
-	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
-		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(ctx, p.dbs.core), Machine: cfg.Machine,
+	p.poller = poll.New(poll.Config{Registry: registry, Gates: providerEnv.Gates, Now: providerEnv.Now, Log: providerEnv.Log,
+		Accounts: vendorAccounts.List, Desk: desk, Plan: plan, Docs: feed, Rows: rows, Cursors: vendors.OpenCursors(ctx, p.dbs.core), Machine: cfg.Machine,
 		Observe: func(repo string, runs []checks.CIRun, open []code.ChangeRequest) {
 			heads := make([]ci.Head, len(open))
 			for i, pr := range open {

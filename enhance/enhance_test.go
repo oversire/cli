@@ -26,8 +26,8 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/enhance"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -210,7 +210,7 @@ func (r *rig) publish() {
 		}
 	}
 	r.reads++
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: r.p, Items: items, Intake: pending,
+	r.must(r.docs.PutProject(ctx, source.TrackerRead{Summary: r.p, Items: items, Intake: pending,
 		FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
 	r.board.Changed()
 }

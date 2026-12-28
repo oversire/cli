@@ -13,29 +13,29 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // login is the adapter of one account. It answers only Probe.
 type login struct {
-	provider.Provider
+	vendors.Adapter
 	h    *hand
 	name string
 }
 
 func (l *login) ID() string { id, _, _ := strings.Cut(l.name, ":"); return id }
 
-func (l *login) Probe(ctx context.Context) (provider.Identity, error) {
+func (l *login) Probe(ctx context.Context) (vendors.Identity, error) {
 	l.h.mu.Lock()
 	err := l.h.bad[l.name]
 	l.h.mu.Unlock()
 	if errors.Is(err, errHangs) {
 		<-ctx.Done()
 	}
-	return provider.Identity{}, err
+	return vendors.Identity{}, err
 }
 
 var errHangs = errors.New("hangs")
@@ -62,7 +62,7 @@ func newHand(t *testing.T) *hand {
 		bad: map[string]error{}, logins: map[string]*login{}}
 }
 
-func (h *hand) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+func (h *hand) Provider(_ context.Context, id vendors.AccountID) (vendors.Adapter, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	name := id.Provider + ":" + id.ID
@@ -91,10 +91,10 @@ func (h *hand) start() {
 		current = h.current
 	}
 	h.h = vendors.NewHandover(vendors.HandoverConfig{
-		Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
+		Lease:  func() (fleet.Lease, bool) { return h.book.Last("automations") },
 		IsHome: read(&h.away, true), HasDocs: read(&h.noDocs, true), Current: current,
-		Logins: func() []wire.AccountID {
-			return poll.Plan{Projects: []poll.Project{{Project: provider.Project{Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}}}}},
+		Logins: func() []vendors.AccountID {
+			return poll.Plan{Projects: []poll.Project{{Project: source.Project{Ref: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "acme"}}}}},
 				Repos: []poll.Repo{{Path: "o/r"}}}.Logins(nil)
 		},
 		Desk: h,
@@ -139,7 +139,7 @@ func (h *hand) changed() {
 
 // renew takes the lease. reads is "" for a holder that does not say that the daemon reads.
 func (h *hand) renew(reads string) {
-	if _, err := h.book.Acquire("automations", wire.LeaseRequest{Holder: "app", HolderName: "mbp", TTLSeconds: 90, Reads: reads}); err != nil {
+	if _, err := h.book.Acquire("automations", fleet.LeaseRequest{Holder: "app", HolderName: "mbp", TTLSeconds: 90, Reads: reads}); err != nil {
 		h.t.Fatal(err)
 	}
 	if h.h != nil {
@@ -213,8 +213,8 @@ func TestHandover(t *testing.T) {
 		{"no docs", func(h *hand) { h.noDocs = true }, "The settings and catalog docs are not there."},
 		{"no list", func(h *hand) { h.noList = true }, noList},
 		{"no token", func(h *hand) { h.bad["plane:acme"] = vendors.ErrNoToken }, "No token for plane:acme."},
-		{"refused token", func(h *hand) { h.bad["plane:acme"] = provider.ErrUnauthorized }, "plane:acme refused the token."},
-		{"gh login", func(h *hand) { h.bad["github:o"] = provider.ErrUnauthorized }, "GitHub refused the login of gh."},
+		{"refused token", func(h *hand) { h.bad["plane:acme"] = vendors.ErrUnauthorized }, "plane:acme refused the token."},
+		{"gh login", func(h *hand) { h.bad["github:o"] = vendors.ErrUnauthorized }, "GitHub refused the login of gh."},
 		{"no network", func(h *hand) { h.bad["plane:acme"] = errors.New("no network") }, "The check of plane:acme failed: no network."},
 		{"a slow check", func(h *hand) { h.bad["plane:acme"] = errHangs }, "The check of plane:acme did not end."},
 	} {
@@ -278,8 +278,8 @@ func TestHandoverRestartBadAccount(t *testing.T) {
 		err           error
 		missing       string
 	}{
-		{"a revoked token", "plane:acme", provider.ErrUnauthorized, "plane:acme refused the token."},
-		{"gh with no login", "github:o", provider.ErrUnauthorized, "GitHub refused the login of gh."},
+		{"a revoked token", "plane:acme", vendors.ErrUnauthorized, "plane:acme refused the token."},
+		{"gh with no login", "github:o", vendors.ErrUnauthorized, "GitHub refused the login of gh."},
 		{"no network", "plane:acme", errors.New("no network"), "The check of plane:acme failed: no network."},
 	} {
 		for _, reads := range []string{daemonReads, ""} {
@@ -308,10 +308,10 @@ func TestHandoverStopWaits(t *testing.T) {
 		h := newHand(t)
 		h.renew(daemonReads)
 		h.h = vendors.NewHandover(vendors.HandoverConfig{
-			Lease:   func() (wire.Lease, bool) { return h.book.Last("automations") },
+			Lease:   func() (fleet.Lease, bool) { return h.book.Last("automations") },
 			IsHome:  func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.away },
 			HasDocs: func() bool { return true }, Current: func() bool { return true },
-			Logins: func() []wire.AccountID { return nil },
+			Logins: func() []vendors.AccountID { return nil },
 			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
 		run(t, h.h.Run)

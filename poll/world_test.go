@@ -13,24 +13,27 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 // remote is one repo at the vendor. A change bumps version or prVersion, and Poll then gives an event.
 type remote struct {
-	runs      []wire.CIRun
-	prs       []provider.ChangeRequest
-	branch    []provider.ChangeRequest // what ChangesOfBranch gives
+	runs      []checks.CIRun
+	prs       []code.ChangeRequest
+	branch    []code.ChangeRequest // what ChangesOfBranch gives
 	version   int
 	prVersion int
 	baseline  bool
 	err       error // of each call
 	branchErr error
-	hidden    []wire.CIRun // runs that only Run gives
+	hidden    []checks.CIRun // runs that only Run gives
 }
 
 type call struct {
@@ -45,25 +48,25 @@ type world struct {
 	remotes map[string]*remote
 	calls   []call
 	limits  []int
-	filters []provider.ChangeFilter
-	made    []provider.Account
+	filters []code.ChangeFilter
+	made    []vendors.Account
 	block   bool // Runs waits for the end of ctx
-	commit  []wire.ProviderEvent
+	commit  []vendors.ProviderEvent
 
 	plan    poll.Plan
 	records []vendors.Record
-	tracker provider.Provider
-	gates   *provider.Gates
+	tracker vendors.Adapter
+	gates   *vendors.Gates
 
-	projects   map[string]poll.TrackerRead
-	runs       map[string][]wire.CIRun
-	prs        map[string][]provider.ChangeRequest
+	projects   map[string]source.TrackerRead
+	runs       map[string][]checks.CIRun
+	prs        map[string][]code.ChangeRequest
 	puts       []call
 	putRunsErr error
-	rows       []wire.EventDraft
+	rows       []event.Draft
 	observed   []string
 	ended      []string
-	cursors    *poll.Cursors
+	cursors    *vendors.Cursors
 	poller     *poll.Poller
 	stop       func()
 }
@@ -71,8 +74,8 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	_, db := eventstest.OpenCore(t, nil)
 	return &world{
-		remotes: map[string]*remote{}, projects: map[string]poll.TrackerRead{}, runs: map[string][]wire.CIRun{},
-		prs: map[string][]provider.ChangeRequest{}, cursors: poll.OpenCursors(t.Context(), db),
+		remotes: map[string]*remote{}, projects: map[string]source.TrackerRead{}, runs: map[string][]checks.CIRun{},
+		prs: map[string][]code.ChangeRequest{}, cursors: vendors.OpenCursors(t.Context(), db),
 		plan: poll.Plan{TrackerEvery: 5 * time.Minute},
 	}
 }
@@ -91,12 +94,12 @@ func (w *world) known(path string) {
 	owner, _, _ := strings.Cut(path, "/")
 	_ = owner
 	w.runs[path], w.prs[path] = slices.Clone(r.runs), slices.Clone(r.prs)
-	_ = w.cursors.Set(context.Background(), "github-actions/"+path, provider.Cursor(strconv.Itoa(r.version)))
-	_ = w.cursors.Set(context.Background(), "github/"+path, provider.Cursor(strconv.Itoa(r.prVersion)))
+	_ = w.cursors.Set(context.Background(), "github-actions/"+path, vendors.Cursor(strconv.Itoa(r.version)))
+	_ = w.cursors.Set(context.Background(), "github/"+path, vendors.Cursor(strconv.Itoa(r.prVersion)))
 }
 
 func (w *world) record(ctx context.Context, name, repo string) (*remote, error) {
-	w.calls = append(w.calls, call{name, repo, time.Now(), provider.IsUser(ctx)})
+	w.calls = append(w.calls, call{name, repo, time.Now(), vendors.IsUser(ctx)})
 	r := w.remotes[repo]
 	return r, r.err
 }
@@ -127,50 +130,50 @@ func (w *world) ids() []string {
 	return ids
 }
 
-func (w *world) row(id string) (wire.EventDraft, bool) {
+func (w *world) row(id string) (event.Draft, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	i := slices.IndexFunc(w.rows, func(d wire.EventDraft) bool { return strings.HasPrefix(d.ID, id) })
+	i := slices.IndexFunc(w.rows, func(d event.Draft) bool { return strings.HasPrefix(d.ID, id) })
 	if i < 0 {
-		return wire.EventDraft{}, false
+		return event.Draft{}, false
 	}
 	return w.rows[i], true
 }
 
-func (w *world) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, error) {
+func (w *world) Append(_ context.Context, ds []event.Draft) ([]event.Record, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := providertest.EventRows(ds); err != nil {
+	if err := adaptertest.EventRows(ds); err != nil {
 		return nil, err
 	}
 	w.rows = append(w.rows, ds...)
 	return nil, nil
 }
 
-func (w *world) SetLinks(context.Context, []wire.ItemLink) (int, error) { return 0, nil }
+func (w *world) SetLinks(context.Context, []source.ItemLink) (int, error) { return 0, nil }
 
-func (w *world) Project(p wire.ProjectRef) (poll.TrackerRead, bool) {
+func (w *world) Project(p session.ProjectRef) (source.TrackerRead, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r, ok := w.projects[p.StoreKey()]
 	return r, ok
 }
 
-func (w *world) Runs(repo string) ([]wire.CIRun, bool) {
+func (w *world) Runs(repo string) ([]checks.CIRun, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r, ok := w.runs[repo]
 	return r, ok
 }
 
-func (w *world) Changes(repo string) ([]provider.ChangeRequest, bool) {
+func (w *world) Changes(repo string) ([]code.ChangeRequest, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r, ok := w.prs[repo]
 	return r, ok
 }
 
-func (w *world) PutProject(_ context.Context, r poll.TrackerRead, _ []poll.ItemDiff) error {
+func (w *world) PutProject(_ context.Context, r source.TrackerRead, _ []source.ItemDiff) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.projects[r.Summary.Ref.StoreKey()] = r
@@ -178,7 +181,7 @@ func (w *world) PutProject(_ context.Context, r poll.TrackerRead, _ []poll.ItemD
 	return nil
 }
 
-func (w *world) PutRuns(_ context.Context, repo string, runs []wire.CIRun) error {
+func (w *world) PutRuns(_ context.Context, repo string, runs []checks.CIRun) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.putRunsErr != nil {
@@ -189,7 +192,7 @@ func (w *world) PutRuns(_ context.Context, repo string, runs []wire.CIRun) error
 	return nil
 }
 
-func (w *world) PutChanges(_ context.Context, repo string, open, _ []provider.ChangeRequest) error {
+func (w *world) PutChanges(_ context.Context, repo string, open, _ []code.ChangeRequest) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.prs[repo] = open
@@ -197,7 +200,7 @@ func (w *world) PutChanges(_ context.Context, repo string, open, _ []provider.Ch
 	return nil
 }
 
-func (w *world) Polled(string, time.Time, *wire.CIBudget) {}
+func (w *world) Polled(string, time.Time, *checks.CIBudget) {}
 
 // putsOf gives the number of writes of a doc.
 func (w *world) putsOf(name, place string) int {
@@ -212,7 +215,7 @@ func (w *world) putsOf(name, place string) int {
 	return n
 }
 
-func (w *world) Provider(_ context.Context, _ wire.AccountID) (provider.Provider, error) {
+func (w *world) Provider(_ context.Context, _ vendors.AccountID) (vendors.Adapter, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.tracker == nil {
@@ -223,50 +226,52 @@ func (w *world) Provider(_ context.Context, _ wire.AccountID) (provider.Provider
 
 type repoFake struct {
 	w    *world
-	acct provider.Account
+	acct vendors.Account
 }
 
-func (f repoFake) ID() string                    { return f.acct.ID.Provider }
-func (f repoFake) Account() wire.AccountID       { return f.acct.ID }
-func (f repoFake) repo() string                  { return f.acct.Values["repos"] }
-func (f repoFake) RepoRef(p string) wire.RepoRef { return wire.RepoRef{Account: f.acct.ID, Path: p} }
+func (f repoFake) ID() string                 { return f.acct.ID.Provider }
+func (f repoFake) Account() vendors.AccountID { return f.acct.ID }
+func (f repoFake) repo() string               { return f.acct.Values["repos"] }
+func (f repoFake) RepoRef(p string) vendors.RepoRef {
+	return vendors.RepoRef{Account: f.acct.ID, Path: p}
+}
 
-func (f repoFake) page(since provider.Cursor, version int, baseline bool, kind string, subject wire.SubjectRef) provider.EventPage {
-	cur := provider.Cursor(strconv.Itoa(version))
-	page := provider.EventPage{Cursor: cur, Baseline: since == "" || baseline}
+func (f repoFake) page(since vendors.Cursor, version int, baseline bool, kind string, subject event.SubjectRef) vendors.EventPage {
+	cur := vendors.Cursor(strconv.Itoa(version))
+	page := vendors.EventPage{Cursor: cur, Baseline: since == "" || baseline}
 	if since != "" && since != cur {
-		page.Events = []wire.ProviderEvent{{ID: f.ID() + kind + string(cur), Kind: kind, Subject: subject}}
+		page.Events = []vendors.ProviderEvent{{ID: f.ID() + kind + string(cur), Kind: kind, Subject: subject}}
 	}
 	return page
 }
 
 type fakeCI struct {
-	provider.CIProvider
+	checks.CIProvider
 	repoFake
 }
 
-func (f fakeCI) ID() string              { return f.repoFake.ID() }
-func (f fakeCI) Account() wire.AccountID { return f.repoFake.Account() }
-func (f fakeCI) RepoRef(p string) wire.RepoRef {
+func (f fakeCI) ID() string                 { return f.repoFake.ID() }
+func (f fakeCI) Account() vendors.AccountID { return f.repoFake.Account() }
+func (f fakeCI) RepoRef(p string) vendors.RepoRef {
 	return f.repoFake.RepoRef(p)
 }
-func (f fakeCI) PollPolicy() provider.PollPolicy {
-	return provider.PollPolicy{MinInterval: 10 * time.Second}
+func (f fakeCI) PollPolicy() vendors.PollPolicy {
+	return vendors.PollPolicy{MinInterval: 10 * time.Second}
 }
 
-func (f fakeCI) Poll(ctx context.Context, since provider.Cursor) (provider.EventPage, error) {
+func (f fakeCI) Poll(ctx context.Context, since vendors.Cursor) (vendors.EventPage, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()
 	r, err := f.w.record(ctx, "poll-ci", f.repo())
 	if err != nil {
-		return provider.EventPage{}, err
+		return vendors.EventPage{}, err
 	}
-	page := f.page(since, r.version, r.baseline, "run", wire.RunSubject(wire.RunRef{}))
-	page.Busy = slices.ContainsFunc(r.runs, func(x wire.CIRun) bool { return x.Status == "in_progress" })
+	page := f.page(since, r.version, r.baseline, "run", checks.RunSubject(checks.RunRef{}))
+	page.Busy = slices.ContainsFunc(r.runs, func(x checks.CIRun) bool { return x.Status == "in_progress" })
 	return page, nil
 }
 
-func (f fakeCI) Runs(ctx context.Context, q provider.RunQuery) ([]wire.CIRun, error) {
+func (f fakeCI) Runs(ctx context.Context, q checks.RunQuery) ([]checks.CIRun, error) {
 	f.w.mu.Lock()
 	block := f.w.block
 	f.w.mu.Unlock()
@@ -283,56 +288,56 @@ func (f fakeCI) Runs(ctx context.Context, q provider.RunQuery) ([]wire.CIRun, er
 	return slices.Clone(r.runs[:min(len(r.runs), q.Limit)]), nil
 }
 
-func (f fakeCI) Run(ctx context.Context, ref wire.RunRef) (wire.CIRun, error) {
+func (f fakeCI) Run(ctx context.Context, ref checks.RunRef) (checks.CIRun, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()
 	r, _ := f.w.record(ctx, "run", f.repo())
-	i := slices.IndexFunc(r.hidden, func(x wire.CIRun) bool { return x.ID == ref.ID })
+	i := slices.IndexFunc(r.hidden, func(x checks.CIRun) bool { return x.ID == ref.ID })
 	if i < 0 {
-		return wire.CIRun{}, &provider.Error{Kind: provider.ErrNotFound}
+		return checks.CIRun{}, &vendors.Error{Kind: vendors.ErrNotFound}
 	}
 	return r.hidden[i], nil
 }
 
-func (f fakeCI) Failures(ctx context.Context, _ wire.RunRef, _ []wire.CIJob) ([]wire.CIFailureView, error) {
-	return []wire.CIFailureView{{Job: "go test", Step: "TestX"}}, nil
+func (f fakeCI) Failures(ctx context.Context, _ checks.RunRef, _ []checks.CIJob) ([]checks.CIFailureView, error) {
+	return []checks.CIFailureView{{Job: "go test", Step: "TestX"}}, nil
 }
 
-func (f fakeCI) PollCommit(ctx context.Context, i provider.CommitInterest, since provider.Cursor) (provider.EventPage, error) {
+func (f fakeCI) PollCommit(ctx context.Context, i checks.CommitInterest, since vendors.Cursor) (vendors.EventPage, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()
 	if _, err := f.w.record(ctx, "commit", i.Repo); err != nil {
-		return provider.EventPage{}, err
+		return vendors.EventPage{}, err
 	}
 	events := f.w.commit
 	f.w.commit = nil
-	return provider.EventPage{Cursor: "{}", Events: events}, nil
+	return vendors.EventPage{Cursor: "{}", Events: events}, nil
 }
 
 type fakeHost struct {
-	provider.CodeHost
-	provider.BranchDeleter
+	code.CodeHost
+	code.BranchDeleter
 	repoFake
 }
 
-func (f fakeHost) ID() string              { return f.repoFake.ID() }
-func (f fakeHost) Account() wire.AccountID { return f.repoFake.Account() }
-func (f fakeHost) PollPolicy() provider.PollPolicy {
-	return provider.PollPolicy{MinInterval: 15 * time.Second}
+func (f fakeHost) ID() string                 { return f.repoFake.ID() }
+func (f fakeHost) Account() vendors.AccountID { return f.repoFake.Account() }
+func (f fakeHost) PollPolicy() vendors.PollPolicy {
+	return vendors.PollPolicy{MinInterval: 15 * time.Second}
 }
-func (f fakeHost) RepoRef(p string) wire.RepoRef { return f.repoFake.RepoRef(p) }
+func (f fakeHost) RepoRef(p string) vendors.RepoRef { return f.repoFake.RepoRef(p) }
 
-func (f fakeHost) Poll(ctx context.Context, since provider.Cursor) (provider.EventPage, error) {
+func (f fakeHost) Poll(ctx context.Context, since vendors.Cursor) (vendors.EventPage, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()
 	r, err := f.w.record(ctx, "poll-host", f.repo())
 	if err != nil {
-		return provider.EventPage{}, err
+		return vendors.EventPage{}, err
 	}
-	return f.page(since, r.prVersion, r.baseline, "change", wire.ChangeSubject(wire.ChangeRef{})), nil
+	return f.page(since, r.prVersion, r.baseline, "change", code.ChangeSubject(code.ChangeRef{})), nil
 }
 
-func (f fakeHost) Changes(ctx context.Context, _ wire.RepoRef, filter provider.ChangeFilter) ([]provider.ChangeRequest, error) {
+func (f fakeHost) Changes(ctx context.Context, _ vendors.RepoRef, filter code.ChangeFilter) ([]code.ChangeRequest, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()
 	r, err := f.w.record(ctx, "changes", f.repo())
@@ -343,16 +348,16 @@ func (f fakeHost) Changes(ctx context.Context, _ wire.RepoRef, filter provider.C
 	return slices.Clone(r.prs), nil
 }
 
-func (f fakeHost) ChangesOfBranch(ctx context.Context, _ wire.RepoRef, _ string) ([]provider.ChangeRequest, error) {
+func (f fakeHost) ChangesOfBranch(ctx context.Context, _ vendors.RepoRef, _ string) ([]code.ChangeRequest, error) {
 	f.w.mu.Lock()
 	defer f.w.mu.Unlock()
 	r, _ := f.w.record(ctx, "branch", f.repo())
 	return slices.Clone(r.branch), r.branchErr
 }
 
-func (w *world) registry() *provider.Registry {
-	make := func(build func(repoFake) provider.Provider) func(provider.Account) (provider.Provider, error) {
-		return func(a provider.Account) (provider.Provider, error) {
+func (w *world) registry() *vendors.Registry {
+	make := func(build func(repoFake) vendors.Adapter) func(vendors.Account) (vendors.Adapter, error) {
+		return func(a vendors.Account) (vendors.Adapter, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			a.Values = maps.Clone(a.Values)
@@ -360,9 +365,9 @@ func (w *world) registry() *provider.Registry {
 			return build(repoFake{w, a}), nil
 		}
 	}
-	return provider.NewRegistry(
-		provider.Descriptor{ID: "github", Layer: provider.LayerCodeHost, Make: make(func(f repoFake) provider.Provider { return fakeHost{repoFake: f} })},
-		provider.Descriptor{ID: "github-actions", Layer: provider.LayerCI, Make: make(func(f repoFake) provider.Provider { return fakeCI{repoFake: f} })},
+	return vendors.NewRegistry(
+		vendors.Descriptor{ID: "github", Layer: vendors.LayerCodeHost, Make: make(func(f repoFake) vendors.Adapter { return fakeHost{repoFake: f} })},
+		vendors.Descriptor{ID: "github-actions", Layer: vendors.LayerCI, Make: make(func(f repoFake) vendors.Adapter { return fakeCI{repoFake: f} })},
 	)
 }
 
@@ -376,17 +381,17 @@ func (w *world) start(t *testing.T) *poll.Poller {
 // build makes the poller and does not run it.
 func (w *world) build() *poll.Poller {
 	w.poller = poll.New(poll.Config{
-		Registry: w.registry(), Env: provider.Env{Gates: w.gates},
+		Registry: w.registry(), Gates: w.gates,
 		Accounts: func() []vendors.Record { w.mu.Lock(); defer w.mu.Unlock(); return w.records },
 		Desk:     w, Docs: w, Rows: w, Cursors: w.cursors,
 		Plan:    func() poll.Plan { w.mu.Lock(); defer w.mu.Unlock(); return w.plan },
 		Machine: func() string { return "mba" },
-		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) {
+		Observe: func(repo string, runs []checks.CIRun, open []code.ChangeRequest) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.observed = append(w.observed, repo+" "+strconv.Itoa(len(runs))+" "+strconv.Itoa(len(open)))
 		},
-		Ended: func(repo string, ended []provider.ChangeRequest) {
+		Ended: func(repo string, ended []code.ChangeRequest) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			for _, c := range ended {
@@ -417,14 +422,14 @@ func wait(d time.Duration) {
 // ago gives a vendor time before now.
 func ago(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339) }
 
-func runOf(id, status string) wire.CIRun {
-	r := wire.CIRun{ID: id, Name: "test", Status: status, HeadBranch: "main", Number: 1, Attempt: 1, CreatedAt: ago(time.Minute), StartedAt: ago(time.Minute), UpdatedAt: ago(time.Minute)}
+func runOf(id, status string) checks.CIRun {
+	r := checks.CIRun{ID: id, Name: "test", Status: status, HeadBranch: "main", Number: 1, Attempt: 1, CreatedAt: ago(time.Minute), StartedAt: ago(time.Minute), UpdatedAt: ago(time.Minute)}
 	if status == "completed" {
 		r.Conclusion = "success"
 	}
 	return r
 }
 
-func openPR(n int, sha string) provider.ChangeRequest {
-	return provider.ChangeRequest{Number: n, Title: "t", State: "OPEN", HeadRefName: "b" + strconv.Itoa(n), HeadSHA: sha, UpdatedAt: ago(48 * time.Hour)}
+func openPR(n int, sha string) code.ChangeRequest {
+	return code.ChangeRequest{Number: n, Title: "t", State: "OPEN", HeadRefName: "b" + strconv.Itoa(n), HeadSHA: sha, UpdatedAt: ago(48 * time.Hour)}
 }

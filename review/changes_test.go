@@ -21,8 +21,8 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -204,7 +204,7 @@ func (p *pulls) loadItems() {
 	statuses, _ := p.tracker.Statuses(ctx, projects[0].Ref)
 	items, _ := p.tracker.Items(ctx, projects[0].Ref, time.Time{}, 100)
 	index, _ := p.tracker.Index(ctx, projects[0].Ref)
-	if err := p.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil); err != nil {
+	if err := p.docs.PutProject(ctx, source.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil); err != nil {
 		p.t.Fatal(err)
 	}
 }

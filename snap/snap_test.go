@@ -35,8 +35,8 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -100,7 +100,7 @@ type desk struct {
 
 func (*desk) Machine() string { return "mbp" }
 
-func (d *desk) InCheckout(context.Context, docs.ProjectSnapshot, string) (
+func (d *desk) InCheckout(context.Context, source.ProjectSnapshot, string) (
 	func(context.Context, string, string) (launch.Started, error), error) {
 	if d.noFolder {
 		return nil, webserver.NotAllowed("Set the folder of FAKE in the project settings.")
@@ -156,9 +156,9 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(func() { m.Close() })
 	d := docs.New(docs.Config{DB: m, Now: clock})
 	r.docs = d
-	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
+	must(d.PutProject(t.Context(), source.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
-	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
+	must(d.PutProject(t.Context(), source.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
 	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), clock)
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})
 	must(err)
@@ -525,7 +525,7 @@ func TestSendToBuiltin(t *testing.T) {
 	must(err)
 	items, err := home.Items(t.Context(), app, time.Time{}, 10)
 	must(err)
-	must(r.docs.PutProject(t.Context(), poll.TrackerRead{Summary: projects[0], FetchedAt: r.now, Items: items,
+	must(r.docs.PutProject(t.Context(), source.TrackerRead{Summary: projects[0], FetchedAt: r.now, Items: items,
 		Intake: []provider.IntakeItem{}}, nil))
 
 	for _, req := range []wire.SnapSend{{To: wire.SnapToIntake}, {To: wire.SnapToItem, Key: old.Key}} {

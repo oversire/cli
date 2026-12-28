@@ -7,20 +7,13 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/oversire/cli/internal/tracker/source"
-	"github.com/oversire/cli/provider"
-)
-
-// The body of a project doc is in internal/tracker/source.
-type (
-	ProjectSnapshot = source.ProjectSnapshot
-	Field           = source.Field
+	"github.com/oversire/cli/internal/code"
 )
 
 // PRs is the body of a prs doc. Ended holds the pull requests that merged or closed in the last 24 hours.
 type PRs struct {
-	PRs   []provider.ChangeRequest `json:"prs"`
-	Ended []provider.ChangeRequest `json:"ended,omitempty"`
+	PRs   []code.ChangeRequest `json:"prs"`
+	Ended []code.ChangeRequest `json:"ended,omitempty"`
 }
 
 // encode gives the body of a doc: sorted keys, dates in UTC cut to milliseconds. An equal value gives equal bytes.

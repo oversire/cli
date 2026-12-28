@@ -4,14 +4,13 @@ import (
 	"cmp"
 	"time"
 
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // Activity is the port of the feed lines of ProjectStore.absorb. items holds also the removed items of ds.
 // at is the FetchedAt of the read: with another time the app cannot mark its own change as read.
 // away (a long time since the last read) gives one line for the project.
-func Activity(p provider.Project, items []provider.Item, ds []poll.ItemDiff, at time.Time, away bool) []provider.ActivityEntry {
+func Activity(p source.Project, items []source.Item, ds []source.ItemDiff, at time.Time, away bool) []source.ActivityEntry {
 	key := p.Ref.StoreKey()
 	if away {
 		moved := map[string]bool{}
@@ -23,15 +22,15 @@ func Activity(p provider.Project, items []provider.Item, ds []poll.ItemDiff, at 
 		if len(moved) == 0 {
 			return nil
 		}
-		e := provider.NewActivityEntry(key, "", provider.ItemChange{Kind: "away", Items: len(moved)}, "", p.URL, at)
+		e := source.NewActivityEntry(key, "", source.ItemChange{Kind: "away", Items: len(moved)}, "", p.URL, at)
 		e.Title = p.Title
-		return []provider.ActivityEntry{e}
+		return []source.ActivityEntry{e}
 	}
-	byID := map[string]provider.Item{}
+	byID := map[string]source.Item{}
 	for _, i := range items {
 		byID[i.ID] = i
 	}
-	var out []provider.ActivityEntry
+	var out []source.ActivityEntry
 	for _, d := range ds {
 		item := byID[d.ItemID]
 		var actor string
@@ -50,7 +49,7 @@ func Activity(p provider.Project, items []provider.Item, ds []poll.ItemDiff, at 
 		default:
 			actor = item.UpdatedBy
 		}
-		e := provider.NewActivityEntry(key, d.ItemID, d.Change, actor, cmp.Or(item.URL, p.URL), at)
+		e := source.NewActivityEntry(key, d.ItemID, d.Change, actor, cmp.Or(item.URL, p.URL), at)
 		e.ItemKey, e.Title = item.Key, item.Title
 		out = append(out, e)
 	}

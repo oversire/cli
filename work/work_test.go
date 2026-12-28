@@ -20,8 +20,8 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -144,14 +144,14 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	at("i1").CreatedAt, at("i1").UpdatedBy, at("i3").UpdatedBy = time.Time{}, "Ann", "Ann"
 
 	d := docs.New(docs.Config{DB: m, Now: clock})
-	for n, diff := range []poll.ItemDiff{
+	for n, diff := range []source.ItemDiff{
 		{ItemID: "i1", Change: provider.ItemChange{Kind: "closed"}},
 		{ItemID: "i2", Change: provider.ItemChange{Kind: "added"}},
 		{ItemID: "i3", Change: provider.ItemChange{Kind: "status", From: "Todo", To: "In Progress"}},
 	} {
-		must(d.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Index: index, Intake: intake,
+		must(d.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Index: index, Intake: intake,
 			FetchedAt: now.Add(time.Duration(n-2) * time.Minute), Me: wire.PersonRef{ID: "me", Name: "Me"}, HasPriority: true},
-			[]poll.ItemDiff{diff}))
+			[]source.ItemDiff{diff}))
 	}
 	read := now
 	must(fleet.NewCollection[wire.ReadMark](oplog, wire.CollectionReadMarks, device).Put("FAKE-1", wire.ReadMark{ID: "FAKE-1", ReadAt: &read}))

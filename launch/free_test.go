@@ -12,8 +12,7 @@ import (
 
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -212,7 +211,7 @@ func TestFreeSessionBuiltin(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := projects[0]
-	if err := r.docs.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, Intake: []provider.IntakeItem{}}, nil); err != nil {
+	if err := r.docs.PutProject(t.Context(), source.TrackerRead{Summary: app, FetchedAt: now, Intake: []provider.IntakeItem{}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	r.edit(settings.Projects, func(v map[string]any) {
@@ -258,11 +257,11 @@ func TestSessionOptions(t *testing.T) {
 func TestInCheckout(t *testing.T) {
 	r := newRig(t)
 	r.runtimeSettings()
-	if _, err := r.desk.InCheckout(t.Context(), docs.ProjectSnapshot{TrackerRead: poll.TrackerRead{Summary: provider.Project{Identifier: "WEB"}}}, "A basket"); err == nil ||
+	if _, err := r.desk.InCheckout(t.Context(), source.ProjectSnapshot{TrackerRead: source.TrackerRead{Summary: provider.Project{Identifier: "WEB"}}}, "A basket"); err == nil ||
 		err.Error() != "Set the folder of WEB in the project settings." {
 		t.Fatal(err)
 	}
-	start, err := r.desk.InCheckout(t.Context(), docs.ProjectSnapshot{TrackerRead: r.read}, "A basket")
+	start, err := r.desk.InCheckout(t.Context(), source.ProjectSnapshot{TrackerRead: r.read}, "A basket")
 	if err != nil {
 		t.Fatal(err)
 	}

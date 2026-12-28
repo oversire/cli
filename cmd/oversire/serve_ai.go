@@ -258,7 +258,7 @@ func (d jobsServe) watched(repo string, run checks.CIRun) bool {
 		}
 		if item, ok := session.ItemOf(s); ok {
 			busy[item] = true
-			links.Worktrees = append(links.Worktrees, poll.Worktree{Branch: s.Branch, Item: item})
+			links.Worktrees = append(links.Worktrees, code.Worktree{Branch: s.Branch, Item: item})
 		}
 	}
 	if list, ok := d.feed.Changes(repo); ok {

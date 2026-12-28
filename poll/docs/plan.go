@@ -5,9 +5,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
 )
 
 // homeID is the id of the catalog doc.
@@ -16,7 +17,7 @@ const homeID = "home"
 // Catalog holds the fields of the catalog doc that the plan needs.
 type Catalog struct {
 	Projects []struct {
-		Summary provider.Project `json:"summary"`
+		Summary source.Project `json:"summary"`
 	} `json:"projects"`
 	Repos struct {
 		User   string `json:"user"` // the login of the user on the code host
@@ -49,12 +50,12 @@ func (b *Book) TrackedRepos(s settings.Settings) []string {
 }
 
 // PlanOf gives what the poller reads. hooked tells if the cloud reports the changes of a repo.
-func PlanOf(s settings.Settings, c Catalog, w []poll.Worktree, hooked func(repo string) bool) poll.Plan {
+func PlanOf(s settings.Settings, c Catalog, w []code.Worktree, hooked func(repo string) bool) poll.Plan {
 	p := poll.Plan{
 		TrackerEvery: time.Duration(min(30, max(2, s.Projects.PollMinutes))) * time.Minute,
 		ItemLimit:    s.Projects.ItemsPerProject,
 		RunLimit:     s.CI.RunsPerRepo,
-		Links:        poll.Links{Rules: s.Linking, Worktrees: w},
+		Links:        code.Links{Rules: s.Linking, Worktrees: w},
 	}
 	add := func(repo string) {
 		if !slices.ContainsFunc(p.Repos, func(r poll.Repo) bool { return strings.EqualFold(r.Path, repo) }) {
@@ -74,7 +75,7 @@ func PlanOf(s settings.Settings, c Catalog, w []poll.Worktree, hooked func(repo 
 		}
 	}
 	for _, pr := range c.Projects {
-		p.Projects = append(p.Projects, poll.Project{Project: pr.Summary, Categories: poll.CategoriesOf(s.Project(pr.Summary.Identifier).Categories)})
+		p.Projects = append(p.Projects, poll.Project{Project: pr.Summary, Categories: source.CategoriesOf(s.Project(pr.Summary.Identifier).Categories)})
 		p.Links.Projects = append(p.Links.Projects, pr.Summary.Identifier)
 	}
 	return p

@@ -36,8 +36,8 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -254,11 +254,11 @@ func newRig(t *testing.T) *rig {
 	}
 	items[1].Labels, items[2].Labels, items[5].Labels = []string{"Agent"}, []string{"agent"}, []string{"agent"}
 	items[4].Assignees = []string{"bot"}
-	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: now, StatusOptions: options, Items: items,
+	must(d.PutProject(t.Context(), source.TrackerRead{Summary: fake, FetchedAt: now, StatusOptions: options, Items: items,
 		Epics: []provider.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}}}, nil))
 	child := item("APP-2", "todo", "e2", "2", "")
 	child.ParentID = "app-1"
-	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
+	must(d.PutProject(t.Context(), source.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
 		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
 	oplog := fleettest.Records(t, r.dir, webserver.RecordShapes(), clock)

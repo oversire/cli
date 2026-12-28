@@ -23,8 +23,8 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
+	trackersource "github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -263,7 +263,7 @@ func (r *rig) poll() {
 	r.must(err)
 	epics, err := r.src.Epics(ctx, r.p)
 	r.must(err)
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index,
+	r.must(r.docs.PutProject(ctx, trackersource.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index,
 		Epics: epics, FetchedAt: r.now}, nil))
 	r.board.Changed()
 }

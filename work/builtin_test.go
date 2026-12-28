@@ -106,7 +106,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	for _, p := range projects {
 		plan.Projects, refs = append(plan.Projects, poll.Project{Project: p}), append(refs, p.Ref)
 	}
-	cursors := poll.OpenCursors(ctx, db)
+	cursors := vendorbook.OpenCursors(ctx, db)
 	poller := poll.New(poll.Config{Registry: registry, Accounts: accounts.List, Desk: desk, Plan: func() poll.Plan { return plan },
 		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
 	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {

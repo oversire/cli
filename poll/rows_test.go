@@ -6,9 +6,10 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func same[T comparable](t *testing.T, name string, got []T, want ...T) {
@@ -20,7 +21,7 @@ func same[T comparable](t *testing.T, name string, got []T, want ...T) {
 
 func TestCursors(t *testing.T) {
 	_, db := eventstest.OpenCore(t, nil)
-	open := func() *poll.Cursors { return poll.OpenCursors(t.Context(), db) }
+	open := func() *vendors.Cursors { return vendors.OpenCursors(t.Context(), db) }
 	c := open()
 	for _, k := range []string{"github/a/b", "bigtimer/x"} {
 		if err := c.Set(t.Context(), k, "7"); err != nil {
@@ -39,34 +40,34 @@ func TestCursors(t *testing.T) {
 }
 
 func TestLinks(t *testing.T) {
-	all := poll.LinkRules{}
+	all := settings.LinkRules{}
 	if err := json.Unmarshal([]byte(`{}`), &all); err != nil {
 		t.Fatal(err)
 	}
-	run := wire.CIRun{HeadSha: "abc", HeadBranch: "oversire-3-x", DisplayTitle: "OVERSIRE-6 title"}
-	worktrees := []poll.Worktree{{Head: "abc", Item: "oversire-1"}, {Branch: "oversire-3-x", Item: "OVERSIRE-2"}}
-	open := map[string][]provider.ChangeRequest{"o/r": {{HeadRefName: "oversire-3-x", Title: "no key", Body: "for OVERSIRE-4"}}}
-	links := func(off func(*poll.LinkRules)) poll.Links {
+	run := checks.CIRun{HeadSha: "abc", HeadBranch: "oversire-3-x", DisplayTitle: "OVERSIRE-6 title"}
+	worktrees := []code.Worktree{{Head: "abc", Item: "oversire-1"}, {Branch: "oversire-3-x", Item: "OVERSIRE-2"}}
+	open := map[string][]code.ChangeRequest{"o/r": {{HeadRefName: "oversire-3-x", Title: "no key", Body: "for OVERSIRE-4"}}}
+	links := func(off func(*settings.LinkRules)) code.Links {
 		rules := all
 		off(&rules)
-		return poll.Links{Rules: rules, Worktrees: worktrees, Changes: open, Projects: []string{"OVERSIRE"}}
+		return code.Links{Rules: rules, Worktrees: worktrees, Changes: open, Projects: []string{"OVERSIRE"}}
 	}
 	var got []string
-	for _, off := range []func(*poll.LinkRules){
-		func(*poll.LinkRules) {},
-		func(r *poll.LinkRules) { r.Head = false },
-		func(r *poll.LinkRules) { r.Head, r.Branch = false, false },
-		func(r *poll.LinkRules) { r.Head, r.Branch, r.Prefix = false, false, false },
-		func(r *poll.LinkRules) { r.Head, r.Branch, r.Prefix, r.PR = false, false, false, false },
-		func(r *poll.LinkRules) { *r = poll.LinkRules{} },
+	for _, off := range []func(*settings.LinkRules){
+		func(*settings.LinkRules) {},
+		func(r *settings.LinkRules) { r.Head = false },
+		func(r *settings.LinkRules) { r.Head, r.Branch = false, false },
+		func(r *settings.LinkRules) { r.Head, r.Branch, r.Prefix = false, false, false },
+		func(r *settings.LinkRules) { r.Head, r.Branch, r.Prefix, r.PR = false, false, false, false },
+		func(r *settings.LinkRules) { *r = settings.LinkRules{} },
 	} {
 		got = append(got, links(off).OfRun("o/r", run.Linked()))
 	}
 	same(t, "run", got, "OVERSIRE-1", "OVERSIRE-2", "OVERSIRE-3", "OVERSIRE-4", "OVERSIRE-6", "")
-	l := links(func(*poll.LinkRules) {})
+	l := links(func(*settings.LinkRules) {})
 	same(t, "change", []string{
-		l.OfChange("o/r", provider.ChangeRequest{HeadRefName: "oversire-3-x"}),
-		l.OfChange("o/r", provider.ChangeRequest{HeadRefName: "oversire-7/y", Title: "OVERSIRE-8"}),
-		l.OfChange("o/r", provider.ChangeRequest{HeadRefName: "x", Title: "UTF-8", Body: "OVERSIRE-9"}),
+		l.OfChange("o/r", code.ChangeRequest{HeadRefName: "oversire-3-x"}),
+		l.OfChange("o/r", code.ChangeRequest{HeadRefName: "oversire-7/y", Title: "OVERSIRE-8"}),
+		l.OfChange("o/r", code.ChangeRequest{HeadRefName: "x", Title: "UTF-8", Body: "OVERSIRE-9"}),
 	}, "OVERSIRE-2", "OVERSIRE-7", "OVERSIRE-9")
 }

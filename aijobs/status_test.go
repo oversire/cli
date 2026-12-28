@@ -22,8 +22,8 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -73,7 +73,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 		return provider.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
 	}
 	ref := wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ws"}, ID: "p1"}
-	if err := feed.PutProject(context.Background(), poll.TrackerRead{
+	if err := feed.PutProject(context.Background(), source.TrackerRead{
 		Summary:       provider.Project{Ref: ref, Identifier: "A", Title: "A"},
 		StatusOptions: []provider.StatusOption{{ID: "doing", Name: "In Progress", Group: "started"}, {ID: "done", Name: "Done", Group: "completed"}},
 		Items:         []provider.Item{item("i1", "A-1", "doing"), item("i2", "A-2", "done")},

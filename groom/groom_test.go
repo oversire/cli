@@ -26,7 +26,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -264,7 +264,7 @@ func (r *rig) publish() {
 	intake, err := r.f.Intake(ctx, r.p.Ref)
 	r.must(err)
 	r.reads++
-	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: r.p, StatusOptions: r.statuses, Items: items,
+	r.must(r.docs.PutProject(ctx, source.TrackerRead{Summary: r.p, StatusOptions: r.statuses, Items: items,
 		Intake: append([]provider.IntakeItem{}, intake...), FetchedAt: r.now.Add(time.Duration(r.reads) * time.Millisecond)}, nil))
 	r.board.Changed()
 }
@@ -702,7 +702,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(err)
 	waiting, err := b.(provider.IntakeTriager).Intake(ctx, p.Ref)
 	r.must(err)
-	r.must(book.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
+	r.must(book.PutProject(ctx, source.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
 	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
 		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))

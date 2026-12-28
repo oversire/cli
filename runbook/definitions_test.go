@@ -34,7 +34,7 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -626,7 +626,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	d := docs.New(docs.Config{DB: m, Now: home.c.Now})
 	project := provider.Project{Identifier: "FAKE", Title: "Fake project",
 		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
-	read := poll.TrackerRead{Summary: project, FetchedAt: t0}
+	read := source.TrackerRead{Summary: project, FetchedAt: t0}
 	for _, n := range []string{"1", "2", "3", "4"} {
 		read.Items = append(read.Items, provider.Item{ID: "i" + n, Key: "FAKE-" + n, Title: "Fix door " + n, URL: "https://x/FAKE-" + n})
 	}

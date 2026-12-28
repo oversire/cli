@@ -41,7 +41,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -145,7 +144,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	statuses, err := f.Statuses(ctx, projects[0].Ref)
 	must(err)
 	// The jobs act only on a project that was read after they started.
-	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []source.IntakeItem{},
+	must(book.PutProject(ctx, source.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []source.IntakeItem{},
 		FetchedAt: time.Now().Add(time.Minute)}, nil))
 	for section, change := range map[settings.Section]func(map[string]any){
 		settings.Projects: func(v map[string]any) {

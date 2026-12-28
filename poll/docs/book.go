@@ -15,10 +15,11 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -164,19 +165,19 @@ func each[T any](b *Book, kind, prefix string, f func(id string, body T)) error 
 }
 
 // Project joins the project doc with its item docs.
-func (b *Book) Project(p wire.ProjectRef) (poll.TrackerRead, bool) {
+func (b *Book) Project(p session.ProjectRef) (source.TrackerRead, bool) {
 	s, ok := b.Snapshot(p.StoreKey())
 	return s.TrackerRead, ok
 }
 
 // Snapshot gives the loaded project of a store key, with its items.
-func (b *Book) Snapshot(key string) (ProjectSnapshot, bool) {
-	var s ProjectSnapshot
+func (b *Book) Snapshot(key string) (source.ProjectSnapshot, bool) {
+	var s source.ProjectSnapshot
 	if !b.Read(kindProject, key, &s) {
 		return s, false
 	}
-	s.Items = []provider.Item{}
-	if err := each(b, kindItem, key+"/", func(_ string, i provider.Item) { s.Items = append(s.Items, i) }); err != nil {
+	s.Items = []source.Item{}
+	if err := each(b, kindItem, key+"/", func(_ string, i source.Item) { s.Items = append(s.Items, i) }); err != nil {
 		b.c.Log.Warn("docs: items", "project", key, "err", err)
 		return s, false
 	}
@@ -184,14 +185,14 @@ func (b *Book) Snapshot(key string) (ProjectSnapshot, bool) {
 }
 
 // ProjectRefs gives the refs of the loaded projects, sorted by identifier.
-func (b *Book) ProjectRefs() ([]wire.ProjectRef, error) {
-	refs, err := keep(b, kindProject, "", func() ([]wire.ProjectRef, error) {
-		var heads []provider.Project
-		err := each(b, kindProject, "", func(_ string, s ProjectSnapshot) { heads = append(heads, s.Summary) })
-		slices.SortFunc(heads, func(x, y provider.Project) int {
+func (b *Book) ProjectRefs() ([]session.ProjectRef, error) {
+	refs, err := keep(b, kindProject, "", func() ([]session.ProjectRef, error) {
+		var heads []source.Project
+		err := each(b, kindProject, "", func(_ string, s source.ProjectSnapshot) { heads = append(heads, s.Summary) })
+		slices.SortFunc(heads, func(x, y source.Project) int {
 			return cmp.Or(strings.Compare(x.Identifier, y.Identifier), strings.Compare(x.Ref.StoreKey(), y.Ref.StoreKey()))
 		})
-		out := make([]wire.ProjectRef, len(heads))
+		out := make([]session.ProjectRef, len(heads))
 		for n, h := range heads {
 			out[n] = h.Ref
 		}
@@ -201,25 +202,25 @@ func (b *Book) ProjectRefs() ([]wire.ProjectRef, error) {
 }
 
 // Activity gives the activity docs whose id starts with prefix and that are not older than since, newest first.
-func (b *Book) Activity(prefix string, since time.Time) ([]provider.ActivityEntry, error) {
-	all, err := keep(b, kindActivity, prefix, func() (out []provider.ActivityEntry, err error) {
-		err = each(b, kindActivity, prefix, func(_ string, e provider.ActivityEntry) { out = append(out, e) })
-		slices.SortStableFunc(out, func(x, y provider.ActivityEntry) int { return y.At.Compare(x.At) })
+func (b *Book) Activity(prefix string, since time.Time) ([]source.ActivityEntry, error) {
+	all, err := keep(b, kindActivity, prefix, func() (out []source.ActivityEntry, err error) {
+		err = each(b, kindActivity, prefix, func(_ string, e source.ActivityEntry) { out = append(out, e) })
+		slices.SortStableFunc(out, func(x, y source.ActivityEntry) int { return y.At.Compare(x.At) })
 		return out, err
 	})
-	n := slices.IndexFunc(all, func(e provider.ActivityEntry) bool { return e.At.Before(since) })
+	n := slices.IndexFunc(all, func(e source.ActivityEntry) bool { return e.At.Before(since) })
 	if n < 0 {
 		n = len(all)
 	}
 	return slices.Clone(all[:n]), err
 }
 
-func (b *Book) Runs(repo string) ([]wire.CIRun, bool) {
-	d, ok := keepDoc[wire.CIRunsDoc](b, ci.RunsKind, repo)
+func (b *Book) Runs(repo string) ([]checks.CIRun, bool) {
+	d, ok := keepDoc[checks.CIRunsDoc](b, ci.RunsKind, repo)
 	return slices.Clone(d.Runs), ok
 }
 
-func (b *Book) Changes(repo string) ([]provider.ChangeRequest, bool) {
+func (b *Book) Changes(repo string) ([]code.ChangeRequest, bool) {
 	d, ok := keepDoc[PRs](b, ci.PRsKind, repo)
 	return slices.Clone(d.PRs), ok
 }
@@ -386,7 +387,7 @@ func (b *Book) Write(ctx context.Context, docs []ci.Doc) error {
 
 // PutProject writes the item and the activity docs, then the tombstones and the project doc.
 // It writes the project doc also with no change: FetchedAt is new.
-func (b *Book) PutProject(ctx context.Context, r poll.TrackerRead, changes []poll.ItemDiff) error {
+func (b *Book) PutProject(ctx context.Context, r source.TrackerRead, changes []source.ItemDiff) error {
 	key := r.Summary.Ref.StoreKey()
 	old, had := b.Snapshot(key)
 
@@ -424,15 +425,15 @@ func (b *Book) PutProject(ctx context.Context, r poll.TrackerRead, changes []pol
 		}
 	}
 
-	s := ProjectSnapshot{TrackerRead: r, Me: r.Me.Name, MeID: r.Me.ID}
+	s := source.ProjectSnapshot{TrackerRead: r, Me: r.Me.Name, MeID: r.Me.ID}
 	if s.Me == "" {
 		s.Me, s.MeID = old.Me, old.MeID
 	}
-	s.Items, s.StatusOptions = []provider.Item{}, list(r.StatusOptions)
-	s.Fields = []Field{{ID: "state", Name: "Status", Options: s.StatusOptions}}
+	s.Items, s.StatusOptions = []source.Item{}, list(r.StatusOptions)
+	s.Fields = []source.Field{{ID: "state", Name: "Status", Options: s.StatusOptions}}
 	if r.HasPriority {
-		options := slices.DeleteFunc(slices.Clone(provider.Priorities), func(o provider.StatusOption) bool { return o.ID == "none" })
-		s.Fields = append(s.Fields, Field{ID: "priority", Name: "Priority", Options: options})
+		options := slices.DeleteFunc(slices.Clone(source.Priorities), func(o source.StatusOption) bool { return o.ID == "none" })
+		s.Fields = append(s.Fields, source.Field{ID: "priority", Name: "Priority", Options: options})
 	}
 	last.add(kindProject, key, s)
 	if err := errors.Join(w.err, last.err); err != nil {
@@ -441,9 +442,9 @@ func (b *Book) PutProject(ctx context.Context, r poll.TrackerRead, changes []pol
 	return b.put(ctx, append(w.docs, last.docs...), func(p poll.Plan) bool { return hasProject(p, key) })
 }
 
-func (b *Book) PutRuns(ctx context.Context, repo string, runs []wire.CIRun) error {
+func (b *Book) PutRuns(ctx context.Context, repo string, runs []checks.CIRun) error {
 	var w batch
-	w.add(ci.RunsKind, repo, wire.CIRunsDoc{Runs: list(runs)})
+	w.add(ci.RunsKind, repo, checks.CIRunsDoc{Runs: list(runs)})
 	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
 }
 
@@ -455,7 +456,7 @@ func (b *Book) PutCatalog(ctx context.Context, body json.RawMessage) error {
 }
 
 // PutChanges adds ended to the list of the doc and drops the entries older than 24 hours.
-func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provider.ChangeRequest) error {
+func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []code.ChangeRequest) error {
 	var old PRs
 	b.Read(ci.PRsKind, repo, &old)
 	now := b.c.Now()
@@ -463,7 +464,7 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provid
 	for _, c := range open {
 		seen[c.Number] = true
 	}
-	var kept []provider.ChangeRequest
+	var kept []code.ChangeRequest
 	for _, c := range append(slices.Clone(ended), old.Ended...) {
 		// The last update of an ended pull request is its end.
 		at, err := time.Parse(time.RFC3339, c.UpdatedAt)
@@ -473,14 +474,14 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provid
 		seen[c.Number] = true
 		kept = append(kept, c)
 	}
-	slices.SortStableFunc(kept, func(x, y provider.ChangeRequest) int { return strings.Compare(y.UpdatedAt, x.UpdatedAt) })
+	slices.SortStableFunc(kept, func(x, y code.ChangeRequest) int { return strings.Compare(y.UpdatedAt, x.UpdatedAt) })
 	var w batch
 	w.add(ci.PRsKind, repo, PRs{PRs: list(open), Ended: kept[:min(len(kept), endedCap)]})
 	return b.write(ctx, w, func(p poll.Plan) bool { return hasRepo(p, repo) })
 }
 
 // Polled keeps the time and the budget of a repo. The CI keepers make the checks.state doc from them.
-func (b *Book) Polled(repo string, at time.Time, budget *wire.CIBudget) {
+func (b *Book) Polled(repo string, at time.Time, budget *checks.CIBudget) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.polled[repo] = ci.Poll{At: at, Budget: budget}
