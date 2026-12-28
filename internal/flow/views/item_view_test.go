@@ -193,10 +193,10 @@ func TestItemDraft(t *testing.T) {
 func TestItemImages(t *testing.T) {
 	assets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/pic-2" {
-			io.WriteString(w, `<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`)
+			_, _ = io.WriteString(w, `<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>`) // the test fails on a cut body
 			return
 		}
-		io.WriteString(w, png)
+		_, _ = io.WriteString(w, png) // the test fails on a cut body
 	}))
 	defer assets.Close()
 	r := newRig(t, func(f *adaptertest.FakeTracker) vendorbook.Adapter { return pictured{f, assets.URL} })
