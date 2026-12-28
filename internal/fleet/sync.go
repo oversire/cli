@@ -37,6 +37,8 @@ const (
 // Syncer keeps the roster the same on all members: it pulls GET /v1/group from each member, and pokes them after a local change.
 type Syncer struct {
 	Rows Rows // device.revoked; nil writes no rows
+	// Unsent tells why the home cannot move to another machine now: changes wait for their tracker. "": it can.
+	Unsent func() string
 
 	store    *Roster
 	peers    peerClient
@@ -540,11 +542,17 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (HomeMove, e
 // MoveHome sets the home. Only the home sets the home: another machine gets a *fleet.HomeRefusal. Before the home
 // moves to another member, that member copies the stores of the old home (orderTakeHome). A member that does not
 // answer stops the move with a *fleet.CopyError. The move writes the group.home_changed row. A move to the current
-// home copies nothing and writes no row.
+// home copies nothing and writes no row. While Unsent gives a reason, the home does not move.
 func (s *Syncer) MoveHome(ctx context.Context, machine string, who event.Actor) (HomeMove, error) {
 	if !s.Home() {
 		_, home := s.store.Info()
 		return HomeMove{}, &HomeRefusal{Text: "Only " + home + " can change the home.", Home: home}
+	}
+	_, before := s.store.Info()
+	if s.Unsent != nil && machine != before {
+		if why := s.Unsent(); why != "" {
+			return HomeMove{}, &HomeRefusal{Text: why, Home: before}
+		}
 	}
 	var out HomeMove
 	if _, other := s.member(machine); other {
@@ -556,7 +564,6 @@ func (s *Syncer) MoveHome(ctx context.Context, machine string, who event.Actor) 
 			return HomeMove{}, &CopyError{Err: err}
 		}
 	}
-	_, before := s.store.Info()
 	err := s.store.SetHome(machine)
 	if err == nil && before != machine {
 		s.homeMoved(ctx, who, before, machine, out.Records)

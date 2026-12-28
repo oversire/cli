@@ -53,6 +53,9 @@ func TestBackupCommand(t *testing.T) {
 		}
 	}
 	pin("before")
+	if err := dbs.core.Docs("tracker.unsent").Put(t.Context(), "1", map[string]string{"id": "1"}); err != nil {
+		t.Fatal(err)
+	}
 	backups := openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now, o.Log)
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: o.Log})
 	acts.Add(webserver.SettingsActions(book)...)
@@ -121,5 +124,9 @@ func TestBackupCommand(t *testing.T) {
 	defer func() { _ = restored.close() }()
 	if all, err := pins(restored.core).All(); err != nil || len(all) != 1 || all["before"] == nil {
 		t.Errorf("pins %v %v", all, err)
+	}
+	// An old change can overwrite newer data at its tracker.
+	if all, err := restored.core.Docs("tracker.unsent").All(t.Context()); err != nil || len(all) != 0 {
+		t.Errorf("unsent changes %v %v", all, err)
 	}
 }
