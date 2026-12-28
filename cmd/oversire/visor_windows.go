@@ -22,7 +22,7 @@ func visorCLI([]string) error { return errNoVisor }
 
 type localSessions struct{}
 
-func (c *cli) openSessions(context.Context, config.Config, string, *reports) (*localSessions, error) {
+func (dm *daemon) openSessions(context.Context, config.Config, string, *reports) (*localSessions, error) {
 	return &localSessions{}, nil
 }
 

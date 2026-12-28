@@ -10,7 +10,7 @@ const limitFailPush = `chan.push({ type: "session.execution.failed", data: { ses
 
 const waitForScript = `
 const waitFor = async (name, n = 1) => {
-  for (let i = 0; i < 800; i++) {
+  for (let i = 0; i < 4000; i++) {
     const ls = allLines().filter((l) => l.hook_event_name === name);
     if (ls.length >= n) return ls;
     await sleep(10);

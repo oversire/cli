@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,7 +16,8 @@ import (
 // homeHints runs hub.Hints while this machine is the home and has a sign-in or a pairing. All can change while the
 // daemon runs.
 type homeHints struct {
-	c       *cli
+	creds   hubCredentials
+	log     *slog.Logger
 	account *vendors.Cloud // nil: only the pairing of the config
 	home    func() bool
 	got     func([]vendors.ProviderEvent)
@@ -83,7 +85,7 @@ func (h *homeHints) Run(ctx context.Context) error {
 			}
 			if signed {
 				want = "account " + url + " " + device
-			} else if cfg, _, err := h.c.paths.LoadConfig(); err == nil && cfg.Paired() {
+			} else if cfg, _, err := h.creds.paths.LoadConfig(); err == nil && cfg.Paired() {
 				want = cfg.Hub + " " + cfg.Device
 			}
 		}
@@ -92,7 +94,7 @@ func (h *homeHints) Run(ctx context.Context) error {
 			stop, running = func() {}, ""
 			ok := signed
 			if want != "" && !signed {
-				url, _, token, ok = (hubCredentials{h.c}).Load(ctx) // it reads the secret store
+				url, _, token, ok = h.creds.Load(ctx) // it reads the secret store
 			}
 			if ok {
 				stop, running = h.start(ctx, url, token, signed), want
@@ -113,7 +115,7 @@ func (h *homeHints) Run(ctx context.Context) error {
 // start runs the hints of one credential. stop returns after they end.
 func (h *homeHints) start(ctx context.Context, url, token string, signed bool) (stop func()) {
 	hints := hub.NewHints(hub.HintsConfig{Hub: url, Token: token, HTTP: http.DefaultClient, Now: time.Now,
-		Log: h.c.log, Got: h.got, Hooked: h.keep, Stored: h.stored})
+		Log: h.log, Got: h.got, Hooked: h.keep, Stored: h.stored})
 	h.mu.Lock()
 	h.hints, h.signed, h.repos = hints, signed, nil
 	h.mu.Unlock()
@@ -124,7 +126,7 @@ func (h *homeHints) start(ctx context.Context, url, token string, signed bool) (
 		// A sign-in that the app gave is not registered by this daemon.
 		wg.Go(func() {
 			if err := h.account.Register(ctx); err != nil && ctx.Err() == nil {
-				h.c.log.Warn("cloud: register", "err", err)
+				h.log.Warn("cloud: register", "err", err)
 			}
 		})
 	}

@@ -43,10 +43,11 @@ func TestServeOrder(t *testing.T) {
 	local := &localSessions{rt: visor.New(visor.Options{}, nil, nil, nil), log: c.log}
 	probe := agentwire.New(agentwire.Options{ClientName: "oversire", LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
 	runner := orders.NewRunner(orderRuntimes{reg}, orders.AllowFile{Path: c.paths.Allow()}, hub.OpenJournal(c.paths.Journal()), time.Now)
-	_, err := c.serveTasks(t.Context(), cfg, "", reg, data, func() string { return "off" }, runner, reps,
+	dm := c.newDaemon()
+	_, err := dm.serveTasks(t.Context(), cfg, "", reg, data, func() string { return "off" }, runner, reps,
 		fleet.NewLoop(c.newUpdater(), version, time.Now), probe, probe, local)
-	if c.atExit != nil {
-		defer c.atExit()
+	if dm.atExit != nil {
+		defer dm.atExit()
 	}
 	if err != nil {
 		t.Fatal(err)

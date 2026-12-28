@@ -139,7 +139,7 @@ func (c *cli) backupRestore(ctx context.Context, f *appFlags, name string) error
 	if err != nil {
 		return err
 	}
-	r, err := c.openBackup(data, cfg.Machine(), nil, nil, book.Now).Restore(ctx, name, data)
+	r, err := openBackup(data, cfg.Machine(), nil, nil, book.Now, c.log).Restore(ctx, name, data)
 	if err != nil {
 		return &exitError{1, err}
 	}
