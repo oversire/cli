@@ -215,7 +215,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Status` | `state: StatusKind`, children = the word |
 | `StatusGlyph` | `state`, `label` (needed when no word is near) |
 | `Kbd` | children |
-| `PageHead` | `title`, `answer?`, `actions?`, `crumb?: {to, label}[]` |
+| `PageHead` | `title`, `mark?` (below the title), `answer?`, `actions?`, `crumb?: {to, label}[]` |
 | `Loaded` | `of: Resource<T>`, `empty?: (data) => string \| undefined`, `children: (data) => VNode` |
 | `Dialog` | `title`, `onClose()`, `width?`, children. Native `<dialog>`, focus goes back to the opener |
 | `ask(o)` | `{title, body, yes, risk?}` gives `Promise<boolean>` |
@@ -231,7 +231,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 
 | Part | Props |
 | --- | --- |
-| `Section` | `title`, `count?`, `end?`, children |
+| `Section` | `title`, `mark?` (next to the title), `count?`, `end?`, children |
 | `Rows`, `Row` | `Rows: label`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)` |
 | `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
 | `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` also opens on a right click and on the menu key |

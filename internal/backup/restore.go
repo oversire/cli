@@ -44,7 +44,7 @@ func (b *Backup) Restore(ctx context.Context, name, data string) (Report, error)
 		return m.Report, err
 	}
 	next := db + ".restore"
-	if err := stage(ctx, next, filepath.Join(folder, name, dbName)); err != nil {
+	if err := b.stage(ctx, next, filepath.Join(folder, name, dbName)); err != nil {
 		return m.Report, err
 	}
 	if err := putFiles(b.o.Files, filepath.Join(folder, filesDir), m.Stored); err != nil {
@@ -96,8 +96,8 @@ func Unused(ctx context.Context, path string) error {
 	return nil
 }
 
-// stage makes path a copy of the database from, with a new event epoch.
-func stage(ctx context.Context, path, from string) (err error) {
+// stage makes path a copy of the database from, with a new event epoch and the change of Staged.
+func (b *Backup) stage(ctx context.Context, path, from string) (err error) {
 	for _, name := range []string{path, path + "-wal", path + "-shm"} {
 		if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -114,7 +114,10 @@ func stage(ctx context.Context, path, from string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	return event.NewEpoch(ctx, db)
+	if err := event.NewEpoch(ctx, db); err != nil || b.o.Staged == nil {
+		return err
+	}
+	return b.o.Staged(ctx, db)
 }
 
 // putFiles copies the files of the copy that the data folder does not have.

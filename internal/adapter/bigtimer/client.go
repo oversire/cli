@@ -159,7 +159,7 @@ func (c *client) statusError(req *http.Request, resp *http.Response) error {
 		}
 	}
 	code, text := p.Code, p.Detail
-	if code == "" {
+	if code == "" || status >= 500 { // vendors.NoAnswer reads the status
 		code = strconv.Itoa(status)
 	}
 	if text == "" {

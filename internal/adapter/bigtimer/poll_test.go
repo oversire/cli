@@ -150,7 +150,7 @@ func TestPoll(t *testing.T) {
 		t.Error("1200 changes:", len(page.Events), n, err)
 	}
 	s.fixed["GET /v1/changes"] = func(w http.ResponseWriter, _ *http.Request) { problem(w, 500, "boom", "Down.") }
-	if _, err := a.Poll(ctx, page.Cursor); vendors.Code(err) != "boom" {
+	if _, err := a.Poll(ctx, page.Cursor); vendors.Code(err) != "500" {
 		t.Error("a failed page:", err)
 	}
 }

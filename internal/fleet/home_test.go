@@ -80,6 +80,18 @@ func TestMoveHomeOnlyOnTheHome(t *testing.T) {
 	if g := b.group(t); g.Version != before.Version || !fleet.SameContent(g, before) || a.group(t).Home != "a" || taker.calls != 0 {
 		t.Fatalf("the roster changed: v%d to v%d, home a %s, taker %+v", before.Version, g.Version, a.group(t).Home, taker)
 	}
+
+	// While changes wait for their tracker, the home does not move to another machine.
+	const why = "1 change is not at the tracker yet."
+	a.syncer.Unsent = func() string { return why }
+	code, body = postHome(t, a, "b")
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e != (homeRefusal{Error: why, Home: "a"}) ||
+		a.group(t).Home != "a" || taker.calls != 0 {
+		t.Fatalf("a move with unsent changes: %d %s, taker %+v", code, body, taker)
+	}
+	if code, body = postHome(t, a, "a"); code != http.StatusOK {
+		t.Fatalf("a move to the home itself: %d %s", code, body)
+	}
 }
 
 func TestMoveHomeOrdersTheCopy(t *testing.T) {

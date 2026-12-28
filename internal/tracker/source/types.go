@@ -149,6 +149,8 @@ type Item struct {
 	// Only ItemRemover.DeletedItem sets these. UpdatedBy and Agent then tell who deleted the item.
 	DeletedAt time.Time `json:"deletedAt,omitzero"`
 	RestoreBy time.Time `json:"restoreBy,omitzero"`
+	// The name of the tracker, when it does not have a change of the item yet. Only the work board sets it.
+	Unsent string `json:"-"`
 }
 
 // Mine tells that me made the item or has it.

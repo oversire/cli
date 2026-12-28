@@ -284,6 +284,42 @@ type ItemRow struct {
 	Unread    bool   `json:"unread,omitempty"`
 	SubDone   int    `json:"subDone,omitempty"`
 	SubTotal  int    `json:"subTotal,omitempty"`
+	// The changes that the tracker does not have. Not set: it has them all.
+	Unsent *Unsent `json:"unsent,omitempty"`
+}
+
+// Go-only: Unsent tells which changes of an item its tracker does not have.
+//
+//contract:work
+type Unsent struct {
+	// The name of the tracker, for example Big Timer.
+	Tracker string `json:"tracker"`
+	// The changes that wait: each field and each comment is one. 0: there are only refused changes.
+	Count int `json:"count"`
+	// The fields that wait: status, priority, assignees, labels, title, body, parent, startDate, dueDate, estimate.
+	Fields   []string `json:"fields,omitempty"`
+	Comments int      `json:"comments,omitempty"`
+	// The time of the oldest change that waits.
+	Since   string `json:"since,omitempty"`
+	NextTry string `json:"nextTry,omitempty"`
+	// Why the last try failed.
+	Reason  string          `json:"reason,omitempty"`
+	Refused []RefusedChange `json:"refused,omitempty"`
+}
+
+// Go-only: RefusedChange is a change that the tracker refused after the command gave its answer. The item has the
+// value of the tracker again.
+//
+//contract:work
+type RefusedChange struct {
+	ID string `json:"id"`
+	// The change, for example: state to Done.
+	Text string `json:"text"`
+	// What the item has now, for example: The state is In Review again.
+	Now string `json:"now,omitempty"`
+	// The words of the tracker.
+	Reason string `json:"reason"`
+	At     string `json:"at"`
 }
 
 // The data of item.list.
@@ -344,6 +380,7 @@ type SubItemRow struct {
 	Status   string `json:"status,omitempty"`
 	StatusID string `json:"statusId,omitempty"`
 	Done     bool   `json:"done"`
+	Unsent   string `json:"unsent,omitempty"` // the name of the tracker, when it does not have a change of the item yet
 }
 
 // Go-only: LastComment is the newest comment of an item.
@@ -366,6 +403,8 @@ type ItemComment struct {
 	Edited bool   `json:"edited,omitempty"`
 	Body   string `json:"body"`
 	URL    string `json:"url"`
+	// The tracker does not have it yet. The id is that of the change.
+	Unsent bool `json:"unsent,omitempty"`
 }
 
 // Go-only: ItemAttachment is a file of an item. The URL is a signed link that ends after some time.

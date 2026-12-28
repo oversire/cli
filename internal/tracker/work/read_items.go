@@ -135,7 +135,8 @@ func (s Snap) SubRows(items []source.Item) []SubItemRow {
 	below, out := s.OpenBelow(), []SubItemRow{}
 	for _, k := range items {
 		o, _ := s.Option(k.StatusOptionID)
-		out = append(out, SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.Finished(k, below)})
+		out = append(out, SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.Finished(k, below),
+			Unsent: k.Unsent})
 	}
 	return out
 }
@@ -259,9 +260,19 @@ func (r *Reads) find(ctx context.Context, in itemRead) (list []*reading, missing
 
 // fetch reads what the trackers hold of the items. A tracker that lists details gets one call for all its items.
 // Each other tracker gets calls for each item: for at most eachMost items, and none that starts after eachStart.
+// A tracker that does not answer the writes gets only unsentWait.
 func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (relations error) {
 	start := r.b.o.Now()
 	user := vendors.WithUser(ctx)
+	short, cancel := context.WithTimeout(user, unsentWait)
+	defer cancel()
+	limit := func(x *reading) context.Context {
+		if r.b.o.Outbox.unanswered(x.it.Project.Summary.Ref.Account, start) {
+			return short
+		}
+		return user
+	}
+	related := ctx
 	batches := map[vendors.AccountID][]*reading{}
 	var each []*reading
 	var keys []string
@@ -274,6 +285,9 @@ func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (r
 			continue
 		}
 		x.tracker = t
+		if limit(x) == short {
+			related = short
+		}
 		if _, ok := t.(source.DetailLister); ok {
 			batches[account] = append(batches[account], x)
 		} else if len(each) < eachMost {
@@ -285,14 +299,14 @@ func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (r
 	}
 	var wg sync.WaitGroup
 	if full && len(keys) > 0 {
-		wg.Go(func() { relations = r.rel.Load(ctx, keys) })
+		wg.Go(func() { relations = r.rel.Load(related, keys) })
 	}
 	for _, items := range batches {
 		refs := make([]session.ItemRef, len(items))
 		for n, x := range items {
 			refs[n] = x.it.Ref()
 		}
-		details, err := items[0].tracker.(source.DetailLister).Details(user, refs)
+		details, err := items[0].tracker.(source.DetailLister).Details(limit(items[0]), refs)
 		for _, x := range items {
 			x.take(user, details[x.it.Item.Key], err, full, links)
 		}
@@ -305,7 +319,7 @@ func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (r
 		}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			x.load(user, full, links)
+			x.load(limit(x), full, links)
 		})
 	}
 	wg.Wait()
@@ -373,6 +387,7 @@ func (r *Reads) view(x *reading, p *pageData) any {
 	it, s := x.it, x.s
 	out := ItemView{ItemRow: s.Row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
 		CommentCount: it.Item.CommentCount, SubItems: s.SubRows(s.Children(it.Item.ID))}
+	out.Unsent = r.b.unsentOf(s, it.Item.ID)
 	// The list holds no current comment data, so the comments come from this read.
 	last := it.Item.LastComment
 	if x.silent {
@@ -383,6 +398,8 @@ func (r *Reads) view(x *reading, p *pageData) any {
 			last = &x.comments[len(x.comments)-1]
 		}
 	}
+	unsent := r.b.unsentComments(s, it.Item)
+	out.CommentCount += len(unsent)
 	if last != nil {
 		out.LastComment = &LastComment{ID: last.ID, Author: last.Author, CreatedAt: Stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
 	}
@@ -391,6 +408,11 @@ func (r *Reads) view(x *reading, p *pageData) any {
 	}
 	for _, c := range x.comments {
 		out.Comments = append(out.Comments, commentRow(c))
+	}
+	for _, c := range unsent {
+		row := commentRow(c)
+		row.Unsent = true
+		out.Comments = append(out.Comments, row)
 	}
 	r.full(x, p, &out)
 	if x.tracker != nil {
@@ -432,7 +454,9 @@ func (r *Reads) markdown(ctx context.Context, c app.Call) (app.Answer, error) {
 			links = "\n## Links\n- " + strings.Join(x.links, "\n- ") + "\n"
 		}
 		// The links always stay.
-		data["markdown"] = cutLines(x.s.markdown(x.it.Item, x.comments), cliLimit-len(links)) + links
+		comments := slices.Concat(x.comments, r.b.unsentComments(x.s, x.it.Item))
+		unsent := r.b.unsentText(x.s, x.it.Item.ID)
+		data["markdown"] = cutLines(x.s.markdown(x.it.Item, comments), cliLimit-len(links)-len(unsent)) + links + unsent
 		return data
 	})
 }
@@ -684,7 +708,9 @@ func (r *Reads) page(ctx context.Context, projects []Snap, in itemQuery, f itemF
 				continue
 			}
 			if out.Total++; out.Total > in.Offset && len(out.Items) < limit {
-				out.Items = append(out.Items, extra.row(s, i, below))
+				row := extra.row(s, i, below)
+				row.Unsent = r.b.unsentOf(s, i.ID)
+				out.Items = append(out.Items, row)
 			}
 		}
 	}

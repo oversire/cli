@@ -4,13 +4,14 @@ import { Link } from './Link'
 
 type Props = {
   title: string
+  mark?: ComponentChildren // below the title, of the title itself
   answer?: ComponentChildren // the one line that answers the question of the page
   actions?: ComponentChildren
   crumb?: { to: string; label: string }[]
 }
 
 // Each view draws this on the first paint, also while it loads: the shell moves the focus to the h1.
-export function PageHead({ title, answer, actions, crumb }: Props) {
+export function PageHead({ title, mark, answer, actions, crumb }: Props) {
   useLayoutEffect(() => {
     document.title = `${title} · OverSire`
   }, [title])
@@ -28,6 +29,7 @@ export function PageHead({ title, answer, actions, crumb }: Props) {
       <div class="hd">
         <div class="grow">
           <h1 tabIndex={-1}>{title}</h1>
+          {mark}
           {answer && <p>{answer}</p>}
         </div>
         {actions && <div class="acts">{actions}</div>}

@@ -2423,6 +2423,31 @@
       }
     },
     {
+      "kind": "item.change_refused",
+      "domain": "tracker",
+      "actorTypes": [
+        "provider"
+      ],
+      "private": false,
+      "summary": "the change that the tracker refused, and why",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "change": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "change",
+          "reason"
+        ]
+      }
+    },
+    {
       "kind": "item.updated",
       "domain": "tracker",
       "actorTypes": [

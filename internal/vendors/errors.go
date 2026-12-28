@@ -87,6 +87,16 @@ func Decoding(what string) error {
 	return &Error{Kind: ErrDecoding, Message: ErrDecoding.Error() + ": " + what}
 }
 
+// NoAnswer tells that a vendor did not answer a call: a failed connection, a rate limit, a time limit or a status of
+// 500 or more. Each other error is a refusal. A canceled call is neither.
+func NoAnswer(err error) bool {
+	if errors.Is(err, ErrTransport) || errors.Is(err, ErrRateLimited) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	status, _ := strconv.Atoi(Code(err))
+	return status >= 500
+}
+
 // Code gives "" when err has no code.
 func Code(err error) string {
 	var e *Error

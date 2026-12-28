@@ -518,6 +518,7 @@ func (dm *daemon) serveTasks(ctx context.Context, cfg config.Config, hubToken st
 	}
 	jobs = append(jobs, dm.job("flow", "pace gate", p.paceGate.Run), dm.job("flow", "pace wake", p.paceWake.Run),
 		dm.job("tracker", "relations", p.relations.Run),
+		dm.job("tracker", "unsent changes", p.board.SendUnsent),
 		dm.job("vendors", "webhooks", func(ctx context.Context) error { p.webhooks.Run(ctx); return nil }))
 	if p.logins != nil {
 		jobs = append(jobs, dm.job("agent", "account logins", func(ctx context.Context) error { return p.logins.Run(ctx, p.accBook) }))

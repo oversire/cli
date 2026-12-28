@@ -53,7 +53,13 @@ func (dm *daemon) buildWork(ctx context.Context, p *parts) error {
 	var relations *work.Relations
 	var binder *binding.Binder
 	var reads []webserver.Action
+	outbox, err := work.OpenOutbox(ctx, dbs.core)
+	if err != nil {
+		return err
+	}
+	p.syncer.Unsent = outbox.Waiting
 	p.board, relations, binder, reads = openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: dm.log, Base: ctx,
+		Outbox: outbox, Notify: func() { p.pageSignals.Changed(webserver.SignalFeed) },
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
 			return p.poller.Refresh(ctx, r)

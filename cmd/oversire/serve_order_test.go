@@ -87,7 +87,7 @@ func TestServeOrder(t *testing.T) {
 			"ci watches", "cloud hints", "data files", "event hints", "event outbox", "event retie", "findings", "git watch",
 			"group sync", "hook ingest", "icons", "keep going", "keeper", "notices", "orca watcher",
 			"pace book", "pace gate", "pace wake", "poll handover", "problems", "push hooks", "questions", "queue",
-			"relations", "reviews", "runbooks", "server", "session book", "spool drain", "store prune", "verify attest",
+			"relations", "reviews", "runbooks", "server", "session book", "spool drain", "store prune", "unsent changes", "verify attest",
 			"verify broker", "verify outbox", "verify wrappers", "web base", "webhooks", "workers"}},
 	} {
 		if !slices.Equal(list.got, list.want) {

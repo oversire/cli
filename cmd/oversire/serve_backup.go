@@ -15,6 +15,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // openBackup makes the backup of the data folder. db and hasItems are nil for a restore.
@@ -26,6 +27,7 @@ func openBackup(data, machine string, db *corestore.DB, hasItems func(context.Co
 		Folder:   func() string { return book().Backup.Folder },
 		KeepDays: func() int { return book().Backup.KeepDays },
 		Read:     tracker.ReadCopy, Now: time.Now,
+		Staged: work.DropUnsent, // an old change can overwrite newer data at its tracker
 		Schema: func(ctx context.Context) (map[string]int, error) { return programSchema(ctx, log) },
 	})
 }

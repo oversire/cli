@@ -124,7 +124,7 @@ func TestErrors(t *testing.T) {
 		{"redirect", projects, adaptertest.Answer{Status: 301, Header: http.Header{"Location": {"https://new.example/v1/projects"}}},
 			vendors.ErrVendor, "301", "Big Timer moved to https://new.example. Set it as the server."},
 		{"other", projects, adaptertest.Answer{Status: 500, Body: `{"code":"boom","detail":"Bad ` + token + strings.Repeat("x", 300) + `"}`},
-			vendors.ErrVendor, "boom", "Bad ***" + strings.Repeat("x", 153)},
+			vendors.ErrVendor, "500", "Bad ***" + strings.Repeat("x", 153)},
 		{"not a problem", projects, adaptertest.Answer{Status: 418, Body: "<html>" + token}, vendors.ErrVendor, "418", "I'm a teapot"},
 		{"wrong body", projects, adaptertest.Answer{Body: "<html>"}, vendors.ErrDecoding, "", ""},
 

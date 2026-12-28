@@ -701,6 +701,9 @@ func (x *Batches) note(res *batchResult, call batchCall, args map[string]any, a 
 	key, _ := data["key"].(string)
 	given, _ := args["key"].(string)
 	res.Key = cmp.Or(key, strings.ToUpper(given))
+	if strings.HasPrefix(a.Summary, "Saved. ") { // the tracker does not have the change yet
+		res.Note = a.Summary
+	}
 	switch call.Action {
 	case "epic.create":
 		res.Epic, _ = data["id"].(string)

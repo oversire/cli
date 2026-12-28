@@ -63,6 +63,10 @@ type Options struct {
 	Base context.Context //nolint:containedctx // the context of the process: each user of the board takes it from here
 	Now  func() time.Time
 	Log  *slog.Logger
+	// Outbox keeps the changes that a linked tracker does not have. Nil: a write waits for its tracker.
+	Outbox *Outbox
+	// Notify tells the open pages to read again. Nil: none.
+	Notify func()
 }
 
 // Options gives the parts of the board, with the defaults set.
@@ -88,6 +92,7 @@ type Board struct {
 	numbers map[string]map[string]int         // intake numbers by store key, then by work item id: a number never changes
 	unread  map[string][]unread               // by store key, the writes that the docs do not have yet
 	flights map[string]*flight                // by the once of Finish
+	lists   map[string]any                    // the last labels and members that a linked tracker gave
 
 	asking sync.Mutex // one read at a time of a linked item that a call asks for
 }
@@ -104,7 +109,7 @@ func NewBoard(o Options) *Board {
 		o.Base = context.Background()
 	}
 	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]source.ProjectSnapshot{}, numbers: map[string]map[string]int{},
-		unread: map[string][]unread{}, flights: map[string]*flight{}}
+		unread: map[string][]unread{}, flights: map[string]*flight{}, lists: map[string]any{}}
 }
 
 // Changed drops the cached projects: there are new documents.
@@ -119,7 +124,8 @@ func (b *Board) Changed() {
 	}
 }
 
-// snapshot caches the docs of a project with the unread writes: a read of 2,000 items takes more than 50 ms.
+// snapshot caches the docs of a project with the unread writes and the unsent changes: a read of 2,000 items takes more
+// than 50 ms.
 func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 	b.mu.Lock()
 	s, ok := b.cache[key]
@@ -136,6 +142,9 @@ func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		s = b.withUnread(key, s)
+		if b.base == nil { // the read of a draft has them already
+			s = b.withUnsent(key, s)
+		}
 		if gen == b.gen {
 			b.cache[key] = s
 		}
@@ -554,9 +563,13 @@ func (b *Board) caller(ctx context.Context, who event.Actor) context.Context {
 // refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
 // A row with no id gets one: verb makes it unique with the time. A row that the tracker writes itself is not added.
 // A draft records nothing. In a batch at a linked tracker, the rows name the batch and the read comes at its end.
+// A command with a change that is not at its tracker starts no read.
 func (b *Board) Wrote(ctx context.Context, who event.Actor, verb string, row *event.Draft, r vendors.VendorRefresh) {
 	if b.base != nil {
 		return
+	}
+	if held(ctx) {
+		r = vendors.VendorRefresh{}
 	}
 	run, _ := ctx.Value(linkedKey{}).(*linkedRun)
 	if row != nil && !b.emitted(row) {

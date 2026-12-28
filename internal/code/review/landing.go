@@ -400,17 +400,13 @@ func (l *Landing) setDone(ctx context.Context, ln *landing) error {
 		return fmt.Errorf("The project of %s has no status Done.", ln.key) //nolint:staticcheck // a person reads the text
 	}
 	pr := ln.merged[len(ln.merged)-1]
+	who := event.Actor{Type: event.ActorSystem, Name: "pr-landing", Via: "daemon"}
 	if !ln.commented {
 		ln.commented = true // one time, also when it fails
-		t, err := l.o.Board.Tracker(ctx, it.Project.Summary.Ref.Account)
-		if err == nil {
-			err = t.Comment(ctx, it.Ref(), fmt.Sprintf("PR #%d merged on GitHub.", pr.Number))
-		}
-		if err != nil {
+		if err := l.o.Board.Comment(ctx, who, it, fmt.Sprintf("PR #%d merged on GitHub.", pr.Number)); err != nil {
 			l.o.Log.Warn("review: no comment", "key", ln.key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
-	who := event.Actor{Type: event.ActorSystem, Name: "pr-landing", Via: "daemon"}
 	return l.o.Board.SetStatusFor(ctx, who, it, to, true, source.Cause{Reason: "pr-merged", Text: fmt.Sprintf("%s#%d merged", pr.Repo, pr.Number)})
 }
 

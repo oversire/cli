@@ -73,6 +73,8 @@ type Options struct {
 	Read func(ctx context.Context, path string) (counts map[string]int, hashes []string, err error)
 	// Schema gives the count of the schema steps of each owner that this program knows.
 	Schema func(ctx context.Context) (map[string]int, error)
+	// Staged changes the copy of a restore before it takes the place of the database. Nil: no change.
+	Staged func(ctx context.Context, db *store.DB) error
 	Now    func() time.Time
 }
 
