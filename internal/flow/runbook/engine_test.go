@@ -12,6 +12,8 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
 	"github.com/oversire/cli/internal/session"
@@ -26,25 +28,22 @@ type rig struct {
 	l      *runbooktest.Launcher
 	b      *runbooktest.Book
 	c      *runbooktest.Clock
-	dir    string
+	db     *store.DB
 	mu     sync.Mutex
 	frames []RunbookRun
 }
 
-func newRig(t *testing.T, dir string) *rig {
+func newRig(t *testing.T) *rig {
 	t.Helper()
-	if dir == "" {
-		dir = t.TempDir()
-	}
 	b := runbooktest.NewBook()
-	g := &rig{l: runbooktest.NewLauncher(b), b: b, c: runbooktest.NewClock(t0), dir: dir}
+	g := &rig{l: runbooktest.NewLauncher(b), b: b, c: runbooktest.NewClock(t0), db: fleettest.DB(t, t.TempDir())}
 	g.e = g.reopen()
 	return g
 }
 
-// reopen makes a new engine on the same folder, as a daemon restart does.
+// reopen makes a new engine on the same database, as a daemon restart does.
 func (g *rig) reopen() *Engine {
-	e := NewEngine(NewStore(g.dir), g.l, runbooktest.Picker("orca"), g.b, "mbp", func(_ context.Context, r RunbookRun) {
+	e := NewEngine(g.db, g.l, runbooktest.Picker("orca"), g.b, "mbp", func(_ context.Context, r RunbookRun) {
 		g.mu.Lock()
 		g.frames = append(g.frames, r)
 		g.mu.Unlock()
@@ -132,7 +131,7 @@ func act(t *testing.T, control func(context.Context, string) (RunbookRun, error)
 
 func (g *rig) save(t *testing.T, r RunbookRun) {
 	t.Helper()
-	if err := g.e.store.Save(r); err != nil {
+	if err := g.e.docs.Put(t.Context(), r.ID, r); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -162,7 +161,7 @@ func kind(err error) app.Kind {
 }
 
 func TestLinearRunToDone(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	expect(t, r, RunRunning, "plan", "plan.1:working")
 	if r.Machine != "mbp" || r.Runtime != "orca" || !strings.HasPrefix(r.ID, "rb_") || len(r.ID) != 11 {
@@ -197,7 +196,7 @@ func TestLinearRunToDone(t *testing.T) {
 }
 
 func TestLaunchRequest(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, small(1))
 	req := g.l.Last()
 	want := session.LaunchRequest{Repo: "/r/app", Item: &item, Agent: "claude", Command: "claude -n OVERSIRE-341", Profile: "claude",
@@ -233,7 +232,7 @@ func TestLaunchRequest(t *testing.T) {
 // TestLaunchRequestInATab: a run with the place tab sends the tab and the group folder with each step,
 // and the pane title is the runbook name, the step number and the item key.
 func TestLaunchRequestInATab(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	tab := &session.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
 	r, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: small(1), Agents: agents,
 		Place: PlaceTab, Tab: tab, WorkDir: "/r/app/.wt/oversire-341"})
@@ -272,7 +271,7 @@ func TestLaunchRequestInATab(t *testing.T) {
 
 // TestTabStepSessionStopsWhenTheStepEnds: in tab mode the pane of a finished step closes, on the Orca runtime too.
 func TestTabStepSessionStopsWhenTheStepEnds(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: agents,
 		Place: PlaceTab, Tab: &session.LaunchTab{Key: "item:OVERSIRE-341", Title: "OVERSIRE-341"}})
 	if err != nil {
@@ -299,7 +298,7 @@ func TestTabStepSessionStopsWhenTheStepEnds(t *testing.T) {
 }
 
 func TestReviewPassSkipsTheFix(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, small(1))
 	g.done(t, r.ID, "implement", VerdictDone, "")
 	r = g.done(t, r.ID, "review", VerdictPass, "No gaps.")
@@ -307,7 +306,7 @@ func TestReviewPassSkipsTheFix(t *testing.T) {
 }
 
 func TestGapsFixAndReviewAgain(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, small(1))
 	g.done(t, r.ID, "implement", VerdictDone, "")
 	r = g.done(t, r.ID, "review", VerdictGaps, "No test.")
@@ -319,7 +318,7 @@ func TestGapsFixAndReviewAgain(t *testing.T) {
 }
 
 func TestGapsOverTheLimitPause(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, small(1))
 	g.done(t, r.ID, "implement", VerdictDone, "")
 	g.done(t, r.ID, "review", VerdictGaps, "")
@@ -336,7 +335,7 @@ func TestGapsOverTheLimitPause(t *testing.T) {
 	r = g.run(t, r.ID)
 	expect(t, r, RunRunning, "fixes", "implement.1:done review.1:gaps fixes.1:done review.2:gaps fixes.2:working")
 
-	g = newRig(t, "")
+	g = newRig(t)
 	r = g.start(t, small(0))
 	g.done(t, r.ID, "implement", VerdictDone, "")
 	r = g.done(t, r.ID, "review", VerdictGaps, "")
@@ -346,7 +345,7 @@ func TestGapsOverTheLimitPause(t *testing.T) {
 }
 
 func TestGateAndApprove(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	b := linear()
 	b.Steps[1].PauseBefore = true
 	r := g.start(t, b)
@@ -374,7 +373,7 @@ func TestGateAndApprove(t *testing.T) {
 }
 
 func TestBlockedPausesAndResumeRunsANewRound(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	r = g.done(t, r.ID, "plan", VerdictBlocked, "The item has no scope.")
 	expect(t, r, RunPaused, "plan", "plan.1:blocked")
@@ -392,7 +391,7 @@ func TestBlockedPausesAndResumeRunsANewRound(t *testing.T) {
 }
 
 func TestSessionFollow(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	g.l.Turn = false
 	r := g.start(t, linear())
 	expect(t, r, RunRunning, "plan", "plan.1:starting")
@@ -426,7 +425,7 @@ func TestSessionFollow(t *testing.T) {
 }
 
 func TestLimitedStepKeepsWorking(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	g.l.Turn = false
 	r := g.start(t, linear())
 	expect(t, r, RunRunning, "plan", "plan.1:starting")
@@ -441,7 +440,7 @@ func TestLimitedStepKeepsWorking(t *testing.T) {
 
 func TestLimitedWithoutPlanPausesTheRun(t *testing.T) {
 	for _, limit := range []*session.SessionLimit{nil, {Resume: session.LimitUnknownReset}, {Resume: session.LimitOff}, {Resume: session.LimitStopped}, {Resume: session.LimitFailed}} {
-		g := newRig(t, "")
+		g := newRig(t)
 		g.l.Turn = false
 		r := g.start(t, linear())
 		g.b.Set(session.DaemonSession{ID: "pane-1", Runtime: "orca", State: session.PhaseLimited, Limit: limit})
@@ -456,7 +455,7 @@ func TestLimitedWithoutPlanPausesTheRun(t *testing.T) {
 
 // The Stop hook says done while a background sub-agent works. Orca then says working.
 func TestShortDoneKeepsTheStep(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	set := func(p session.SessionPhase) {
 		g.b.Set(session.DaemonSession{ID: "pane-1", Runtime: "orca", State: p, Reason: session.ReasonTurnEnd, Prompt: "x", StateSince: g.c.Now()})
@@ -483,7 +482,7 @@ func TestShortDoneKeepsTheStep(t *testing.T) {
 }
 
 func TestSessionGoneOrFailed(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	g.b.Set(session.DaemonSession{ID: "pane-1", Runtime: "orca", State: session.PhaseWorking})
 	g.b.Drop("pane-1")
@@ -496,7 +495,7 @@ func TestSessionGoneOrFailed(t *testing.T) {
 	r = g.run(t, r.ID)
 	expect(t, r, RunPaused, "plan", "plan.1:ended")
 
-	g = newRig(t, "")
+	g = newRig(t)
 	r = g.start(t, linear())
 	g.b.Set(session.DaemonSession{ID: "pane-1", Runtime: "oversire", State: session.PhaseFailed, Reason: session.ReasonError})
 	g.e.check(context.Background())
@@ -505,7 +504,7 @@ func TestSessionGoneOrFailed(t *testing.T) {
 }
 
 func TestLaunchFails(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	g.l.Fail["build"] = errors.New("Orca has no workspace at /r/app")
 	r := g.start(t, linear())
 	r = g.done(t, r.ID, "plan", VerdictDone, "")
@@ -520,7 +519,7 @@ func TestLaunchFails(t *testing.T) {
 }
 
 func TestStop(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	r, err := g.e.Stop(context.Background(), r.ID)
 	if err != nil {
@@ -539,7 +538,7 @@ func TestStop(t *testing.T) {
 }
 
 func TestRetryAddsARound(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	if _, err := g.e.Retry(context.Background(), r.ID, "plan"); kind(err) != app.Conflict {
 		t.Fatalf("retry of a live step: %v", err)
@@ -560,7 +559,7 @@ func TestRetryAddsARound(t *testing.T) {
 
 // A retry of a review or of its fix step never gives a start key two times, and the round limit counts only reviews.
 func TestRetryInAReviewLoop(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, small(2))
 	retry := func(step string) {
 		t.Helper()
@@ -594,7 +593,7 @@ func TestRetryInAReviewLoop(t *testing.T) {
 }
 
 func TestSkip(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	b := linear()
 	b.Steps = append(b.Steps, settings.RunbookStep{ID: "ship", Name: "Ship", Agent: "claude", Prompt: prompt("Ship.")})
 	r := g.start(t, b)
@@ -617,7 +616,7 @@ func TestSkip(t *testing.T) {
 }
 
 func TestPatch(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	if _, err := g.e.Patch(context.Background(), r.ID, "plan", StepPatch{Prompt: prompt("Other.")}); kind(err) != app.Conflict {
 		t.Fatalf("patch after the start: %v", err)
@@ -650,7 +649,7 @@ func TestPatch(t *testing.T) {
 }
 
 func TestStartRefusals(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	_, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: agents})
 	if kind(err) != app.Conflict || !strings.Contains(err.Error(), r.ID) {
@@ -683,7 +682,7 @@ func TestStartRefusals(t *testing.T) {
 }
 
 func TestStartAt(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: small(1), Agents: agents, StartAt: "review", Notes: "Implement: done by hand."})
 	if err != nil {
 		t.Fatal(err)
@@ -699,7 +698,7 @@ func TestStartAt(t *testing.T) {
 }
 
 func TestWrongVerdicts(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, small(1))
 	for _, c := range []struct {
 		step string
@@ -730,7 +729,7 @@ func TestWrongVerdicts(t *testing.T) {
 }
 
 func TestPauseAfterTheCurrentStep(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	r, err := g.e.Pause(context.Background(), r.ID)
 	if err != nil {
@@ -757,13 +756,13 @@ func TestPauseAfterTheCurrentStep(t *testing.T) {
 }
 
 func TestOversireSessionStopsAfterTheVerdict(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r, _ := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runtime: "oversire", Runbook: linear(), Agents: agents})
 	g.done(t, r.ID, "plan", VerdictDone, "")
 	if len(g.l.Stops) != 1 || g.l.Stops[0].ID != "term-1" {
 		t.Fatalf("stops %+v", g.l.Stops)
 	}
-	g = newRig(t, "")
+	g = newRig(t)
 	r = g.start(t, linear())
 	g.done(t, r.ID, "plan", VerdictDone, "")
 	if len(g.l.Stops) != 0 {
@@ -773,10 +772,10 @@ func TestOversireSessionStopsAfterTheVerdict(t *testing.T) {
 
 func TestRestart(t *testing.T) {
 	t.Run("starting with no session", func(t *testing.T) {
-		g := newRig(t, "")
+		g := newRig(t)
 		g.l.Fail["plan"] = errors.New("crash")
 		r := g.start(t, linear())
-		// The daemon stopped during the launch: the file says starting, with no session.
+		// The daemon stopped during the launch: the kept run says starting, with no session.
 		raw, _ := g.e.Get(r.ID)
 		raw.State, raw.Reason, raw.Steps[0].State, raw.Steps[0].Ended = RunRunning, "", StepStarting, nil
 		g.save(t, raw)
@@ -804,7 +803,7 @@ func TestRestart(t *testing.T) {
 		}
 	})
 	t.Run("working", func(t *testing.T) {
-		g := newRig(t, "")
+		g := newRig(t)
 		r := g.start(t, linear())
 		e := g.reopen()
 		e.check(context.Background())
@@ -827,7 +826,7 @@ func TestRestart(t *testing.T) {
 		expect(t, r, RunPaused, "build", "plan.1:done build.1:ended")
 	})
 	t.Run("gate, paused, done and stopped", func(t *testing.T) {
-		g := newRig(t, "")
+		g := newRig(t)
 		b := linear()
 		b.Steps[1].PauseBefore = true
 		gate := g.start(t, b)
@@ -872,7 +871,7 @@ func TestRestart(t *testing.T) {
 }
 
 func TestRunWakesOnTheBook(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r := g.start(t, linear())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -888,20 +887,16 @@ func TestRunWakesOnTheBook(t *testing.T) {
 	t.Fatal(trail(r))
 }
 
-func TestStoreKeepsEachRun(t *testing.T) {
-	g := newRig(t, "")
+func TestEngineKeepsEachRun(t *testing.T) {
+	g := newRig(t)
 	r := g.start(t, linear())
-	runs, err := NewStore(g.dir).Load()
-	if err != nil || len(runs) != 1 || runs[0].ID != r.ID || runs[0].Updated.IsZero() {
-		t.Fatalf("%+v %v", runs, err)
-	}
-	if runs, err := NewStore(t.TempDir() + "/none").Load(); err != nil || len(runs) != 0 {
-		t.Fatalf("no folder: %v %v", runs, err)
+	if got, ok := g.reopen().Get(r.ID); !ok || got.Updated.IsZero() {
+		t.Fatalf("%+v %v", got, ok)
 	}
 }
 
 func TestPatchKeepsTheStartCopy(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	b := linear()
 	r := g.start(t, b)
 	if _, err := g.e.Patch(context.Background(), r.ID, "build", StepPatch{Agent: "x", Launch: &session.AgentLaunch{CLI: "codex"}, Prompt: prompt("Other.")}); err != nil {
@@ -915,7 +910,7 @@ func TestPatchKeepsTheStartCopy(t *testing.T) {
 // TestOversireStepsDoNotWait: the oversire runtime reports its sessions before the engine starts,
 // so a step with no session ends at once.
 func TestOversireStepsDoNotWait(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runtime: "oversire", Runbook: linear(), Agents: agents})
 	if err != nil {
 		t.Fatal(err)
@@ -929,7 +924,7 @@ func TestOversireStepsDoNotWait(t *testing.T) {
 	r = g.run(t, r.ID)
 	expect(t, r, RunPaused, "plan", "plan.1:ended")
 
-	g = newRig(t, "")
+	g = newRig(t)
 	g.l.Fail["plan"] = errors.New("crash")
 	r, _ = g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runtime: "oversire", Runbook: linear(), Agents: agents})
 	r = g.run(t, r.ID)
@@ -946,7 +941,7 @@ func TestOversireStepsDoNotWait(t *testing.T) {
 }
 
 func TestStepCarriesTheAgentEnv(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	withEnv := map[string]session.AgentLaunch{"claude": {CLI: "claude", Profile: "claude", Env: map[string]string{"PLANE_ITEM": "OVERSIRE-341"},
 		EnvSecrets: map[string]agent.AgentSecretRef{"PLANE_API_TOKEN": {Agent: "claude", Scope: agent.AgentSecretShared}}}}
 	b := settings.Runbook{ID: "one", Name: "One", Steps: []settings.RunbookStep{{ID: "implement", Name: "Implement", Agent: "claude", Prompt: prompt("Do {key}.")}}}
@@ -968,7 +963,7 @@ func TestStepCarriesTheAgentEnv(t *testing.T) {
 }
 
 func TestStepLaunchCarriesAccount(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	agents := map[string]session.AgentLaunch{"claude": {CLI: "claude", Profile: "glm", DefinedAccount: "claude:zai", Mode: "plan", Model: "glm-5.3"}}
 	b := settings.Runbook{ID: "one", Name: "One", Steps: []settings.RunbookStep{{ID: "implement", Name: "Implement", Agent: "claude", Prompt: prompt("Do {key}.")}}}
 	if _, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: b, Agents: agents}); err != nil {
@@ -990,7 +985,7 @@ func TestStepLaunchCarriesAccount(t *testing.T) {
 
 // OVERSIRE-1147: the run keeps the origin of the start, also after a restart of the daemon. A start by hand has none.
 func TestStartKeepsOrigin(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: small(0), Agents: agents, Origin: RunOriginAutopilot})
 	if err != nil {
 		t.Fatal(err)
@@ -1009,7 +1004,7 @@ func TestStartKeepsOrigin(t *testing.T) {
 // TestAutopilotStepPromptHasThePaceRule: the daemon paces the steps of a run that the autopilot started, so the
 // prompt of each step ends with the rule that makes its agent ask the pace. A run that you started keeps its prompts.
 func TestAutopilotStepPromptHasThePaceRule(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t)
 	r, err := g.e.Start(context.Background(), RunbookStart{Item: item, Repo: "/r/app", Runbook: small(0), Agents: agents, Origin: RunOriginAutopilot})
 	if err != nil {
 		t.Fatal(err)

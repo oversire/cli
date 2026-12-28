@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -70,13 +71,13 @@ type Error struct {
 
 func (e *Error) Unwrap() error { return &e.Refusal }
 
-// Engine runs each runbook run as a state machine. It keeps the runs in the store, so a run goes on after a restart.
+// Engine runs each runbook run as a state machine. It keeps the runs in core.db, so a run goes on after a restart.
 type Engine struct {
 	Log *slog.Logger
 	// Groups gives the bound group of an item key, or "". It can be nil.
 	Groups func(key string) string
 
-	store    *Store
+	docs     *store.Docs
 	launch   Launcher
 	runtimes Picker
 	sessions Sessions
@@ -92,22 +93,18 @@ type Engine struct {
 	wg        sync.WaitGroup
 }
 
-// NewEngine loads the runs of the store. notify gets each change of a run, with the context of the call that made it.
-func NewEngine(store *Store, launch Launcher, runtimes Picker, sessions Sessions, machine string, notify func(context.Context, RunbookRun), clock func() time.Time) *Engine {
+// NewEngine loads the runs of db. notify gets each change of a run, with the context of the call that made it.
+func NewEngine(db *store.DB, launch Launcher, runtimes Picker, sessions Sessions, machine string, notify func(context.Context, RunbookRun), clock func() time.Time) *Engine {
 	if clock == nil {
 		clock = time.Now
 	}
 	if notify == nil {
 		notify = func(context.Context, RunbookRun) {}
 	}
-	e := &Engine{Log: slog.Default(), store: store, launch: launch, runtimes: runtimes, sessions: sessions, machine: machine,
+	e := &Engine{Log: slog.Default(), docs: db.Docs(runsKind), launch: launch, runtimes: runtimes, sessions: sessions, machine: machine,
 		notify: notify, clock: clock, since: clock(), grace: doneGrace, runs: map[string]*RunbookRun{}, launching: map[string]bool{}}
-	runs, err := store.Load()
-	if err != nil {
+	if err := e.load(); err != nil {
 		e.Log.Warn("runbook load", "err", err)
-	}
-	for i := range runs {
-		e.runs[runs[i].ID] = &runs[i]
 	}
 	return e
 }
@@ -733,10 +730,10 @@ func paneTitle(r *RunbookRun, step string, round int) string {
 	return title
 }
 
-// changed saves the run and tells the change.
+// changed saves the run and tells the change. The run changed in memory, so the save must end also when a request stops.
 func (e *Engine) changed(ctx context.Context, r *RunbookRun) {
 	r.Updated = e.now()
-	if err := e.store.Save(*r); err != nil {
+	if err := e.docs.Put(context.WithoutCancel(ctx), r.ID, r); err != nil {
 		e.Log.Error("runbook save", "run", r.ID, "err", err) //nolint:sloglint // the line keeps its form: no trace
 	}
 	e.notify(ctx, clone(r))
