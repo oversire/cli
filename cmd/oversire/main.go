@@ -132,5 +132,5 @@ func newCLI() (*cli.CLI, error) {
 		VisorHook: visorHook,
 		Restore:   restorer(log),
 	}
-	return cli.New(o), os.MkdirAll(dir, 0o700)
+	return cli.New(o), nil
 }

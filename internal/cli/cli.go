@@ -400,6 +400,9 @@ func (c *CLI) Dispatch(ctx context.Context, args []string) error {
 
 // setup loads the config. A new install gets the role serve.
 func (c *CLI) setup(ctx context.Context) (config.Config, error) {
+	if err := os.MkdirAll(c.paths.Dir, 0o700); err != nil {
+		return config.Config{}, err
+	}
 	cfg, ok, err := c.paths.LoadConfig()
 	if err != nil {
 		return cfg, err

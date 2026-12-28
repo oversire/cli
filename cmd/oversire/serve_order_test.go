@@ -96,13 +96,14 @@ func TestServeOrder(t *testing.T) {
 	}
 }
 
-// A job that ends stops the daemon, also with no error. A job that ends after a stop does not.
+// A job that ends stops the daemon, also with no error or a panic. A job that ends after a stop does not.
 func TestServeJobEnds(t *testing.T) {
 	failed := errors.New("boom")
 	for name, c := range map[string]struct {
 		err     error
 		stopped bool
-	}{"no error": {}, "an error": {err: failed}, "after a stop": {err: failed, stopped: true}} {
+		panics  bool
+	}{"no error": {}, "a panic": {panics: true}, "an error": {err: failed}, "after a stop": {err: failed, stopped: true}} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -111,7 +112,21 @@ func TestServeJobEnds(t *testing.T) {
 			}
 			var causes []error
 			dm := &daemon{stop: func(cause error) { causes = append(causes, cause) }}
-			_ = dm.job("a", "ends", func(context.Context) error { return c.err }).Jobs[0].Run(ctx)
+			func() {
+				defer func() { _ = recover() }()
+				_ = dm.job("a", "ends", func(context.Context) error {
+					if c.panics {
+						panic("oh")
+					}
+					return c.err
+				}).Jobs[0].Run(ctx)
+			}()
+			if c.panics {
+				if len(causes) != 1 {
+					t.Errorf("causes %v, want one", causes)
+				}
+				return
+			}
 			var want []error
 			if !c.stopped {
 				want = []error{taskEnded{c.err}}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -82,10 +83,13 @@ func namesOf[T any](list []named[T]) (out []string) {
 // daemon runs stops the daemon. dm.stop stops all tasks: app.Run stops only its own jobs.
 func (dm *daemon) job(owner, name string, run func(context.Context) error) app.Module {
 	return app.Module{Name: owner, Jobs: []app.Job{{Name: name, Run: func(ctx context.Context) error {
-		err := run(ctx)
-		if ctx.Err() == nil {
-			dm.stop(taskEnded{err})
-		}
+		err := errors.New("a job panicked") // stays only when run panics
+		defer func() {
+			if ctx.Err() == nil {
+				dm.stop(taskEnded{err})
+			}
+		}()
+		err = run(ctx)
 		return err
 	}}}}
 }
