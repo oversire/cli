@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/store"
@@ -22,6 +20,8 @@ import (
 	"github.com/oversire/cli/internal/notify/notices"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -73,7 +73,7 @@ func labels(n wire.Notice) (out []string) {
 type rig struct {
 	desk      *notices.Desk
 	srv       *screens
-	events    *events.Store
+	events    *usage.Events
 	core      *store.DB
 	now       time.Time
 	set       settings.Settings
@@ -112,7 +112,7 @@ func newRig(t *testing.T) *rig {
 		webserver.Route{Pattern: "POST /v1/group/requests/{id}/approve", Access: webserver.HostOnly, Handle: record},
 		webserver.Route{Pattern: "POST /v1/group/requests/{id}/deny", Access: webserver.HostOnly, Handle: record},
 	)
-	r.events, r.core = eventstest.OpenCore(t, clock)
+	r.events, r.core = usagetest.OpenCore(t, clock)
 	r.desk = notices.NewDesk(notices.Sources{
 		Log:       r.events.Log(),
 		Home:      func() bool { return r.home },

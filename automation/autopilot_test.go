@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review"
@@ -31,6 +30,7 @@ import (
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage/usagetest"
 
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/event"
@@ -191,7 +191,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		m := &sessionsMachine{}
 		m.engine = runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), m, m, sessionBook{}, member.Machine,
 			func(context.Context, wire.RunbookRun) {}, clock)
-		_, db := eventstest.OpenCore(t, nil)
+		_, db := usagetest.OpenCore(t, nil)
 		m.reviews = review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 			Repos: folderRepos(root), Sessions: noSessions{}, Machine: member.Machine, Clock: clock, Bindings: index})
 		mux := http.NewServeMux()

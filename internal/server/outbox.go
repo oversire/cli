@@ -1,4 +1,4 @@
-package events
+package server
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const (
@@ -22,8 +22,8 @@ const (
 	outboxMax   = 5 * time.Minute
 )
 
-// Home tells where the home daemon is (group.Store). self is true when this daemon is home, or has no other home.
-type Home interface {
+// OutboxHome tells where the home daemon is (group.Store). self is true when this daemon is home, or has no other home.
+type OutboxHome interface {
 	HomeEndpoint() (base, token string, self bool)
 }
 
@@ -32,39 +32,41 @@ type Doer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-// Outbox sends the rows of a member to POST /v1/events of the home, at least once, in seq order, with backoff.
-// The home drops a repeat by its id. The at time stays the time of the event.
-type Outbox struct {
-	store *Store
-	home  Home
-	http  Doer
-	log   *slog.Logger
-	poke  chan struct{}
-	plain bool // the home refuses trace and cause: an old daemon
+// EventOutbox sends the rows of a member to POST /v1/events of the home, at least once, in seq order, with backoff.
+// The home drops a repeat by its id. The at time stays the time of the event. Then it sends the usage rows and the
+// span rows.
+type EventOutbox struct {
+	events *usage.Events
+	home   OutboxHome
+	http   Doer
+	log    *slog.Logger
+	poke   chan struct{}
+	plain  bool // the home refuses trace and cause: an old daemon
 }
 
-func NewOutbox(store *Store, home Home, client Doer, log *slog.Logger) *Outbox {
+func NewEventOutbox(events *usage.Events, home OutboxHome, client Doer, log *slog.Logger) *EventOutbox {
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	o := &Outbox{store: store, home: home, http: client, log: log, poke: make(chan struct{}, 1)}
-	store.rows.QueueWhen(o.Member)
-	store.Subscribe(func([]wire.Event) { o.Poke() })
-	store.rows.SubscribeUsage(func([]wire.TokenUsage) { o.Poke() })
-	store.rows.SubscribeSpans(func([]wire.AgentSpan) { o.Poke() })
+	o := &EventOutbox{events: events, home: home, http: client, log: log, poke: make(chan struct{}, 1)}
+	rows := events.Usage()
+	rows.QueueWhen(o.Member)
+	events.Log().OnRows(func([]event.Row) { o.Poke() })
+	rows.SubscribeUsage(func([]usage.TokenUsage) { o.Poke() })
+	rows.SubscribeSpans(func([]usage.AgentSpan) { o.Poke() })
 	return o
 }
 
 // Member is true when this daemon is not home: its new rows go to the outbox.
-func (o *Outbox) Member() bool {
+func (o *EventOutbox) Member() bool {
 	_, _, self := o.home.HomeEndpoint()
 	return !self
 }
 
-func (o *Outbox) Poke() {
+func (o *EventOutbox) Poke() {
 	select {
 	case o.poke <- struct{}{}:
 	default:
@@ -72,7 +74,7 @@ func (o *Outbox) Poke() {
 }
 
 // Run sends the outbox after each new row and every 30 s. A failure waits 2 s, then twice as long each time, at most 5 min.
-func (o *Outbox) Run(ctx context.Context) error {
+func (o *EventOutbox) Run(ctx context.Context) error {
 	wait := outboxMin
 	for {
 		next := outboxIdle
@@ -96,14 +98,14 @@ func (o *Outbox) Run(ctx context.Context) error {
 
 // Flush sends the pending event rows, then the usage rows, then the span rows, until the outboxes are empty.
 // On the home it clears them: the rows are home already. The count includes the usage rows and the span rows.
-func (o *Outbox) Flush(ctx context.Context) (int, error) {
+func (o *EventOutbox) Flush(ctx context.Context) (int, error) {
 	base, token, self := o.home.HomeEndpoint()
 	if self {
-		return 0, o.store.clearOutbox(ctx)
+		return 0, o.events.ClearOutbox(ctx)
 	}
 	sent := 0
 	for {
-		rows, err := o.store.log.Uplink(ctx, outboxBatch)
+		rows, err := o.events.Log().Uplink(ctx, outboxBatch)
 		if err != nil {
 			return sent, err
 		}
@@ -113,13 +115,13 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 		if err := o.post(ctx, base, token, rows); err != nil {
 			return sent, err
 		}
-		if err := o.store.log.UplinkTo(ctx, rows[len(rows)-1].Seq); err != nil {
+		if err := o.events.Log().UplinkTo(ctx, rows[len(rows)-1].Seq); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
 	}
 	for {
-		rows, last, err := o.store.rows.UsageOutbox(ctx, wire.MaxUsageAppend)
+		rows, last, err := o.events.Usage().UsageOutbox(ctx, usage.MaxUsageAppend)
 		if err != nil {
 			return sent, err
 		}
@@ -129,20 +131,20 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 		if err := o.postUsage(ctx, base, token, rows); err != nil {
 			return sent, err
 		}
-		if err := o.store.rows.SentUsage(ctx, last); err != nil {
+		if err := o.events.Usage().SentUsage(ctx, last); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
 	}
 	for {
-		rows, last, err := o.store.rows.SpanOutbox(ctx, wire.MaxSpanAppend)
+		rows, last, err := o.events.Usage().SpanOutbox(ctx, usage.MaxSpanAppend)
 		if err != nil || len(rows) == 0 {
 			return sent, err
 		}
-		if err := o.send(ctx, base+"/v1/spans/rows", token, wire.AgentSpanAppend{Rows: rows}); err != nil {
+		if err := o.send(ctx, base+"/v1/spans/rows", token, usage.AgentSpanAppend{Rows: rows}); err != nil {
 			return sent, err
 		}
-		if err := o.store.rows.SentSpans(ctx, last); err != nil {
+		if err := o.events.Usage().SentSpans(ctx, last); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
@@ -151,11 +153,11 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 
 // post sends the event rows. An old home refuses the unknown fields trace and cause with 400, so the rows go
 // again without them.
-func (o *Outbox) post(ctx context.Context, base, token string, rows []event.Row) error {
-	body := wire.EventAppend{Events: make([]wire.EventDraft, len(rows))}
+func (o *EventOutbox) post(ctx context.Context, base, token string, rows []event.Row) error {
+	body := event.EventAppend{Events: make([]event.Draft, len(rows))}
 	traced := false
-	for i, r := range rows {
-		d := toWire(r).EventDraft
+	for i, r := range event.Records(rows) {
+		d := r.EventDraft
 		if o.plain {
 			d.Trace, d.Cause = "", ""
 		}
@@ -175,8 +177,8 @@ func (o *Outbox) post(ctx context.Context, base, token string, rows []event.Row)
 	return err
 }
 
-func (o *Outbox) postUsage(ctx context.Context, base, token string, rows []wire.TokenUsage) error {
-	return o.send(ctx, base+"/v1/usage/rows", token, wire.TokenUsageAppend{Rows: rows})
+func (o *EventOutbox) postUsage(ctx context.Context, base, token string, rows []usage.TokenUsage) error {
+	return o.send(ctx, base+"/v1/usage/rows", token, usage.TokenUsageAppend{Rows: rows})
 }
 
 // refusal is an answer of the home that is not 2xx.
@@ -189,7 +191,7 @@ func (r *refusal) Error() string {
 	return fmt.Sprintf("events: the home answered %d %s", r.status, r.text)
 }
 
-func (o *Outbox) send(ctx context.Context, url, token string, body any) error {
+func (o *EventOutbox) send(ctx context.Context, url, token string, body any) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -212,20 +214,4 @@ func (o *Outbox) send(ctx context.Context, url, token string, body any) error {
 		return &refusal{resp.StatusCode, bytes.TrimSpace(msg)}
 	}
 	return nil
-}
-
-// clearOutbox drops the rows that wait for another home. On the home they are home already.
-func (s *Store) clearOutbox(ctx context.Context) error {
-	if err := s.log.UplinkTo(ctx, 0); err != nil {
-		return err
-	}
-	return s.rows.ClearOutbox(ctx)
-}
-
-// Pending counts the event rows that wait for the home.
-func (s *Store) Pending(ctx context.Context) (int, error) {
-	if !s.rows.Queued() {
-		return 0, nil
-	}
-	return s.log.UplinkPending(ctx)
 }

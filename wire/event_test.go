@@ -3,6 +3,9 @@ package wire
 import (
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/usage"
 )
 
 func TestEventFixtures(t *testing.T) {
@@ -10,8 +13,8 @@ func TestEventFixtures(t *testing.T) {
 	roundTrip[EventDraft](t, "event-draft")
 	roundTrip[EventPage](t, "event-page")
 	roundTrip[EventAppend](t, "event-append")
-	roundTrip[EventAppendResult](t, "event-append-result")
-	roundTrip[ItemLinks](t, "item-links")
+	roundTrip[event.EventAppendResult](t, "event-append-result")
+	roundTrip[usage.ItemLinks](t, "item-links")
 }
 
 func TestEventCatalogMatchesTheFixtures(t *testing.T) {

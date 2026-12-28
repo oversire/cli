@@ -62,7 +62,7 @@ func checkUsage(r TokenUsage) error {
 // AppendUsage writes the new usage rows in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A row with an item and no parent gets it from item_links. On a member that is not home, the new rows also go to usage_outbox.
 func (s *Store) AppendUsage(ctx context.Context, rows []TokenUsage) ([]TokenUsage, error) {
-	return s.addUsage(ctx, rows, s.Queued())
+	return s.addUsage(ctx, rows, s.queued())
 }
 
 // CopyUsage is AppendUsage for the rows of another daemon: they do not go to the outbox.
@@ -164,7 +164,7 @@ func (s *Store) AppendRead(ctx context.Context, rows []TokenUsage, spans []Agent
 	if err != nil {
 		return err
 	}
-	queue := s.Queued()
+	queue := s.queued()
 	var newRows []TokenUsage
 	var newSpans []AgentSpan
 	err = s.telemetry.Tx(ctx, func(tx *store.Tx) (err error) {

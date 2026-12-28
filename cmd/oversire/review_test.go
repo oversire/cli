@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/code/binding"
@@ -31,6 +30,7 @@ import (
 	"github.com/oversire/cli/internal/notify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -67,7 +67,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	srv := webserver.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp:7690" }
-	_, db := eventstest.OpenCore(t, nil)
+	_, db := usagetest.OpenCore(t, nil)
 	deps := review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 		Repos: noRepos{}, Sessions: book, Launcher: &bookLauncher{book: book}, Picker: onePicker{}, Machine: "mbp",
 		Notify: func(ev review.ReviewEvent) { srv.NotifyShim(ev) }}

@@ -56,7 +56,7 @@ type Docs interface {
 	Polled(repo string, at time.Time, budget *checks.CIBudget)
 }
 
-// Rows takes the event rows. *events.Store is one.
+// Rows takes the event rows. *usage.Events is one.
 type Rows interface {
 	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 	SetLinks(ctx context.Context, links []source.ItemLink) (int, error)

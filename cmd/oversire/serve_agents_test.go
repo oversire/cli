@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -23,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/prices"
+	"github.com/oversire/cli/internal/usage/usagetest"
 )
 
 // noRuntime is the runtime seam of the agent test: no session starts.
@@ -61,7 +61,7 @@ func agentActions(t *testing.T) *webserver.ActionBook {
 	t.Setenv("USERPROFILE", dir)
 	db := fleettest.DB(t, dir)
 	oplog := fleet.NewRecords(db, webserver.RecordShapes(), nil)
-	rows := eventstest.Open(t, nil)
+	rows := usagetest.Open(t, nil)
 	now := time.Now().UTC()
 	if _, err := rows.Usage().AppendSpans(context.Background(), []usage.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
 		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: usage.SpanMachine, Sub: "test", Name: "go test", Source: usage.SpanTranscript}}); err != nil {

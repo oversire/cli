@@ -92,8 +92,8 @@ func TestPage(t *testing.T) {
 	}
 
 	rows, err := log.Between(context.Background(), []string{"turn.ended"}, day.Add(time.Hour), day.Add(3*time.Hour), 10)
-	if err != nil || ids(rows) != "t:2" {
-		t.Errorf("between: %q %v", ids(rows), err)
+	if err != nil || len(rows) != 1 || rows[0].ID != "t:2" {
+		t.Errorf("between: %+v %v", rows, err)
 	}
 	if _, err := log.Between(context.Background(), nil, day, day, 10); err == nil {
 		t.Error("between with no kind has no error")

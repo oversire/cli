@@ -1,4 +1,4 @@
-package events
+package server
 
 import (
 	"context"
@@ -13,105 +13,105 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
-	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const (
 	maxLinks = 2000
-	maxBody  = 4 << 20
+	// maxEventBody is the largest body of a POST of event rows or links.
+	maxEventBody = 4 << 20
 )
 
-// Routes serves the events table: POST /v1/events, POST /v1/events/links, GET /v1/items/{key}/events, GET /v1/events/rows.
-// Each new row also goes to the WebSocket clients as the frame {type: event}.
-type Routes struct {
-	store  *Store
-	client Doer
+// EventRoutes serves the events table: POST /v1/events, POST /v1/events/links, GET /v1/items/{key}/events,
+// GET /v1/events/rows. Each new row also goes to the WebSocket clients as the frame {type: event}.
+type EventRoutes struct {
+	events *usage.Events
+	client *http.Client
 	log    *slog.Logger
 }
 
-func NewRoutes(store *Store, log *slog.Logger) *Routes {
+func NewEventRoutes(events *usage.Events, log *slog.Logger) *EventRoutes {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Routes{store: store, client: &http.Client{Timeout: 30 * time.Second}, log: log}
+	return &EventRoutes{events: events, client: &http.Client{Timeout: 30 * time.Second}, log: log}
 }
 
-func (r *Routes) Routes() []webserver.Route {
-	return []webserver.Route{
-		{Pattern: "POST /v1/events", Access: webserver.Member, Handle: r.append},
-		{Pattern: "POST /v1/events/links", Access: webserver.Member, Handle: r.links},
-		{Pattern: "GET /v1/items/{key}/events", Access: webserver.Member, Handle: r.item},
-		{Pattern: "GET /v1/events/rows", Access: webserver.Member, Handle: r.rows},
+func (r *EventRoutes) Routes() []Route {
+	return []Route{
+		{Pattern: "POST /v1/events", Access: Member, Handle: r.append},
+		{Pattern: "POST /v1/events/links", Access: Member, Handle: r.links},
+		{Pattern: "GET /v1/items/{key}/events", Access: Member, Handle: r.item},
+		{Pattern: "GET /v1/events/rows", Access: Member, Handle: r.rows},
 	}
 }
 
-func (r *Routes) append(w http.ResponseWriter, req *http.Request) {
-	var body wire.EventAppend
-	if !webserver.Decode(w, req, maxBody, "", &body) {
+func (r *EventRoutes) append(w http.ResponseWriter, req *http.Request) {
+	var body event.EventAppend
+	if !Decode(w, req, maxEventBody, "", &body) {
 		return
 	}
 	if len(body.Events) > event.MaxAppend {
-		webserver.WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("at most %d events", event.MaxAppend))
+		WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("at most %d events", event.MaxAppend))
 		return
 	}
 	for i, d := range body.Events {
 		if _, err := event.Normalize(d); err != nil {
-			webserver.WriteError(w, http.StatusBadRequest, fmt.Sprintf("events[%d]: %v", i, err))
+			WriteError(w, http.StatusBadRequest, fmt.Sprintf("events[%d]: %v", i, err))
 			return
 		}
 	}
 	ctx := req.Context()
 	// The rows of another daemon keep their own trace, or none.
-	if caller, _ := webserver.CallerFrom(ctx); caller.IsDaemon() {
+	if caller, _ := CallerFrom(ctx); caller.IsDaemon() {
 		ctx = obs.WithTrace(ctx, "")
 	}
-	rows, err := r.store.Append(ctx, body.Events)
+	rows, err := r.events.Append(ctx, body.Events)
 	if err != nil {
-		webserver.WriteError(w, http.StatusInternalServerError, err.Error())
+		WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	head, _ := r.store.Head(req.Context())
-	webserver.WriteJSON(w, http.StatusOK, wire.EventAppendResult{Accepted: len(rows), Head: head})
+	head, _ := r.events.Log().Head(req.Context())
+	WriteJSON(w, http.StatusOK, event.EventAppendResult{Accepted: len(rows), Head: head})
 }
 
-func (r *Routes) links(w http.ResponseWriter, req *http.Request) {
-	var body wire.ItemLinks
-	if !webserver.Decode(w, req, maxBody, "", &body) {
+func (r *EventRoutes) links(w http.ResponseWriter, req *http.Request) {
+	var body usage.ItemLinks
+	if !Decode(w, req, maxEventBody, "", &body) {
 		return
 	}
 	if len(body.Links) > maxLinks {
-		webserver.WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("at most %d links", maxLinks))
+		WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("at most %d links", maxLinks))
 		return
 	}
-	n, err := r.store.SetLinks(req.Context(), body.Links)
+	n, err := r.events.SetLinks(req.Context(), body.Links)
 	if err != nil {
-		webserver.WriteError(w, http.StatusInternalServerError, err.Error())
+		WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	webserver.WriteJSON(w, http.StatusOK, map[string]int{"updated": n})
+	WriteJSON(w, http.StatusOK, map[string]int{"updated": n})
 }
 
-func (r *Routes) item(w http.ResponseWriter, req *http.Request) {
+func (r *EventRoutes) item(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	after, limit, ok := webserver.Cursor(w, q.Get("after"), q.Get("limit"))
+	after, limit, ok := Cursor(w, q.Get("after"), q.Get("limit"))
 	if !ok {
 		return
 	}
 	kinds := kindList(q.Get("kinds"))
 	tree := q.Get("tree")
-	page, err := r.store.Query(req.Context(), wire.EventQuery{Item: req.PathValue("key"), Tree: tree == "1" || tree == "true",
+	page, err := r.events.Log().Query(req.Context(), event.EventQuery{Item: req.PathValue("key"), Tree: tree == "1" || tree == "true",
 		After: after, Kinds: kinds, Limit: limit})
 	if err != nil {
-		webserver.WriteError(w, http.StatusBadRequest, err.Error())
+		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	webserver.WriteJSON(w, http.StatusOK, page)
+	WriteJSON(w, http.StatusOK, page)
 }
 
 // rows lists all rows in seq order. `project` keeps the rows of one project, with no regard to case. `since` (RFC 3339)
 // keeps the rows from that time. `trace` gives the rows of one trace and takes no other filter.
-func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
+func (r *EventRoutes) rows(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	if q.Has("trace") {
 		r.trace(w, req)
@@ -122,7 +122,7 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	if newest {
 		from = q.Get("before")
 	}
-	after, limit, ok := webserver.Cursor(w, from, q.Get("limit"))
+	after, limit, ok := Cursor(w, from, q.Get("limit"))
 	if !ok {
 		return
 	}
@@ -135,53 +135,53 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	if s := q.Get("since"); s != "" {
 		t, err := time.Parse(time.RFC3339, s)
 		if err != nil {
-			webserver.WriteError(w, http.StatusBadRequest, "since must be an RFC 3339 time")
+			WriteError(w, http.StatusBadRequest, "since must be an RFC 3339 time")
 			return
 		}
 		query.Since = t
 	}
-	page, err := r.store.page(req.Context(), query)
+	page, err := r.events.Log().Records(req.Context(), query)
 	if err != nil {
-		webserver.WriteError(w, http.StatusInternalServerError, err.Error())
+		WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	webserver.WriteJSON(w, http.StatusOK, page)
+	WriteJSON(w, http.StatusOK, page)
 }
 
 // trace gives the rows of a trace, oldest first. The answer has no next page.
-func (r *Routes) trace(w http.ResponseWriter, req *http.Request) {
+func (r *EventRoutes) trace(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	for _, other := range []string{"after", "before", "newest", "project", "since", "kinds"} {
 		if q.Has(other) {
-			webserver.WriteError(w, http.StatusBadRequest, "trace does not combine with "+other)
+			WriteError(w, http.StatusBadRequest, "trace does not combine with "+other)
 			return
 		}
 	}
-	_, limit, ok := webserver.Cursor(w, "", q.Get("limit"))
+	_, limit, ok := Cursor(w, "", q.Get("limit"))
 	if !ok {
 		return
 	}
-	rows, err := r.store.log.ByTrace(req.Context(), q.Get("trace"), limit)
+	rows, err := r.events.Log().ByTrace(req.Context(), q.Get("trace"), limit)
 	if errors.Is(err, event.ErrBadTrace) {
-		webserver.WriteError(w, http.StatusBadRequest, "trace must be 6 to 32 hex characters")
+		WriteError(w, http.StatusBadRequest, "trace must be 6 to 32 hex characters")
 		return
 	}
 	var head int64
 	if err == nil {
-		head, err = r.store.Head(req.Context())
+		head, err = r.events.Log().Head(req.Context())
 	}
 	if err != nil {
-		webserver.WriteError(w, http.StatusInternalServerError, err.Error())
+		WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	webserver.WriteJSON(w, http.StatusOK, wire.EventPage{Events: toWireRows(rows), Head: head})
+	WriteJSON(w, http.StatusOK, event.EventPage{Events: event.Records(rows), Head: head})
 }
 
 // TakeHome copies all rows of the old home at base (GET /v1/events/rows until more is false). It implements group.HomeTaker.
 // It copies the usage rows, then the span rows, after the event rows. The copied rows do not go to the outbox.
 // When rows came, it ties all sessions again (RetieAll). A tie error goes to the log and does not stop the move.
 // When the old home does not answer, offline is true and the move goes on.
-func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
+func (r *EventRoutes) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	records, offline, err = r.takeEvents(ctx, base, token)
 	if err != nil || offline {
 		return records, offline, err
@@ -197,7 +197,7 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 		return records, false, err
 	}
 	if records > 0 {
-		if res, err := r.store.Usage().RetieAll(ctx); err != nil {
+		if res, err := r.events.Usage().RetieAll(ctx); err != nil {
 			r.log.Warn("events: tie the copied sessions again", "err", err)
 		} else {
 			r.log.Info("events: tied the copied sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
@@ -206,7 +206,7 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 	return records, false, nil
 }
 
-func (r *Routes) takeEvents(ctx context.Context, base, token string) (records int, offline bool, err error) {
+func (r *EventRoutes) takeEvents(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	ctx = obs.WithTrace(ctx, "") // a copied row does not get the trace of this move
 	var after int64
 	for {
@@ -218,11 +218,11 @@ func (r *Routes) takeEvents(ctx context.Context, base, token string) (records in
 		if err != nil {
 			return records, false, err
 		}
-		drafts := make([]wire.EventDraft, len(page.Events))
+		drafts := make([]event.Draft, len(page.Events))
 		for i, e := range page.Events {
 			drafts[i] = e.EventDraft
 		}
-		rows, err := r.store.add(ctx, drafts, true)
+		rows, err := r.events.Copy(ctx, drafts)
 		if err != nil {
 			return records, false, err
 		}
@@ -234,7 +234,7 @@ func (r *Routes) takeEvents(ctx context.Context, base, token string) (records in
 	}
 }
 
-func (r *Routes) get(ctx context.Context, url, token string) (p wire.EventPage, down bool, err error) {
+func (r *EventRoutes) get(ctx context.Context, url, token string) (p event.EventPage, down bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return p, false, err
@@ -261,11 +261,11 @@ func (r *Routes) get(ctx context.Context, url, token string) (p wire.EventPage, 
 }
 
 // takeUsage copies the usage rows of the old home. An old home that answers 404 has none.
-func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error) {
+func (r *EventRoutes) takeUsage(ctx context.Context, base, token string) (int, error) {
 	var after int64
 	copied := 0
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/usage/rows?after=%d&limit=%d", base, after, MaxLimit), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/usage/rows?after=%d&limit=%d", base, after, maxRowsPage), nil)
 		if err != nil {
 			return copied, err
 		}
@@ -284,11 +284,11 @@ func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error)
 		if resp.StatusCode != http.StatusOK {
 			return copied, fmt.Errorf("events: the old home answered %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
 		}
-		var page wire.TokenUsageRowsPage
+		var page usage.TokenUsageRowsPage
 		if err := json.Unmarshal(data, &page); err != nil {
 			return copied, fmt.Errorf("events: the usage answer of the old home is not valid: %w", err)
 		}
-		rows, err := r.store.Usage().CopyUsage(ctx, page.Rows)
+		rows, err := r.events.Usage().CopyUsage(ctx, page.Rows)
 		if err != nil {
 			return copied, err
 		}
@@ -301,11 +301,11 @@ func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error)
 }
 
 // takeSpans copies the span rows of the old home. An old home that answers 404 has none.
-func (r *Routes) takeSpans(ctx context.Context, base, token string) (int, error) {
+func (r *EventRoutes) takeSpans(ctx context.Context, base, token string) (int, error) {
 	var after int64
 	copied := 0
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/spans/rows?after=%d&limit=%d", base, after, MaxLimit), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/spans/rows?after=%d&limit=%d", base, after, maxRowsPage), nil)
 		if err != nil {
 			return copied, err
 		}
@@ -324,11 +324,11 @@ func (r *Routes) takeSpans(ctx context.Context, base, token string) (int, error)
 		if resp.StatusCode != http.StatusOK {
 			return copied, fmt.Errorf("events: the old home answered %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
 		}
-		var page wire.AgentSpanRowsPage
+		var page usage.AgentSpanRowsPage
 		if err := json.Unmarshal(data, &page); err != nil {
 			return copied, fmt.Errorf("events: the span answer of the old home is not valid: %w", err)
 		}
-		rows, err := r.store.Usage().CopySpans(ctx, page.Rows)
+		rows, err := r.events.Usage().CopySpans(ctx, page.Rows)
 		if err != nil {
 			return copied, err
 		}

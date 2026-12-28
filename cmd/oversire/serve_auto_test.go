@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
@@ -34,6 +32,7 @@ import (
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage/usagetest"
 
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
@@ -84,12 +83,12 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	must(err)
 	defer m.Close()
 	oplog := fleettest.Records(t, dir, webserver.RecordShapes(), time.Now)
-	table, db := eventstest.OpenCore(t, time.Now)
+	table, db := usagetest.OpenCore(t, time.Now)
 	writer := session.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 
-	watch := gitwatch.NewWatcher(ctx, review.NewGit(proc.Local{}), nil, writer, events.NewResolver(nil, nil),
+	watch := gitwatch.NewWatcher(ctx, review.NewGit(proc.Local{}), nil, writer, event.NewResolver(nil, nil),
 		func(context.Context) []string { return []string{main} }, db, quiet)
 	watch.Refresh(ctx)
 	watch.Scan(ctx)

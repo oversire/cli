@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"context"
@@ -13,24 +13,24 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The one-time move of events.db to core.db and telemetry.db. The state of the disk decides the next step:
 //
-//	A  copies the event tables to core.db, with the same seqs.
+//	A  copies the event tables and the hints to core.db, with the same seqs.
 //	B  makes telemetry.db from a copy of the old file.
 //	C  copies the rows that an old daemon wrote after A or B. It runs at each start while events.db is there.
 //
-// The table moves holds the marks: the highest old seq that a new file has. events.db stays for KeepOld.
+// The table moves holds the marks: the highest old seq that a new file has. events.db stays for keepOld.
 
-// KeepOld is the time that events.db stays after the last copy that found a new row.
-const KeepOld = 14 * 24 * time.Hour
+// keepOld is the time that events.db stays after the last copy that found a new row.
+const keepOld = 14 * 24 * time.Hour
 
 const (
 	movesSchema = `CREATE TABLE IF NOT EXISTS moves (name TEXT PRIMARY KEY, at INTEGER NOT NULL, seq INTEGER NOT NULL);`
 
-	// oldSchema has the event tables of events.db. With hintsSchema and usage.Schema it is the whole file.
+	// oldSchema has the event tables of events.db. With vendors.HintsSchema and telemetrySchema it is the whole file.
 	oldSchema = `
 	CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
 		at INTEGER NOT NULL, seen_at INTEGER NOT NULL, kind TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT,
@@ -66,9 +66,9 @@ type sqlTx interface {
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
-// Move moves <data>/events.db to core.db and telemetry.db. It must run before the daemon opens telemetry.db.
+// MoveEvents moves <data>/events.db to core.db and telemetry.db. It must run before the daemon opens telemetry.db.
 // After an error, the old file has all its rows, and the next call continues.
-func Move(ctx context.Context, data string, core *store.DB, log *slog.Logger) error {
+func MoveEvents(ctx context.Context, data string, core *store.DB, log *slog.Logger) error {
 	if err := newMover(data, core, log).run(ctx); err != nil {
 		return fmt.Errorf("events: move: %w", err)
 	}
@@ -96,7 +96,7 @@ func (m *mover) run(ctx context.Context) error {
 	if _, err := event.New(ctx, m.core); err != nil {
 		return err
 	}
-	for owner, schema := range map[string]string{"hints": hintsSchema, "moves": movesSchema} {
+	for owner, schema := range map[string]string{"hints": vendors.HintsSchema, "moves": movesSchema} {
 		if err := m.core.Migrate(ctx, owner, []store.Step{{Name: "tables", SQL: schema}}); err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func (m *mover) run(ctx context.Context) error {
 		rows, last, err = m.catchUp(ctx)
 		return rows, err
 	})
-	if err != nil || m.now().Sub(last) <= KeepOld {
+	if err != nil || m.now().Sub(last) <= keepOld {
 		return err
 	}
 	return m.step(ctx, "delete", m.old, func(ctx context.Context) (int64, error) {
@@ -176,7 +176,7 @@ func (m *mover) prepare(ctx context.Context) (err error) {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, oldSchema+hintsSchema+usage.Schema); err != nil {
+	if _, err := tx.ExecContext(ctx, oldSchema+vendors.HintsSchema+telemetrySchema); err != nil {
 		return err
 	}
 	var tie bool
@@ -448,7 +448,7 @@ func (m *mover) openTelemetry(ctx context.Context) (*store.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	for owner, schema := range map[string]string{"telemetry": usage.Schema, "moves": movesSchema} {
+	for owner, schema := range map[string]string{"telemetry": telemetrySchema, "moves": movesSchema} {
 		if err := db.Migrate(ctx, owner, []store.Step{{Name: "tables", SQL: schema}}); err != nil {
 			return nil, errors.Join(err, db.Close())
 		}

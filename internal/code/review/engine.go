@@ -85,7 +85,7 @@ type Deps struct {
 	MergeRows MergeRows
 }
 
-// MergeRows reads the git.merge rows of the events table (events.Store). Query reads the rows of one item.
+// MergeRows reads the git.merge rows of the events table (event.Log). Query reads the rows of one item.
 // QueryAll reads the rows of all items. The kinds, the cursor and the limit of the query apply to both.
 type MergeRows interface {
 	Query(ctx context.Context, q event.EventQuery) (event.EventPage, error)

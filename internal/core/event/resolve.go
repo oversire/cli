@@ -1,14 +1,10 @@
-package events
+package event
 
 import (
 	"context"
 	"regexp"
 	"strings"
-
-	"github.com/oversire/cli/internal/core/event"
 )
-
-type Hint = event.Hint
 
 var (
 	sessionKey = regexp.MustCompile(`^(?:work|plan|refine|enhance|fix|review):([A-Za-z0-9][A-Za-z0-9_]*-\d+)`)
@@ -20,12 +16,12 @@ var (
 // Resolver gives the item and the parent of a row (OVERSIRE-377): the session key, then the worktree path,
 // then the branch, then the commit trailer. The parent comes from item_links.
 type Resolver struct {
-	store *Store
-	runs  func(run string) string // the item key of a runbook run
+	log  *Log
+	runs func(run string) string // the item key of a runbook run
 }
 
-func NewResolver(store *Store, runs func(run string) string) *Resolver {
-	return &Resolver{store: store, runs: runs}
+func NewResolver(log *Log, runs func(run string) string) *Resolver {
+	return &Resolver{log: log, runs: runs}
 }
 
 // Item gives the item key of h, or "".
@@ -57,7 +53,10 @@ func (r *Resolver) Fill(ctx context.Context, item, parent *string, h Hint) {
 	if *item == "" {
 		*item = r.Item(h)
 	}
-	if *item != "" && *parent == "" && r != nil && r.store != nil {
-		*parent = r.store.Parent(ctx, *item)
+	if *item != "" && *parent == "" && r != nil && r.log != nil {
+		// A read that fails gives no parent. SetLinks gives the row its parent later.
+		if parents, err := r.log.Parents(ctx, []string{*item}); err == nil {
+			*parent = parents[UpperKey(*item)]
+		}
 	}
 }

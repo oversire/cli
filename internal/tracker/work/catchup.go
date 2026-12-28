@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	treePages = 20 // of events.MaxLimit rows each
+	treePages = 20 // of event.MaxLimit rows each
 	freshDays = 24 * time.Hour * 6
 	kindView  = "item.viewed"
 )

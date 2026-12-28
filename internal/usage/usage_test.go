@@ -58,7 +58,7 @@ func (k rowKind) Kind() string { return k.kind }
 
 func (k rowKind) MarshalJSON() ([]byte, error) { return json.Marshal(k.payload) }
 
-// appendRows writes event rows to core.db, as events.Store.Append does.
+// appendRows writes event rows to core.db, as Events.Append does.
 func appendRows(t *testing.T, s *Store, drafts ...event.Draft) {
 	t.Helper()
 	err := s.core.Tx(context.Background(), func(tx *store.Tx) error {
@@ -76,7 +76,7 @@ func appendRows(t *testing.T, s *Store, drafts ...event.Draft) {
 	}
 }
 
-// setLink gives item a parent, as events.Store.SetLinks does.
+// setLink gives item a parent, as Events.SetLinks does.
 func setLink(t *testing.T, s *Store, item, parent string) {
 	t.Helper()
 	_, moved, err := s.log.SetLinks(context.Background(), []event.Link{{Item: item, Parent: parent}})

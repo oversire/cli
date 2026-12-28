@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -40,6 +39,7 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage/usagetest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -593,7 +593,7 @@ func newRig(t *testing.T) *rig {
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Bindings: r.index, Group: machines,
 		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
 	runs := runbook.NewRuns(machines, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board}), nil)
-	_, db := eventstest.OpenCore(t, nil)
+	_, db := usagetest.OpenCore(t, nil)
 	reviews := review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
 	watch := gitwatch.NewWatcher(t.Context(), nil, nil, nil, nil, nil, db, nil)

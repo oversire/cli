@@ -17,13 +17,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/provider"
 )
 
@@ -125,7 +125,7 @@ func openData(ctx context.Context, data string) (_ *ticketData, err error) {
 	if d.telemetry, err = corestore.Open(ctx, filepath.Join(data, "telemetry.db")); err != nil {
 		return nil, err
 	}
-	rows, err := events.New(ctx, d.core, d.telemetry, time.Now)
+	rows, err := usagestore.NewEvents(ctx, d.core, d.telemetry, time.Now)
 	if err != nil {
 		return nil, err
 	}

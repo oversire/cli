@@ -19,8 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
@@ -32,7 +30,9 @@ import (
 	"github.com/oversire/cli/internal/flow/conduct"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
 	usagestore "github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/usagetest"
 )
 
 var conductT0 = time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
@@ -65,9 +65,9 @@ func conductRunOf(id string, state conduct.ConductState, session string, n int) 
 
 // conductRoutes makes the conduct routes on a store with the runs, with an events store for the tokens. The
 // daemon knows one agent, codex-general.
-func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*events.Store, []webserver.Route) {
+func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*usage.Events, []webserver.Route) {
 	t.Helper()
-	rows := eventstest.Open(t, time.Now)
+	rows := usagetest.Open(t, time.Now)
 	s := conduct.NewStore(filepath.Join(t.TempDir(), "conduct"))
 	for _, r := range runs {
 		if err := s.Save(r); err != nil {
@@ -85,7 +85,7 @@ func conductRoutes(t *testing.T, runs ...conduct.ConductRun) (*events.Store, []w
 
 // conductDaemon runs a real daemon with the conduct routes and the runs. It points the config of c at the daemon
 // and gives the store of the usage rows and the fake app.
-func conductDaemon(t *testing.T, c *cli, runs ...conduct.ConductRun) (*events.Store, *fakeApp) {
+func conductDaemon(t *testing.T, c *cli, runs ...conduct.ConductRun) (*usage.Events, *fakeApp) {
 	t.Helper()
 	rows, routes := conductRoutes(t, runs...)
 	return rows, appDaemon(t, c, routes...)

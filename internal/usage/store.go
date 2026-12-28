@@ -18,8 +18,8 @@ const (
 	maxLimit     = 1000
 )
 
-// Schema is the SQL of telemetry.db.
-const Schema = `
+// telemetrySchema is the SQL of telemetry.db.
+const telemetrySchema = `
 	CREATE TABLE IF NOT EXISTS usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
 		seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
 		observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
@@ -65,7 +65,7 @@ func NewStore(ctx context.Context, core, telemetry *store.DB, log *event.Log, cl
 	if clock == nil {
 		clock = time.Now
 	}
-	if err := telemetry.Migrate(ctx, "telemetry", []store.Step{{Name: "tables", SQL: Schema}}); err != nil {
+	if err := telemetry.Migrate(ctx, "telemetry", []store.Step{{Name: "tables", SQL: telemetrySchema}}); err != nil {
 		return nil, err
 	}
 	s := &Store{core: core, telemetry: telemetry, log: log, clock: clock,
@@ -82,15 +82,15 @@ func NewStore(ctx context.Context, core, telemetry *store.DB, log *event.Log, cl
 // Now is the time of the clock of the store.
 func (s *Store) Now() time.Time { return s.clock() }
 
-// QueueWhen sets the rule that sends new rows to the outbox (Outbox.Member).
+// QueueWhen sets the rule that sends new rows to the outbox (server.EventOutbox.Member).
 func (s *Store) QueueWhen(fn func() bool) {
 	s.mu.Lock()
 	s.queue = fn
 	s.mu.Unlock()
 }
 
-// Queued tells if new rows go to the outbox now.
-func (s *Store) Queued() bool {
+// queued tells if new rows go to the outbox now.
+func (s *Store) queued() bool {
 	s.mu.Lock()
 	fn := s.queue
 	s.mu.Unlock()
@@ -132,8 +132,8 @@ func (s *Store) Relink(ctx context.Context, items []string, moved bool) error {
 	return nil
 }
 
-// ClearOutbox drops the usage rows and the spans that wait for another home.
-func (s *Store) ClearOutbox(ctx context.Context) error {
+// clearOutbox drops the usage rows and the spans that wait for another home.
+func (s *Store) clearOutbox(ctx context.Context) error {
 	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.ExecContext(tx.Context(), "DELETE FROM usage_outbox"); err != nil {
 			return err
