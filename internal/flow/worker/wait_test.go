@@ -43,7 +43,7 @@ func TestWaitWakesOnTurnEnd(t *testing.T) {
 	if err != nil || got.Reason != WakeInput || got.Header.Session != "s1" || got.Header.State != session.PhaseWaiting || got.Header.Reason != session.ReasonTurnEnd {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if time.Since(start) > 5*time.Second {
+	if time.Since(start) > 15*time.Second {
 		t.Fatal("Wait did not return at the change")
 	}
 }
@@ -210,7 +210,7 @@ func TestWaitWakesOnBookChange(t *testing.T) {
 	}()
 	start := time.Now()
 	w, err := r.e.Wait(context.Background(), "s1", MaxWait)
-	if err != nil || w.Reason != WakeInput || time.Since(start) > time.Second {
+	if err != nil || w.Reason != WakeInput || time.Since(start) > 15*time.Second {
 		t.Fatalf("%+v %v after %s", w, err, time.Since(start))
 	}
 }

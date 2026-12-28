@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -130,6 +131,9 @@ func TestMoveStateOfWhatDoesNotRead(t *testing.T) {
 		t.Errorf("guard: %d %v", got, err)
 	}
 
+	if runtime.GOOS == "windows" {
+		return // a read below a file gives "does not exist" there, and Windows is never the home
+	}
 	bad, other, _ := oldData(t)
 	if err := os.WriteFile(filepath.Join(bad, "automation"), nil, 0o600); err != nil {
 		t.Fatal(err)

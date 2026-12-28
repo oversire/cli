@@ -18,9 +18,9 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 )
 
-// sleepyOrca is a slow Orca CLI: each call takes delay, like an Orca app that is busy.
+// sleepyOrca is a busy Orca CLI: each call but a read waits until open closes.
 type sleepyOrca struct {
-	delay time.Duration
+	open  chan struct{}
 	calls sync.Map // command -> *atomic.Int64
 }
 
@@ -37,7 +37,7 @@ func (s *sleepyOrca) Run(ctx context.Context, _ string, args []string, _ []byte)
 	n.(*atomic.Int64).Add(1)
 	if command != "terminal read" {
 		select {
-		case <-time.After(s.delay):
+		case <-s.open:
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		}
@@ -55,7 +55,7 @@ func (s *sleepyOrca) Run(ctx context.Context, _ string, args []string, _ []byte)
 
 // The load of OVERSIRE-425: many parallel workspace reads made many slow Orca processes, and cheap calls waited.
 func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
-	slow := &sleepyOrca{delay: 300 * time.Millisecond}
+	slow := &sleepyOrca{open: make(chan struct{})}
 	reg := runtime.NewRegistry(orca.New("/bin/orca", slow))
 	mux := http.NewServeMux()
 	for _, r := range server.NewRuntimes(reg, t.TempDir(), slog.New(slog.DiscardHandler), time.Now).Routes() {
@@ -82,11 +82,14 @@ func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
 		})
 	}
 	time.Sleep(50 * time.Millisecond)
-	// A session read while the workspace fetch runs gets a free slot at once.
-	start := time.Now()
-	res, err := reg.Do(context.Background(), orca.ID, runtime.Order{}, session.ReadPayload{Session: session.SessionRef{ID: "h1"}, Lines: 5})
-	if took := time.Since(start); err != nil || len(res.Lines) != 1 || took > 50*time.Millisecond {
-		t.Fatalf("read took %v: %+v %v", took, res, err)
+	// A session read while the workspace fetch runs gets a free slot.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := reg.Do(ctx, orca.ID, runtime.Order{}, session.ReadPayload{Session: session.SessionRef{ID: "h1"}, Lines: 5})
+	ended := good.Load()
+	close(slow.open)
+	if err != nil || len(res.Lines) != 1 || ended != 0 {
+		t.Fatalf("read: %+v %v, %d fetches ended", res, err, ended)
 	}
 	wg.Wait()
 	if good.Load() != 16 || slow.count("worktree ps") != 1 || slow.count("terminal list") != 1 {
