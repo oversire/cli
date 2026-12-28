@@ -11,6 +11,7 @@ import { ItemMenu, io } from './ItemMenu'
 import { age, type Marks, rowNotes, rowState } from './item'
 import { agents } from './reads'
 import { write } from './state'
+import { UnsentMark } from './UnsentMark'
 
 // Starts a session with the agent of the project, or with an agent of the menu.
 async function start(anchor: HTMLElement, key: string, changed: () => void): Promise<void> {
@@ -70,6 +71,7 @@ export function ItemRow({ item, marks, now, plan = false, changed }: Props) {
           {rowNotes(item, marks).map((note) => (
             <Tag key={note}>{note}</Tag>
           ))}
+          {!!item.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
           {item.priority && <span class="s m">{item.priority}</span>}
           <span class="s m">{age(item.updatedAt, now)}</span>
           {item.unread && <StatusGlyph state="idle" label="Unread" />}
