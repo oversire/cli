@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 // rpcTracker is a small HTTP tracker with the base interface only. Each method is one POST.
@@ -24,13 +25,13 @@ type rpcTracker struct {
 }
 
 type rpcArgs struct {
-	Project wire.ProjectRef
-	Item    wire.ItemRef
+	Project session.ProjectRef
+	Item    session.ItemRef
 	Since   time.Time
 	Limit   int
 	Cursor  provider.Cursor
 	Draft   provider.ItemDraft
-	Patch   wire.ItemPatch
+	Patch   source.ItemPatch
 	Text    string
 }
 
@@ -56,7 +57,7 @@ func rpc[T any](ctx context.Context, t rpcTracker, method string, args rpcArgs) 
 }
 
 func (t rpcTracker) ID() string                   { return "fake-tracker" }
-func (t rpcTracker) Account() wire.AccountID      { return providertest.NewFakeTracker().Account() }
+func (t rpcTracker) Account() vendors.AccountID   { return providertest.NewFakeTracker().Account() }
 func (t rpcTracker) Flags() []provider.Capability { return nil }
 func (t rpcTracker) PollPolicy() provider.PollPolicy {
 	return providertest.NewFakeTracker().PollPolicy()
@@ -71,29 +72,29 @@ func (t rpcTracker) Poll(ctx context.Context, c provider.Cursor) (provider.Event
 func (t rpcTracker) Projects(ctx context.Context) ([]provider.Project, error) {
 	return rpc[[]provider.Project](ctx, t, "projects", rpcArgs{})
 }
-func (t rpcTracker) Statuses(ctx context.Context, p wire.ProjectRef) ([]provider.StatusOption, error) {
+func (t rpcTracker) Statuses(ctx context.Context, p session.ProjectRef) ([]provider.StatusOption, error) {
 	return rpc[[]provider.StatusOption](ctx, t, "statuses", rpcArgs{Project: p})
 }
-func (t rpcTracker) Items(ctx context.Context, p wire.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
+func (t rpcTracker) Items(ctx context.Context, p session.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
 	return rpc[[]provider.Item](ctx, t, "items", rpcArgs{Project: p, Since: since, Limit: limit})
 }
-func (t rpcTracker) Index(ctx context.Context, p wire.ProjectRef) ([]provider.ItemStub, error) {
+func (t rpcTracker) Index(ctx context.Context, p session.ProjectRef) ([]provider.ItemStub, error) {
 	return rpc[[]provider.ItemStub](ctx, t, "index", rpcArgs{Project: p})
 }
-func (t rpcTracker) Item(ctx context.Context, i wire.ItemRef) (provider.Item, error) {
+func (t rpcTracker) Item(ctx context.Context, i session.ItemRef) (provider.Item, error) {
 	return rpc[provider.Item](ctx, t, "item", rpcArgs{Item: i})
 }
-func (t rpcTracker) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comment, error) {
+func (t rpcTracker) Comments(ctx context.Context, i session.ItemRef) ([]provider.Comment, error) {
 	return rpc[[]provider.Comment](ctx, t, "comments", rpcArgs{Item: i})
 }
-func (t rpcTracker) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {
-	return rpc[wire.ItemRef](ctx, t, "create", rpcArgs{Project: p, Draft: d})
+func (t rpcTracker) Create(ctx context.Context, p session.ProjectRef, d provider.ItemDraft) (session.ItemRef, error) {
+	return rpc[session.ItemRef](ctx, t, "create", rpcArgs{Project: p, Draft: d})
 }
-func (t rpcTracker) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) error {
+func (t rpcTracker) Update(ctx context.Context, i session.ItemRef, p source.ItemPatch) error {
 	_, err := rpc[any](ctx, t, "update", rpcArgs{Item: i, Patch: p})
 	return err
 }
-func (t rpcTracker) Comment(ctx context.Context, i wire.ItemRef, text string) error {
+func (t rpcTracker) Comment(ctx context.Context, i session.ItemRef, text string) error {
 	_, err := rpc[any](ctx, t, "comment", rpcArgs{Item: i, Text: text})
 	return err
 }

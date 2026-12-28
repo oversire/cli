@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 // scenario sets up a fake for Provider. fresh gives a fake and its Err field.
@@ -88,18 +91,18 @@ type repeatedEvent struct{ *providertest.FakeTracker }
 
 func (f repeatedEvent) Poll(context.Context, provider.Cursor) (provider.EventPage, error) {
 	a := f.Account()
-	return provider.EventPage{Events: []wire.ProviderEvent{{ID: "same", Schema: 1, Provider: a.Provider, Account: a}}}, nil
+	return provider.EventPage{Events: []vendors.ProviderEvent{{ID: "same", Schema: 1, Provider: a.Provider, Account: a}}}, nil
 }
 
 type noRefusal struct{ *providertest.FakeTracker }
 
 func (noRefusal) Probe(context.Context) (provider.Identity, error) {
-	return provider.Identity{Person: wire.PersonRef{ID: "me"}}, nil
+	return provider.Identity{Person: vendors.PersonRef{ID: "me"}}, nil
 }
 
 type lossyUpdate struct{ *providertest.FakeTracker }
 
-func (f lossyUpdate) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) error {
+func (f lossyUpdate) Update(ctx context.Context, i session.ItemRef, p source.ItemPatch) error {
 	empty := ""
 	p.BodyMarkdown = &empty
 	return f.FakeTracker.Update(ctx, i, p)
@@ -107,7 +110,7 @@ func (f lossyUpdate) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatc
 
 type wrongOrder struct{ *providertest.FakeTracker }
 
-func (f wrongOrder) Items(ctx context.Context, p wire.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
+func (f wrongOrder) Items(ctx context.Context, p session.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
 	list, err := f.FakeTracker.Items(ctx, p, since, limit)
 	slices.Reverse(list)
 	return list, err
@@ -115,7 +118,7 @@ func (f wrongOrder) Items(ctx context.Context, p wire.ProjectRef, since time.Tim
 
 type nilList struct{ *providertest.FakeTracker }
 
-func (f nilList) Items(ctx context.Context, p wire.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
+func (f nilList) Items(ctx context.Context, p session.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
 	list, err := f.FakeTracker.Items(ctx, p, since, limit)
 	for i := range list {
 		list[i].Labels = nil
@@ -125,7 +128,7 @@ func (f nilList) Items(ctx context.Context, p wire.ProjectRef, since time.Time, 
 
 type noLimit struct{ *providertest.FakeCI }
 
-func (f noLimit) Runs(ctx context.Context, q provider.RunQuery) ([]wire.CIRun, error) {
+func (f noLimit) Runs(ctx context.Context, q provider.RunQuery) ([]checks.CIRun, error) {
 	q.Limit = 0
 	return f.FakeCI.Runs(ctx, q)
 }

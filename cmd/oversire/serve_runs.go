@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // buildStarts builds the launch desk, the snaps and the question board.
@@ -132,7 +131,7 @@ func (dm *daemon) buildRunners(ctx context.Context, p *parts) error {
 
 // openStarts makes the starts of sessions (OVERSIRE-1271). The links of the sessions go to the home store.
 func openStarts(o launch.Options, oplog *fleet.Records, device func() string) *launch.Desk {
-	o.Links, o.Now = fleet.NewCollection[launch.AgentLink](oplog, wire.CollectionAgentLinks, device), time.Now
+	o.Links, o.Now = fleet.NewCollection[launch.AgentLink](oplog, launch.CollectionAgentLinks, device), time.Now
 	return launch.NewDesk(o)
 }
 

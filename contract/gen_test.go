@@ -53,7 +53,7 @@ const fix = `run "go test ./contract -run TestSchemas -update"`
 
 func TestSchemas(t *testing.T) {
 	g := &gen{types: map[string]*decl{}, enums: map[string][]any{}, messages: map[string]string{}, heads: map[string]*head{}}
-	for _, dir := range []string{"internal", "contract", "wire", "cmd"} {
+	for _, dir := range []string{"internal", "contract", "cmd"} {
 		if err := g.read(dir); err != nil {
 			t.Fatal(err)
 		}

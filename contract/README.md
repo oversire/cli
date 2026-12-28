@@ -52,7 +52,7 @@ This folder owns the types that the daemon (Go), the cloud (TypeScript) and the 
 ## Tests
 
 Each fixture must decode, encode again and give the same JSON (compare with sorted keys).
-Go: `go test ./wire`. TypeScript: `npm test` in `cloud`. The shim: `swift test` in `oversire`.
+Go: `go test` of each package with a `contract_test.go`. TypeScript: `npm test` in `cloud`. The shim: `swift test` in `oversire`.
 
 ## Version rule
 

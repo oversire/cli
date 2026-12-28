@@ -1162,7 +1162,7 @@ The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `i
 
 ### Usage totals
 
-`GET /v1/usage` gives the token totals of the usage rows (`wire.TokenUsagePage`, `token-usage.json`). Home answers from its rows. A member that is not home sends the request to home with the group token and the header `X-OverSire-Forwarded`: 503 when home is offline, 502 when it has no route to home, 409 when a forwarded request reaches a member. With no group, or with a cloud home, the daemon answers from its own rows. Access: member (loopback, a paired device or a daemon of the group). The feature is `usage`.
+`GET /v1/usage` gives the token totals of the usage rows (`usage.TokenUsagePage`, `token-usage.json`). Home answers from its rows. A member that is not home sends the request to home with the group token and the header `X-OverSire-Forwarded`: 503 when home is offline, 502 when it has no route to home, 409 when a forwarded request reaches a member. With no group, or with a cloud home, the daemon answers from its own rows. Access: member (loopback, a paired device or a daemon of the group). The feature is `usage`.
 
 The reads of the UI (usage, spans, time, event pages) use a pool of 8 query-only connections, so the 8 reads of the Usage tab run at the same time. The writes keep one connection. Home keeps the last 64 answers of `GET /v1/usage` for 10 min (OVERSIRE-925). A new usage row, a moved item link, a new epic row, a change of the rate cards or of the pricing, or a new link to a defined account makes them old. Two equal reads at the same time run the query one time.
 
@@ -1183,12 +1183,12 @@ The commands print one row for each group with the columns `INPUT`, `CACHE WRITE
 
 ### Agent time
 
-The daemon keeps one span row for each stretch of time of an agent in the `spans` table of `telemetry.db` (`wire.AgentSpan`, `agent-span.json`). Two reads give the time of an item (OVERSIRE-919). They go to home as `GET /v1/usage` does: home answers from its rows, a member sends the read to home with the header `X-OverSire-Forwarded` (503, 502 or 409 as for usage). Access: member. The feature is `agent-time`.
+The daemon keeps one span row for each stretch of time of an agent in the `spans` table of `telemetry.db` (`usage.AgentSpan`, `agent-span.json`). Two reads give the time of an item (OVERSIRE-919). They go to home as `GET /v1/usage` does: home answers from its rows, a member sends the read to home with the header `X-OverSire-Forwarded` (503, 502 or 409 as for usage). Access: member. The feature is `agent-time`.
 
 | Route | Answer |
 | --- | --- |
-| `GET /v1/items/{key}/time?tree=&wall=&agent=&since=&until=` | `wire.AgentTimePage`: the split of the five kinds (a wait on a subagent is not counted), the phases, one lane for each agent, the item rows, Machine by command, Remote by source, the waits on you and the ten longest spans that hold no other span. |
-| `GET /v1/items/{key}/spans?tree=&agent=&since=&until=&after=&limit=` | `wire.AgentSpanPage`: the spans one by one. A page holds the rows after the seq `after` (default limit 500, at most 1000) in start order. `next` is the `after` of the next page. |
+| `GET /v1/items/{key}/time?tree=&wall=&agent=&since=&until=` | `usage.AgentTimePage`: the split of the five kinds (a wait on a subagent is not counted), the phases, one lane for each agent, the item rows, Machine by command, Remote by source, the waits on you and the ten longest spans that hold no other span. |
+| `GET /v1/items/{key}/spans?tree=&agent=&since=&until=&after=&limit=` | `usage.AgentSpanPage`: the spans one by one. A page holds the rows after the seq `after` (default limit 500, at most 1000) in start order. `next` is the `after` of the next page. |
 
 | Parameter | Value |
 | --- | --- |
@@ -1217,16 +1217,16 @@ Two routes tie the time by hand and list the untied time (OVERSIRE-930). They go
 
 | Route | Answer |
 | --- | --- |
-| `POST /v1/spans/ties` | Body `wire.AgentSpanTieRequest` (at most 4 KB). `item` is required unless `untie`; an untie takes no item. `session` is the harness session id, or a unique prefix of 8 or more characters. `agent` is empty (all agents), `main` or a subagent id. `since` and `until` are optional, and `since` must be before `until`. Home writes `item.time_tied` or `item.time_untied` (id `tie:<session>:<at ms>`, the actor of the call) and ties the session again. Answer `wire.AgentSpanTieResult`: the full session id and the count of the spans and the usage rows that changed and are now manual (for an untie: that were manual). The item of an untie is the manual item that it removed. 400 for a bad body, a short or shared prefix, or a session that ended more than 90 days ago. 404 for a session or an agent with no span. |
-| `GET /v1/spans/untied?project=&repo=&days=&limit=` | `wire.AgentUntiedPage`: the sessions with the most untied time since `days` (default 30, 1 to 365), the largest first, at most `limit` (default 20, at most 200). A span with no item and no parent item is untied. Each lane is flat with all its spans, so a tied span inside an untied span takes its time. `activeMs` counts all sessions that agree, also the ones after the limit. `project` keeps a session with tied spans of the project, or with a repo that has tied spans of it. `repo` keeps the untied spans of that repo. 400 for a bad value. |
+| `POST /v1/spans/ties` | Body `usage.AgentSpanTieRequest` (at most 4 KB). `item` is required unless `untie`; an untie takes no item. `session` is the harness session id, or a unique prefix of 8 or more characters. `agent` is empty (all agents), `main` or a subagent id. `since` and `until` are optional, and `since` must be before `until`. Home writes `item.time_tied` or `item.time_untied` (id `tie:<session>:<at ms>`, the actor of the call) and ties the session again. Answer `usage.AgentSpanTieResult`: the full session id and the count of the spans and the usage rows that changed and are now manual (for an untie: that were manual). The item of an untie is the manual item that it removed. 400 for a bad body, a short or shared prefix, or a session that ended more than 90 days ago. 404 for a session or an agent with no span. |
+| `GET /v1/spans/untied?project=&repo=&days=&limit=` | `usage.AgentUntiedPage`: the sessions with the most untied time since `days` (default 30, 1 to 365), the largest first, at most `limit` (default 20, at most 200). A span with no item and no parent item is untied. Each lane is flat with all its spans, so a tied span inside an untied span takes its time. `activeMs` counts all sessions that agree, also the ones after the limit. `project` keeps a session with tied spans of the project, or with a repo that has tied spans of it. `repo` keeps the untied spans of that repo. 400 for a bad value. |
 
 The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 
 - `transcript`: the session files of all four harness families through agent-wire: Claude transcripts, Codex rollouts, omp session files and the OpenCode database (model, tool, machine, remote, and the questions and plans of a tool). A Codex shell reports no daemon span. A Codex hook span from inside a sub-agent thread can stay held until it expires.
 - `hook`: the waits on you that the hooks see. An approval that a rule did not allow opens a `you`/`approval` span. It ends at your answer through OverSire or Keep going, at the refusal of the call, or at the start of the approved oversire command. Else it ends at the next hook call of the same agent and has `approx`. A question at the end of a turn gives a `you`/`question` span until the next prompt. An approval and a command span wait in the document `held` of the kind `usage.capture` for the tool span that holds them, for at most one hour. Then they get the item of their session.
-- `daemon`: `POST /v1/spans` (internal, loopback only, body `wire.AgentSpanReport` of at most 4 KB, answer `202 {"accepted": 1}`, 400 for a missing field or an empty `name`). In a Claude shell (`CLAUDE_CODE_SESSION_ID`), these commands report their own wait: `oversire ci wait` (`remote`/`ci`), `oversire verify` (`remote`/`verify` with the host of a run on another machine, else `machine`/`queue` for a queue of 1 s or more), the tracker calls `oversire item|epic|intake ...` (`remote`/`tracker`) and `oversire review ready|merge` (`remote`/`review`). The span goes inside the shell span of the command. A failed report changes no exit code. A Codex shell reports no span.
+- `daemon`: `POST /v1/spans` (internal, loopback only, body `usage.AgentSpanReport` of at most 4 KB, answer `202 {"accepted": 1}`, 400 for a missing field or an empty `name`). In a Claude shell (`CLAUDE_CODE_SESSION_ID`), these commands report their own wait: `oversire ci wait` (`remote`/`ci`), `oversire verify` (`remote`/`verify` with the host of a run on another machine, else `machine`/`queue` for a queue of 1 s or more), the tracker calls `oversire item|epic|intake ...` (`remote`/`tracker`) and `oversire review ready|merge` (`remote`/`review`). The span goes inside the shell span of the command. A failed report changes no exit code. A Codex shell reports no span.
 
-`turn.ended`, `subagent.ended` and `session.ended` get a `time` block (`wire.AgentTimeSplit`, ms of each kind) when their spans have time: the main session in the window of the turn, one subagent, or all agents of the session.
+`turn.ended`, `subagent.ended` and `session.ended` get a `time` block (`usage.AgentTimeSplit`, ms of each kind) when their spans have time: the main session in the window of the turn, one subagent, or all agents of the session.
 
 ### Prices
 
@@ -2113,7 +2113,7 @@ scripts/contract-check.sh   # compare ../cloud/src/contract and the fixtures of 
 Set `OVERSIRE_DAEMON_HOME` to use another config folder, for example for a test run.
 
 `contract/` owns the wire contract. See [contract/README.md](contract/README.md).
-The `wire` tests decode and encode each fixture of `work-order/`, `runner-message/`, `runner-session/`, `launch-request/`, the daemon types and `session-ask/` and `session-ask-reply/`.
+The tests of each package (`contract_test.go`) decode and encode the fixtures of its types.
 The `digest` tests read each `session-digest/claude/<case>.jsonl` and compare the digest with `session-digest/<case>.json`.
 
 The layout:
@@ -2121,7 +2121,6 @@ The layout:
 | Package | What it holds |
 |---|---|
 | `cmd/oversire` | The `oversire` program: `main`, and the wiring of the commands and the daemon. |
-| `wire` | The Go types of the wire contract. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `lease` | The leases of the home member: the book in `core.db` and the `/v1/leases` routes. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |

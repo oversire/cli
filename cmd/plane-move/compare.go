@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/plane"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // compareKinds are the lines of the report, in their order.
@@ -481,11 +481,11 @@ func (c *Compare) show(ctx context.Context, p *planePull, gone map[string]bool, 
 		line.Plane++
 		item := p.items[id]
 		key := p.itemKey(item)
-		var view wire.ItemView
+		var view work.ItemView
 		err := read(&view, "item", "show", key, "--full", "--json")
 		if err != nil && p.triage(id) != "" { // an item of the intake opens there
 			var answer struct {
-				Data wire.IntakeList `json:"data"`
+				Data work.IntakeList `json:"data"`
 			}
 			err = read(&answer, "intake", "show", key, "--project", p.key, "--json")
 			if err == nil && len(answer.Data.Items) == 1 && answer.Data.Items[0].Title == title(item) {
@@ -534,7 +534,7 @@ func (c *Compare) show(ctx context.Context, p *planePull, gone map[string]bool, 
 			continue
 		}
 		var answer struct {
-			Data wire.EpicView `json:"data"`
+			Data work.EpicView `json:"data"`
 		}
 		if err := read(&answer, "epic", "show", text(m["id"]), "--project", p.key, "--json"); err != nil {
 			return err

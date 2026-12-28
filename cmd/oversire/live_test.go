@@ -36,7 +36,6 @@ import (
 	"github.com/oversire/cli/internal/notify/notices"
 	"github.com/oversire/cli/internal/server/servertest"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // liveEnv are the prefixes of the env variables that could lead a test to the agents, the daemon or
@@ -586,7 +585,7 @@ func TestLiveNoticeAfterRestart(t *testing.T) {
 	// after writes a row to the daemon that runs, waits for its notice, and gives all limit notices.
 	after := func(account string) (ids []string) {
 		t.Helper()
-		if err := m.call(http.MethodPost, "/v1/events", wire.EventAppend{Events: []event.Draft{limit(account, 0)}}, nil); err != nil {
+		if err := m.call(http.MethodPost, "/v1/events", event.EventAppend{Events: []event.Draft{limit(account, 0)}}, nil); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "the notice of "+account, func() error {

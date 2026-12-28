@@ -11,19 +11,19 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/bigtimer"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeCI has the CI layer. The methods that it does not set panic.
 type fakeCI struct {
 	provider.CIProvider
-	account wire.AccountID
+	account vendors.AccountID
 	flags   []provider.Capability
 }
 
 func (f fakeCI) ID() string                   { return f.account.Provider }
-func (f fakeCI) Account() wire.AccountID      { return f.account }
+func (f fakeCI) Account() vendors.AccountID   { return f.account }
 func (f fakeCI) Flags() []provider.Capability { return f.flags }
 
 type fakeLabels struct {
@@ -60,7 +60,7 @@ func TestBigTimerCapabilities(t *testing.T) {
 }
 
 func TestRegistry(t *testing.T) {
-	account := wire.AccountID{Provider: "ci", ID: "acme"}
+	account := vendors.AccountID{Provider: "ci", ID: "acme"}
 	maker := func(p provider.Provider) func(provider.Account) (provider.Provider, error) {
 		return func(provider.Account) (provider.Provider, error) { return p, nil }
 	}
@@ -91,7 +91,7 @@ func TestRegistry(t *testing.T) {
 		"unknown vendor": {provider.Descriptor{ID: "other", Layer: provider.LayerCI, Make: good}, "does not know"},
 		"wrong layer":    {provider.Descriptor{ID: "ci", Name: "CI", Layer: provider.LayerTracker, Make: good}, "layer"},
 		"wrong id": {provider.Descriptor{ID: "ci", Layer: provider.LayerCI,
-			Make: maker(fakeCI{account: wire.AccountID{Provider: "ci", ID: "other"}})}, "id of the account"},
+			Make: maker(fakeCI{account: vendors.AccountID{Provider: "ci", ID: "other"}})}, "id of the account"},
 		"nil make": {provider.Descriptor{ID: "ci", Name: "Buildkite", Layer: provider.LayerCI}, "OverSire has no adapter for Buildkite."},
 	} {
 		p, err := provider.NewRegistry(c.d).Make(provider.Account{ID: account})
@@ -112,7 +112,7 @@ func TestRegistry(t *testing.T) {
 }
 
 func TestAccountPrintsNoToken(t *testing.T) {
-	a := provider.Account{ID: wire.AccountID{Provider: "plane", ID: "ocral"}, Token: "s3cret"}
+	a := provider.Account{ID: vendors.AccountID{Provider: "plane", ID: "ocral"}, Token: "s3cret"}
 	var line bytes.Buffer
 	slog.New(slog.NewTextHandler(&line, nil)).Info("login", "account", a)
 	for name, out := range map[string]string{

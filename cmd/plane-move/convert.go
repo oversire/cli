@@ -22,9 +22,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // The rows of the ticket store, by table, in the form of the lines of tracker.Store.Export.
@@ -692,8 +693,8 @@ func (c *converter) epics(p *rawProject) {
 			continue
 		}
 		rank[id] = len(rank)
-		key := provider.Epic{ID: id, Project: wire.ProjectRef{
-			Account: wire.AccountID{Provider: planeVendor, ID: c.workspace}, ID: p.id}}.EventKey()
+		key := provider.Epic{ID: id, Project: session.ProjectRef{
+			Account: vendors.AccountID{Provider: planeVendor, ID: c.workspace}, ID: p.id}}.EventKey()
 		created := millisOf(m.CreatedAt)
 		c.sortEnd++
 		c.add("epics", row{"id": id, "project_id": p.id, "title": m.Name, "goal": m.Description,

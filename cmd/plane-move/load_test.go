@@ -23,13 +23,14 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	oversire "github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/tracker/work"
 	usagestore "github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -186,7 +187,7 @@ func find(t *testing.T, all []row, pairs ...string) row {
 	return nil
 }
 
-func addEvents(t *testing.T, data string, drafts ...wire.EventDraft) {
+func addEvents(t *testing.T, data string, drafts ...event.Draft) {
 	t.Helper()
 	ctx := context.Background()
 	var files []*corestore.DB
@@ -208,8 +209,8 @@ func addEvents(t *testing.T, data string, drafts ...wire.EventDraft) {
 	}
 	for _, d := range drafts {
 		d.At, d.Via = epoch, "cli"
-		d.ActorType, d.Actor = wire.ActorAgent, cmp.Or(d.Actor, "claude")
-		if _, err := s.Append(ctx, []wire.EventDraft{d}); err != nil {
+		d.ActorType, d.Actor = event.ActorAgent, cmp.Or(d.Actor, "claude")
+		if _, err := s.Append(ctx, []event.Draft{d}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -280,8 +281,8 @@ func fullPulls(t *testing.T) folder {
 func TestLoadGolden(t *testing.T) {
 	home := testHome(t)
 	addEvents(t, filepath.Join(home, "data"),
-		wire.EventDraft{ID: "plane-comment:c1", Kind: "comment.created", Item: "FRITZ-1", Actor: "codex"},
-		wire.EventDraft{ID: "plane:" + fid(1) + ":created", Kind: "item.created", Item: "FRITZ-1"},
+		event.Draft{ID: "plane-comment:c1", Kind: "comment.created", Item: "FRITZ-1", Actor: "codex"},
+		event.Draft{ID: "plane:" + fid(1) + ":created", Kind: "item.created", Item: "FRITZ-1"},
 	)
 	report := fullPulls(t).mustLoad(home, "fritz")
 
@@ -372,7 +373,7 @@ func TestLoadNextNumber(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := testHome(t)
 			if tc.event != "" {
-				addEvents(t, filepath.Join(home, "data"), wire.EventDraft{ID: "t:1", Kind: "comment.created", Item: tc.event})
+				addEvents(t, filepath.Join(home, "data"), event.Draft{ID: "t:1", Kind: "comment.created", Item: tc.event})
 			}
 			if tc.mark != "" {
 				put(t, home, "read-marks", tc.mark, obj{"id": tc.mark})
@@ -531,7 +532,7 @@ func TestLoadDuplicateWithoutTarget(t *testing.T) {
 func TestLoadEpicEventKey(t *testing.T) {
 	home := testHome(t)
 	fullPulls(t).mustLoad(home, "FRITZ")
-	want := provider.Epic{ID: "m1", Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}, ID: pidF}}.EventKey()
+	want := provider.Epic{ID: "m1", Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "acme"}, ID: pidF}}.EventKey()
 	if got := find(t, rows(t, home, "epics"), "id", "m1")["event_key"]; got != want {
 		t.Errorf("event_key = %v, want %s", got, want)
 	}
@@ -718,7 +719,7 @@ func writeReferences(t *testing.T, home string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := book.Edit(context.Background(), event.Actor{Type: wire.ActorHuman, Name: "Ada", Via: "cli"}, settings.Projects,
+	if _, err := book.Edit(context.Background(), event.Actor{Type: event.ActorHuman, Name: "Ada", Via: "cli"}, settings.Projects,
 		func(v map[string]any) error {
 			v["picked"], v["allOf"] = []any{key, "acme/" + pidX}, []any{"acme"}
 			v["orca"] = map[string]any{"roots": map[string]any{key: "/work/fritz"}}
@@ -872,7 +873,7 @@ func TestRecordsAfterMove(t *testing.T) {
 
 	ctx := context.Background()
 	var adapter provider.Tracker
-	project := wire.ProjectRef{Account: wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}, ID: pidF}
+	project := session.ProjectRef{Account: vendors.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}, ID: pidF}
 	withStore(t, home, func(d *ticketData) {
 		made, err := oversire.Descriptor(d.tickets, func() string { return "" }).Make(
 			provider.Account{ID: project.Account})
@@ -884,7 +885,7 @@ func TestRecordsAfterMove(t *testing.T) {
 		// opens reads a ref of a record through the built-in tracker.
 		opens := func(name string, data json.RawMessage) {
 			t.Helper()
-			var r wire.ItemRef
+			var r session.ItemRef
 			if err := json.Unmarshal(data, &r); err != nil {
 				t.Fatal(name, err)
 			}
@@ -985,8 +986,8 @@ func TestRefsUnknownPlace(t *testing.T) {
 		"an open order": {func(t *testing.T, home string) {
 			order := obj{"state": "queued", "item": itemRefOf(fritz, fid(1), "FRITZ-1")}
 			withRecords(t, home, func(log *fleet.Records) {
-				_, err := log.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: "o1",
-					Op: wire.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
+				_, err := log.Apply([]fleet.StoreOp{{Schema: fleet.StoreSchema, Collection: "work-orders", ID: "o1",
+					Op: fleet.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1038,7 +1039,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	} {
 		writeFile(t, path, text)
 	}
-	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1", Project: "a"})
+	addEvents(t, data, event.Draft{ID: "t:0", Kind: "comment.created", Item: "A-1", Project: "a"})
 	withLog := func(data string, fn func(*fleet.Records)) {
 		withState(t, data, func(db *corestore.DB) { fn(fleet.NewRecords(db, webserver.RecordShapes(), time.Now)) })
 	}
@@ -1200,8 +1201,8 @@ func TestLoadRefusesReal(t *testing.T) {
 		{name: "an open order", want: "the work order o1 is not done", prepare: func(t *testing.T, _ folder, home string) {
 			order := obj{"state": "queued", "item": itemRefOf(refOf("plane", "acme", pidF), fid(1), "FRITZ-1")}
 			withRecords(t, home, func(log *fleet.Records) {
-				_, err := log.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: "o1",
-					Op: wire.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
+				_, err := log.Apply([]fleet.StoreOp{{Schema: fleet.StoreSchema, Collection: "work-orders", ID: "o1",
+					Op: fleet.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
 				if err != nil {
 					t.Fatal(err)
 				}

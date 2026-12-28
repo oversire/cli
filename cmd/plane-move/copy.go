@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // copyPort is the port of the daemon of a copy.
@@ -235,7 +234,7 @@ func (c *Copy) settings(ctx context.Context, from, to, data, machine string) err
 		"ci": off("cancel", "approve"), "pr": off("comment", "review", "merge", "close", "deleteBranch"),
 		"writeBack": off("enabled", "links", "labels", "block", "moveToReview", "sessionComment"),
 		"cleanup":   off("auto", "runHooks")})
-	who := event.Actor{Type: wire.ActorHuman, Name: "plane-move", Via: "cli", Machine: machine}
+	who := event.Actor{Type: event.ActorHuman, Name: "plane-move", Via: "cli", Machine: machine}
 	for section, values := range map[settings.Section]map[string]any{
 		settings.Repos:    {"repos": []any{}, "orgs": []any{}},
 		settings.Backup:   {"folder": ""},

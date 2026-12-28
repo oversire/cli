@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	usagestore "github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -470,8 +470,8 @@ func eventRows(t *testing.T, rows map[string]time.Time) string {
 		t.Fatal(err)
 	}
 	for key, at := range rows {
-		if _, err := s.Append(ctx, []wire.EventDraft{{ID: "t:" + key, At: at, Kind: "comment.created", Item: key,
-			ActorType: wire.ActorHuman, Actor: "Ada", Via: "cli"}}); err != nil {
+		if _, err := s.Append(ctx, []event.Draft{{ID: "t:" + key, At: at, Kind: "comment.created", Item: key,
+			ActorType: event.ActorHuman, Actor: "Ada", Via: "cli"}}); err != nil {
 			t.Fatal(err)
 		}
 	}

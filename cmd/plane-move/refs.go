@@ -20,8 +20,8 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // The places that hold an item id or a project id, and that the load rewrites. Each other place that names a moved
@@ -342,7 +342,7 @@ func (f references) planRecords(r *rewriter, p *plan) error {
 type noRows struct{}
 
 // Add writes no row: the load makes no event.
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
 func (f references) planSettings(r *rewriter, others []string, p *plan) error {
 	path := f.home.paths.Settings()
@@ -377,7 +377,7 @@ func (f references) planSettings(r *rewriter, others []string, p *plan) error {
 	}
 	p.places = append(p.places, "settings projects")
 	p.writes = append(p.writes, func(ctx context.Context) error {
-		who := event.Actor{Type: wire.ActorHuman, Name: "plane-move", Via: "cli", Machine: f.home.cfg.Machine()}
+		who := event.Actor{Type: event.ActorHuman, Name: "plane-move", Via: "cli", Machine: f.home.cfg.Machine()}
 		_, err := book.Edit(ctx, who, settings.Projects, func(value map[string]any) error {
 			next := r.projectSettings(value, others)
 			clear(value)
@@ -502,8 +502,8 @@ func (p plan) apply(ctx context.Context) error {
 // openOrder tells if a work order is not done and can still start.
 func openOrder(record any) bool {
 	m, _ := record.(map[string]any)
-	switch wire.State(fmt.Sprint(m["state"])) {
-	case wire.StateHeld, wire.StateQueued, wire.StateSent, wire.StateAcked:
+	switch orders.State(fmt.Sprint(m["state"])) {
+	case orders.StateHeld, orders.StateQueued, orders.StateSent, orders.StateAcked:
 		return true
 	}
 	return false

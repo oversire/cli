@@ -45,7 +45,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
 )
 
 // The daemon with no app: a fake tracker and a fake runtime. An item with autopilot on starts, and a finished item
@@ -165,7 +164,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, event.Actor, event.Draft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
-		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[launch.AgentLink](oplog, wire.CollectionAgentLinks, device),
+		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[launch.AgentLink](oplog, launch.CollectionAgentLinks, device),
 		Now: time.Now})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project {
 		var out []settings.Project
