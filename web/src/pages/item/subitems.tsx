@@ -8,6 +8,7 @@ import { Button } from '../../ui/Button'
 import { Row, Rows } from '../../ui/Rows'
 import { TextInput } from '../../ui/TextInput'
 import { StateMenu } from '../work-kit/StateMenu'
+import { UnsentMark } from '../work-kit/UnsentMark'
 import { run, useItem } from './data'
 import { openSubs, percent } from './model'
 
@@ -60,7 +61,12 @@ export function SubItemsTab({ params }: RouteProps) {
                 k={s.key}
                 state={s.done ? 'pass' : 'wait'}
                 showActions
-                actions={<StateMenu item={{ ...s, project, url }} changed={changed} />}
+                actions={
+                  <>
+                    {s.unsent && <UnsentMark tracker={s.unsent} />}
+                    <StateMenu item={{ ...s, project, url }} changed={changed} />
+                  </>
+                }
               />
             ))}
           </Rows>
