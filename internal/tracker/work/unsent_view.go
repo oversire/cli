@@ -138,9 +138,10 @@ func (b *Board) recount(before source.ProjectSnapshot, s *source.ProjectSnapshot
 	for n := range s.Epics {
 		if e := &s.Epics[n]; e.Counts != nil {
 			old, now, counts := was.count(e.ID), is.count(e.ID), *e.Counts
-			counts.Total += now.total - old.total
-			counts.Done += now.done - old.done
-			counts.InProgress += now.started - old.started
+			// The counts of a tracker can be older than its items.
+			counts.Total = max(0, counts.Total+now.total-old.total)
+			counts.Done = max(0, counts.Done+now.done-old.done)
+			counts.InProgress = max(0, counts.InProgress+now.started-old.started)
 			e.Counts = &counts
 		}
 	}
