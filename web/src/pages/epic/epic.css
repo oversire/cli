@@ -139,6 +139,9 @@
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 16px;
 }
+.ep-two.even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .ep-model {
   display: flex;
   flex-direction: column;
@@ -218,7 +221,7 @@
 .ep-items th {
   width: 124px;
 }
-.ep-items a.k:not(:hover, :focus-visible) {
+.ep-plain a.k:not(:hover, :focus-visible) {
   text-decoration: none;
 }
 .ep-items td.num {
@@ -243,8 +246,91 @@
 .ep-noprice .g {
   color: var(--org);
 }
+.ep-against th {
+  width: 92px;
+}
+.ep-against td.num {
+  width: 96px;
+}
+.ep-waits th:first-child {
+  width: 28%;
+}
+.ep-longest td:first-child {
+  width: 84px;
+}
+.ep-longest td:nth-child(2) {
+  width: 86px;
+}
+.ep-longest td:last-child {
+  width: 92px;
+}
+.ep-wide > .ep-time-items {
+  min-width: 760px;
+}
+.ep-time-items th:first-child {
+  width: 112px;
+}
+.ep-time-items th:nth-child(3) {
+  width: 200px;
+}
+.ep-time-items th:nth-child(n + 4) {
+  width: 92px;
+}
+.ep-time-items th:last-child {
+  width: 82px;
+}
+.ep-time-items thead th {
+  padding-right: 12px;
+}
+/* A fixed height: the drawing comes after the first measure. */
+.ep-work {
+  height: 118px;
+}
+.ep-work svg {
+  display: block;
+  font-size: 11px;
+}
+.ep-work text {
+  fill: var(--mute);
+}
+.ep-work text.day {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.ep-work .grid {
+  stroke: var(--line);
+}
+.ep-work .blocked {
+  fill: color-mix(in srgb, var(--s4) 40%, transparent);
+}
+.ep-work .dot {
+  fill: var(--s4);
+}
+.ep-work .area {
+  fill: color-mix(in srgb, var(--s1) 26%, transparent);
+}
+.ep-work .line {
+  fill: none;
+  stroke: var(--s1);
+  stroke-width: 1.5;
+}
+.ep-work [data-mark] {
+  outline: none;
+}
+.ep-work .hit,
+.ep-work .at {
+  fill: transparent;
+}
+.ep-work [data-mark]:hover .at,
+.ep-work [data-mark]:focus-visible .at {
+  fill: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.ep-work [data-mark]:focus-visible .hit {
+  stroke: var(--ink);
+}
 @container (max-width: 720px) {
-  .ep-two {
+  .ep-two,
+  .ep-two.even {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -254,5 +340,8 @@
   }
   .ep-items td.num {
     width: 64px;
+  }
+  .ep-longest td.cut {
+    white-space: normal;
   }
 }

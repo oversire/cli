@@ -11,6 +11,9 @@ export const day = (iso: string): string =>
     month: 'short',
   })
 
+export const clock = (iso: string): string =>
+  new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+
 type Ends = Pick<EpicView, 'state' | 'forecast' | 'targetDate' | 'lateDays'>
 
 export function endText(v: Ends): string {

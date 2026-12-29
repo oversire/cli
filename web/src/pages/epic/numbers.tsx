@@ -1,80 +1,12 @@
-// The tabs "Time" and "Timeline" of an epic.
+// The tab "Timeline" of an epic.
 import { useState } from 'preact/hooks'
-import type { AgentTimeSplit } from '../../api/wire/agent-span'
 import type { Event } from '../../api/wire/event'
 import { Button } from '../../ui/Button'
-import { Facts } from '../../ui/Facts'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
-import { Section } from '../../ui/Section'
 import { withEpic } from './body'
-import { useEvents, useTime } from './data'
-import { day, duration } from './model'
-
-const busy = (t: AgentTimeSplit) => t.model + t.tool + t.machine + t.remote
-
-// Rows of numbers. The first column names the row.
-function Table({ label, head, rows }: { label: string; head: string[]; rows: [string, ...string[]][] }) {
-  return (
-    <table class="epic-table">
-      <caption class="sr">{label}</caption>
-      <thead>
-        <tr>
-          {head.map((h) => (
-            <th key={h} scope="col">
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(([name, ...cells]) => (
-          <tr key={name}>
-            <th scope="row">{name.includes('-') ? <Link to={`item/${name}`}>{name}</Link> : name}</th>
-            {cells.map((c, i) => (
-              <td key={head[i + 1]}>{c}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
-
-export const Time = withEpic(function TimeBody({ view }) {
-  const time = useTime(view)
-  return (
-    <Loaded of={time} empty={(t) => (t.items.length ? undefined : 'No agent time for this epic.')}>
-      {(t) => (
-        <>
-          <Facts
-            items={[
-              { term: 'Active', value: duration(t.activeMs) },
-              { term: 'Model', value: duration(t.total.model) },
-              { term: 'Tools', value: duration(t.total.tool) },
-              { term: 'Waits for you', value: duration(t.total.you) },
-              { term: 'Idle', value: duration(t.idleMs) },
-            ]}
-          />
-          <Section title="Items">
-            <Table
-              label="Agent time of each item"
-              head={['Item', 'Active', 'Waits for you']}
-              rows={t.items.map((i) => [i.item || 'No item', duration(i.activeMs), duration(i.time.you)])}
-            />
-          </Section>
-          <Section title="Phases">
-            <Table
-              label="Agent time of each phase"
-              head={['Phase', 'Work', 'Waits for you']}
-              rows={t.phases.map((p) => [p.phase || 'Other', duration(busy(p.time)), duration(p.time.you)])}
-            />
-          </Section>
-        </>
-      )}
-    </Loaded>
-  )
-})
+import { useEvents } from './data'
+import { day } from './model'
 
 const STEP = 100
 
