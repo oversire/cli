@@ -203,6 +203,9 @@
   text-align: left;
   white-space: nowrap;
 }
+.ep-plain .st {
+  vertical-align: middle;
+}
 .ep-plain .num {
   text-align: right;
 }
