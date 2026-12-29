@@ -64,6 +64,21 @@ func (b *Board) FindIntake(ctx context.Context, p Snap, id string) (IntakeHit, e
 	return IntakeHit{}, vendors.ErrNotFound
 }
 
+// PendingIntake gives the loaded intake items of a project with their keys. It calls no service: the key of an item
+// of a linked tracker is empty until the daemon knows the number.
+func (b *Board) PendingIntake(ctx context.Context, p Snap) []IntakeHit {
+	if p.Summary.Ref.Account.Provider == vendors.BuiltinID {
+		if t, err := b.triager(ctx, p); err == nil {
+			b.loadNumbers(ctx, t, p, p.Intake)
+		}
+	}
+	out := make([]IntakeHit, len(p.Intake))
+	for n, i := range p.Intake {
+		out[n] = IntakeHit{Item: i, Key: b.intakeKey(p, i.WorkItemID)}
+	}
+	return out
+}
+
 // IntakeText reads the description of an intake item and the address of the intake of its project.
 func (b *Board) IntakeText(ctx context.Context, p Snap, i source.IntakeItem) (source.IntakeDetail, string, error) {
 	t, err := b.triager(ctx, p)

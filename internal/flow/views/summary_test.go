@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -58,6 +59,13 @@ func (u unloaded) SearchItems(ctx context.Context, query string, p []sessionbook
 	return append(found, source.Item{Key: "FAKE-99", Title: "An old door"}), err
 }
 
+// naming gives an item that only names the key before the item of the key.
+type naming struct{ *adaptertest.FakeTracker }
+
+func (naming) SearchItems(context.Context, string, []sessionbook.ProjectRef, int) ([]source.Item, error) {
+	return []source.Item{{Key: "FAKE-51", Title: "After FAKE-50"}, {Key: "FAKE-50", Title: "Fifty"}}, nil
+}
+
 func TestSearch(t *testing.T) {
 	const loaded = `"prs":[{"repo":"fake/app","title":"Open the door"},{"title":"A new door"}],
 		"runs":[{"repo":"fake/app","id":"7","title":"Paint the door","status":"failure"}],
@@ -85,6 +93,20 @@ func TestSearch(t *testing.T) {
 		{name: "the limit", args: `{"query":"door","limit":1,"project":"FAKE"}`, summary: `4 results for "door".`,
 			data: `{"items":[{"key":"FAKE-3"}],"prs":[{"title":"Open the door"}]}`},
 		{name: "one result", args: `{"query":"hinge"}`, summary: `1 result for "hinge".`, data: `{"items":[],"prs":[]}`},
+		{name: "words in another order", args: `{"query":"door the fix"}`,
+			summary: `2 results for "door the fix".`, data: `{"items":[{"key":"FAKE-3","title":"Fix the door","project":"FAKE"}]}`},
+		{name: "an open item before a done one", args: `{"query":"the fake","loaded":true}`, summary: `4 results for "the fake".`,
+			data: `{"items":[{"key":"FAKE-2"},{"key":"FAKE-1","status":"Done"},{"key":"FAKE-3"}]}`},
+		{name: "the exact key first", args: `{"query":"fake 50"}`, wrap: func(f *adaptertest.FakeTracker) vendorbook.Adapter { return naming{f} },
+			summary: `2 results for "fake 50".`, data: `{"items":[{"key":"FAKE-50"},{"key":"FAKE-51"}]}`},
+		{name: "an intake item", args: `{"query":"one intake","loaded":true}`, summary: `1 result for "one intake".`,
+			data: `{"items":[{"title":"Intake one","status":"Intake","project":"FAKE","intake":"in6"}]}`},
+		{name: "loaded, a slow source", args: `{"query":"door","loaded":true}`,
+			wrap:    func(f *adaptertest.FakeTracker) vendorbook.Adapter { return slowTracker{f} },
+			summary: `4 results for "door".`, data: `{"items":[{"key":"FAKE-3"}],"prs":[{"title":"Open the door"}]}`},
+		{name: "loaded, a failed source", args: `{"query":"door","loaded":true}`,
+			wrap:    func(f *adaptertest.FakeTracker) vendorbook.Adapter { return brokenTracker{f} },
+			summary: `4 results for "door".`, data: `{"items":[{"key":"FAKE-3"}]}`},
 		{name: "an empty query", args: `{"query":" "}`, status: app.AppCallNotAllowed, summary: "The query is empty."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,6 +134,9 @@ func TestSearch(t *testing.T) {
 				res, data := r.call("search.all", tc.args)
 				if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
 					t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)
+				}
+				if strings.Contains(tc.args, `"loaded"`) && strings.Contains(string(res.Data), `"slow"`) {
+					t.Fatalf("data: %s", res.Data)
 				}
 				if tc.data == "" {
 					return

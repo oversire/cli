@@ -192,7 +192,7 @@ func TestSameKeyOtherAccount(t *testing.T) {
 	items, err := f.s.Items(f.ctx(), tracker.ItemFilter{})
 	f.ok(err)
 	same(t, "items", titles(items), []string{"own"})
-	found, err := f.s.Search(f.ctx(), "linked", "", 10)
+	found, err := f.s.Search(f.ctx(), "linked", nil, 10)
 	f.ok(err)
 	same(t, "search", titles(found), nil)
 	if it, err := f.s.ItemByRef(f.ctx(), "ABC-1"); err != nil || it.ID != own.ID {

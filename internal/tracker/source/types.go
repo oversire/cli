@@ -151,6 +151,8 @@ type Item struct {
 	RestoreBy time.Time `json:"restoreBy,omitzero"`
 	// The name of the tracker, when it does not have a change of the item yet. Only the work board sets it.
 	Unsent string `json:"-"`
+	// The intake id of an item that waits in the intake. Only ItemSearcher sets it.
+	Intake string `json:"-"`
 }
 
 // Mine tells that me made the item or has it.

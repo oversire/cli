@@ -1169,7 +1169,7 @@ func (c *CLI) printHistory(data json.RawMessage) error {
 	return tw.Flush()
 }
 
-// printSearch prints only the items. Results from the tracker search have no status.
+// printSearch prints only the items. A result of a linked tracker can have no status.
 func (c *CLI) printSearch(data json.RawMessage) error {
 	var d struct {
 		Items []struct{ Key, Title, Status string }

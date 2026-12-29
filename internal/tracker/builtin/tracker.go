@@ -470,21 +470,24 @@ func (a *adapter) RestoreItem(ctx context.Context, i vendors.ItemRef) error {
 	return err
 }
 
+// SearchItems also gives the items that wait in the intake, with their intake id.
 func (a *adapter) SearchItems(ctx context.Context, query string, projects []vendors.ProjectRef, limit int) ([]source.Item, error) {
-	ids := []string{""} // all projects
+	var ids []string // nil: all projects
 	if projects != nil {
-		ids = ids[:0]
+		ids = []string{}
 		for _, p := range projects {
 			ids = append(ids, p.ID)
 		}
 	}
-	out := []source.Item{}
-	for _, projectID := range ids {
-		list, err := a.s.Search(ctx, query, projectID, limit-len(out))
-		if err != nil {
-			return nil, failure(err)
+	list, err := a.s.Search(ctx, query, ids, limit)
+	if err != nil {
+		return nil, failure(err)
+	}
+	out := a.listed(list)
+	for n, i := range list {
+		if i.Triage != "" {
+			out[n].Intake = i.ID
 		}
-		out = append(out, a.listed(list)...)
 	}
 	return out, nil
 }

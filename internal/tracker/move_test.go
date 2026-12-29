@@ -85,7 +85,7 @@ func TestExportImport(t *testing.T) {
 	}
 	_, imported, _ := f.export()
 	same(t, "rows", imported, lines)
-	found, err := f.s.Search(f.ctx(), "walrus", "", 10)
+	found, err := f.s.Search(f.ctx(), "walrus", nil, 10)
 	f.ok(err)
 	same(t, "search of a comment", titles(found), []string{"one more"})
 	hashes, err := f.s.Hashes(f.ctx())

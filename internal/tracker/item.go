@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -22,7 +23,10 @@ import (
 // Retention is the time that a deleted item or file stays.
 const Retention = 30 * 24 * time.Hour
 
-var keyRefPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)-([0-9]+)$`)
+var (
+	keyRefPattern   = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)-([0-9]+)$`)
+	keyWordsPattern = regexp.MustCompile(`^(?:([A-Za-z][A-Za-z0-9]*)[- ]([0-9]+)|([0-9]+) ([A-Za-z][A-Za-z0-9]*))$`)
+)
 
 type Item struct {
 	ID, Project, Key string
@@ -296,24 +300,70 @@ func (s *Store) Links(ctx context.Context, items []string) (map[string][]Link, e
 	return out, err
 }
 
+// KeyOf gives the key that the words name: "eng-1", "eng 1" and "1 eng" are ENG-1. Else it gives "".
+func KeyOf(words string) string {
+	m := keyWordsPattern.FindStringSubmatch(strings.Join(strings.Fields(words), " "))
+	if m == nil {
+		return ""
+	}
+	return strings.ToUpper(cmp.Or(m[1], m[4])) + "-" + cmp.Or(m[2], m[3])
+}
+
+// NumberOf gives the number that the words name, as "240" or "#240". Else it gives 0.
+func NumberOf(words string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(words), "#"))
+	if err != nil {
+		return 0
+	}
+	return max(n, 0)
+}
+
 // Search gives the items that have each word, or a word that starts with it, in the key, the title, the body or the
-// comments. An empty project searches all projects.
-func (s *Store) Search(ctx context.Context, words, project string, limit int) ([]Item, error) {
+// comments, also the items that wait in the intake. nil projects searches all projects. The item of the key comes
+// first, then the items of the number, then the best text, then the newest activity.
+func (s *Store) Search(ctx context.Context, words string, projects []string, limit int) ([]Item, error) {
 	var terms []string
 	for _, w := range strings.Fields(words) {
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
+		// A word with no letter and no digit has no token.
+		if strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+			terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
+		}
 	}
 	if len(terms) == 0 {
 		return nil, nil
 	}
+	// An old key of a project is not in the text index. Thus the key has its own condition.
+	exact, exactArgs := "NULL", []any{}
+	if key := KeyOf(words); key != "" {
+		exact, exactArgs = keyWhere(key)
+	}
+	where, args := ItemFilter{Triage: true}.where()
+	where, args = where+" AND i.triage IN ('', ?, ?)", append(args, triagePending, triageSnoozed)
+	if projects != nil {
+		where, args = where+" AND i.project_id IN (SELECT value FROM json_each(?))", append(args, list(projects))
+	}
 	q := s.reads(ctx)
-	where, args := ItemFilter{Project: project}.where()
-	items, err := s.queryItems(ctx, q, true, `i.row IN (SELECT rowid FROM item_text WHERE item_text MATCH ?) AND `+where+`
-		ORDER BY (SELECT bm25(item_text) FROM item_text WHERE item_text MATCH ? AND rowid = i.row), i.activity_at DESC LIMIT ?`,
-		slices.Concat([]any{strings.Join(terms, " ")}, args, []any{strings.Join(terms, " "), limit})...)
+	var ids []string
+	err := each(ctx, q, func(rows *sql.Rows) error {
+		var id string
+		err := rows.Scan(&id)
+		ids = append(ids, id)
+		return err
+	}, `WITH t AS MATERIALIZED (SELECT rowid AS row, bm25(item_text, 10.0, 5.0, 1.0, 1.0) AS score FROM item_text
+			WHERE item_text MATCH ?)
+		SELECT i.id FROM items i JOIN projects p ON p.id = i.project_id AND p.account = '`+account+`'
+		LEFT JOIN t ON t.row = i.row
+		WHERE (t.row IS NOT NULL OR (`+exact+`)) AND `+where+`
+		ORDER BY (`+exact+`) DESC, i.number = ? DESC, t.score, i.activity_at DESC LIMIT ?`,
+		slices.Concat([]any{strings.Join(terms, " ")}, exactArgs, args, exactArgs, []any{NumberOf(words), limit})...)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	items, err := s.queryItems(ctx, q, true, "i.id IN (SELECT value FROM json_each(?))", list(ids))
 	if err != nil {
 		return nil, err
 	}
+	slices.SortFunc(items, func(a, b Item) int { return cmp.Compare(slices.Index(ids, a.ID), slices.Index(ids, b.ID)) })
 	return items, fill(ctx, q, items)
 }
 

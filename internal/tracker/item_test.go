@@ -1,6 +1,7 @@
 package tracker_test
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -358,40 +359,58 @@ func TestSearch(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	other, _ := f.newProject("XY")
+	last, _ := f.newProject("ZZ")
 	a := f.create(f.project, "Login page")
 	b := f.create(f.project, "Other")
-	f.create(other, "Login of XY")
+	x := f.create(other, "Login of XY")
 	gone := f.create(f.project, "Login deleted")
-	f.apply(edit(b.ID, tracker.ItemPatch{Body: ptr("the parser fails")}), tracker.AddComment{Item: b.ID, Body: "see the logfile"},
+	f.apply(edit(b.ID, tracker.ItemPatch{Body: ptr("the parser fails after " + x.Key)}), tracker.AddComment{Item: b.ID, Body: "see the logfile"},
 		tracker.DeleteItem{Item: gone.ID})
+	waits, snoozed := f.propose("Intake waits"), f.propose("Intake snoozed")
+	f.apply(tracker.Triage{Item: snoozed.ID, TriageAction: tracker.TriageAction{Kind: tracker.TriageSnooze, Until: f.now.Add(time.Hour)}},
+		triage(f.propose("Intake declined").ID, tracker.TriageDecline))
+	// The newest item names a number and a word more often than the item that has them in the title.
+	f.create(f.project, "Note 1: walrus walrus walrus")
+	f.create(last, "A walrus in the last project")
 	for name, tc := range map[string]struct {
-		words, project string
-		limit          int
-		want           []string
+		words    string
+		projects []string
+		limit    int
+		want     []string // sorted
+		first    string
 	}{
-		"prefix":   {"log", f.project, 10, []string{"Login page", "Other"}},
-		"title":    {"login page", "", 10, []string{"Login page"}},
-		"body":     {"parser", "", 10, []string{"Other"}},
-		"comment":  {"logfile", "", 10, []string{"Other"}},
-		"key":      {a.Key, "", 10, []string{"Login page"}},
-		"all":      {"login", "", 10, []string{"Login page", "Login of XY"}},
-		"limit":    {"login", "", 1, []string{""}},
-		"no words": {"  ", "", 10, nil},
-		"quote":    {`lo"gin`, "", 10, nil},
+		"prefix":            {words: "log", projects: []string{f.project}, want: []string{"Login page", "Other"}},
+		"title":             {words: "login page", want: []string{"Login page"}},
+		"any order":         {words: "page login", want: []string{"Login page"}},
+		"body":              {words: "parser", want: []string{"Other"}},
+		"comment":           {words: "logfile", want: []string{"Other"}},
+		"key":               {words: a.Key, first: "Login page"},
+		"the exact key":     {words: x.Key, want: []string{"Login of XY", "Other"}, first: "Login of XY"},
+		"key in two words":  {words: "1 xy", first: "Login of XY"},
+		"an equal number":   {words: "#1", limit: 3, want: []string{"A walrus in the last project", "Login of XY", "Login page"}},
+		"all":               {words: "login", want: []string{"Login of XY", "Login page"}},
+		"two projects":      {words: "login", projects: []string{other, last}, want: []string{"Login of XY"}},
+		"no project":        {words: "login", projects: []string{}},
+		"the best of three": {words: "walrus project", limit: 1, want: []string{"A walrus in the last project"}},
+		"waits in intake":   {words: waits.Key, first: "Intake waits"},
+		"snoozed":           {words: "intake", want: []string{"Intake snoozed", "Intake waits"}},
+		"no words":          {words: "  "},
+		"quote":             {words: `lo"gin`},
+		"only signs":        {words: `" * % ( :`},
+		"signs and a word":  {words: `"parser" *`, want: []string{"Other"}},
+		"accent":            {words: "párser", want: []string{"Other"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			items, err := f.s.Search(f.ctx(), tc.words, tc.project, tc.limit)
+			items, err := f.s.Search(f.ctx(), tc.words, tc.projects, cmp.Or(tc.limit, 10))
 			f.ok(err)
 			got := titles(items)
-			if name == "limit" {
-				if len(got) != 1 {
-					t.Errorf("items = %v", got)
-				}
-				return
+			if tc.first != "" && (len(got) == 0 || got[0] != tc.first) {
+				t.Fatalf("items = %v, want %q first", got, tc.first)
 			}
-			slices.Sort(got)
-			slices.Sort(tc.want)
-			same(t, "items", got, tc.want)
+			if tc.first == "" || tc.want != nil {
+				slices.Sort(got)
+				same(t, "items", got, tc.want)
+			}
 		})
 	}
 }
