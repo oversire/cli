@@ -1211,6 +1211,10 @@ dialog[open] {
   text-align: left;
   white-space: nowrap;
 }
+.grid th,
+.grid th button {
+  vertical-align: middle;
+}
 .grid th button {
   display: inline-flex;
   gap: 4px;
@@ -1240,6 +1244,10 @@ dialog[open] {
   font-size: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.grid td:has(> .k) {
+  overflow: visible;
+  text-overflow: clip;
 }
 /* The containing block of the link over the row. WebKit does not do this with position on a row. */
 .grid tbody tr {
@@ -1431,10 +1439,11 @@ dialog[open] {
 .rows.cols .title > :not(.lk) {
   flex: none;
 }
+/* A key is never cut: --k only aligns the keys of a page. */
 .rows.cols .k {
-  width: calc(var(--k, 14) * 1ch);
+  min-width: calc(var(--k, 14) * 1ch);
+  white-space: nowrap;
 }
-.rows.cols .k,
 .rows.cols .cell {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1442,6 +1451,12 @@ dialog[open] {
 }
 .rows.cols .cell {
   font-variant-numeric: tabular-nums;
+}
+/* A group of reviews can have a long name. An item key has 13 letters or less. */
+.rows.c-review .k {
+  max-width: calc(14ch + 1px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rows.cols .age {
   display: block;
@@ -1561,7 +1576,7 @@ dialog[open] {
   width: 140px;
 }
 .rows.c-proj .k {
-  width: auto;
+  min-width: 0;
 }
 .c-proj .sel {
   width: 150px;
@@ -1652,7 +1667,7 @@ dialog[open] {
   .rows.cols > .row > .k {
     display: block;
     grid-area: 1 / main;
-    width: auto;
+    min-width: 0;
   }
   .rows.cols > .row > .two {
     grid-area: 1 / main;
