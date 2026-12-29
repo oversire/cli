@@ -1,68 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { AutopilotStatus } from '../../api/wire/app-call'
-import type { QueueProject } from '../../api/wire/plan'
-import {
-  acceptCall,
-  autopilotWords,
-  moveCall,
-  nextRows,
-  startCalls,
-  stopWords,
-  todayQuery,
-  waitRows,
-} from './queue'
+import { acceptCall, autopilotWords, moveCall, startCalls, stopWords, todayQuery } from './queue'
 
-const entry = (key: string, more: object = {}) => ({ key, title: key, pinned: false, why: 'ready', ...more })
-const row = (key: string, why: string, more: object = {}) => ({
+// The next items: two pins, then one item with no pin.
+const rows = ['OV-2', 'OV-3', 'OV-6'].map((key) => ({
   key,
   title: key,
-  why,
-  unblocks: 0,
-  ...more,
-})
-
-const project: QueueProject = {
-  key: 'OV',
-  name: 'OverSire',
-  slots: 2,
-  autopilot: { project: 'OV', slots: 2, state: 'off' },
-  lane: {
-    running: [{ key: 'OV-1', title: 'OV-1' }],
-    entries: [
-      entry('OV-2', { pinned: true }),
-      entry('OV-3', { pinned: true }),
-      entry('OV-4', { waits: 'OV-2 starts first.' }), // only the order
-      entry('OV-5', { held: true, waits: 'Plan first' }),
-    ],
-    pins: ['OV-2', 'OV-3'],
-    startWhen: 'slot',
-    afterPlan: 'ship',
-  },
-  order: [
-    row('OV-1', 'critical'),
-    row('OV-4', 'critical', { unblocks: 2 }),
-    row('OV-6', 'slack', { slack: 3 }),
-    row('OV-7', 'slack', { slack: 1, hold: 'No spec' }),
-  ],
-  needs: [],
-  merged: [],
-  suggestions: [],
-}
+  entry: true,
+  pinned: key !== 'OV-6',
+  why: '',
+  short: '',
+}))
 
 describe('the queue', () => {
-  it('has the entries with no hold, then the rest of the map order', () => {
-    expect(nextRows(project).map((r) => [r.key, r.entry, r.why])).toEqual([
-      ['OV-2', true, 'Pinned'],
-      ['OV-3', true, 'Pinned'],
-      ['OV-4', true, 'Sets the end, unblocks 2'],
-      ['OV-6', false, '3 days of slack'],
-    ])
-    expect(waitRows(project).map((r) => [r.key, r.text])).toEqual([
-      ['OV-5', 'Plan first'],
-      ['OV-7', 'No spec'],
-    ])
-  })
-
   it.each<[string, -1 | 1, unknown]>([
     ['OV-2', 1, ['queue.move', { key: 'OV-2', by: 1 }]],
     ['OV-3', -1, ['queue.move', { key: 'OV-3', by: -1 }]],
@@ -70,7 +20,7 @@ describe('the queue', () => {
     ['OV-3', 1, undefined], // no pin below it
     ['OV-6', -1, undefined], // not pinned
   ])('moves %s by %d among the pins', (key, by, call) => {
-    expect(moveCall(nextRows(project), key, by)).toEqual(call)
+    expect(moveCall(rows, key, by)).toEqual(call)
   })
 
   it('adds an item of the map order before it starts it', () => {

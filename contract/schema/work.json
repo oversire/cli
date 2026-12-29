@@ -636,6 +636,13 @@
         "lead": {
           "type": "string"
         },
+        "links": {
+          "description": "All links between the members, done or not. from blocks to.",
+          "items": {
+            "$ref": "plan.json#/$defs/PlanLink"
+          },
+          "type": "array"
+        },
         "members": {
           "items": {
             "$ref": "#/$defs/EpicMember"

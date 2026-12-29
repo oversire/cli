@@ -6,7 +6,35 @@
 .project-two {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
   gap: 44px;
+}
+.project-line {
+  display: block;
+}
+/* The two lists of the summary are half as wide as a list of a page. */
+@media (min-width: 761px) {
+  .project-two .rows.c-epic2 {
+    --cols: minmax(0, 1fr) auto 96px 46px;
+  }
+  .project-two .rows.c-short {
+    --cols: 14px auto minmax(0, 1fr) auto;
+  }
+  .project-two .rows > .row {
+    min-height: 34px;
+  }
+}
+.project-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+}
+.project-epics {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 .project-fold {
   display: flex;

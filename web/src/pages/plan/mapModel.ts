@@ -1,4 +1,5 @@
-// The map of a plan: the facts of each key, the drawing and the words. The geometry is that of the approved preview.
+// The map of a plan: the facts of each key, the words and the drawing of a project. The geometry is that of the
+// approved preview. epicMap.ts draws the map of one epic.
 
 import type { PlanExternal, PlanItem, ProjectPlan } from '../../api/wire/plan'
 import { hasWords } from '../../shell/keys'
@@ -102,16 +103,17 @@ export class PlanModel {
       const o = this.outside.get(key)
       return `${key}, ${o?.title || 'item'}, ${this.projectName(key)}, ${o?.state || 'state unknown'}`
     }
+    const before = this.blockers(key)
+      .map((b) => this.short(b))
+      .join(', ')
     const state = {
       runs: 'working',
       input: 'needs your answer',
-      waits: `waits for ${this.blockers(key)
-        .map((b) => this.short(b))
-        .join(', ')}`,
+      waits: `waits for ${before}`,
       planning: 'planning',
       you: 'started, no agent',
       ready: 'ready',
-      done: 'done',
+      done: before ? `done, waited for ${before}` : 'done',
       outside: '',
     }[this.glyph(key)]
     const parts = [key, i.title, state]
@@ -125,7 +127,8 @@ export class PlanModel {
   slackNote(key: string): string {
     const i = this.items.get(key)
     if (!i) return 'An item of another project. The dates do not include it.'
-    if (i.state === 'done') return ''
+    // A done item and an item that the plan does not date have no slack.
+    if (i.state === 'done' || (i.slack === undefined && !i.critical)) return ''
     if (i.critical) return 'One day of delay here moves the end by one day.'
     const note = `${count(i.slack ?? 0, 'day')} of slack. A shorter delay does not move the end.`
     return i.external.length ? `${note} It also waits for another project.` : note
@@ -148,6 +151,16 @@ export class PlanModel {
     return this.inOrder([...direct, ...this.reach(key, this.blockers), ...this.reach(key, this.dependents)])
   }
 
+  // Is a link on a path to the key or from it? A link from a blocker of the key directly to a dependent is not.
+  onPath(key: string): (from: string, to: string) => boolean {
+    const side = (next: (k: string) => string[]) =>
+      new Set([...next(key), ...(this.isOutside(key) ? [] : this.reach(key, next))])
+    const up = side(this.blockers)
+    const down = side(this.dependents)
+    return (from, to) =>
+      ((from === key || down.has(from)) && down.has(to)) || ((to === key || up.has(to)) && up.has(from))
+  }
+
   private reach(key: string, next: (k: string) => string[]): Set<string> {
     const seen = new Set<string>()
     const stack = [key]
@@ -166,7 +179,7 @@ export class PlanModel {
   }
 
   // The node for an arrow key. Right goes to a dependent and Left to a blocker, critical first. Up and Down go in
-  // the day column.
+  // the column. Left and Right of an item with no link go to the next column.
   next(nodes: MapNode[], key: string, dir: 'left' | 'right' | 'up' | 'down'): string | undefined {
     const from = nodes.find((n) => n.key === key)
     if (!from) return undefined
@@ -175,9 +188,9 @@ export class PlanModel {
       const to = nodes
         .filter((n) => linked.has(n.key))
         .sort((a, b) => Number(b.critical) - Number(a.critical) || a.y - b.y)[0]?.key
-      // The done items have no links. Their columns are before today.
+      const drawn = new Set([...this.blockers(key), ...this.dependents(key)])
+      if (to || nodes.some((n) => drawn.has(n.key))) return to
       const day = from.day + (dir === 'left' ? -1 : 1)
-      if (to || (from.day >= 0 && day >= 0)) return to
       return nodes
         .filter((n) => n.day === day)
         .sort((a, b) => Math.abs(a.y - from.y) - Math.abs(b.y - from.y))[0]?.key
@@ -214,19 +227,19 @@ export type MapNode = {
 export type MapLane = { id: string; name: string; count: string; note: string; y: number; open: boolean }
 export type MapLine = {
   from: string
-  to: string
+  to: string[] // a part of a long line can lead to more than one item
   d: string
   kind: 'critical' | 'within' | 'cross' | 'outside'
+  arrow: boolean // the line ends at an item
 }
 export type MapTick = { key: string; x: number; y: number; runs: boolean }
 export type MapDrawing = {
-  nodes: MapNode[] // by day, then from the top
-  done: MapNode[] // the block at the left of today
-  today: number // the x of day 0
+  nodes: MapNode[] // by day or column, then from the top
+  alone?: { y: number; count: number } // the heading of the block of the items with no link
   lanes: MapLane[]
   lines: MapLine[] // the critical lines last
   ticks: MapTick[] // the items of the closed lanes
-  days: number
+  days: number // 0: the columns are not days
   width: number
   height: number
 }
@@ -288,7 +301,7 @@ function path(a: MapNode, b: MapNode, critical: boolean): string {
 type Placed = { key: string; day: number; row: number; outside: boolean }
 
 // The nodes of an open lane below y, and the y after them.
-function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[], y: number, today: number) {
+function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[], y: number) {
   const tall = new Set(places.filter((p) => model.critical(p.key)).map((p) => p.row))
   const top: number[] = []
   let end = y
@@ -300,7 +313,7 @@ function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[
     const critical = model.critical(p.key)
     return {
       key: p.key,
-      x: today + p.day * DAY,
+      x: PAD + p.day * DAY,
       y: (top[p.row] ?? 0) + (tall.has(p.row) && !critical ? 19 : 0),
       w: critical ? WIDTH.critical : p.outside ? WIDTH.outside : WIDTH.small,
       h: critical ? HEIGHT.critical : HEIGHT.small,
@@ -314,12 +327,12 @@ function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[
 }
 
 // A closed lane shows one tick for each item.
-function laneTicks(model: PlanModel, places: Placed[], y: number, today: number): MapTick[] {
+function laneTicks(model: PlanModel, places: Placed[], y: number): MapTick[] {
   const perDay = new Map<number, number>()
   return places.map((p) => {
     const n = perDay.get(p.day) ?? 0
     perDay.set(p.day, n + 1)
-    return { key: p.key, x: today + p.day * DAY + n * 14, y, runs: model.glyph(p.key) === 'runs' }
+    return { key: p.key, x: PAD + p.day * DAY + n * 14, y, runs: model.glyph(p.key) === 'runs' }
   })
 }
 
@@ -335,7 +348,7 @@ function mapLines(model: PlanModel, nodes: MapNode[]): MapLine[] {
     const critical =
       a.critical && b.critical && !!i && !!j && slotOf(model.plan, i).end === slotOf(model.plan, j).start
     const kind = outside ? 'outside' : critical ? 'critical' : i?.epic === j?.epic ? 'within' : 'cross'
-    lines.push({ from, to, d: path(a, b, critical), kind })
+    lines.push({ from, to: [to], d: path(a, b, critical), kind, arrow: true })
   }
   for (const e of model.plan.edges) line(e.from, e.to)
   for (const i of model.plan.items) {
@@ -345,35 +358,7 @@ function mapLines(model: PlanModel, nodes: MapNode[]): MapLine[] {
   return lines.sort((a, b) => Number(a.kind === 'critical') - Number(b.kind === 'critical'))
 }
 
-const DONE_STEP = 92
-
-// The done items in columns. A column has a day number before today, so the arrow keys find it.
-function doneNodes(items: PlanItem[]): MapNode[] {
-  const rows = items.length > 40 ? 12 : 6
-  const columns = Math.ceil(items.length / rows)
-  return items.map((i, n) => ({
-    key: i.key,
-    x: PAD + Math.floor(n / rows) * DONE_STEP,
-    y: 10 + (n % rows) * ROW,
-    w: WIDTH.small,
-    h: HEIGHT.small,
-    day: Math.floor(n / rows) - columns,
-    lane: 'done',
-    critical: false,
-    outside: false,
-  }))
-}
-
-// With `done`, the map of one epic: a block of its done items is before today.
-export function drawMap(
-  model: PlanModel,
-  l: Layout,
-  closed: ReadonlySet<string>,
-  done?: PlanItem[],
-): MapDrawing {
-  const block = doneNodes(done ?? [])
-  const last = block.at(-1)
-  const today = last ? last.x + DONE_STEP + 6 + PAD : PAD
+export function drawMap(model: PlanModel, l: Layout, closed: ReadonlySet<string>): MapDrawing {
   const nodes: MapNode[] = []
   const lanes: MapLane[] = []
   const ticks: MapTick[] = []
@@ -383,7 +368,7 @@ export function drawMap(
     const other = lane.id === 'other'
     lanes.push({
       id: lane.id,
-      name: done && !other ? 'Open items' : laneName(model, lane.id),
+      name: laneName(model, lane.id),
       count: count(lane.keys.length, other ? 'link' : 'open item'),
       note: other ? '' : laneNote(model, lane.keys),
       y,
@@ -395,38 +380,26 @@ export function drawMap(
       ...(l.places.get(key) ?? { day: 0, row: 0, outside: false }),
     }))
     if (open) {
-      const drawn = laneNodes(model, lane.id, lane.rows, places, y, today)
+      const drawn = laneNodes(model, lane.id, lane.rows, places, y)
       nodes.push(...drawn.nodes)
       y = drawn.end
     } else {
-      ticks.push(...laneTicks(model, places, y, today))
+      ticks.push(...laneTicks(model, places, y))
       y += TICKS
     }
   }
   nodes.sort((a, b) => a.day - b.day || a.y - b.y)
   const days = Math.max(l.days, ...nodes.map((n) => n.day + 2))
   const lines = mapLines(model, nodes)
-  const height = Math.max(60, y, ...block.map((n) => n.y + n.h + 8))
-  return { nodes, done: block, today, lanes, lines, ticks, days, width: today + days * DAY + PAD, height }
+  return { nodes, lanes, lines, ticks, days, width: PAD + days * DAY + PAD, height: Math.max(60, y) }
 }
 
-// A done item of an epic that the plan does not give, for example in a closed epic.
-export const doneItem = (key: string, title: string, epic: string): PlanItem => ({
-  key,
-  title,
-  epic,
-  state: 'done',
-  blockers: [],
-  dependents: [],
-  external: [],
-  days: 0,
-  critical: false,
-  noSpec: false,
-  planning: false,
-  started: false,
-})
+// The words of the two sides of the links of an item.
+export const linkWords = (done: boolean): { up: string; down: string } =>
+  done ? { up: 'Waited for', down: 'Unblocked' } : { up: 'Waits for', down: 'Unblocks' }
 
-const names = (keys: string[]) =>
+// The first keys of a list.
+export const names = (keys: string[]): string =>
   keys.length > 3 ? `${keys.slice(0, 3).join(', ')} and ${keys.length - 3} more` : keys.join(', ')
 
 // The lines of the tooltip of a node that need no read.
@@ -434,10 +407,11 @@ export function tipFacts(model: PlanModel, key: string): [string, string][] {
   const i = model.items.get(key)
   const slack = i && !i.critical && i.slack ? `, ${count(i.slack, 'day')} of slack` : ''
   const span = i?.state === 'done' ? '' : model.span(key)
+  const words = linkWords(i?.state === 'done')
   const facts: [string, string][] = [
     ['Forecast', span && span + slack],
-    ['Waits for', names(model.blockers(key))],
-    ['Unblocks', names(model.dependents(key))],
+    [words.up, names(model.blockers(key))],
+    [words.down, names(model.dependents(key))],
     ['Epic', model.plan.epics.find((e) => e.id === i?.epic)?.name ?? ''],
   ]
   return facts.filter(([, value]) => value)

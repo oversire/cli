@@ -88,8 +88,10 @@ func (w *EpicWrites) Actions() []app.Action {
 		update,
 		spec("epic.close", "Close epic", "epic close", "Sets an epic to done. An epic with open items does not close.", w.close, optional, epic),
 		spec("epic.autoClose", "Epic auto-close", "epic auto-close", "Reads or sets the Epic auto-close setting of a project. "+
-			"When it is on, OverSire sets an epic to Done when all its items are done. Without `on`, it reads the setting. Returns {project, on}.",
-			w.autoClose, project, arg("on", app.ArgBool, "True closes an epic when all its items are done. Omit it to read the setting.")),
+			"When it is on, OverSire sets an epic to Done when all its items are done, and opens a done epic again when an item of it "+
+			"opens or an open item is added. Without `on`, it reads the setting. Returns {project, on}.",
+			w.autoClose, project, arg("on", app.ArgBool, "True closes an epic when all its items are done, and opens it again "+
+				"for an open item. Omit it to read the setting.")),
 		spec("epic.addItems", "Add items to epic", "epic add", "Puts items in an epic of their project. An item sits in one epic only.",
 			w.addItems, optional, epic, keys),
 		spec("epic.removeItems", "Remove items from epic", "epic remove", "Takes items out of their epic. The items stay in their project.",
@@ -129,15 +131,37 @@ func (w *EpicWrites) target(ctx context.Context, c app.Call, in any, of *epicArg
 	return hit, t, err
 }
 
-// CloseEpic sets an epic to done. The poll writes its row with who.
-func (b *Board) CloseEpic(ctx context.Context, who event.Actor, p session.ProjectRef, t source.Tracker, e source.Epic) error {
-	ctx = withCommand(b.caller(ctx, who))
+// CloseEpic sets an epic to done. The poll writes its row with who. why is the reason of a close with no command.
+func (b *Board) CloseEpic(ctx context.Context, who event.Actor, p session.ProjectRef, t source.Tracker, e source.Epic,
+	why source.Cause) error {
+	ctx = source.WithCause(withCommand(b.caller(ctx, who)), why)
 	done := source.EpicDone
 	e, err := b.editEpic(ctx, who, p, t, e, source.EpicPatch{State: &done})
 	if err != nil {
 		return err
 	}
 	b.epicWrote(ctx, who, p, e, nil)
+	return nil
+}
+
+// OpenEpic sets a done epic to active again. why tells the open item.
+func (b *Board) OpenEpic(ctx context.Context, who event.Actor, p session.ProjectRef, t source.Tracker, e source.Epic,
+	why source.Cause) error {
+	ctx = source.WithCause(withCommand(b.caller(ctx, who)), why)
+	active := source.EpicActive
+	e, err := b.editEpic(ctx, who, p, t, e, source.EpicPatch{State: &active})
+	if err != nil {
+		return err
+	}
+	s, err := b.Project(p.StoreKey())
+	if err != nil {
+		return err
+	}
+	row := &event.Draft{Kind: "epic.updated", Item: e.EventKey(), Project: strings.ToLower(s.Summary.Identifier),
+		Summary: e.Title + " updated: state. " + why.Text}
+	row.Payload, _ = json.Marshal(map[string]any{"epic": e.ID, "title": e.Title, "fields": []string{"state"},
+		"state": active, "reason": why.Reason}) // strings only
+	b.epicWrote(ctx, who, p, e, row)
 	return nil
 }
 
@@ -413,7 +437,7 @@ func (w *EpicWrites) close(ctx context.Context, c app.Call) (app.Answer, error) 
 	case open > 1:
 		return app.Answer{}, app.NotAllowed("%d items are open.", open)
 	}
-	if err := w.b.CloseEpic(ctx, c.Who, hit.Project.Summary.Ref, t, hit.Epic); err != nil {
+	if err := w.b.CloseEpic(ctx, c.Who, hit.Project.Summary.Ref, t, hit.Epic, source.Cause{}); err != nil {
 		return app.Answer{}, err
 	}
 	return app.Answer{Summary: "Epic " + hit.Epic.Title + " is done."}, nil

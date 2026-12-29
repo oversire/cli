@@ -282,6 +282,7 @@ type EpicUpdated struct {
 	Fields []string `json:"fields"`
 	State  string   `json:"state,omitempty"`
 	Health string   `json:"health,omitempty"`
+	Reason string   `json:"reason,omitempty"`
 }
 
 type EpicClosed struct {

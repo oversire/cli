@@ -9,6 +9,21 @@ export const day = (iso: string): string =>
     month: 'short',
   })
 
+type Ends = { end?: string | undefined; critical?: string[] | undefined }
+
+// The line below the name of a project. A part with no value is out. `open` is undefined while nothing is loaded.
+export function headLine(open: number | undefined, plan: Ends | undefined): string {
+  if (open === undefined) return ''
+  const critical = plan?.critical?.length
+  return [
+    `${open} open ${open === 1 ? 'item' : 'items'}`,
+    open > 0 && plan?.end && `Ends ${day(plan.end)}`,
+    critical && `${critical} on the critical path`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 export const SHOW = [
   { value: 'mine', label: 'Mine' },
   { value: 'session', label: 'Has session' },

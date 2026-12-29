@@ -13,7 +13,7 @@ import { ProjectMark } from '../../ui/ProjectMark'
 import { Row, Rows } from '../../ui/Rows'
 import { Tag } from '../../ui/Tag'
 import { toast } from '../../ui/toast'
-import { agentsOn, closed } from './epics'
+import { agentsOn, closed, openAfterClose } from './epics'
 import { io } from './ItemMenu'
 import { useItems, useSessions } from './reads'
 import { write } from './state'
@@ -47,7 +47,7 @@ function Action({ epic, run, changed }: { epic: EpicRow; run: ConductRun | undef
   if (closed(epic))
     return (
       <Button small onClick={() => void act('epic.update', { ...ref, state: 'active' }, changed)}>
-        Reopen
+        Open again
       </Button>
     )
   if (epic.readyToClose) {
@@ -115,7 +115,11 @@ type LineProps = {
 }
 
 function EpicLine({ epic: e, mark, look, run, agents: n, changed }: LineProps) {
-  const facts = `${e.done} of ${e.total} done, ${e.started} in progress`
+  // A done epic with open items shows their count. No item of it is in progress.
+  const again = openAfterClose(e)
+  const started = again ? 0 : e.started
+  const rest = again ? `${e.total - e.done} open` : `${e.started} in progress`
+  const facts = `${e.done} of ${e.total} done, ${rest}`
   const progress = [
     <span class="fact">
       {e.done} of {e.total}
@@ -124,10 +128,10 @@ function EpicLine({ epic: e, mark, look, run, agents: n, changed }: LineProps) {
       label={facts}
       parts={[
         { percent: e.total ? (e.done / e.total) * 100 : 0, state: 'pass' },
-        { percent: e.total ? (e.started / e.total) * 100 : 0, state: 'run' },
+        { percent: e.total ? (started / e.total) * 100 : 0, state: 'run' },
       ]}
     />,
-    e.started > 0 && `${e.started} in progress`,
+    (again || started > 0) && rest,
   ]
   return (
     <Row
@@ -150,7 +154,8 @@ function EpicLine({ epic: e, mark, look, run, agents: n, changed }: LineProps) {
       end={
         <>
           {n > 0 && <span class="s m">{n === 1 ? '1 agent' : `${n} agents`}</span>}
-          {closed(e) && <Tag>{e.state}</Tag>}
+          {/* The list of a project has a section for the epics that have open items. */}
+          {closed(e) && (mark || !again) && <Tag>{e.state}</Tag>}
           {!!e.unsent?.count && <UnsentMark tracker={e.unsent.tracker} />}
         </>
       }

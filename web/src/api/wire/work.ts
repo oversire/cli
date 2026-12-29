@@ -1,5 +1,6 @@
 // Generated from contract/schema/work.json by "go test ./web -run TestWireTypes -update". Do not edit.
 import type * as actions from './actions'
+import type * as plan from './plan'
 
 export type CIDigest = {
   day: string
@@ -171,6 +172,7 @@ export type EpicView = {
   id: string
   lateDays?: number
   lead?: string
+  links?: plan.PlanLink[]
   members: EpicMember[]
   mine?: boolean
   next?: string

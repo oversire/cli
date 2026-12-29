@@ -18,7 +18,8 @@ import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Status } from '../../ui/Status'
 import { TextInput } from '../../ui/TextInput'
-import { useQueues, write } from './data'
+import { type NextRow, nextRows, useQueues, waitRows } from '../work-kit/queue'
+import { write } from './data'
 import { dateLabel } from './mapModel'
 import {
   acceptCall,
@@ -26,14 +27,11 @@ import {
   type Call,
   canMove,
   moveCall,
-  type NextRow,
-  nextRows,
   slotText,
   startCalls,
   stopWords,
   timeText,
   todayQuery,
-  waitRows,
 } from './queue'
 import './plan.css'
 
