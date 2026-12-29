@@ -240,7 +240,10 @@ export type ItemRelated = {
 
 export type ItemRow = {
   assignees: string[]
+  blockedBy?: string[]
+  blocks?: string[]
   createdAt?: string
+  doneAt?: string
   dueDate?: string
   epic?: string
   estimate?: string
@@ -267,6 +270,8 @@ export type ItemView = {
   areas?: string[]
   assignees: string[]
   attachments?: ItemAttachment[]
+  blockedBy?: string[]
+  blocks?: string[]
   body?: string
   can?: string[]
   commentCount: number
@@ -275,6 +280,7 @@ export type ItemView = {
   createdAt?: string
   cut?: string
   deleted?: ItemDeleted
+  doneAt?: string
   dueDate?: string
   epic?: string
   epicInfo?: EpicInfo

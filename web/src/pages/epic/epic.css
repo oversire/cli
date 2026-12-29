@@ -74,3 +74,32 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Tables: the tabs Items and Changes. */
+.tools.epic-tools .inp {
+  width: 180px;
+}
+.tools.epic-tools .sel {
+  max-width: 176px;
+}
+/* Above the link of the title, so that the tooltip shows. */
+:is(.t-items, .t-changes) td > span[title] {
+  position: relative;
+  z-index: 1;
+}
+.t-changes .acts-c .btn {
+  height: 24px;
+}
+.t-changes .add {
+  color: var(--grn);
+}
+.t-changes .del {
+  display: inline-block;
+  min-width: 46px;
+  color: var(--ver);
+}
+@media (max-width: 760px) {
+  .tools.epic-tools .inp {
+    width: 100%;
+  }
+}

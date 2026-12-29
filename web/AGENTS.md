@@ -181,6 +181,7 @@ export function samePage(routes: { path: string }[], a: string, b: string): bool
 `src/shell/macTab.ts`: in the window of OverSire.app, it sends the view and the mark of the page to the tab, and it opens a new tab for a link of a pinned tab. In a browser it does nothing. `main.tsx` keeps `theme-color` equal to the ground color: the title bar takes it.
 
 Put each tab, filter and selected row in the path or the query.
+A saved preference of `shell/prefs.ts` has only what holds for each place, for example an order. At the open, a value of the URL wins.
 
 | Paths | Area ticket |
 | --- | --- |
@@ -246,9 +247,9 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | --- | --- |
 | `Section` | `title`, `mark?` (next to the title), `count?`, `end?`, children |
 | `Pane`, `TabView` | `Pane: keys? (the keys of its aligned lists), class?`, children (the scroll box of a `pg fix` page). `TabView: tab: SlotTab, params, query` draws a tab in a `Pane`, or alone with `ownPane` |
-| `Rows`, `Row` | `Rows: label, cols? (a `Cols` of `ui/columns.ts`)`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)`. With `cols` the columns of the rows are equal: `lead?, ticket?, cells?` too, a prop that is given keeps its column, and `end` is after the title. The cell that a phone shows has the class `fact`. A list with its own `li` (activity, worktrees, settings) keeps the same order of parts |
+| `Rows`, `Row` | `Rows: label, cols? (a `Cols` of `ui/columns.ts`)`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)`. With `cols` the columns of the rows are equal: `lead?, ticket?, cells?` too, a prop that is given keeps its column, and `end` is after the title. The cell that a phone shows has the class `fact`. A list with its own `li` (activity, worktrees, settings) keeps the same order of parts. A key is never cut: `--k` is only the minimum width of the key column |
 | `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
-| `Table` | `label, columns: ({id, label, width?, num?, sortable?, look?, cell(row)})[], rows, rowKey, sort?, onSort?`. A real table with a header that stays. A sortable header is a button. The name column has `look: 'main'`, and its `.lk` with `data-fid` covers the row. `stat` and `acts` headers have no text on screen. A phone shows the facts below the name |
+| `Table` | `label, columns: ({id, label, width?, num?, sortable?, look?, cell(row)})[], rows, rowKey, sort?, onSort?, class?`. A real table with a header that stays. A sortable header is a button. The name column has `look: 'main'`, and its `.lk` with `data-fid` covers the row. `stat` and `acts` headers have no text on screen. A phone shows the facts below the name |
 | `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` or a table row also opens on a right click and on the menu key |
 | `Field` | `label`, `error?`, `hint?`, children (links `aria-describedby`) |
 | `TextInput`, `TextArea`, `Select` | native attributes; `Select: options: {value, label}[]` |

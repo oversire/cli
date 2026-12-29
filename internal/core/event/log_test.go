@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -179,6 +180,23 @@ func TestUplink(t *testing.T) {
 	check(10, "", 0)
 	emit(ctx, t, db, turn, event.Subject{ID: "t:4"})
 	check(10, "t:4", 1)
+}
+
+func TestStateChanges(t *testing.T) {
+	ctx := context.Background()
+	db, log := open(t)
+	changed := note{kind: "item.state_changed", Text: "done"}
+	emit(ctx, t, db, changed, event.Subject{ID: "t:1", Item: "X-1", At: day.Add(time.Hour)},
+		event.Subject{ID: "t:2", Item: "X-1", At: day}, event.Subject{ID: "t:3", Item: "X-3", At: day})
+	emit(ctx, t, db, turn, event.Subject{ID: "t:4", Item: "X-1", At: day.Add(2 * time.Hour)}, event.Subject{ID: "t:5", Item: "X-2", At: day})
+	if _, err := log.Prune(ctx, day.Add(24*time.Hour)); err != nil { // the payloads go
+		t.Fatal(err)
+	}
+	got, err := log.StateChanges(ctx, []string{"x-1", "X-2", "X-3"})
+	want := map[string]time.Time{"X-1": day.Add(time.Hour), "X-3": day}
+	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Fatalf("%v %v", got, err)
+	}
 }
 
 func TestPrune(t *testing.T) {

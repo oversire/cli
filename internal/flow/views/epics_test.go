@@ -78,7 +78,6 @@ type planRig struct {
 	tracker *relTracker
 	docs    *poll.Book
 	board   *work.Board
-	rel     *work.Relations
 	db      *corestore.DB
 }
 
@@ -103,10 +102,10 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 		}
 	}})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.tracker}, Settings: set, Machine: device, Now: now, Home: home})
-	r.rel = work.NewRelations(r.board, r.db)
+	rel := work.NewRelations(r.board, r.db)
 	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
-	book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return sig }).Actions()...)
-	r.rig = rig{t: t, book: book, settings: set}
+	book.Add(work.NewEpicReads(r.board, rel, func() work.Signals { return sig }).Actions()...)
+	r.rig = rig{t: t, book: book, settings: set, rel: rel}
 	for _, file := range files {
 		var data struct {
 			Projects  []source.TrackerRead `json:"projects"`

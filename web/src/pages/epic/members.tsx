@@ -4,25 +4,33 @@ import { useState } from 'preact/hooks'
 import { useResource } from '../../api/resource'
 import { canWrite } from '../../api/session'
 import type { EpicView, ItemRow } from '../../api/wire/work'
-import { hasWords } from '../../shell/keys'
-import { setQuery } from '../../shell/router'
+import { epicItemsView } from '../../shell/prefs'
 import { Button } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
+import { keyPx } from '../../ui/columns'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
+import { IconButton } from '../../ui/IconButton'
+import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
+import { Menu } from '../../ui/Menu'
 import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
+import { Status } from '../../ui/Status'
+import type { StatusKind } from '../../ui/StatusGlyph'
+import { type Column, Table } from '../../ui/Table'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
 import { toast } from '../../ui/toast'
-import { ItemMenu, io } from '../work-kit/ItemMenu'
-import { filterRows } from '../work-kit/item'
+import { io, itemMenu } from '../work-kit/ItemMenu'
+import { age, filterRows } from '../work-kit/item'
 import { itemList } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 import { UnsentMark } from '../work-kit/UnsentBoxes'
 import { type Body, withEpic } from './body'
-import { memberGlyph } from './model'
+import { day, type MemberRow, memberGlyph, memberRow } from './model'
+import { TableTools, useTableView } from './TableTools'
+import { tableRows, type ViewSpec } from './tableView'
 
 export const Steps = withEpic(function StepsBody({ view }) {
   if (!view.steps.length) return <p class="empty">No steps.</p>
@@ -50,10 +58,10 @@ export const Steps = withEpic(function StepsBody({ view }) {
   )
 })
 
-const useItems = (project: string, group?: string) =>
+const useItems = (project: string, group: string) =>
   useResource(
-    `epic-items:${project}:${group ?? ''}`,
-    (signal) => itemList({ project, limit: 200, ...(group && { group }) }, signal),
+    `epic-items:${project}:${group}`,
+    (signal) => itemList({ project, limit: 200, group }, signal),
     ['state/feed'],
   )
 
@@ -115,60 +123,179 @@ async function takeOut(view: EpicView, key: string, reload: () => void): Promise
   toast({ title: `${key} is not in the epic`, actions: [{ label: 'Undo', run: () => void undo() }] })
 }
 
+// The members with the facts of their menu, their links and their done date.
+const useMemberRows = (view: EpicView) =>
+  useResource(
+    `epic-members:${view.project}:${view.id}`,
+    (signal) => itemList({ project: view.project, epic: view.id, limit: 1000 }, signal),
+    ['state/feed', 'state/store'],
+  )
+
+// The state groups in the order of "open first".
+const GROUPS: [group: string, label: string, glyph: StatusKind][] = [
+  ['progress', 'In progress', 'run'],
+  ['review', 'Needs review', 'wait'],
+  ['blocked', 'Blocked', 'warn'],
+  ['todo', 'To do', 'idle'],
+  ['backlog', 'Backlog', 'idle'],
+  ['done', 'Done', 'pass'],
+  ['canceled', 'Canceled', 'stop'],
+]
+
+const time = (iso: string | undefined) => (iso ? Date.parse(iso) : undefined)
+
+const ITEMS: ViewSpec<MemberRow> = {
+  orders: [
+    { id: 'open', label: 'State: open first', value: (r) => GROUPS.findIndex(([g]) => g === r.group) },
+    { id: 'key', label: 'Number', value: (r) => r.key },
+    { id: 'title', label: 'Title', value: (r) => r.title },
+    { id: 'part', label: 'Parent item', value: (r) => r.item?.parent },
+    { id: 'waits', label: 'Most links', down: true, value: (r) => r.links || undefined },
+    { id: 'done', label: 'Date done', down: true, value: (r) => time(r.item?.doneAt) },
+    { id: 'changed', label: 'Last change', down: true, value: (r) => time(r.item?.updatedAt) },
+  ],
+  first: { by: 'open', down: false },
+  states: GROUPS.map(([group, label]) => [group, label]),
+  stateOf: (r) => r.group,
+  partsOf: (r) => (r.item?.parent ? [r.item.parent] : []),
+  words: (r) => [r.key, r.title],
+  tie: (a, b) => (time(b.item?.updatedAt) ?? 0) - (time(a.item?.updatedAt) ?? 0),
+}
+
+const glyph = (r: MemberRow): StatusKind =>
+  r.state === 'input' || r.state === 'working'
+    ? memberGlyph(r.state)
+    : (GROUPS.find(([g]) => g === r.group)?.[2] ?? 'idle')
+
+function links(r: MemberRow) {
+  if (!r.links) return null
+  const done = r.group === 'done'
+  const text = [
+    r.item?.blockedBy && `${done ? 'Waited for' : 'Waits for'} ${r.item.blockedBy.join(', ')}.`,
+    r.item?.blocks && `${done ? 'Unblocked' : 'Unblocks'} ${r.item.blocks.join(', ')}.`,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <span title={text}>
+      <span aria-hidden="true">{r.links}</span>
+      <span class="sr">{text}</span>
+    </span>
+  )
+}
+
+const keyLink = (key: string | undefined) =>
+  key && (
+    <Link class="k" to={`item/${key}`}>
+      {key}
+    </Link>
+  )
+
+function itemColumns(view: EpicView, width: number, reload: () => void): Column<MemberRow>[] {
+  const now = new Date()
+  const menu = (key: string, item: ItemRow) => [
+    ...itemMenu(item, reload),
+    ...(canWrite.value
+      ? ['separator' as const, { label: 'Take out of the epic', run: () => void takeOut(view, key, reload) }]
+      : []),
+  ]
+  return [
+    { id: 'key', label: 'Item', width, sortable: true, cell: (r) => keyLink(r.key) },
+    {
+      id: 'title',
+      label: 'Title',
+      sortable: true,
+      look: 'main',
+      cell: (r) => (
+        <span class="name">
+          <Link class="lk" data-fid={r.key} to={`item/${r.key}`} title={r.title}>
+            {r.title}
+          </Link>
+          {!!r.item?.unsent?.count && <UnsentMark tracker={r.item.unsent.tracker} />}
+        </span>
+      ),
+    },
+    {
+      id: 'open',
+      label: 'State',
+      width: 104,
+      sortable: true,
+      cell: (r) => <Status state={glyph(r)}>{r.item?.status ?? r.status}</Status>,
+    },
+    { id: 'part', label: 'Part of', width, sortable: true, cell: (r) => keyLink(r.item?.parent) },
+    { id: 'waits', label: 'Links', width: 58, num: true, sortable: true, cell: links },
+    {
+      id: 'done',
+      label: 'Done',
+      width: 74,
+      num: true,
+      sortable: true,
+      cell: (r) => r.item?.doneAt && day(r.item.doneAt),
+    },
+    {
+      id: 'changed',
+      label: 'Changed',
+      width: 78,
+      num: true,
+      sortable: true,
+      cell: (r) => r.item && age(r.item.updatedAt, now),
+    },
+    {
+      id: 'menu',
+      label: 'Menu',
+      width: 40,
+      look: 'acts',
+      cell: (r) =>
+        r.item && (
+          <Menu
+            trigger={<IconButton small icon="more" label={`Actions of ${r.key}`} />}
+            items={menu(r.key, r.item)}
+          />
+        ),
+    },
+  ]
+}
+
 export const Items = withEpic(function ItemsBody({ view, query, reload }) {
   const [adding, setAdding] = useState(false)
-  // The item list has the facts that the item menu needs.
-  const items = useItems(view.project)
+  const items = useMemberRows(view)
   const known = new Map(items.data.value?.items.map((i) => [i.key, i]))
-  const text = query.get('q') ?? ''
-  const members = view.members.filter((m) => hasWords(text, m.key, m.title))
+  const rows = view.members.map((m) => memberRow(m, known.get(m.key)))
+  const table = useTableView({ epic: view.id, spec: ITEMS, saved: epicItemsView, query })
+  const shown = tableRows(rows, ITEMS, table.view)
+  const width = keyPx(rows.flatMap((r) => [r.key, r.item?.parent ?? '']))
+  const changed = () => {
+    reload()
+    void items.reload()
+  }
   return (
     <>
-      <div class="tools">
-        <TextInput
-          type="search"
-          aria-label="Filter the items"
-          placeholder="Filter the items"
-          value={text}
-          onInput={(e) => setQuery({ q: e.currentTarget.value || undefined })}
-        />
-        <span class="grow" />
+      <TableTools word="items" partWord="Parent" rows={rows} shown={shown.length} spec={ITEMS} {...table}>
         {canWrite.value && <Button onClick={() => setAdding(true)}>Add items</Button>}
-      </div>
-      <Pane keys={members.map((m) => m.key)}>
-        {members.length ? (
-          <Rows label="Items" cols="member">
-            {members.map((m) => {
-              const item = known.get(m.key)
-              return (
-                <Row
-                  key={m.key}
-                  id={m.key}
-                  to={`item/${m.key}`}
-                  title={m.title}
-                  k={m.key}
-                  state={memberGlyph(m.state)}
-                  actions={
-                    <>
-                      {canWrite.value && (
-                        <Button small onClick={() => void takeOut(view, m.key, reload)}>
-                          Take out
-                        </Button>
-                      )}
-                      {item && <ItemMenu item={item} changed={reload} />}
-                    </>
-                  }
-                  end={!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
-                  cells={[<span class="fact">{m.status}</span>]}
+      </TableTools>
+      <Pane>
+        <Loaded of={items}>
+          {(list) => (
+            <>
+              {list.cut && <p class="s m">{list.cut}</p>}
+              {shown.length ? (
+                <Table
+                  class="t-items"
+                  label="Items"
+                  columns={itemColumns(view, width, changed)}
+                  rows={shown}
+                  rowKey={(r) => r.key}
+                  sort={table.view.sort}
+                  onSort={(sort) => table.set({ sort })}
                 />
-              )
-            })}
-          </Rows>
-        ) : (
-          <p class="empty">{view.members.length ? 'No item matches.' : 'This epic has no items.'}</p>
-        )}
+              ) : (
+                <p class="empty">{rows.length ? 'No item has this filter.' : 'This epic has no items.'}</p>
+              )}
+            </>
+          )}
+        </Loaded>
       </Pane>
-      {adding && <AddDialog view={view} reload={reload} close={() => setAdding(false)} />}
+      {adding && <AddDialog view={view} reload={changed} close={() => setAdding(false)} />}
     </>
   )
 })

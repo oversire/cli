@@ -165,6 +165,10 @@ func (rt *ReviewRoutes) listAll(w http.ResponseWriter, r *http.Request) {
 	if merged {
 		q.Set("merged", "1")
 	}
+	keys := r.URL.Query().Get("keys")
+	if keys != "" {
+		q.Set("keys", keys)
+	}
 	self := rt.d.Machines.Self().Machine
 	var others []string
 	for _, m := range rt.d.Machines.Members() {
@@ -198,6 +202,7 @@ func (rt *ReviewRoutes) listAll(w http.ResponseWriter, r *http.Request) {
 			page.NotPushed = append(page.NotPushed, n)
 		}
 	}
+	page.Reviews = withKeys(page.Reviews, keys) // an old member ignores the query
 	review.SortReviews(page.Reviews)
 	WriteJSON(w, http.StatusOK, page)
 }

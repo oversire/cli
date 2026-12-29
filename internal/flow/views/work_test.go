@@ -69,6 +69,7 @@ type rig struct {
 	f        *adaptertest.FakeTracker
 	receipts work.Receipts // of the linked batches
 	board    *work.Board
+	rel      *work.Relations
 	docs     *poll.Book
 	writer   *sessionbook.Writer
 	rows     *rows
@@ -188,11 +189,12 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 		}})
 	r.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Human: "fritz@example.com"})
 	cache := fleettest.DB(r.t, r.t.TempDir())
-	writes := work.Writes{Items: work.NewItemWrites(r.board, work.NewRelations(r.board, cache)),
+	r.rel = work.NewRelations(r.board, cache) // one for all reads and writes, as in the daemon
+	writes := work.Writes{Items: work.NewItemWrites(r.board, r.rel),
 		Epics: work.NewEpicWrites(r.board), Intake: work.NewIntakeWrites(r.board, binder), Creates: work.NewCreates(r.board, binder)}
 	r.book.Add(work.NewBatches(r.board, writes, r.receipts).Actions()...)
 	r.book.Add(writes.Creates.Actions()...)
-	r.book.Add(work.NewReads(r.board, work.NewRelations(r.board, cache)).Actions()...)
+	r.book.Add(work.NewReads(r.board, r.rel).Actions()...)
 	r.book.Add(writes.Epics.Actions()...)
 	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
 	r.book.Add(writes.Intake.Actions()...)
@@ -335,6 +337,7 @@ func TestReads(t *testing.T) {
 			data: `{"items":[{"key":"FAKE-3"},{"key":"FAKE-2"}]}`},
 		{name: "bad date", id: "item.list", args: `{"createdSince":"May"}`, status: no, summary: "createdSince must be a date as YYYY-MM-DD."},
 		{name: "unknown project", id: "item.list", args: `{"project":"Nope"}`, status: no, summary: "OverSire has no loaded project Nope."},
+		{name: "unknown epic", id: "item.list", args: `{"epic":"Nope"}`, status: no, summary: "No loaded project has an epic Nope."},
 
 		{name: "activity", id: "activity.list", args: `{}`, summary: "3 entries.",
 			data: `{"entries":[{"key":"FAKE-3","actor":"Ann","unread":true},{"key":"FAKE-2","actor":"me","unread":false,"text":"Added"},

@@ -21,6 +21,7 @@ type Props<T> = {
   rowKey(row: T): string
   sort?: Sort
   onSort?(sort: Sort): void
+  class?: string
 }
 
 const LOOKS = { main: 'main', stat: 'stat', acts: 'acts-c' }
@@ -54,10 +55,10 @@ function Head<T>({ column: c, sort, onSort }: HeadProps<T>) {
 }
 
 // A table with a header that stays. The shell moves between rows with Up and Down.
-export function Table<T>({ label, columns, rows, rowKey, sort, onSort }: Props<T>) {
+export function Table<T>({ label, columns, rows, rowKey, sort, onSort, class: more }: Props<T>) {
   const keep = useKeptFocus<HTMLTableSectionElement>('tbody tr', '.lk')
   return (
-    <table class="grid" aria-label={label}>
+    <table class={more ? `grid ${more}` : 'grid'} aria-label={label}>
       <thead>
         <tr>
           {columns.map((c) => (

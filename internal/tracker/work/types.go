@@ -286,6 +286,12 @@ type ItemRow struct {
 	SubTotal  int    `json:"subTotal,omitempty"`
 	// The changes that the tracker does not have. Not set: it has them all.
 	Unsent *Unsent `json:"unsent,omitempty"`
+	// Only with the filter epic.
+	DoneAt string `json:"doneAt,omitempty"`
+	// Only with the filter epic.
+	BlockedBy []string `json:"blockedBy,omitempty"`
+	// Only with the filter epic.
+	Blocks []string `json:"blocks,omitempty"`
 }
 
 // Go-only: Unsent tells which changes of an item or an epic its tracker does not have.

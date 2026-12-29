@@ -498,6 +498,38 @@ func (l *Log) Parents(ctx context.Context, items []string) (map[string]string, e
 	return out, err
 }
 
+// StateChanges gives the time of the newest status change of each item. An item with no row is absent.
+func (l *Log) StateChanges(ctx context.Context, items []string) (map[string]time.Time, error) {
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		keys = append(keys, UpperKey(item))
+	}
+	list, err := json.Marshal(keys)
+	if err != nil {
+		return nil, fmt.Errorf("event: state changes: %w", err)
+	}
+	// "+kind" reads through the index of the item.
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT item, MAX(at) FROM events WHERE item IN (SELECT value FROM json_each(?))
+		AND +kind = 'item.state_changed' GROUP BY item`, string(list))
+	if err != nil {
+		return nil, fmt.Errorf("event: state changes: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var item string
+		var at int64
+		if err := rows.Scan(&item, &at); err != nil {
+			return nil, fmt.Errorf("event: state changes: %w", err)
+		}
+		out[item] = time.UnixMilli(at).UTC()
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("event: state changes: %w", err)
+	}
+	return out, nil
+}
+
 // Children gives the items that have one of items as the parent.
 func (l *Log) Children(ctx context.Context, items []string) ([]string, error) {
 	var out []string
