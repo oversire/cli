@@ -167,6 +167,7 @@ func TestNotifierSendsOnFail(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	eventually(t, "the job to end", func() bool { return len(e.n.List()) == 0 })
+	e.n.wg.Wait() // the save comes after the job leaves the list
 	if b := e.saved(); strings.Contains(b, "s1") {
 		t.Fatalf("stored: %s", b)
 	}
