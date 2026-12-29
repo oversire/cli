@@ -169,11 +169,13 @@ func TestItemListArgsAndTable(t *testing.T) {
 	answerWith(app, coreapp.AppCallOK, "9 items.", `{"total":9,"items":[
 		{"key":"ACME-1","title":"Fix login","status":"In Progress","assignees":["Ann","Bo"]},
 		{"key":"ACME-2","title":"Docs","status":"Todo","assignees":[]}]}`)
-	call, got, err := runItem(t, c, app, "item", "list", "--project", "acme", "--group", "progress,review", "--mine", "--label", "bug", "--limit", "5")
+	call, got, err := runItem(t, c, app, "item", "list", "--project", "acme", "--epic", "Plan", "--group", "progress,review", "--mine", "--label", "bug",
+		"--limit", "5")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArgs(t, "item.list", map[string]any{"project": "ACME", "group": "progress,review", "assignee": "me", "label": "bug", "limit": 5}, call, got)
+	wantArgs(t, "item.list", map[string]any{"project": "ACME", "epic": "Plan", "group": "progress,review", "assignee": "me", "label": "bug",
+		"limit": 5}, call, got)
 	for _, want := range []string{"KEY", "STATUS", "ASSIGNEES", "TITLE", "ACME-1", "Ann,Bo", "In Progress", "Fix login", "Showing 2 of 9."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in %q", want, out)

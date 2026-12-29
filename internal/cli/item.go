@@ -28,7 +28,7 @@ import (
 )
 
 const itemUsage = `usage:
-  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N] [--offset N]
+  oversire item list [--project P] [--epic E] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N] [--offset N]
   oversire item search <text> [--project P] [--limit N]
   oversire item show <KEY>... [--project P] [--full]
   oversire item history <KEY> [--limit N]
@@ -155,6 +155,7 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 func (it *itemFlags) registerQuery(fs *flag.FlagSet, sub string) {
 	switch sub {
 	case "list":
+		fs.StringVar(&it.epic, "epic", "", "only the members of the epic: the short ID, id or title")
 		fs.StringVar(&it.group, "group", "", "todo, progress, review, blocked or done; separate with commas")
 		fs.BoolVar(&it.mine, "mine", false, "only the items that are assigned to you")
 		fs.StringVar(&it.label, "label", "", "a label name")
@@ -478,6 +479,9 @@ func (ic *itemCall) list(context.Context) error {
 	ic.action, ic.show = "item.list", ic.c.printItems
 	if ic.project != "" {
 		a["project"] = ic.project
+	}
+	if it.epic != "" {
+		a["epic"] = it.epic
 	}
 	if it.group != "" {
 		a["group"] = strings.ToLower(it.group)
@@ -1189,8 +1193,8 @@ func (c *CLI) printSearch(data json.RawMessage) error {
 }
 
 // itemHelp is the part of the main usage text for item.
-const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N] [--offset N]
-                                                       list the loaded items
+const itemHelp = `  oversire item list [--project P] [--epic E] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N] [--offset N]
+                                                       list the loaded items, or all members of an epic
   oversire item list --updated-since D                 list the items that changed from D, a day or an RFC 3339 time
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY>... [--project P]            print the items and their comments as Markdown

@@ -60,7 +60,7 @@ func (dm *daemon) buildWork(ctx context.Context, p *parts) error {
 	p.syncer.Unsent = outbox.Waiting
 	dbs.tickets.Held = outbox.Hashes // the clean of the store keeps the bytes of the files that wait
 	p.board, relations, binder, reads = openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: dm.log, Base: ctx,
-		Outbox: outbox, Notify: func() { p.pageSignals.Changed(webserver.SignalFeed) },
+		Outbox: outbox, Notify: func() { p.pageSignals.Changed(webserver.SignalFeed) }, StateChanges: p.rows.Log().StateChanges,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
 			return p.poller.Refresh(ctx, r)
