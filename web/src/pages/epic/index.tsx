@@ -5,9 +5,10 @@ import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
 import { TabView } from '../../ui/Pane'
 import { epicList, useEpic } from '../work-kit/reads'
-import { Changes } from './changes'
+import { Changes, useChangeReads } from './changes'
 import { Head } from './head'
 import { Items, Steps } from './members'
+import { changes } from './model'
 import { Time, Timeline, Usage } from './numbers'
 import { Overview } from './overview'
 import './epic.css'
@@ -17,17 +18,26 @@ function EpicPage(props: RouteProps) {
   const tabs = slotTabs('epic')
   const shown = tabs.find((t) => t.id === tab) ?? tabs[0]
   const base = `epic/${project}/${id}`
-  const items = useEpic(props.params).data.value?.members.length
+  const epic = useEpic(props.params).data.value
+  const { reviews, pulls } = useChangeReads(epic)
+  const page = reviews.data.value
+  const counts: Record<string, number | undefined> = {
+    items: epic?.members.length,
+    changes: epic && page && changes(epic.members, page.reviews, pulls.data.value?.prs ?? [], true).length,
+  }
   return (
     <div class="pg fix">
       <Head params={props.params} />
       <NavTabs
         label="Epic"
-        tabs={tabs.map((t, i) => ({
-          to: i === 0 && !tab ? base : `${base}/${t.id}`,
-          label: t.label,
-          ...(t.id === 'items' && items !== undefined && { count: items }),
-        }))}
+        tabs={tabs.map((t, i) => {
+          const count = counts[t.id]
+          return {
+            to: i === 0 && !tab ? base : `${base}/${t.id}`,
+            label: t.label,
+            ...(count !== undefined && { count }),
+          }
+        })}
       />
       {shown && (
         <Boundary part={`epic/${shown.id}`}>

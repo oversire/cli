@@ -78,7 +78,7 @@ export function TableTools<T>(props: Props<T>) {
     tools.current?.querySelector('input')?.focus()
   }
   return (
-    <div class="tools" ref={tools}>
+    <div class="tools epic-tools" ref={tools}>
       <TextInput
         type="search"
         aria-label={`Filter the ${word}`}
@@ -98,25 +98,27 @@ export function TableTools<T>(props: Props<T>) {
         onChange={(e) => set({ part: e.currentTarget.value })}
         options={choices(`Any ${partWord.toLowerCase()}`, parts)}
       />
-      <span class="s m">Order</span>
-      <Select
-        aria-label="Order"
-        value={view.sort.by}
-        onChange={(e) => {
-          const by = e.currentTarget.value
-          set({ sort: { by, down: Boolean(spec.orders.find((o) => o.id === by)?.down) } })
-        }}
-        options={spec.orders.map((o) => ({ value: o.id, label: o.label }))}
-      />
-      <Button
-        small
-        class="ic"
-        aria-label={direction}
-        title={direction}
-        onClick={() => set({ sort: { by: view.sort.by, down: !view.sort.down } })}
-      >
-        {view.sort.down ? '↓' : '↑'}
-      </Button>
+      <span class="f">
+        <span class="s m">Order</span>
+        <Select
+          aria-label="Order"
+          value={view.sort.by}
+          onChange={(e) => {
+            const by = e.currentTarget.value
+            set({ sort: { by, down: Boolean(spec.orders.find((o) => o.id === by)?.down) } })
+          }}
+          options={spec.orders.map((o) => ({ value: o.id, label: o.label }))}
+        />
+        <Button
+          small
+          class="ic"
+          aria-label={direction}
+          title={direction}
+          onClick={() => set({ sort: { by: view.sort.by, down: !view.sort.down } })}
+        >
+          {view.sort.down ? '↓' : '↑'}
+        </Button>
+      </span>
       {changed && (
         <Button small kind="ghost" onClick={clear}>
           Reset

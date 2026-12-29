@@ -7,7 +7,6 @@ export type Cols =
   | 'lane'
   | 'next'
   | 'review'
-  | 'change'
   | 'ask'
   | 'act'
   | 'pull'

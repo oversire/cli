@@ -2,7 +2,7 @@
 import type { PullRow } from '../../api/wire/ci'
 import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
-import type { EpicMember, EpicView } from '../../api/wire/work'
+import type { EpicMember, EpicView, ItemRow } from '../../api/wire/work'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 export const day = (iso: string): string =>
@@ -130,7 +130,7 @@ function change(m: EpicMember, review: ReviewSummary | undefined, pulls: PullRow
   }
 }
 
-// The members that have a review or a pull request. An approved one shows only with showApproved.
+// The members that have a review or a pull request. An approved one that is not merged shows only with showApproved.
 export function changes(
   members: EpicMember[],
   reviews: ReviewSummary[],
@@ -145,7 +145,65 @@ export function changes(
         pulls.filter((p) => p.item === m.key),
       ),
     )
-    .filter((c) => (c.review || c.pulls.length > 0) && (showApproved || !c.approved))
+    .filter((c) => (c.review || c.pulls.length > 0) && (showApproved || c.merged || !c.approved))
+}
+
+export type ChangeRow = Change & {
+  state: string
+  repos: string[]
+  commits?: number
+  added?: number
+  removed?: number
+  mergedAt?: string
+}
+
+const sum = (list: (number | undefined)[]): number | undefined =>
+  list.some((n) => n !== undefined) ? list.reduce<number>((all, n) => all + (n ?? 0), 0) : undefined
+
+// The facts of a change, from its review or else from its pull requests.
+export function changeRow(c: Change): ChangeRow {
+  const { review, pulls } = c
+  const open = pulls.some((p) => p.state.toLowerCase() === 'open')
+  const landed = review?.landed ?? []
+  const repos = review?.repos ?? []
+  const names = review
+    ? [...repos, ...landed].map((r) => r.name)
+    : pulls.map((p) => p.repo.split('/').pop() ?? '')
+  const lines = review ? repos : pulls.map((p) => ({ added: p.additions, removed: p.deletions }))
+  // A merged review has the commits that landed. An open one has the commits ahead of its base.
+  const commits = c.merged ? landed.map((r) => r.commits) : repos.map((r) => r.ahead)
+  const facts = {
+    commits: sum(commits),
+    added: sum(lines.map((r) => r.added)),
+    removed: sum(lines.map((r) => r.removed)),
+    mergedAt: review?.mergedAt,
+  }
+  return {
+    ...c,
+    state: c.merged ? 'merged' : c.approved ? 'approved' : (review?.state ?? (open ? 'open' : 'closed')),
+    repos: [...new Set(names)],
+    // No key for an unknown fact.
+    ...(Object.fromEntries(Object.entries(facts).filter(([, v]) => v !== undefined)) as Pick<
+      ChangeRow,
+      keyof typeof facts
+    >),
+  }
+}
+
+export type MemberRow = EpicMember & { item?: ItemRow; group: string; links: number }
+
+// group is the state group of the filter. Backlog and Canceled come from the name of the status.
+export function memberRow(m: EpicMember, item: ItemRow | undefined): MemberRow {
+  const status = (item?.status ?? m.status ?? '').toLowerCase()
+  const fallback =
+    m.state === 'done' ? 'done' : m.state === 'working' || m.state === 'input' ? 'progress' : 'todo'
+  const named = status.includes('cancel') ? 'canceled' : status.includes('backlog') ? 'backlog' : undefined
+  return {
+    ...m,
+    ...(item && { item }),
+    group: named ?? item?.group ?? fallback,
+    links: (item?.blockedBy?.length ?? 0) + (item?.blocks?.length ?? 0),
+  }
 }
 
 export function duration(ms: number): string {
