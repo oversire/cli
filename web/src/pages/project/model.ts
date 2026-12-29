@@ -1,5 +1,7 @@
 // The pure parts of the project page.
-import type { ItemRow } from '../../api/wire/work'
+import type { ProjectLooks } from '../../api/wire/project-look'
+import type { ItemRow, ProjectRow } from '../../api/wire/work'
+import { filterRows } from '../work-kit/item'
 
 export const day = (iso: string): string =>
   new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-GB', {
@@ -10,12 +12,17 @@ export const day = (iso: string): string =>
 export const SHOW = [
   { value: 'mine', label: 'Mine' },
   { value: 'session', label: 'Has session' },
-  { value: 'ci', label: 'CI failing' },
+  { value: 'ci', label: 'Failing' },
   { value: 'sub', label: 'Sub-items' },
   { value: 'done', label: 'Show done' },
 ]
 
-export type Facts = { me: string; sessions: ReadonlySet<string>; failing: ReadonlySet<string> }
+export type Facts = {
+  me: string
+  sessions: ReadonlySet<string>
+  failing: ReadonlySet<string>
+  text?: string
+}
 
 // A list in the query of the URL, for example "mine,done".
 export const words = (value: string | null): string[] => (value ? value.split(',') : [])
@@ -23,7 +30,7 @@ export const words = (value: string | null): string[] => (value ? value.split(',
 // The rows of the list. Sub-items and done items show only when the user asks for them.
 export function listRows(rows: ItemRow[], show: string[], f: Facts): ItemRow[] {
   const on = new Set(show)
-  return rows.filter(
+  return filterRows(rows, f).filter(
     (r) =>
       (on.has('sub') || !r.parent) &&
       (on.has('done') || r.group !== 'done') &&
@@ -56,8 +63,22 @@ export function neighbor(states: State[], id: string | undefined, step: -1 | 1):
   return at < 0 ? undefined : states[at + step]
 }
 
+// The projects of the sidebar: not hidden, the favorites first, and each group in order of name.
+export function byFavorite(projects: ProjectRow[], looks: ProjectLooks): ProjectRow[] {
+  const rank = (p: ProjectRow) => (looks[p.identifier]?.favorite ? 0 : 1)
+  return projects
+    .filter((p) => !looks[p.identifier]?.hidden)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+}
+
 // The entry "Only this project" keeps a page that has a project filter.
 export function onlyProject(path: string, key: string): string {
   const keeps = ['activity', 'work', 'work/items', 'work/epics']
   return `${keeps.includes(path) ? path : 'work/items'}?project=${key}`
+}
+
+// The new address of the old tab "list", below the project. It keeps the query.
+export function openTab(tab: string, query: URLSearchParams): string | undefined {
+  if (tab !== 'list') return
+  return query.size ? `items?${query}` : 'items'
 }

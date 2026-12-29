@@ -12,6 +12,7 @@ export type Route =
       view: FunctionComponent<RouteProps>
       nav?: string // id of the current entry
       bare?: boolean // no sidebar and no bar
+      fills?: boolean // ?full=1 hides the sidebar and the bar
     }
   | { path: string; redirect: string }
 export type MenuItem =
@@ -25,6 +26,7 @@ export type NavEntry = {
   label: string
   icon?: IconName
   mark?: VNode
+  favorite?: boolean
   menu?: MenuItem[]
   section: NavSection
   order: number
@@ -37,6 +39,7 @@ export type SlotTab = {
   label: string
   order: number
   view: FunctionComponent<RouteProps>
+  ownPane?: boolean // the tab draws its filter row and its own pane
 }
 export type Command = { id: string; title: string; icon?: IconName; keys?: string; run(): void }
 export type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string }

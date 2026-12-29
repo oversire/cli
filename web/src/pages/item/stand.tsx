@@ -285,7 +285,7 @@ function Body({ item, catchUp, changed }: { item: ItemView; catchUp: CatchUp; ch
     <div class="it-form">
       {catchUp.now && <NowLine item={item} now={catchUp.now} />}
       {catchUp.board.length > 0 && (
-        <Rows label="Sub-items">
+        <Rows label="Sub-items" cols="short">
           {catchUp.board.map((r) => (
             <Row
               key={r.key}
@@ -294,7 +294,7 @@ function Body({ item, catchUp, changed }: { item: ItemView; catchUp: CatchUp; ch
               title={r.title}
               k={r.key}
               state={mark(r.mark).state}
-              end={<span class="s m">{[r.note, ...r.ships].filter(Boolean).join(', ')}</span>}
+              cells={[<span class="fact">{[r.note, ...r.ships].filter(Boolean).join(', ')}</span>]}
             />
           ))}
         </Rows>

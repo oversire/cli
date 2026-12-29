@@ -6,6 +6,7 @@ import { Button } from '../../ui/Button'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { delayed, needsNow, questions } from './data'
 import { headline, waiting } from './model'
 import { Needs } from './Needs'
@@ -43,7 +44,7 @@ export function Home() {
   const session = registry().commands.find((c) => c.id === 'session.new')
   const title = needs ? headline(waiting(needs, list, delayed.held.value)) : 'Home'
   return (
-    <div class="pg">
+    <div class="pg fix">
       <PageHead
         title={title}
         answer={needs && <Answer needs={needs} />}
@@ -56,18 +57,20 @@ export function Home() {
           )
         }
       />
-      {/* A failed read shows its text. With no questions, the section does not show. */}
-      {questions.error.value ? (
-        <Loaded of={questions}>{() => <Questions list={list} rows={needs?.rows ?? []} />}</Loaded>
-      ) : (
-        <Questions list={list} rows={needs?.rows ?? []} />
-      )}
-      <Loaded of={needsNow}>{(d) => <Needs needs={d} asked={new Set(list.map((q) => q.id))} />}</Loaded>
-      <Digest />
-      <Agents />
-      <Moving />
-      <Tests />
-      <Ready />
+      <Pane>
+        {/* A failed read shows its text. With no questions, the section does not show. */}
+        {questions.error.value ? (
+          <Loaded of={questions}>{() => <Questions list={list} rows={needs?.rows ?? []} />}</Loaded>
+        ) : (
+          <Questions list={list} rows={needs?.rows ?? []} />
+        )}
+        <Loaded of={needsNow}>{(d) => <Needs needs={d} asked={new Set(list.map((q) => q.id))} />}</Loaded>
+        <Digest />
+        <Agents />
+        <Moving />
+        <Tests />
+        <Ready />
+      </Pane>
     </div>
   )
 }

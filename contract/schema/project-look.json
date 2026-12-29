@@ -16,6 +16,9 @@
         "emoji": {
           "type": "string"
         },
+        "favorite": {
+          "type": "boolean"
+        },
         "hidden": {
           "type": "boolean"
         },

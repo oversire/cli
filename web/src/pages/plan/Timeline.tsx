@@ -8,6 +8,7 @@ import { Dialog } from '../../ui/Dialog'
 import { Facts } from '../../ui/Facts'
 import { LinkButton } from '../../ui/LinkButton'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { listKeys } from '../../ui/roving'
 import { Segmented } from '../../ui/Segmented'
 import { StatusGlyph } from '../../ui/StatusGlyph'
@@ -183,8 +184,8 @@ export function Timeline({ params, query }: RouteProps) {
   const plan = usePlan(project)
   const zoom: Zoom = query.get('zoom') === 'weeks' ? 'weeks' : 'days'
   return (
-    <div class="plan-stack">
-      <div class="f plan-wrap">
+    <>
+      <div class="tools">
         <Segmented
           label="Zoom"
           options={[
@@ -198,9 +199,11 @@ export function Timeline({ params, query }: RouteProps) {
           A thick frame sets the end. A line after a bar is its slack. The line through all rows is today.
         </span>
       </div>
-      <Loaded of={plan} empty={(p) => (p.items.some(isOpen) ? undefined : 'The project has no open item.')}>
-        {(p) => <Bars key={project} plan={p} zoom={zoom} />}
-      </Loaded>
-    </div>
+      <Pane>
+        <Loaded of={plan} empty={(p) => (p.items.some(isOpen) ? undefined : 'The project has no open item.')}>
+          {(p) => <Bars key={project} plan={p} zoom={zoom} />}
+        </Loaded>
+      </Pane>
+    </>
   )
 }

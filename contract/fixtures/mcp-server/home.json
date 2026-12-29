@@ -1,0 +1,16 @@
+{
+  "tools": 41,
+  "url": "http://mbp.example.ts.net:7690/v1/mcp",
+  "localUrl": "http://127.0.0.1:7690/v1/mcp",
+  "keys": [
+    {
+      "name": "laptop",
+      "madeAt": "2026-12-24T10:00:00Z",
+      "lastUsed": "2026-12-25T08:30:00Z"
+    },
+    {
+      "name": "desk",
+      "madeAt": "2026-12-26T09:00:00Z"
+    }
+  ]
+}

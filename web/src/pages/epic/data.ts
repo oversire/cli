@@ -5,13 +5,6 @@ import type { AgentTimePage } from '../../api/wire/agent-span'
 import type { Event, EventPage } from '../../api/wire/event'
 import type { TokenUsagePage } from '../../api/wire/token-usage'
 import type { EpicView } from '../../api/wire/work'
-import { epicView } from '../work-kit/reads'
-
-export const useEpic = ({ project = '', id = '' }: Record<string, string>) =>
-  useResource(`epic-show:${project}/${id}`, (signal) => epicView(id, project, signal), [
-    'state/feed',
-    'state/store',
-  ])
 
 const MAX_ITEMS = 80 // as the app
 const BATCH = 8

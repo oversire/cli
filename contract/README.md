@@ -14,6 +14,7 @@ This folder owns the types that the daemon (Go), the cloud (TypeScript) and the 
   - `jobs.json`: `Job`, `JobTrigger`, `EventFilter`, `JobRun`.
   - `suggestion.json`: `Suggestion`, `Proposal`.
   - `work-order.json`: `WorkOrder`, `WorkOrderDraft`, `SessionOrder`, `WorkOrderResult`.
+  - `mcp.json`: `McpKey`, `McpKeyNew`, `McpKeyMade`, `McpServer`. The access keys of the MCP server and how a client reaches it. Only `McpKeyMade` holds the value of a key.
   - `memory.json`: `MemoryEntry`, `MemoryDraft`, `ProjectMemory`.
   - `billing.json`: `UsageRow`, `LedgerEntry`, `BillingState`. Money is an integer in micro-USD.
   - `ai-endpoint.json`: `AIEndpoint`, `AIRoute`.

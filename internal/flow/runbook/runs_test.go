@@ -3,6 +3,7 @@ package runbook_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -101,6 +102,15 @@ func TestRuns(t *testing.T) {
 		} else {
 			data, _ := json.Marshal(a.Data)
 			got = a.Summary + " " + string(data)
+		}
+		// In gives the answer of Of from a read of the group, also with an offline machine.
+		var ask struct{ Key string }
+		if json.Unmarshal([]byte(tc.ask), &ask) == nil && tc.verb == "status" {
+			ofRun, ofOK, ofErr := runs.Of(t.Context(), ask.Key)
+			run, ok, err := runs.In(runs.All(t.Context()), ask.Key)
+			if run.ID != ofRun.ID || ok != ofOK || fmt.Sprint(err) != fmt.Sprint(ofErr) {
+				t.Errorf("In %s: %v %v %v, Of: %v %v %v", ask.Key, run.ID, ok, err, ofRun.ID, ofOK, ofErr)
+			}
 		}
 		g.home.settle(t)
 		g.mini.settle(t)

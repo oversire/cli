@@ -117,24 +117,36 @@ function rowKeys(e: KeyboardEvent) {
   listKeys(e, [...list.querySelectorAll<HTMLElement>(':scope > li > .act > :first-child')])
 }
 
-export function List({ label, children }: { label: string; children: ComponentChildren }) {
+type ListProps = { label: string; cols?: 'proj' | 'accts'; children: ComponentChildren }
+
+export function List({ label, cols, children }: ListProps) {
+  const kind = cols === 'proj' ? 'rows cols c-proj' : cols ? 'rows accts' : 'rows'
   return (
-    <ul class="rows" aria-label={label} onKeyDown={rowKeys}>
+    <ul class={kind} aria-label={label} onKeyDown={rowKeys}>
       {children}
     </ul>
   )
 }
 
-type ItemProps = { title: ComponentChildren; sub?: ComponentChildren; children?: ComponentChildren }
+type ItemProps = {
+  title: ComponentChildren
+  sub?: ComponentChildren
+  children?: ComponentChildren
+  // In a list with the cols "proj": the icon before the name, and the key after it.
+  lead?: ComponentChildren
+  k?: string
+}
 
 // One record of a list: the name, a second line, then the buttons.
-export function Item({ title, sub, children }: ItemProps) {
+export function Item({ title, sub, children, lead, k }: ItemProps) {
   return (
-    <li class="row tall ag-row">
+    <li class={k === undefined ? 'row tall ag-row' : 'row tall'}>
+      {lead && <span class="lead">{lead}</span>}
       <div class="two">
         <div class="f ag-wrap">{title}</div>
         {sub && <div class="s m">{sub}</div>}
       </div>
+      {k !== undefined && <span class="k">{k}</span>}
       {children && <span class="act">{children}</span>}
     </li>
   )

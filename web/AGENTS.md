@@ -26,7 +26,7 @@ cli/web/
   index.html  package.json  package-lock.json  tsconfig.json  vite.config.ts  biome.json
   src/main.tsx
   src/api/     client.ts  blobs.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
-  src/shell/   registry.ts  areas.ts  router.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
+  src/shell/   registry.ts  areas.ts  router.ts  title.ts  macTab.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
   src/ui/      one file for each part (section 7)                              [1192, 1194]
   src/vendor/  markdown-it, highlight.js, Mermaid: third-party files. Do not edit  [1194]
   src/styles/  tokens.css  base.css  shell.css [1192]   parts.css [1192, then 1194]
@@ -134,13 +134,15 @@ type PageArea = {
 }
 type RouteProps = { params: Record<string, string>; query: URLSearchParams }
 type Route = { path: string; view: FunctionComponent<RouteProps>; nav?: string /* id of the current entry */
-             ; bare?: boolean /* no sidebar and no bar */ }
+             ; bare?: boolean /* no sidebar and no bar */
+             ; fills?: boolean /* ?full=1 hides the sidebar and the bar; the view stays mounted */ }
             | { path: string; redirect: string }
-type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?: VNode
+type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?: VNode; favorite?: boolean /* a star */
   menu?: MenuItem[]; section: 'main' | 'projects' | 'views' | 'foot'; order: number; badge?: ReadonlySignal<Badge | undefined> }
 type Badge = { count: number; state?: StatusKind; label: string }        // label: "2 need you"
 type Slot = 'work' | 'item' | 'epic' | 'project'
-type SlotTab = { slot: Slot; id: string; label: string; order: number; view: FunctionComponent<RouteProps> }
+type SlotTab = { slot: Slot; id: string; label: string; order: number; view: FunctionComponent<RouteProps>
+                 ; ownPane?: boolean /* the view draws its filter row and its own Pane */ }
 type Command = { id: string; title: string; icon?: IconName; keys?: string; run(): void }
 type PaletteSource = { group: string; items(signal: AbortSignal): Promise<PaletteItem[]> }
 type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string }
@@ -168,7 +170,13 @@ export function href(to: string): string
 export function setQuery(patch: Record<string, string | undefined>): void   // replaces the history entry
 export function back(): void
 export const current: ReadonlySignal<{ path: string; query: URLSearchParams }>
+export function startRouter(view: () => ViewState, newTab?: (to: string) => boolean): () => void  // true: the page opens elsewhere
+export function samePage(routes: { path: string }[], a: string, b: string): boolean  // same first segment and required parameters
 ```
+
+`src/shell/title.ts`: `document.title` is `pageTitle(name, view) · OverSire`, for example "DCE: Map". `PageHead` sets the name (`name`, else `title`), and `NavTabs` sets the view: the label of each tab but the first. Thus each tab of the Mac window and each line of its Back list is different.
+
+`src/shell/macTab.ts`: in the window of OverSire.app, it sends the view and the mark of the page to the tab, and it opens a new tab for a link of a pinned tab. In a browser it does nothing. `main.tsx` keeps `theme-color` equal to the ground color: the title bar takes it.
 
 Put each tab, filter and selected row in the path or the query.
 
@@ -181,12 +189,15 @@ Put each tab, filter and selected row in the path or the query.
 | tabs `work/review`, `item/changes`, route `work/review/:key` | 1199 |
 | `insights/...` | 1200 |
 | `settings/...`, tab `project/settings` | 1201 |
-| `artifacts/...`, tab `item/artifacts` | 1202 |
+| `artifacts/...`, `artifacts/view/:id` (an artifact of this machine in a frame), tab `item/artifacts` | 1202 |
 | `snap/...` | 1203 |
 | `pair` / `catalog` | 1193 / 1194 |
 
 Focus rules:
 
+- A page with tabs or a filter row has the root `pg fix`. The head, the tabs and the row (`.tools`) stay, and a `Pane` scrolls. A phone (760 px or less) and a low window (520 px or less) scroll the sheet, and the tabs stay at the top. The settings keep their list of pages.
+- `scrollBox()` in `ui/Pane.tsx` gives the element that scrolls now. Do not read the scroll of `.sheet`.
+- With the focus on the title or on the page, the arrows, Page Up, Page Down, Space, Home and End scroll it.
 - On navigation the shell scrolls to the top, focuses the `h1`, sets `document.title` to "<title> · OverSire" and announces the title. So each view draws `PageHead` on the first paint, also while it loads.
 - On Back the shell restores the scroll position and the element with the same `data-fid`.
 - A live update never calls `focus()` and never changes the scroll. Key each list by a stable id. Do not replace data with a spinner.
@@ -215,7 +226,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Status` | `state: StatusKind`, children = the word |
 | `StatusGlyph` | `state`, `label` (needed when no word is near) |
 | `Kbd` | children |
-| `PageHead` | `title`, `mark?` (below the title), `answer?`, `actions?`, `crumb?: {to, label}[]` |
+| `PageHead` | `title`, `name?` (of the tab, else `title`), `mark?` (below the title), `answer?`, `actions?`, `crumb?: {to, label}[]` |
 | `Loaded` | `of: Resource<T>`, `empty?: (data) => string \| undefined`, `children: (data) => VNode` |
 | `Dialog` | `title`, `onClose()`, `width?`, children. Native `<dialog>`, focus goes back to the opener |
 | `ask(o)` | `{title, body, yes, risk?}` gives `Promise<boolean>` |
@@ -232,14 +243,16 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | Part | Props |
 | --- | --- |
 | `Section` | `title`, `mark?` (next to the title), `count?`, `end?`, children |
-| `Rows`, `Row` | `Rows: label`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)` |
+| `Pane`, `TabView` | `Pane: keys? (the keys of its aligned lists), class?`, children (the scroll box of a `pg fix` page). `TabView: tab: SlotTab, params, query` draws a tab in a `Pane`, or alone with `ownPane` |
+| `Rows`, `Row` | `Rows: label, cols? (a `Cols` of `ui/columns.ts`)`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)`. With `cols` the columns of the rows are equal: `lead?, ticket?, cells?` too, a prop that is given keeps its column, and `end` is after the title. The cell that a phone shows has the class `fact`. A list with its own `li` (activity, worktrees, settings) keeps the same order of parts |
 | `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
-| `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` also opens on a right click and on the menu key |
+| `Table` | `label, columns: ({id, label, width?, num?, sortable?, look?, cell(row)})[], rows, rowKey, sort?, onSort?`. A real table with a header that stays. A sortable header is a button. The name column has `look: 'main'`, and its `.lk` with `data-fid` covers the row. `stat` and `acts` headers have no text on screen. A phone shows the facts below the name |
+| `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` or a table row also opens on a right click and on the menu key |
 | `Field` | `label`, `error?`, `hint?`, children (links `aria-describedby`) |
 | `TextInput`, `TextArea`, `Select` | native attributes; `Select: options: {value, label}[]` |
-| `Checkbox`, `Switch` | `label`, `checked`, `onChange` |
+| `Checkbox`, `Switch` | `label`, `checked`, `onChange`; `Switch: count?` (after the label) |
 | `Segmented`, `Chips`, `Options` | `label`, `options: {value, label, hint?}[]`, `value`, `onChange` (`Options` = radio cards; `Chips` has `value: string[]`) |
-| `Tag`, `Count`, `Avatar`, `ProjectMark` | children; `Avatar: name`; `ProjectMark: name, hue (a CSS color), image?` |
+| `Tag`, `Count`, `Avatar`, `ProjectMark` | children; `Avatar: name`; `ProjectMark: name, hue (a CSS color), image?, emoji?` |
 | `Box`, `Facts` | `Facts: items: {term, value}[]` |
 | `Bar` | `label`, `parts: {percent, state?}[]` (meter; text in `label`) |
 | `Slots` | `used`, `total`, `label` |

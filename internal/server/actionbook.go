@@ -87,6 +87,9 @@ func checkArgs(s Action, args []ActionArg) {
 	}
 }
 
+// Tools counts the MCP tools.
+func (b *ActionBook) Tools() int { return len((&mcp{book: b}).families()) }
+
 // Specs gives the entries sorted by id.
 func (b *ActionBook) Specs() []Action {
 	out := make([]Action, 0, len(b.specs))
@@ -262,7 +265,7 @@ func (b *ActionBook) Routes() []Route {
 		{Pattern: "POST /v1/actions/{id}", Access: Member, Handle: LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions/{id}", Access: Member, Handle: LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions", Access: Member, Handle: b.serveList},
-		{Pattern: "POST /v1/mcp", Access: Member, Handle: LocalOrForwarded((&mcp{book: b}).serve)},
+		{Pattern: "POST /v1/mcp", Access: Member, Keys: true, Handle: (&mcp{book: b}).route()},
 		{Pattern: "POST /v1/member-calls", Access: Member, Handle: serveOldApp},
 		{Pattern: "POST /v1/app-calls", Access: Member, Handle: serveOld},
 		{Pattern: "PUT /v1/app/settings", Access: LoopbackOnly, Handle: serveOld},
@@ -326,10 +329,10 @@ func (b *ActionBook) serveRun(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mayHop is false for the call of a paired CLI and of a member: it does not go on to home.
+// mayHop is false for the call of a paired CLI, of a member and of an access key: it does not go on to home.
 func mayHop(r *http.Request) bool {
 	c, _ := CallerFrom(r.Context())
-	return !c.IsCLI() && ForwardedVia(r) == ""
+	return !c.IsCLI() && c.Kind != kindMCP && ForwardedVia(r) == ""
 }
 
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

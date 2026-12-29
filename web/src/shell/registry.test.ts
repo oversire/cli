@@ -10,6 +10,13 @@ it('has no two equal routes in the pages of the app', () => {
   expect(() => new Registry(areas)).not.toThrow()
 })
 
+it.each([
+  ['artifacts/view/x', 'artifacts/view/:id'],
+  ['artifacts/ACME', 'artifacts/:project?'],
+])('gives %s the route %s', (path, pattern) => {
+  expect(new Registry(areas).match(path)?.route.path).toBe(pattern)
+})
+
 it('fails for two routes of the same pattern', () => {
   const two = [{ routes: [{ path: 'item/:key', view }] }, { routes: [{ path: 'item/:id?', view }] }]
   expect(() => new Registry(two)).toThrow('item/:id?')
@@ -48,4 +55,20 @@ it('tells which pages exist, and orders the tabs of a slot', () => {
     false,
     false,
   ])
+})
+
+it('orders the tabs of a project and of an epic', () => {
+  const r = new Registry(areas)
+  const ids = (slot: 'project' | 'epic') => r.slotTabs(slot).map((t) => t.id)
+  expect(ids('project')).toEqual([
+    'summary',
+    'epics',
+    'items',
+    'board',
+    'map',
+    'timeline',
+    'queue',
+    'settings',
+  ])
+  expect(ids('epic')).toEqual(['overview', 'steps', 'items', 'map', 'changes', 'usage', 'time', 'timeline'])
 })

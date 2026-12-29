@@ -1,0 +1,111 @@
+/* The MCP page. */
+.mcp {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 700px;
+}
+.mcp .fr .seg label {
+  display: flex;
+  align-items: center;
+}
+.mcp .addr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mcp .addr code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 12px / 1.5 var(--mono);
+}
+.mcp .clients {
+  margin-bottom: 16px;
+}
+.mcp .info-w {
+  max-width: 74ch;
+  margin: 0 0 14px;
+}
+.mcp .steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: s;
+}
+.mcp .steps > li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 6px 10px;
+  counter-increment: s;
+}
+.mcp .steps > li::before {
+  content: counter(s);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+.mcp .codeb {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+}
+.mcp .codeb pre {
+  flex: 1;
+  min-width: 0;
+  margin: 4px 0;
+  overflow-x: auto;
+  font: 12px / 1.55 var(--mono);
+}
+.mcp .codeb code {
+  font: inherit;
+}
+.mcp .codeb .btn {
+  flex: none;
+  background: var(--panel);
+}
+.mcp .steps > li > .codeb {
+  grid-column: 2;
+}
+.mcp .hand {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 16px 0 0 30px;
+}
+.mcp .note-w {
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 0 30px;
+}
+.mcp .note-w .g {
+  flex: none;
+  margin-top: 2px;
+}
+.mcp .know {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--mute);
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  /* The address goes below its label. */
+  .mcp .fr > .addr {
+    justify-content: space-between;
+    width: 100%;
+  }
+}

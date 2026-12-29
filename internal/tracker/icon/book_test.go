@@ -157,14 +157,14 @@ func TestProjectIcon(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBook(t, icon.Options{Fetcher: remote, GitHub: hub}, source.Project{Logo: tc.logo},
-				settings.ProjectSettings{Icon: tc.icon, GitHub: tc.links})
+				settings.ProjectSettings{Icon: tc.icon, GitHub: tc.links, Favorite: true})
 			if tc.upload {
 				if err := b.Upload("ACME", pngOf(red, 8)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			b.Sync(t.Context())
-			if got := b.Looks()["ACME"]; got.Mark != tc.mark {
+			if got := b.Looks()["ACME"]; got.Mark != tc.mark || !got.Favorite {
 				t.Fatalf("%+v", got)
 			}
 			raw, ok := b.Image("ACME", false)

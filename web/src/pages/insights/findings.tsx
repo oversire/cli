@@ -98,16 +98,18 @@ export function Findings({ query }: RouteProps) {
       title={title}
       answer="The detectors read the CI history. Up and Down move, Enter opens, Esc goes back."
       actions={<OrgMenu org={org} />}
+      tools={
+        <Segmented
+          label="State"
+          value={filter}
+          options={FILTERS.map((f) => {
+            const n = f === 'active' ? open : (counts[f] ?? 0)
+            return { value: f, label: `${f === 'active' ? 'Open' : STATES[f]} · ${n}` }
+          })}
+          onChange={(v) => setQuery({ state: v === 'active' ? undefined : v })}
+        />
+      }
     >
-      <Segmented
-        label="State"
-        value={filter}
-        options={FILTERS.map((f) => {
-          const n = f === 'active' ? open : (counts[f] ?? 0)
-          return { value: f, label: `${f === 'active' ? 'Open' : STATES[f]} · ${n}` }
-        })}
-        onChange={(v) => setQuery({ state: v === 'active' ? undefined : v })}
-      />
       <Loaded of={list}>
         {(page) =>
           page.findings.length ? (

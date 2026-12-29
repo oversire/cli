@@ -142,6 +142,10 @@ func (dm *daemon) buildActions(ctx context.Context, p *parts) error {
 	acts.Add(webserver.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)
+	mcpKeys := webserver.NewMCPKeys(filepath.Join(dm.paths.Dir, "mcp-keys.json"), store, capt, dm.log, time.Now)
+	srv.Keys = mcpKeys
+	srv.Handle(mcpKeys.Routes(acts.Tools, srv)...)
+	store.OnChange(mcpKeys.GroupChanged) // a key works only on the home
 	srv.Handle(webserver.SettingsRoutes(prefs.book)...)
 	p.acts = acts
 	return nil

@@ -2,12 +2,13 @@
 import type { CleanupLine, GroupWorktrees, WorktreeInfo } from '../../api/wire/daemon'
 import type { WorktreeBinding } from '../../api/wire/store'
 
-export type State = 'finished' | 'unsafe' | 'progress' | 'unlinked'
+export type State = 'finished' | 'unsafe' | 'progress' | 'linked' | 'unlinked'
 
 export const STATES: [State, string][] = [
   ['finished', 'Finished'],
   ['unsafe', 'Done, but not safe to remove'],
   ['progress', 'In progress'],
+  ['linked', 'Linked to an item'],
   ['unlinked', 'Not linked to an item'],
 ]
 
@@ -58,21 +59,32 @@ function linesOf(lines: Lines, machine: string, path: string): { key: string; ow
   return { key: hits[0]?.key ?? '', own: hits.flatMap((h) => h.own) }
 }
 
-function stateOf(w: WorktreeInfo, own: CleanupLine[], key: string): State {
-  if (!own.length) return key ? 'progress' : 'unlinked'
+// Without the lines, a tree with an item can be finished: it is only linked.
+function stateOf(w: WorktreeInfo, own: CleanupLine[], key: string, known: boolean): State {
+  if (!own.length) return key ? (known ? 'progress' : 'linked') : 'unlinked'
   return !w.session && own.every((l) => l.safe && l.removable) ? 'finished' : 'unsafe'
 }
 
-export function trees(list: GroupWorktrees, lines: Lines): Tree[] {
+// The lines that the page shows. The first lines wait while stay is true, so that the groups do not move.
+export function shownLines(
+  shown: Lines | undefined,
+  now: Lines | undefined,
+  stay: boolean,
+): Lines | undefined {
+  return !shown && stay ? undefined : now
+}
+
+export function trees(list: GroupWorktrees, lines: Lines | undefined): Tree[] {
   const rows = list.machines.flatMap((m) =>
     m.worktrees.map((w) => {
-      const { key: done, own } = linesOf(lines, m.machine, w.path)
+      const { key: done, own } = linesOf(lines ?? {}, m.machine, w.path)
       const key = done || bound(list.bindings, m.machine, w.path)
       // A group of repos is linked as one folder.
       const group = m.worktrees.some((o) => o.repo !== w.repo && parent(o.path) === parent(w.path))
       const dir = group ? parent(w.path) : w.path
       const name = folderName(w.path)
-      return { ...w, machine: m.machine, name, dir, key, state: stateOf(w, own, key), lines: own }
+      const state = stateOf(w, own, key, !!lines)
+      return { ...w, machine: m.machine, name, dir, key, state, lines: own }
     }),
   )
   return rows.sort((a, b) => a.name.localeCompare(b.name) || a.machine.localeCompare(b.machine))

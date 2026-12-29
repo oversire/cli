@@ -54,20 +54,16 @@ function Buttons({ model, write, run, item }: Props & { item: string }) {
   const live = found?.state === 'working' || found?.state === 'input'
   return (
     <div class="f plan-wrap">
-      {!found && <LinkButton to={`item/${item}`}>Open</LinkButton>}
-      {found && write && !live && (
+      <LinkButton kind="main" to={`item/${item}`}>
+        Open
+      </LinkButton>
+      {found && write && !live && found.state !== 'done' && (
         <>
           <Button onClick={() => run({ do: 'plan', key: item })}>Plan</Button>
-          <Button kind="main" onClick={() => run({ do: 'ship', key: item })}>
-            Ship
-          </Button>
+          <Button onClick={() => run({ do: 'ship', key: item })}>Ship</Button>
         </>
       )}
-      {live && (
-        <LinkButton kind="main" to={`item/${item}/session`}>
-          Open session
-        </LinkButton>
-      )}
+      {live && <LinkButton to={`item/${item}/session`}>Open session</LinkButton>}
     </div>
   )
 }
@@ -90,7 +86,7 @@ function One(props: Props & { item: string }) {
         <dl class="plan-facts">
           <div>
             <dt>Forecast</dt>
-            <dd>{model.span(item) || 'Done'}</dd>
+            <dd>{(found.state !== 'done' && model.span(item)) || 'Done'}</dd>
           </div>
           <div>
             <dt>Waits for</dt>

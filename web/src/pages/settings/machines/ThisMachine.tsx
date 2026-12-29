@@ -279,7 +279,7 @@ function Runtimes({ machine }: { machine: string }) {
     <Loaded of={runtimes}>
       {(page) => (
         <>
-          <Lines label={`Runtimes on ${machine}`}>
+          <Lines label={`Runtimes on ${machine}`} cols="rt">
             {page.runtimes.map((r) => (
               <RuntimeLine
                 key={r.id}
@@ -319,8 +319,16 @@ type RuntimeProps = {
 function RuntimeLine({ runtime: r, machine, onPair, onRetry, onUnpair }: RuntimeProps) {
   const { state, word } = runtimeState(r)
   return (
-    <Line title={`${r.name} on ${machine}`} sub={r.stream?.reason ?? r.error ?? r.version}>
-      <Status state={state}>{word}</Status>
+    <Line
+      title={`${r.name} on ${machine}`}
+      sub={r.stream?.reason ?? r.error}
+      cells={[
+        r.version,
+        <span class="fact">
+          <Status state={state}>{word}</Status>
+        </span>,
+      ]}
+    >
       {canWrite.value && r.stream?.pairable && (
         <>
           <Button small onClick={onPair}>

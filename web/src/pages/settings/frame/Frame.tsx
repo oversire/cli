@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from 'preact/hooks'
 import { session } from '../../../api/session'
 import { Link } from '../../../ui/Link'
 import { PageHead } from '../../../ui/PageHead'
+import { Pane } from '../../../ui/Pane'
 import { listKeys, tabListKeys } from '../../../ui/roving'
 import { PAGES, type Page } from './pages'
 
@@ -15,7 +16,7 @@ export function Frame({ page, children }: { page: Page; children: ComponentChild
     if (row && here) row.scrollLeft = here.offsetLeft - row.offsetLeft - 60
   }, [])
   return (
-    <div class="pg set">
+    <div class="pg set fix">
       <div class="stg">
         <nav
           ref={list}
@@ -44,7 +45,7 @@ export function Frame({ page, children }: { page: Page; children: ComponentChild
             title={page.title}
             answer={page.answer.replace('{machine}', session.value?.machine ?? 'this machine')}
           />
-          {children}
+          <Pane>{children}</Pane>
         </div>
       </div>
     </div>

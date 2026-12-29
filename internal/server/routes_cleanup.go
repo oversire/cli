@@ -25,7 +25,8 @@ func (a *CleanupActions) Actions() []Action {
 	return []Action{
 		{ID: "worktree.lines", Title: "Cleanup lines", Kind: ActionRead, Command: "worktree rm --dry-run", Args: []ActionArg{key}, Run: a.read,
 			Help: "Lists what a finished item left behind: terminals, Orca cards, worktrees, worktree groups, branches and pull requests, " +
-				"and for each line if it is safe to remove. With no `key`: each finished item that left something behind."},
+				"and for each line if it is safe to remove. With no `key`: each finished item that left something behind. Then the facts " +
+				"of remote branches can be old, and they come a short time after the start of the daemon."},
 		{ID: "worktree.remove", Title: "Remove worktree", Kind: ActionOutward, Command: "worktree rm", HumanOnly: true, Run: a.remove,
 			Help: "Removes the finished worktrees of the item, its Orca cards and panes, and its merged branches. `force` also removes " +
 				"worktrees with changes that are not in the base branch. `lines` limits the cleanup lines. A worktree group goes " +

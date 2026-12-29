@@ -188,7 +188,7 @@ export const Overview = withEpic(function OverviewBody({ view, reload }) {
         <Burnup view={view} />
         <Section title="Now" count={now.length}>
           {now.length ? (
-            <Rows label="Now">
+            <Rows label="Now" cols="short">
               {now.map((m) => (
                 <Row
                   key={m.key}

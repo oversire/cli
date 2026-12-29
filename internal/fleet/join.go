@@ -115,12 +115,12 @@ func (j *Joins) paired(ctx context.Context, res JoinResult, by string, who event
 	if i < 0 {
 		return
 	}
-	j.rows.Add(ctx, deviceRow(res.Group.Devices[i], KindDevicePaired, "paired",
+	j.rows.Add(ctx, DeviceRow(res.Group.Devices[i], KindDevicePaired, "paired",
 		"Paired "+res.Group.Devices[i].Name, map[string]string{"by": by}, who, j.clock()))
 }
 
-// deviceRow is the device row of d with the event kind kind. more is the payload that is special to the kind.
-func deviceRow(d GroupDevice, kind, suffix, summary string, more map[string]string, who event.Actor, at time.Time) event.Draft {
+// DeviceRow is the device row of d with the event kind kind. more is the payload that is special to the kind.
+func DeviceRow(d GroupDevice, kind, suffix, summary string, more map[string]string, who event.Actor, at time.Time) event.Draft {
 	m := map[string]string{"deviceId": d.DeviceID, "name": d.Name, "kind": string(d.Kind), "machine": d.Machine}
 	maps.Copy(m, more)
 	payload, _ := json.Marshal(m)
@@ -132,7 +132,7 @@ func deviceRow(d GroupDevice, kind, suffix, summary string, more map[string]stri
 func (j *Joins) AddBrowser(ctx context.Context, name string, a WebAccess, who event.Actor) (GroupDevice, error) {
 	d, err := j.store.AddWeb(name)
 	if err == nil && j.rows != nil {
-		j.rows.Add(ctx, deviceRow(d, KindDevicePaired, "paired", "Paired "+d.Name,
+		j.rows.Add(ctx, DeviceRow(d, KindDevicePaired, "paired", "Paired "+d.Name,
 			map[string]string{"by": "code", "access": string(a)}, who, j.clock()))
 	}
 	return d, err
@@ -148,7 +148,7 @@ func (j *Joins) AccessChanged(ctx context.Context, d GroupDevice, a WebAccess, w
 		level = "read and answer"
 	}
 	at := j.clock()
-	j.rows.Add(ctx, deviceRow(d, KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
+	j.rows.Add(ctx, DeviceRow(d, KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
 		"Changed "+d.Name+" to "+level, map[string]string{"access": string(a)}, who, at))
 }
 

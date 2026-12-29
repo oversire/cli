@@ -17,41 +17,44 @@
   overflow-wrap: anywhere;
 }
 .start-files,
-.start-buttons,
-.start-bar {
+.start-buttons {
   flex-wrap: wrap;
+}
+/* The state of the check has the height of the button that takes its place, so the rows do not move. */
+.start-check {
+  min-height: 30px;
 }
 .start-trees {
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
-.start-trees .row {
-  padding-block: 6px;
+.start-trees.linking .rows {
+  --b: 360px;
 }
-.start-trees .row .two > div {
-  overflow-wrap: anywhere;
-}
-.start-name {
+.start-trees .row .act {
   flex-wrap: wrap;
 }
-.start-name button.lk {
+@media (min-width: 761px) and (max-width: 1100px) {
+  .start-trees.linking .rows {
+    --b: 200px;
+  }
+}
+.start-trees .two > div {
+  overflow-wrap: anywhere;
+}
+.start-trees button.lk {
   border: 0;
   padding: 0;
   background: none;
   cursor: pointer;
 }
-/* A phone has no width for the link buttons next to the text. They go below it, menu at the right. */
+/* A phone has no width for the link buttons on one line. */
 @media (max-width: 760px) {
-  .start-trees .row:has(.btn:not(.ic)) {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-  .start-trees .row:has(.btn:not(.ic)) :is(.two, .act) {
-    flex-basis: 100%;
+  .start-check {
+    min-height: 44px;
   }
   .start-trees .row .act {
-    flex-wrap: wrap;
     gap: 2px;
   }
   .start-trees .row .act .ic {

@@ -4,29 +4,6 @@
   flex-direction: column;
   gap: 16px;
 }
-/* On a narrow screen, the mark of an item row has its own line, so the title stays. */
-@media (max-width: 760px) {
-  .row:has(.open-mark) {
-    flex-wrap: wrap;
-    row-gap: 4px;
-    padding-block: 8px;
-  }
-  .row:has(.open-mark) .lk {
-    flex-basis: calc(100% - 28px);
-    white-space: normal;
-  }
-  .row:has(.open-mark) .grow {
-    display: none;
-  }
-  .row:has(.open-mark) .act {
-    margin-left: 28px;
-  }
-  .row .open-mark {
-    order: 1;
-    flex-basis: 100%;
-    margin-left: 28px;
-  }
-}
 /* A change that the tracker does not have yet: the boxes, and the marks below a title or a field. */
 .unsent {
   display: contents;

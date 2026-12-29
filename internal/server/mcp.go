@@ -78,6 +78,24 @@ func toolResult(text string, failed bool) mcpResult {
 	return mcpResult{Content: []mcpText{{Type: "text", Text: text}}, IsError: failed}
 }
 
+// route takes the call of an access key, and each caller that LocalOrForwarded lets in.
+func (m *mcp) route() http.HandlerFunc {
+	local := LocalOrForwarded(m.serve)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if byKey(r) {
+			m.serve(w, r)
+			return
+		}
+		local(w, r)
+	}
+}
+
+// byKey tells that an access key made the request. It sees and runs only what keyMay lets it.
+func byKey(r *http.Request) bool {
+	c, _ := CallerFrom(r.Context())
+	return c.Kind == kindMCP
+}
+
 func (m *mcp) serve(w http.ResponseWriter, r *http.Request) {
 	// The Tailscale listener has no check for web pages, so the handler refuses them itself.
 	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
@@ -106,7 +124,7 @@ func (m *mcp) serve(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		res.Result = struct{}{}
 	case "tools/list":
-		res.Result = map[string]any{"tools": m.tools()}
+		res.Result = map[string]any{"tools": m.tools(byKey(r))}
 	case "tools/call":
 		res.Result, res.Error = m.call(r, q.Params)
 	default:
@@ -166,29 +184,33 @@ func actionName(s Action) string {
 	return name
 }
 
-// actionNames gives docs and each action of the family that an agent can run.
-func actionNames(specs []Action) []string {
+// runnable gives the entries that an agent can run, with an access key when key is true.
+func runnable(specs []Action, key bool) []Action {
+	return slices.DeleteFunc(slices.Clone(specs), func(s Action) bool { return s.HumanOnly || key && !keyMay(s) })
+}
+
+// actionNames gives docs and each action of the family that the caller can run.
+func actionNames(specs []Action, key bool) []string {
 	names := []string{"docs"}
-	for _, s := range specs {
-		if !s.HumanOnly {
-			names = append(names, actionName(s))
-		}
+	for _, s := range runnable(specs, key) {
+		names = append(names, actionName(s))
 	}
 	return names
 }
 
-func (m *mcp) tools() []mcpTool {
+// tools gives one tool for each family. A key sees only a family with an action that it can run.
+func (m *mcp) tools(key bool) []mcpTool {
 	families := m.families()
 	tools := []mcpTool{}
 	for _, family := range slices.Sorted(maps.Keys(families)) {
 		var lines []string
 		read, outward := true, false
-		for _, s := range families[family] {
-			if s.HumanOnly {
-				continue
-			}
+		for _, s := range runnable(families[family], key) {
 			lines = append(lines, fmt.Sprintf("%s (%s): %s", actionName(s), s.Kind, s.Title))
 			read, outward = read && s.Kind == ActionRead, outward || s.Kind == ActionOutward
+		}
+		if key && lines == nil {
+			continue
 		}
 		tools = append(tools, mcpTool{
 			Name:        family,
@@ -196,7 +218,7 @@ func (m *mcp) tools() []mcpTool {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"action": map[string]any{"type": "string", "enum": actionNames(families[family])},
+					"action": map[string]any{"type": "string", "enum": actionNames(families[family], key)},
 					"input":  map[string]any{"type": "object", "description": "The args of the action. Call docs to see them."},
 				},
 				"required": []string{"action"},
@@ -222,9 +244,14 @@ func (m *mcp) call(r *http.Request, params json.RawMessage) (any, *rpcError) {
 	if specs == nil {
 		return nil, &rpcError{rpcInvalidParams, "Unknown tool: " + in.Name}
 	}
+	key := byKey(r)
 	if in.Arguments.Action == "docs" {
 		var texts []string
-		for _, s := range specs {
+		shown := specs
+		if key {
+			shown = runnable(specs, key)
+		}
+		for _, s := range shown {
 			texts = append(texts, info(s).Text())
 		}
 		return toolResult(strings.Join(texts, "\n\n"), false), nil
@@ -232,7 +259,7 @@ func (m *mcp) call(r *http.Request, params json.RawMessage) (any, *rpcError) {
 	i := slices.IndexFunc(specs, func(s Action) bool { return actionName(s) == in.Arguments.Action })
 	if i < 0 {
 		return toolResult(fmt.Sprintf("The tool %s has no action %q. Its actions: %s.",
-			in.Name, in.Arguments.Action, strings.Join(actionNames(specs), ", ")), true), nil
+			in.Name, in.Arguments.Action, strings.Join(actionNames(specs, key), ", ")), true), nil
 	}
 	return m.run(r, specs[i], in.Arguments.Input), nil
 }
@@ -243,10 +270,20 @@ func (m *mcp) run(r *http.Request, s Action, input json.RawMessage) mcpResult {
 	if len(input) == 0 || string(input) == "null" {
 		input = json.RawMessage("{}")
 	}
+	key := byKey(r)
+	if key && !keyMay(s) {
+		return toolResult(keyRefusal, true)
+	}
 	// The table refuses a human-only action. Its args do not matter.
 	if !s.HumanOnly {
 		if err := app.CheckArgs(s.Args, input); err != nil {
 			return toolResult(err.Error()+"\n\n"+info(s).Text(), true)
+		}
+	}
+	if key {
+		var err error
+		if input, err = m.keyInput(s, input); err != nil {
+			return toolResult(err.Error(), true)
 		}
 	}
 	session, _, _ := strings.Cut(r.Header.Get(mcpSession), ".")

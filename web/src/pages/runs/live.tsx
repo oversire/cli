@@ -7,6 +7,7 @@ import { Link } from '../../ui/Link'
 import { LinkButton } from '../../ui/LinkButton'
 import { LogView } from '../../ui/LogView'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Status } from '../../ui/Status'
@@ -155,40 +156,42 @@ export function LivePage({ query }: Pick<RouteProps, 'query'>) {
   }
   const loaded = verify.data.value !== undefined || ci.data.value !== undefined
   return (
-    <div class="pg">
+    <div class="pg fix">
       <PageHead
         title={loaded ? liveTitle(items) : 'Runs'}
         answer={liveAnswer(items, stats.data.value, now)}
         actions={<RunsActions />}
       />
       <RunsTabs />
-      <Problems ci={ci} verify={verify} />
-      {!loaded && <p class="empty">Loading</p>}
-      {strip.lanes.length > 0 && (
-        <Strip
-          label="Slots of the machines"
-          lanes={strip.lanes}
-          blocks={strip.blocks}
-          range="live"
-          selected={selected && `v:${selected.id}`}
-          onSelect={select}
-          onOpen={open}
-        />
-      )}
-      <div class="run-cols">
-        <div class="run-main">
-          {selected ? (
-            <Peek key={selected.id} run={selected} now={now} />
-          ) : (
-            loaded && <p class="empty">No Verify run.</p>
-          )}
+      <Pane>
+        <Problems ci={ci} verify={verify} />
+        {!loaded && <p class="empty">Loading</p>}
+        {strip.lanes.length > 0 && (
+          <Strip
+            label="Slots of the machines"
+            lanes={strip.lanes}
+            blocks={strip.blocks}
+            range="live"
+            selected={selected && `v:${selected.id}`}
+            onSelect={select}
+            onOpen={open}
+          />
+        )}
+        <div class="run-cols">
+          <div class="run-main">
+            {selected ? (
+              <Peek key={selected.id} run={selected} now={now} />
+            ) : (
+              loaded && <p class="empty">No Verify run.</p>
+            )}
+          </div>
+          <div class="run-side">
+            <Waits items={items} />
+            <Finished items={items} />
+            <Conductors />
+          </div>
         </div>
-        <div class="run-side">
-          <Waits items={items} />
-          <Finished items={items} />
-          <Conductors />
-        </div>
-      </div>
+      </Pane>
       <RunDialogs />
     </div>
   )

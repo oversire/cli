@@ -142,7 +142,11 @@ func offlineRun(machine, key string) error {
 
 // Of gives the open run of the item, else its newest run. It gives an error when that is not known.
 func (r *Runs) Of(ctx context.Context, key string) (RunbookRun, bool, error) {
-	all := r.All(ctx)
+	return r.In(r.All(ctx), key)
+}
+
+// In is Of on a read of the group that the caller has.
+func (r *Runs) In(all GroupRuns, key string) (RunbookRun, bool, error) {
 	run, ok, known := all.Of(key)
 	if known {
 		return run, ok, nil

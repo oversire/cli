@@ -77,6 +77,11 @@ type Verifier interface {
 	DeviceSeen(deviceID string)         // a call with the credential of the device came in
 }
 
+// Keys checks the MCP access keys (MCPKeys).
+type Keys interface {
+	Verify(token string) (Caller, bool)
+}
+
 type addrSource interface {
 	Addrs(ctx context.Context) ([]netip.Addr, error)
 }
@@ -90,6 +95,7 @@ type Server struct {
 	Web      func() string        // the base of the web links; nil gives none
 	Browsers Browsers             // nil: no browser session is valid
 	Names    func() []string      // the tailnet names of this machine, for the Host list; nil gives none
+	Keys     Keys                 // nil: no MCP access key is valid
 
 	cfg      config.ServeConfig
 	info     func() notify.DaemonInfo
@@ -558,12 +564,9 @@ func (s *Server) onTailnet(route Route) http.Handler {
 			}
 		}
 		drops := s.dropCount()
-		c, ok := s.verify(req)
-		if token != "" {
-			c, ok = s.verifyBrowser(token)
-		}
+		c, ok := s.tailnetCaller(req, route, token)
 		c.Drops = drops
-		if ok && s.verifier != nil {
+		if ok && c.DeviceID != "" && s.verifier != nil {
 			s.verifier.DeviceSeen(c.DeviceID)
 		}
 		web := ok && c.IsWeb()
@@ -579,6 +582,19 @@ func (s *Server) onTailnet(route Route) http.Handler {
 		}
 		route.Handle(w, req)
 	})
+}
+
+// tailnetCaller checks the credential of a request on the tailnet. token is the session cookie of a browser.
+func (s *Server) tailnetCaller(req *http.Request, route Route, token string) (Caller, bool) {
+	if token != "" {
+		return s.verifyBrowser(token)
+	}
+	c, ok := s.verify(req)
+	// An access key counts only on a route that takes it.
+	if !ok && route.Keys && s.Keys != nil {
+		return s.Keys.Verify(bearer(req))
+	}
+	return c, ok
 }
 
 // admits applies the access level of the route and the rights of a browser to the caller c. ok tells that c has a
@@ -605,13 +621,22 @@ func admits(w http.ResponseWriter, req *http.Request, c Caller, route Route, ok,
 }
 
 func (s *Server) verify(r *http.Request) (Caller, bool) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || token == "" || s.verifier == nil {
+	token := bearer(r)
+	if token == "" || s.verifier == nil {
 		return Caller{}, false
 	}
 	c, ok := s.verifier.Verify(token)
 	c.Loopback = false
 	return c, ok
+}
+
+// bearer gives the token of the Authorization header, or "".
+func bearer(r *http.Request) string {
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token == r.Header.Get("Authorization") {
+		return ""
+	}
+	return token
 }
 
 // IsOwnAddr is true for a loopback address and for a tailnet address of this machine.

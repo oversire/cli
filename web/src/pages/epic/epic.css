@@ -73,8 +73,4 @@
   .epic-cols {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* The buttons leave little room. The title wraps. */
-  .epic-items .row .lk {
-    white-space: normal;
-  }
 }

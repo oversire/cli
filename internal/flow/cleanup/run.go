@@ -136,7 +136,7 @@ func (c *Cleaner) runStops(ctx context.Context, key string, force bool) error {
 	if force {
 		return nil
 	}
-	if why := c.openRun(ctx, key); why != "" {
+	if why := c.openRun(c.o.Runs.All(ctx), key); why != "" {
 		return errors.New(why)
 	}
 	return nil
@@ -321,8 +321,10 @@ func (c *Cleaner) deleteRemote(ctx context.Context, key string, l CleanupLine, f
 	if _, err := c.git.Run(ctx, l.Folder, "branch", "-dr", "origin/"+name); err != nil {
 		c.o.Log.Debug("cleanup: origin branch stays", "repo", filepath.Base(l.Folder), "branch", name, "err", err) //nolint:sloglint // the line stays as it was
 	}
+	// This read tells that the branch is gone. It is new, so a refresh that runs does not restore the old one.
+	now := c.o.Now()
 	c.mu.Lock()
-	delete(c.reads, l.Folder+"|"+name)
+	c.reads[l.Folder+"|"+name] = remoteRead{at: now, checked: now}
 	c.mu.Unlock()
 	return "Deleted remote branch " + name + " of " + repo, repo, nil
 }
