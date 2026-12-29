@@ -140,6 +140,15 @@ func (b *Book) Cost(ctx context.Context, cells []usage.UsageCell, groups int) (u
 	return e.Cost(ctx, cells, groups)
 }
 
+// ListCost prices the cells at the list price (usage.UsageCoster).
+func (b *Book) ListCost(ctx context.Context, cells []usage.UsageCell, groups int) (usage.UsageCost, []usage.UsageCost, error) {
+	e, err := b.Engine(ctx)
+	if err != nil {
+		return usage.UsageCost{}, nil, err
+	}
+	return e.ListCost(ctx, cells, groups)
+}
+
 // UsageVersion gives a hash of the rate cards, the pricing of the accounts and the zone (usage.UsageVersioner).
 // A change of one of them makes the kept usage answers old. A read error gives a new version each time.
 func (b *Book) UsageVersion() string {
@@ -218,7 +227,7 @@ func (b *Book) pageAccounts(ctx context.Context, e *Engine, page *usage.PricesPa
 // addUnpriced adds the usage of the account in the last unpricedDays days that no card lists.
 func (b *Book) addUnpriced(e *Engine, hours usage.UsageHours, account string, now time.Time, unpriced map[string]*usage.UnpricedModel) {
 	for _, c := range hours.Cells(account, b.links, now.AddDate(0, 0, -unpricedDays), now, false) {
-		if e.listed(c.Model, c.Hour) {
+		if e.cardOf(c.Model, c.Hour) != nil {
 			continue
 		}
 		u := unpriced[c.Model]

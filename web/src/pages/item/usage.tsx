@@ -1,6 +1,7 @@
 // The Usage tab: the cost, the agent time, the turns and the tokens of the item, for each model.
 import { get, type Query } from '../../api/client'
 import { useResource } from '../../api/resource'
+import { tokenTotal } from '../../api/usage'
 import type { TokenUsageGroup, TokenUsagePage, TokenUsageTotal } from '../../api/wire/token-usage'
 import type { RouteProps } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
@@ -12,7 +13,7 @@ import { Switch } from '../../ui/Switch'
 import { duration } from '../work-kit/item'
 import { epicList } from '../work-kit/reads'
 import { useEvents, useItem, useTime } from './data'
-import { compact, epicShare, percent, tokenTotal, usageSince } from './model'
+import { compact, epicShare, percent, usageSince } from './model'
 
 const usage = (query: Query, signal: AbortSignal) => get<TokenUsagePage>('/v1/usage', { query, signal })
 

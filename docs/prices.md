@@ -20,6 +20,10 @@ A session with no defined account uses the login of the machine for its harness.
 - The engine prices the usage with no defined account with this record, also in `GET /v1/usage?cost=1`. An agent with no account gets the price of the login row of its harness.
 - The reference card of a row that is not priced: the built-in card for the provider `anthropic`, else the first card of the provider, else the built-in card. A login row of `codex` has the provider `openai`; another harness has `anthropic`.
 
+## List price
+
+`GET /v1/usage?cost=list` gives the price of the API, not your bill. It ignores the pricing of the accounts: each model has the list price, with no discount and no subscription spread. The card is the built-in card, or the first other card by id that has a row for the model. A model with no row is not priced. The commands have `--list` for it, and the epic page shows this cost.
+
 ## Rate cards
 
 A rate card (collection `rate-cards`) has rows. A row has a model, a `validFrom` day and five prices in USD for each 1M tokens: input, output, write 5m, write 1h and cache read. Reasoning tokens are a part of output and have no price.

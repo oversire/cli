@@ -58,8 +58,10 @@ func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (Usag
 	if q.Tree, err = usageFlag(v, "tree"); err != nil {
 		return q, err
 	}
-	if q.Cost, err = usageFlag(v, "cost"); err != nil {
-		return q, err
+	if v.Get("cost") == "list" {
+		q.Cost, q.List = true, true
+	} else if q.Cost, err = usageFlag(v, "cost"); err != nil {
+		return q, badUsage("cost %q is not 1, 0 or list", v.Get("cost"))
 	}
 	if homeZone == nil {
 		homeZone = time.UTC
@@ -185,6 +187,8 @@ type cellKey struct {
 // UsageCoster prices the cells of an answer: the total, and each group by its index (the length of byGroup is groups).
 type UsageCoster interface {
 	Cost(ctx context.Context, cells []UsageCell, groups int) (total UsageCost, byGroup []UsageCost, err error)
+	// ListCost is Cost at the list price: it ignores the accounts.
+	ListCost(ctx context.Context, cells []UsageCell, groups int) (total UsageCost, byGroup []UsageCost, err error)
 }
 
 // Usage gives the token totals of the rows that match q, in groups by q.By. With q.Cost and a cost, it also sets the cost.
@@ -216,7 +220,11 @@ func (s *Store) usage(ctx context.Context, q UsageQuery, links AccountLinks, cos
 		page.Groups, page.More = page.Groups[:q.Limit], true
 	}
 	if f.cost {
-		if err := setCost(ctx, &page, q.By, f.cells, cost); err != nil {
+		price := cost.Cost
+		if q.List {
+			price = cost.ListCost
+		}
+		if err := setCost(ctx, &page, q.By, f.cells, price); err != nil {
 			return page, err
 		}
 	}
@@ -325,7 +333,7 @@ func scanUsageRow(rows scanner) (usageRow, error) {
 // readUsage runs the grouped query and gives each of its rows to f.
 func (s *Store) readUsage(ctx context.Context, f *usageFold) error {
 	sel, group := f.columns()
-	where, args, err := s.usageWhere(ctx, f.q)
+	where, args, err := s.usageWhere(ctx, f.q, f.epics)
 	if err != nil {
 		return err
 	}
@@ -350,8 +358,8 @@ func (s *Store) readUsage(ctx context.Context, f *usageFold) error {
 	return rows.Err()
 }
 
-// usageWhere gives the conditions of q that the database can apply.
-func (s *Store) usageWhere(ctx context.Context, q UsageQuery) (where []string, args []any, err error) {
+// usageWhere gives the conditions of q that the database can apply. epics is set when q has an epic.
+func (s *Store) usageWhere(ctx context.Context, q UsageQuery, epics *epicIndex) (where []string, args []any, err error) {
 	where, args = []string{"1 = 1"}, []any{}
 	eq := func(col, val string) {
 		if val != "" {
@@ -387,6 +395,11 @@ func (s *Store) usageWhere(ctx context.Context, q UsageQuery) (where []string, a
 		args = append(args, q.Item, q.Item, jsonList(children))
 	default:
 		eq("item", q.Item)
+	}
+	if q.Epic != "" {
+		// Each row that usageFold.resolve keeps, so the indexes of item and parent_item find them.
+		where = append(where, "(item IN (SELECT value FROM json_each(?)) OR parent_item = ?)")
+		args = append(args, jsonList(append(epics.members(q.Epic), q.Epic)), q.Epic)
 	}
 	if !q.Since.IsZero() {
 		where, args = append(where, "at >= ?"), append(args, q.Since.UnixMilli())
@@ -546,7 +559,8 @@ func (f *usageFold) sorted() []TokenUsageGroup {
 }
 
 // setCost prices the cells. A cell of a group that the limit cut goes to the total only.
-func setCost(ctx context.Context, page *TokenUsagePage, by []string, cells map[cellKey]*UsageCell, cost UsageCoster) error {
+func setCost(ctx context.Context, page *TokenUsagePage, by []string, cells map[cellKey]*UsageCell,
+	price func(context.Context, []UsageCell, int) (UsageCost, []UsageCost, error)) error {
 	index := make(map[string]int, len(page.Groups))
 	for i, g := range page.Groups {
 		index[groupID(by, g.Key)] = i
@@ -562,7 +576,7 @@ func setCost(ctx context.Context, page *TokenUsagePage, by []string, cells map[c
 	slices.SortFunc(list, func(a, b UsageCell) int {
 		return cmp.Or(a.Group-b.Group, strings.Compare(a.Account, b.Account), strings.Compare(a.Model, b.Model), a.Hour.Compare(b.Hour))
 	})
-	total, byGroup, err := cost.Cost(ctx, list, len(page.Groups))
+	total, byGroup, err := price(ctx, list, len(page.Groups))
 	if err != nil {
 		return err
 	}
@@ -684,6 +698,20 @@ func (e *epicIndex) of(item, parent string) string {
 		return item
 	}
 	return ""
+}
+
+// members gives the items whose epic is epic, sorted, without the epic.
+func (e *epicIndex) members(epic string) []string {
+	var out []string
+	for _, m := range []map[string]string{e.state, e.links} {
+		for item := range m {
+			if item != epic && e.of(item, "") == epic {
+				out = append(out, item)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // EpicOf gives the epic of an item for the tie rules: the item when it is an epic, its last epic event, else the epic

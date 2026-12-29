@@ -114,6 +114,19 @@ func TestRoutes(t *testing.T) {
 	if pageIDs(page) != "app:1" || page.Events[0].ParentItem != "X-1" {
 		t.Fatalf("%+v", page)
 	}
+	added := hookDraft("plane:add:x3", "epic.item_added", "X-3")
+	added.ParentItem = "EPIC-AB12"
+	d, _ = json.Marshal(event.EventAppend{Events: []event.Draft{added, hookDraft("app:3", "item.viewed", "X-3")}})
+	if code, body := post("/v1/events", string(d)); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	resp, _ = http.Get(srv.URL + "/v1/items/EPIC-AB12/events?tree=1&kinds=item.*")
+	page = event.EventPage{}
+	json.NewDecoder(resp.Body).Decode(&page)
+	resp.Body.Close()
+	if pageIDs(page) != "app:3" {
+		t.Fatalf("epic tree %s", pageIDs(page))
+	}
 	resp, _ = http.Get(srv.URL + "/v1/events/rows?kinds=nothing.*")
 	page = event.EventPage{}
 	json.NewDecoder(resp.Body).Decode(&page)

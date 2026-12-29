@@ -132,16 +132,49 @@ func TestSetLinksKeepsEpicRows(t *testing.T) {
 
 func TestQueryTreeOnEpicKey(t *testing.T) {
 	s, ctx := openEvents(t), context.Background()
-	created := draft("plane:epic-m1:created", "epic.created", "EPIC-AB12")
-	added := draft("plane:epic-m1:add:a", "epic.item_added", "OVERSIRE-375")
-	added.ParentItem = "EPIC-AB12"
-	other := draft("hook:y", "turn.ended", "OVERSIRE-375")
-	if _, err := s.Append(ctx, []event.Draft{created, added, other}); err != nil {
+	epicRow := func(id, kind, item string) event.Draft {
+		d := draft(id, kind, item)
+		d.ParentItem = "EPIC-AB12"
+		return d
+	}
+	sub := draft("hook:sub", "turn.ended", "OVERSIRE-376")
+	sub.ParentItem = "OVERSIRE-375"
+	gone := epicRow("plane:add:c", "epic.item_added", "OVERSIRE-377")
+	rem := epicRow("plane:rm:c", "epic.item_removed", "OVERSIRE-377")
+	rem.At = storeT0.Add(time.Minute)
+	if _, err := s.Append(ctx, []event.Draft{draft("plane:created", "epic.created", "EPIC-AB12"),
+		epicRow("plane:add:a", "epic.item_added", "OVERSIRE-375"), draft("hook:y", "turn.ended", "OVERSIRE-375"), sub,
+		gone, rem, draft("hook:gone", "turn.ended", "OVERSIRE-377"), draft("hook:other", "turn.ended", "OVERSIRE-9")}); err != nil {
 		t.Fatal(err)
 	}
-	page, _ := s.Log().Query(ctx, event.EventQuery{Item: "EPIC-AB12", Tree: true})
-	if pageIDs(page) != "plane:epic-m1:created plane:epic-m1:add:a" {
-		t.Fatalf("epic tree %s", pageIDs(page))
+	read := func(q event.EventQuery) event.EventPage {
+		t.Helper()
+		q.Item, q.Tree = "EPIC-AB12", true
+		page, err := s.Query(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	want := "plane:created plane:add:a hook:y hook:sub plane:add:c plane:rm:c"
+	if got := pageIDs(read(event.EventQuery{})); got != want {
+		t.Fatalf("epic tree %s", got)
+	}
+	var paged []string
+	for after, more := int64(0), true; more; {
+		page := read(event.EventQuery{After: after, Limit: 2})
+		paged, after, more = append(paged, pageIDs(page)), page.Next, page.More
+	}
+	if got := strings.Join(paged, " "); got != want {
+		t.Fatalf("pages %s", got)
+	}
+	if got := pageIDs(read(event.EventQuery{Kinds: []string{"turn.ended"}})); got != "hook:y hook:sub" {
+		t.Fatalf("kinds %s", got)
+	}
+	// A key of a normal item has the rows of the log.
+	page, err := s.Query(ctx, event.EventQuery{Item: "OVERSIRE-375", Tree: true})
+	if log, _ := s.Log().Query(ctx, event.EventQuery{Item: "OVERSIRE-375", Tree: true}); err != nil || pageIDs(page) != pageIDs(log) {
+		t.Fatalf("item tree %s %v", pageIDs(page), err)
 	}
 }
 

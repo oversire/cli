@@ -38,37 +38,6 @@
   max-height: 40vh;
   overflow: auto;
 }
-.epic-table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-}
-.epic-table th,
-.epic-table td {
-  padding: 8px 8px 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-weight: 400;
-}
-.epic-table thead th {
-  color: var(--mute);
-  font-size: 12px;
-}
-.epic-timeline {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.epic-timeline li {
-  display: flex;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-  overflow-wrap: anywhere;
-}
-.epic-timeline time {
-  flex: none;
-  width: 92px;
-}
 @media (max-width: 760px) {
   .epic-cols {
     grid-template-columns: minmax(0, 1fr);
@@ -101,5 +70,428 @@
 @media (max-width: 760px) {
   .tools.epic-tools .inp {
     width: 100%;
+  }
+}
+
+/* The tabs "Usage", "Time" and "Timeline". */
+.ep-pane {
+  --ch-hatch: light-dark(#ffffff70, #00000052);
+  --ch-gap: 2px;
+  --ch-bar: 40px;
+  --ch-h: 190px;
+  container-type: inline-size;
+}
+.ep-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ep-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.ep-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.ep-tile b {
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.ep-tile.warn b {
+  color: var(--org);
+}
+.ep-card {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.ep-card-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 12px;
+}
+.ep-card .ch-legend {
+  gap: 4px 14px;
+  margin-top: 0;
+  color: var(--mute);
+  font-size: 12px;
+}
+/* The grid of "No phase" is the largest area: keep it soft. */
+.ep-pane .ch-p5 {
+  --ch-hatch: light-dark(#ffffff45, #00000038);
+}
+.ep-two {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+}
+.ep-two.even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ep-model {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ep-model + .ep-model {
+  margin-top: 18px;
+}
+.ep-split {
+  display: flex;
+  gap: 2px;
+  height: 18px;
+  min-width: 6px;
+}
+/* A text that is wider than its part goes to a second line, which does not show. */
+.ep-split > i {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  flex-basis: 0;
+  min-width: 2px;
+  overflow: hidden;
+  font: 600 11px / 14px var(--sans);
+  font-style: normal;
+}
+.ep-split > i::before {
+  content: "";
+  height: 18px;
+}
+.ep-split > i:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.ep-split > i > span {
+  height: 14px;
+  margin: 2px 0 0 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--panel);
+  white-space: nowrap;
+}
+.ep-split.tiny {
+  gap: 0;
+  min-width: 4px;
+}
+.ep-split.tiny > i {
+  min-width: 0;
+}
+.ep-plain {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ep-plain th,
+.ep-plain td {
+  height: 30px;
+  padding: 0 12px 0 0;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.ep-plain .num {
+  text-align: right;
+}
+.ep-plain tr > :last-child {
+  padding-right: 0;
+}
+.ep-card > .ep-plain + p {
+  margin-top: 10px;
+}
+.ep-items th {
+  width: 124px;
+}
+.ep-plain a.k:not(:hover, :focus-visible) {
+  text-decoration: none;
+}
+.ep-items td.num {
+  width: 84px;
+}
+/* On the cells: WebKit draws no shadow on a table row. */
+.ep-lines tbody tr > * {
+  box-shadow: inset 0 1px var(--line);
+}
+.ep-lines tbody th,
+.ep-lines tbody td {
+  padding-block: 6px;
+}
+.ep-wide {
+  overflow-x: auto;
+}
+.ep-wide > table {
+  min-width: 520px;
+}
+.ep-noprice {
+  box-shadow: 0 0 0 1px var(--org);
+}
+.ep-noprice .g {
+  color: var(--org);
+}
+.ep-against tbody th {
+  width: 92px;
+}
+.ep-against td.num {
+  width: 96px;
+}
+.ep-plain thead th {
+  color: var(--mute);
+  font-weight: 500;
+}
+/* The columns take the width of their values, so two values do not touch. */
+.ep-waits {
+  table-layout: auto;
+}
+.ep-waits th:first-child {
+  width: 28%;
+}
+.ep-longest td:first-child {
+  width: 84px;
+}
+.ep-longest td:nth-child(2) {
+  width: 86px;
+}
+.ep-longest td:last-child {
+  width: 92px;
+}
+.ep-wide > .ep-time-items {
+  min-width: 760px;
+}
+.ep-time-items th:first-child {
+  width: 112px;
+}
+.ep-time-items th:nth-child(3) {
+  width: 200px;
+}
+.ep-time-items th:nth-child(n + 4) {
+  width: 92px;
+}
+.ep-time-items th:last-child {
+  width: 82px;
+}
+/* A fixed height: the drawing comes after the first measure. */
+.ep-work {
+  height: 118px;
+}
+.ep-work svg {
+  display: block;
+  font-size: 11px;
+}
+.ep-work text {
+  fill: var(--mute);
+}
+.ep-work text.day {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.ep-work .grid {
+  stroke: var(--line);
+}
+.ep-work .blocked {
+  fill: color-mix(in srgb, var(--s4) 40%, transparent);
+}
+.ep-work .dot {
+  fill: var(--s4);
+}
+.ep-work .area {
+  fill: color-mix(in srgb, var(--s1) 26%, transparent);
+}
+.ep-work .line {
+  fill: none;
+  stroke: var(--s1);
+  stroke-width: 1.5;
+}
+.ep-work [data-mark] {
+  outline: none;
+}
+.ep-work .hit,
+.ep-work .at {
+  fill: transparent;
+}
+.ep-work [data-mark]:hover .at,
+.ep-work [data-mark]:focus-visible .at {
+  fill: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.ep-work [data-mark]:focus-visible .hit {
+  stroke: var(--ink);
+}
+.ep-chips .chip[aria-pressed="true"] .count {
+  color: inherit;
+}
+.ep-tl {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 12px;
+}
+.ep-tl-l {
+  padding-top: 30px;
+  list-style: none;
+}
+.ep-tl-l li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ep-tl > div {
+  min-width: 0;
+}
+.ep-shapes {
+  display: block;
+  font-size: 11px;
+}
+.ep-shapes text {
+  fill: var(--mute);
+}
+.ep-shapes text.day {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.ep-shapes .grid {
+  stroke: var(--line);
+}
+.ep-shapes .grid.day {
+  stroke: var(--edge);
+}
+.ep-shapes .alt {
+  fill: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.ep-shapes .work {
+  fill: color-mix(in srgb, var(--s1) 78%, var(--panel));
+}
+.ep-shapes .gap {
+  fill: var(--panel);
+  stroke: var(--edge);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 2;
+}
+.ep-shapes .merged {
+  fill: var(--grn);
+  stroke: var(--panel);
+  stroke-width: 1.5;
+}
+.ep-shapes text.n {
+  fill: var(--panel);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+.ep-shapes .halo {
+  fill: none;
+  stroke: var(--panel);
+  stroke-width: 5;
+}
+.ep-shapes .fail {
+  fill: none;
+  stroke: var(--ver);
+  stroke-width: 2.4;
+}
+.ep-shapes .you {
+  fill: var(--org);
+  stroke: var(--panel);
+  stroke-width: 1.5;
+}
+.ep-shapes .ask {
+  fill: var(--panel);
+  stroke: var(--org);
+  stroke-width: 2;
+}
+.ep-shapes .pad {
+  fill: transparent;
+}
+.ep-shapes [data-mark] {
+  outline: none;
+}
+.ep-shapes [data-mark]:focus-visible .pad,
+.ep-shapes rect[data-mark]:focus-visible {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+}
+.ep-events .day th {
+  height: 34px;
+  padding-top: 8px;
+  font-weight: 600;
+}
+@container (max-width: 640px) {
+  .ep-tl {
+    grid-template-columns: 116px minmax(0, 1fr);
+    gap: 6px;
+  }
+  .ep-tl-l .cut {
+    display: none;
+  }
+  .ep-tl-l li {
+    white-space: normal;
+    line-height: 1.2;
+  }
+  /* A row of the list takes two lines: the text has the full width. */
+  .ep-events,
+  .ep-events tbody,
+  .ep-events tbody tr.day,
+  .ep-events .day th {
+    display: block;
+  }
+  .ep-events tbody tr {
+    box-shadow: inset 0 1px var(--line);
+  }
+  .ep-events tbody tr > * {
+    box-shadow: none;
+  }
+  .ep-events tbody tr:not(.day) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    padding: 6px 0;
+  }
+  .ep-events tbody td {
+    height: auto;
+    padding: 0;
+  }
+  .ep-events tbody td.what {
+    order: 1;
+    flex: 1 0 100%;
+    width: 100%;
+    white-space: normal;
+  }
+}
+@container (max-width: 720px) {
+  .ep-two,
+  .ep-two.even {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .ep-items th {
+    width: 108px;
+  }
+  .ep-items td.num {
+    width: 64px;
+  }
+  .ep-waits th,
+  .ep-waits td {
+    padding-right: 6px;
+  }
+  .ep-waits th:first-child {
+    width: auto;
+  }
+  .ep-longest td.cut,
+  .ep-waits td {
+    white-space: normal;
   }
 }

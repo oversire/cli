@@ -9,8 +9,10 @@ import { Changes, useChangeReads } from './changes'
 import { Head } from './head'
 import { Items, Steps } from './members'
 import { changes } from './model'
-import { Time, Timeline, Usage } from './numbers'
 import { Overview } from './overview'
+import { Time } from './time'
+import { Timeline } from './timeline'
+import { Usage } from './usage'
 import './epic.css'
 
 function EpicPage(props: RouteProps) {
@@ -63,9 +65,9 @@ export const area: PageArea = {
     tab('steps', 'Steps', 20, Steps),
     tab('items', 'Items', 30, Items, true),
     tab('changes', 'Changes', 40, Changes, true),
-    tab('usage', 'Usage', 50, Usage),
-    tab('time', 'Time', 60, Time),
-    tab('timeline', 'Timeline', 70, Timeline),
+    tab('usage', 'Usage', 50, Usage, true),
+    tab('time', 'Time', 60, Time, true),
+    tab('timeline', 'Timeline', 70, Timeline, true),
   ],
   sources: [
     {

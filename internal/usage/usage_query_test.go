@@ -134,15 +134,16 @@ func TestUsageQueryEpic(t *testing.T) {
 	appendRows(t, s, add, add2, rem)
 	setLink(t, s, "OVERSIRE-22", "OVERSIRE-20")
 	seed(t, s, qrow("a", storeT0, 1, 0, item("OVERSIRE-20")), qrow("b", storeT0, 2, 0, item("OVERSIRE-21")), qrow("c", storeT0, 4, 0, item("OVERSIRE-22")),
-		qrow("d", storeT0, 8, 0, item("OVERSIRE-23")), qrow("e", storeT0, 16, 0, item("OVERSIRE-99")), qrow("f", storeT0, 32, 0, nil))
+		qrow("d", storeT0, 8, 0, item("OVERSIRE-23")), qrow("e", storeT0, 16, 0, item("OVERSIRE-99")), qrow("f", storeT0, 32, 0, nil),
+		qrow("g", storeT0, 64, 0, func(r *TokenUsage) { r.ParentItem = "OVERSIRE-20" })) // only the parent names the epic
 	p := usageOf(t, s, UsageQuery{Epic: "OVERSIRE-20", By: []string{"item"}})
 	g := groupTotals(p, "item")
-	if len(g) != 3 || g["OVERSIRE-20"] != 1 || g["OVERSIRE-21"] != 2 || g["OVERSIRE-22"] != 4 {
+	if len(g) != 4 || g["OVERSIRE-20"] != 1 || g["OVERSIRE-21"] != 2 || g["OVERSIRE-22"] != 4 || g[""] != 64 {
 		t.Fatalf("%v", g)
 	}
 	p = usageOf(t, s, UsageQuery{By: []string{"epic"}})
 	g = groupTotals(p, "epic")
-	if g["OVERSIRE-20"] != 7 || g[""] != 8+16+32 {
+	if g["OVERSIRE-20"] != 7+64 || g[""] != 8+16+32 {
 		t.Fatalf("%v", g)
 	}
 }
@@ -285,6 +286,11 @@ func (f *fakeCoster) Cost(_ context.Context, cells []UsageCell, groups int) (Usa
 	return UsageCost{USD: 100}, by, nil
 }
 
+func (f *fakeCoster) ListCost(context.Context, []UsageCell, int) (UsageCost, []UsageCost, error) {
+	f.calls++
+	return UsageCost{USD: 9}, nil, nil
+}
+
 func TestUsageWithCost(t *testing.T) {
 	s := open(t)
 	acct := func(a, observed, model string) func(*TokenUsage) {
@@ -336,6 +342,12 @@ func TestUsageWithCost(t *testing.T) {
 		if cell.Hour.IsZero() || cell.Hour.After(h2) {
 			t.Errorf("hour = %v", cell.Hour)
 		}
+	}
+	// List takes the list price. The kept answer of Cost does not answer it.
+	listQ := q
+	listQ.List = true
+	if p, err = s.Usage(context.Background(), listQ, fakeLinks{}, &fakeCoster{}); err != nil || p.Total.Cost.USD != 9 {
+		t.Fatalf("list: %v %+v", err, p.Total.Cost)
 	}
 	// A limit cuts a group: its cells go to the total only.
 	q.Limit = 1
@@ -459,10 +471,10 @@ func TestAccountHoursOfTheLogin(t *testing.T) {
 
 func TestUsageCostParam(t *testing.T) {
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	for v, want := range map[string]bool{"": false, "0": false, "1": true, "true": true} {
+	for v, want := range map[string][2]bool{"": {}, "0": {}, "1": {true}, "true": {true}, "list": {true, true}} {
 		q, err := ParseUsageQuery(url.Values{"cost": {v}}, now, time.UTC)
-		if err != nil || q.Cost != want {
-			t.Errorf("cost=%q: %v %v", v, q.Cost, err)
+		if err != nil || q.Cost != want[0] || q.List != want[1] {
+			t.Errorf("cost=%q: %v %v %v", v, q.Cost, q.List, err)
 		}
 	}
 	if _, err := ParseUsageQuery(url.Values{"cost": {"yes"}}, now, time.UTC); !errors.Is(err, ErrBadUsageQuery) {

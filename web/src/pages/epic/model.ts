@@ -11,6 +11,9 @@ export const day = (iso: string): string =>
     month: 'short',
   })
 
+export const clock = (iso: string): string =>
+  new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+
 type Ends = Pick<EpicView, 'state' | 'forecast' | 'targetDate' | 'lateDays'>
 
 export function endText(v: Ends): string {
@@ -206,15 +209,28 @@ export function memberRow(m: EpicMember, item: ItemRow | undefined): MemberRow {
   }
 }
 
+// "< 1 s", "41 s", "8 min", "3 h", "147 h 17 min".
 export function duration(ms: number): string {
+  if (ms < 1000) return '< 1 s'
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds} s`
   const minutes = Math.round(ms / 60_000)
   const hours = Math.floor(minutes / 60)
-  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`
+  if (!hours) return `${minutes} min`
+  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`
 }
 
+// "842", "6K", "2.3M", "574M", "3.40B".
 export function count(n: number): string {
-  if (n < 1000) return String(n)
-  return n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`
+  if (n < 1000) return String(Math.round(n))
+  if (n < 999_500) return `${Math.round(n / 1000)}K`
+  if (n < 999_500_000) return `${(n / 1e6).toFixed(n < 99_950_000 ? 1 : 0)}M`
+  return `${(n / 1e9).toFixed(2)}B`
 }
 
-export const money = (usd: number): string => `$${usd.toFixed(2)}`
+// "$918", "$1.23", "2¢", "$0".
+export function money(usd: number): string {
+  if (usd >= 10) return `$${Math.round(usd).toLocaleString('en-US')}`
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  return usd > 0 ? `${Math.max(1, Math.round(usd * 100))}¢` : '$0'
+}

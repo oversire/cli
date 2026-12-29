@@ -62,7 +62,7 @@ const itemUsage = `usage:
   oversire item catch-up <KEY> [--recap]
   oversire item confirm <KEY> ID
   oversire item seen <KEY>
-  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
+  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--list] [--json]
 ` + itemTimeLine + `
 ` + itemTimeTieLine + `
 ` + itemTimeUntieLine + `
@@ -1237,7 +1237,7 @@ const itemHelp = `  oversire item list [--project P] [--epic E] [--group G[,G]] 
   oversire item catch-up <KEY> [--recap]               show where the item stands; --recap adds AI text
   oversire item confirm <KEY> ID                       confirm one agent choice of the recap
   oversire item seen <KEY>                             set your last look at the item
-  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
+  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--list] [--json]
                                                        show the tokens of an item by phase
 ` + itemTimeLine + `
                                                        show the agent time of an item: model, machine, remote, you, tools

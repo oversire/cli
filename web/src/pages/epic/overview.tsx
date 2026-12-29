@@ -20,6 +20,7 @@ import { FieldMark } from '../work-kit/UnsentBoxes'
 import { type Body, withEpic } from './body'
 import { useEvents, useTime, useUsage } from './data'
 import { burnup, duration, endText, memberGlyph, money, nowMembers, stepLine } from './model'
+import { priced } from './usageModel'
 
 const HEALTH: Record<string, string> = { on_track: 'On track', at_risk: 'At risk', off_track: 'Off track' }
 
@@ -104,7 +105,7 @@ function Progress({ view }: { view: EpicView }) {
 }
 
 function Burnup({ view }: { view: EpicView }) {
-  const events = useEvents(view)
+  const events = useEvents(view, 'item.state_changed,epic.*')
   return (
     <Loaded of={events}>
       {(rows) => {
@@ -136,9 +137,9 @@ function Burnup({ view }: { view: EpicView }) {
 }
 
 function Cost({ view }: { view: EpicView }) {
-  const usage = useUsage(view)
-  const cost = usage.data.value?.total.cost
-  return <>{cost ? money(cost.usd) : 'No data'}</>
+  const total = useUsage(view, 'model').data.value?.total
+  if (!total) return <>No data</>
+  return <>{priced(total) && total.cost ? money(total.cost.usd) : 'No price'}</>
 }
 
 function Active({ view }: { view: EpicView }) {

@@ -197,6 +197,10 @@ func (f *fakeCoster) Cost(_ context.Context, cells []usage.UsageCell, groups int
 	return usage.UsageCost{USD: 100}, by, nil
 }
 
+func (f *fakeCoster) ListCost(ctx context.Context, cells []usage.UsageCell, groups int) (usage.UsageCost, []usage.UsageCost, error) {
+	return f.Cost(ctx, cells, groups)
+}
+
 func TestUsageRowsRouteRefusesApp(t *testing.T) {
 	body, _ := json.Marshal(usage.TokenUsageAppend{Rows: []usage.TokenUsage{urow("claude:m1", rowT0)}})
 	for name, c := range map[string]server.Caller{

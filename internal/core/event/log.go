@@ -76,6 +76,7 @@ type Query struct {
 	Item, Project string
 	// Tree adds the rows of the sub-items of Item. WithItem keeps only rows with an item.
 	Tree, WithItem bool
+	Items          []string // with Tree: more items whose rows and sub-item rows also come
 	Kinds          []string // a kind that ends with .* takes the domain
 	Since          time.Time
 	After, Before  int64 // After holds without Newest, Before with it
@@ -221,9 +222,18 @@ func (q Query) filter() (filter, error) {
 		if key == "" {
 			return f, fmt.Errorf("event: item %q is not a key", q.Item)
 		}
-		if q.Tree {
+		switch {
+		case q.Tree && len(q.Items) > 0:
+			list, err := json.Marshal(append([]string{key}, q.Items...))
+			if err != nil {
+				return f, fmt.Errorf("event: items: %w", err)
+			}
+			in := " IN (SELECT value FROM json_each(?))"
+			f.add("(item"+in+" OR parent_item"+in+" OR item IN (SELECT item FROM item_links WHERE parent"+in+"))",
+				string(list), string(list), string(list))
+		case q.Tree:
 			f.add("(item = ? OR parent_item = ? OR item IN (SELECT item FROM item_links WHERE parent = ?))", key, key, key)
-		} else {
+		default:
 			f.add("item = ?", key)
 		}
 	}

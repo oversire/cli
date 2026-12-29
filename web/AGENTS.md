@@ -260,6 +260,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Bar` | `label`, `parts: {percent, state?}[]` (meter; text in `label`) |
 | `Slots` | `used`, `total`, `label` |
 | `Lane` | `label`, `spans: {from, to, kind: 'work'\|'wait'\|'other'}[]`, `from`, `to`, `ended?` |
+| `Charts` | `Columns: label, series, days, format, marks` (stacked columns), `Legend: series`, `useMarks(values)` (the marks of a chart are one Tab stop, with a tooltip), `useWidth`, `StackedBars`, `DayBars`, `HourCells`, `HBars`, `Spark`, `Table`. A `series` is `{name, color, pattern}`. The colors of the series are `--s0` to `--s5` |
 | `Strip` | `label`, `lanes: {id, label}[]`, `blocks: {id, lane, start, end?, usualEnd?, state, label}[]`, `marks?: {at, label}[]`, `range: {from, to} \| 'live'`, `selected?`, `onSelect?(id)`, `onOpen?(id)`; pure `layoutStrip()` in `ui/stripLayout.ts` |
 | `LogView` | `label`, `lines: {id, time?, text, kind?: 'cmd'\|'ok'\|'err'\|'ask'\|'note', unit?}[]`, `live?`, `unit?`, `onClearUnit?` (has search, Errors only `e`, Follow `f`, copy) |
 | `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of `src/vendor/`, loaded on first use; raw HTML off; a remote image shows as a link) |
@@ -274,7 +275,7 @@ The page `catalog` (palette: "Parts catalog") shows each part in light and in da
 
 Preact 11 adds no `px` to a number in `style`. Write the unit.
 
-Not shared: time bar chart and horizontal bars (1200), map, project timeline (1198), project board (1195), diff and code lines (1199), xterm terminal (1197), artifact frame (1202), snap editor (1203). Code and files open in Arbor.
+Not shared: map, project timeline (1198), project board (1195), diff and code lines (1199), xterm terminal (1197), artifact frame (1202), snap editor (1203). Code and files open in Arbor.
 
 ## 8. Copy from arbor/web (keep the names; fix both copies)
 

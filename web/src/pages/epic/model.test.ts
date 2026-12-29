@@ -3,7 +3,7 @@ import type { PullRow } from '../../api/wire/ci'
 import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
 import type { ItemRow } from '../../api/wire/work'
-import { burnup, changeRow, changes, count, duration, endText, memberRow, stepLine } from './model'
+import { burnup, changeRow, changes, count, duration, endText, memberRow, money, stepLine } from './model'
 
 const row = (at: string, kind: string, item: string, group?: string): Event => ({
   seq: 1,
@@ -188,7 +188,21 @@ describe('memberRow', () => {
   })
 })
 
-it('formats times and counts', () => {
-  expect([duration(20_000), duration(3_900_000)]).toEqual(['0 min', '1 h 5 min'])
-  expect([count(999), count(12_400), count(1_250_000)]).toEqual(['999', '12k', '1.3M'])
+it.each([
+  [duration(400), '< 1 s'],
+  [duration(41_000), '41 s'],
+  [duration(480_000), '8 min'],
+  [duration(10_800_000), '3 h'],
+  [duration(530_220_000), '147 h 17 min'],
+  [count(842), '842'],
+  [count(6_000), '6K'],
+  [count(2_300_000), '2.3M'],
+  [count(574_000_000), '574M'],
+  [count(3_400_000_000), '3.40B'],
+  [money(918.4), '$918'],
+  [money(1.234), '$1.23'],
+  [money(0.021), '2¢'],
+  [money(0), '$0'],
+])('writes a number as %#: %s', (text, want) => {
+  expect(text).toBe(want)
 })

@@ -84,16 +84,7 @@ func (s *Store) itemKeys(ctx context.Context, key string, tree bool) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	var members []string
-	for _, m := range []map[string]string{ep.state, ep.links} {
-		for item := range m {
-			if item != key && ep.of(item, "") == key && !slices.Contains(members, item) {
-				members = append(members, item)
-			}
-		}
-	}
-	slices.Sort(members)
-	return append([]string{key}, members...), nil
+	return append([]string{key}, ep.members(key)...), nil
 }
 
 // Time gives the agent time of an item: the split, the phases, the lanes, the items, the commands, the waits on you

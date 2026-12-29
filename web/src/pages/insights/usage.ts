@@ -1,4 +1,6 @@
-import type { TokenCounts, TokenUsageGroup, TokenUsagePage, UsageCost } from '../../api/wire/token-usage'
+import { modelName, tokenTotal } from '../../api/usage'
+import type { TokenUsageGroup, TokenUsagePage, UsageCost } from '../../api/wire/token-usage'
+import type { Series } from '../../ui/Charts'
 import { type Delta, delta, share, tokens, usd } from './format'
 
 // The pure part of the Usage tab: pages of /v1/usage become tiles, a stacked day series, cards and the top table.
@@ -61,24 +63,14 @@ export function costText(c: Cost): string {
   return c.kind === 'provisional' ? `≈ ${usd(c.usd)}` : usd(c.usd)
 }
 
-export const total = (t: TokenCounts) => t.input + t.output + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h
-
-// "claude-opus-5-5" → "Opus 5.5". Another id stays.
-export function modelName(id: string): string {
-  const m = /^claude-([a-z])([a-z]*)-(\d+)-(\d+)$/.exec(id)
-  return m ? `${m[1]?.toUpperCase()}${m[2]} ${m[3]}.${m[4]}` : id
-}
-
 type Cell = { tokens: number; cost: Cost }
 const none: Cell = { tokens: 0, cost: NO_COST }
 const add = (a: Cell, b: Cell): Cell => ({ tokens: a.tokens + b.tokens, cost: addCost(a.cost, b.cost) })
 const cellOf = (g: TokenUsageGroup): Cell => ({
-  tokens: total(g.tokens),
-  cost: costOf(g.cost, total(g.tokens)),
+  tokens: tokenTotal(g.tokens),
+  cost: costOf(g.cost, tokenTotal(g.tokens)),
 })
 const sum = (cells: Cell[]) => cells.reduce(add, none)
-
-export type Series = { name: string; color: string; pattern: number }
 
 const OKABE = ['#0072B2', '#D55E00', '#CC79A7', '#009E73', '#E69F00']
 const GRAY = '#8D929C'
@@ -181,9 +173,9 @@ function stack(keys: string[], page: TokenUsagePage, segment: Segment, measure: 
 
 function tiles(days: number, pages: Pages, stacked: Cell[], measure: Measure, hasCost: boolean): Tile[] {
   const all = pages.day.total.tokens
-  const count = total(all)
+  const count = tokenTotal(all)
   const cost = costOf(pages.day.total.cost, count)
-  const before = pages.before ? total(pages.before.total.tokens) : 0
+  const before = pages.before ? tokenTotal(pages.before.total.tokens) : 0
   const change = (now: number, was: number, format: (x: number) => string) =>
     was > 0 ? delta(now, was, { upIsBad: true, format }) : undefined
   const count_ = (x: number) => tokens(Math.round(x))
@@ -252,7 +244,7 @@ function topRows(pages: Pages, measure: Measure, names: Names): TopRow[] {
     if (!epic) continue
     const e = epics.get(epic) ?? { cell: none, own: 0, items: new Set<string>() }
     e.cell = add(e.cell, cellOf(g))
-    if (item === epic) e.own += total(g.tokens)
+    if (item === epic) e.own += tokenTotal(g.tokens)
     else if (item) {
       e.items.add(item)
       inEpic.add(item)
