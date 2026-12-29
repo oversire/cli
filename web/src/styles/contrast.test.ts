@@ -5,6 +5,7 @@ import css from './tokens.css?raw'
 const TEXT = ['ink', 'mute', 'grn', 'ver', 'org', 'sky', 'pur'] // 4.5:1 on each ground
 const GROUNDS = ['bg', 'panel', 'raise', 'soft', 'sel']
 const SHAPES = ['edge', 'focus'] // 3:1 on each ground
+const SERIES = ['s0', 's1', 's2', 's3', 's4', 's5'] // 3:1 on the ground of a chart
 const PAIRS = [
   ['panel', 'ink'], // the main button
   ['ver', 'del'],
@@ -39,6 +40,7 @@ function contrast(a: string, b: string): number {
 const cases = [
   ...TEXT.flatMap((t) => GROUNDS.map((g) => [t, g, 4.5] as const)),
   ...SHAPES.flatMap((t) => GROUNDS.map((g) => [t, g, 3] as const)),
+  ...SERIES.map((t) => [t, 'panel', 3] as const),
   ...PAIRS.map(([t, g]) => [t, g, 4.5] as const),
 ]
 
@@ -52,6 +54,6 @@ describe.each([
 })
 
 it('has a list for each token', () => {
-  expect(names.filter((n) => ![...TEXT, ...GROUNDS, ...SHAPES, ...OTHER].includes(n))).toEqual([])
+  expect(names.filter((n) => ![...TEXT, ...GROUNDS, ...SHAPES, ...SERIES, ...OTHER].includes(n))).toEqual([])
   expect(names.length).toBeGreaterThan(10)
 })

@@ -12,6 +12,7 @@ import { Bar } from '../../ui/Bar'
 import { Boundary } from '../../ui/Boundary'
 import { Box } from '../../ui/Box'
 import { Button } from '../../ui/Button'
+import { HBars, StackedBars } from '../../ui/Charts'
 import { Checkbox } from '../../ui/Checkbox'
 import { Chips } from '../../ui/Chips'
 import { Count } from '../../ui/Count'
@@ -460,6 +461,29 @@ function Live({ scheme }: { scheme: string }) {
     setLines((all) => [...all, ...[0, 1, 2].map((i) => ({ ...logLine(all.length + i), time: Date.now() }))])
   return (
     <>
+      <Section title="Charts">
+        <StackedBars
+          title={`Example tokens, ${scheme}`}
+          series={['Plan', 'Work', 'Spec check', 'Review', 'Other', 'No phase'].map((name, i) => ({
+            name,
+            color: `var(--s${i === 5 ? 0 : i + 1})`,
+            pattern: i,
+          }))}
+          days={[25, 26, 27, 28].map((n) => ({
+            key: `${n}`,
+            label: `${n} Dec`,
+            parts: [n - 20, 40 - n, 3, 4, 2, 1],
+          }))}
+          format={(v) => `${v}M`}
+        />
+        <HBars
+          label={`Example rows, ${scheme}`}
+          rows={[
+            { key: 'a', label: 'oversire', value: 7, text: '7M' },
+            { key: 'b', label: 'trebi', value: 4, text: '4M' },
+          ]}
+        />
+      </Section>
       <Section title="Strip">
         <Strip
           label={`Example runs, ${scheme}`}

@@ -30,107 +30,25 @@
 .ins .tiles .pass {
   color: var(--c);
 }
-.ins .value {
-  min-height: 18px;
-  text-align: right;
-}
-.ins .axis {
-  font-size: 11px;
-  margin: 2px 0 4px;
-}
-.ins .plot {
-  display: block;
-  overflow: visible;
-  box-shadow: 0 1px var(--line);
-}
-.ins .plot .hit {
-  fill: transparent;
-}
-.ins .plot .val {
-  fill: var(--edge);
-}
-.ins .plot .before {
-  fill: none;
-  stroke: var(--edge);
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-}
-.ins .plot .b:hover .val,
-.ins .plot .b.on .val {
-  fill: var(--sky);
-}
-.ins .plot.cells {
-  box-shadow: none;
-}
-.ins .plot .cell {
-  fill: var(--sky);
-  stroke: var(--line);
-}
-.ins .plot .b.on .cell {
-  stroke: var(--ink);
-}
-.ins .mark {
-  stroke: var(--panel);
-  stroke-width: 1.5;
-  fill: var(--panel);
-}
-.ins .legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  list-style: none;
-  margin-top: 8px;
-}
-.ins .legend li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ins .hbars {
+.ins .gauges {
   list-style: none;
 }
-.ins .hbars li {
+.ins .gauges li {
   display: flex;
   align-items: center;
   gap: 14px;
   min-height: 34px;
 }
-.ins .hbars .name {
+.ins .gauges .name {
   width: 42%;
 }
-.ins .hbars .bar {
-  flex: 1;
-}
-.ins .hbars .bar > i {
+.ins .gauges .bar > i {
   background: var(--edge);
 }
-.ins .num {
+.ins .gauges .num {
   min-width: 72px;
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-.ins .tbl {
-  overflow-x: auto;
-}
-.ins table {
-  width: 100%;
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
-}
-.ins th {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--mute);
-}
-.ins th,
-.ins td {
-  padding: 6px 12px 6px 0;
-  text-align: left;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-.ins td:first-child {
-  white-space: normal;
 }
 .ins .seg {
   flex-wrap: wrap;
@@ -196,11 +114,6 @@
 }
 .ins .btn[aria-disabled="true"] {
   opacity: 0.45;
-}
-.ins .spark {
-  fill: none;
-  stroke: var(--edge);
-  stroke-width: 1.5;
 }
 @media (max-width: 760px) {
   .ins .two-c {

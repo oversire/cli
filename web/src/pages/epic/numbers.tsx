@@ -1,8 +1,8 @@
 // The tabs "Usage", "Time" and "Timeline" of an epic.
 import { useState } from 'preact/hooks'
+import { tokenTotal } from '../../api/usage'
 import type { AgentTimeSplit } from '../../api/wire/agent-span'
 import type { Event } from '../../api/wire/event'
-import type { TokenCounts } from '../../api/wire/token-usage'
 import { Button } from '../../ui/Button'
 import { Facts } from '../../ui/Facts'
 import { Link } from '../../ui/Link'
@@ -11,9 +11,6 @@ import { Section } from '../../ui/Section'
 import { withEpic } from './body'
 import { useEvents, useTime, useUsage } from './data'
 import { count, day, duration, money } from './model'
-
-const tokens = (t: TokenCounts) =>
-  t.input + t.output + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h + t.reasoning
 
 const busy = (t: AgentTimeSplit) => t.model + t.tool + t.machine + t.remote
 
@@ -52,7 +49,7 @@ export const Usage = withEpic(function UsageBody({ view }) {
       {(u) => (
         <>
           <p>
-            {count(tokens(u.total.tokens))} tokens
+            {count(tokenTotal(u.total.tokens))} tokens
             {u.total.cost && `, ${money(u.total.cost.usd)}`}
             {u.total.cost?.provisional && ' (provisional)'}
           </p>
@@ -61,7 +58,7 @@ export const Usage = withEpic(function UsageBody({ view }) {
             head={['Item', 'Tokens', 'Cost']}
             rows={u.groups.map((g) => [
               g.key.item || 'No item',
-              count(tokens(g.tokens)),
+              count(tokenTotal(g.tokens)),
               g.cost ? money(g.cost.usd) : 'No price',
             ])}
           />

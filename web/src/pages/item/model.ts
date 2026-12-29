@@ -4,7 +4,6 @@ import type { DaemonSession } from '../../api/wire/daemon'
 import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
 import type { RunbookRun, RunState, StepRun, StepState } from '../../api/wire/runbook'
-import type { TokenCounts } from '../../api/wire/token-usage'
 import type { ItemDeleted, ItemView, NeedsRow, SubItemRow } from '../../api/wire/work'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
@@ -91,9 +90,6 @@ export function compact(n: number): string {
 }
 
 // Usage
-
-export const tokenTotal = (t: TokenCounts): number =>
-  t.input + t.output + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h
 
 // The share of one member of the work on the epic itself.
 export function epicShare(amount: number, members: number): number {
