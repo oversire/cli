@@ -32,8 +32,12 @@ import (
 )
 
 const (
-	listWait = 10 * time.Second // the workspaces of one machine
-	pullsTTL = 10 * time.Minute // the read of the pull requests of a branch, for the lines
+	listWait    = 10 * time.Second // the workspaces of one machine
+	pullsTTL    = 10 * time.Minute // the read of the pull requests of a branch, for the lines
+	pullsAge    = 6 * time.Hour    // the refresh then asks GitHub again, also for a tip that did not change
+	parallelGit = 8                // the git commands of one read that run at one time
+	remoteLimit = 5 * time.Minute  // one refresh of the remote branches
+	remoteRetry = time.Minute      // the least time between the starts of two refreshes
 )
 
 // The methods and the status code of HTTP that the calls use. Only the edges import net/http.
@@ -50,7 +54,8 @@ type pullDocs interface {
 	Changes(repo string) ([]code.ChangeRequest, bool)
 }
 
-// Options holds what a Cleaner reads and calls. Cmds runs git. ItemOf gives the item key of a pull request.
+// Options holds what a Cleaner reads and calls. Cmds runs git. ItemOf gives the item key of a pull request. A nil Now
+// is the real clock.
 type Options struct {
 	Board    *work.Board
 	Docs     pullDocs
@@ -65,6 +70,7 @@ type Options struct {
 	Cmds     proc.Runner
 	ItemOf   func(repo string, r code.ChangeRequest) string
 	Log      *slog.Logger
+	Now      func() time.Time
 }
 
 // Cleaner makes the cleanup lines of an item and runs them.
@@ -72,13 +78,18 @@ type Cleaner struct {
 	o   Options
 	git proc.Git
 
-	mu    sync.Mutex
-	busy  map[string]bool       // the items with a cleanup that runs
-	mains map[string]bool       // the main checkouts that were seen: a branch stays listed after its worktree goes
-	reads map[string]remoteRead // by main checkout and branch
+	mu         sync.Mutex
+	busy       map[string]bool       // the items with a cleanup that runs
+	mains      map[string]bool       // the main checkouts that were seen: a branch stays listed after its worktree goes
+	reads      map[string]remoteRead // by main checkout and branch
+	refreshing bool                  // a refresh of reads runs
+	refreshed  time.Time             // the start of the last one
 }
 
 func NewCleaner(o Options) *Cleaner {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	return &Cleaner{o: o, git: proc.NewGit(o.Cmds), busy: map[string]bool{}, mains: map[string]bool{}, reads: map[string]remoteRead{}}
 }
 
@@ -108,6 +119,8 @@ type scene struct {
 	machines []machine
 	folders  []binding.WorktreeInfo // the linked worktrees of this machine
 	mains    []mainCheckout
+	runs     runbook.GroupRuns
+	wait     bool // the lines wait for GitHub and origin, else they use only the kept reads
 }
 
 // Lines gives what the item key left behind. It is empty when the item is not finished.
@@ -116,21 +129,23 @@ func (c *Cleaner) Lines(ctx context.Context, key string) ([]CleanupLine, error) 
 	if err != nil || !c.o.Board.Finished(it) {
 		return []CleanupLine{}, err
 	}
-	return c.lines(ctx, c.look(ctx), strings.ToUpper(it.Item.Key)), nil
+	return c.lines(ctx, c.look(ctx, true), strings.ToUpper(it.Item.Key)), nil
 }
 
-// Pending gives the lines of each finished item that left something behind.
+// Pending gives the lines of each finished item that left something behind. It does not wait for GitHub or origin: a
+// line of a remote branch comes from a kept read of any age, and a refresh in the background renews the reads.
 func (c *Cleaner) Pending(ctx context.Context) (map[string][]CleanupLine, error) {
-	s := c.look(ctx)
+	s := c.look(ctx, false)
+	keys := slices.DeleteFunc(c.candidates(s), func(key string) bool { return !c.finished(key) })
+	lines := make([][]CleanupLine, len(keys))
+	parallel(len(keys), func(i int) { lines[i] = c.lines(ctx, s, keys[i]) })
 	out := map[string][]CleanupLine{}
-	for _, key := range c.candidates(s) {
-		if !c.finished(key) {
-			continue
-		}
-		if lines := c.lines(ctx, s, key); len(lines) > 0 {
-			out[key] = lines
+	for i, key := range keys {
+		if len(lines[i]) > 0 {
+			out[key] = lines[i]
 		}
 	}
+	c.refreshRemotes(s, keys)
 	return out, nil
 }
 
@@ -143,16 +158,30 @@ func (c *Cleaner) finished(key string) bool {
 	return err == nil && c.o.Board.Finished(it)
 }
 
-func (c *Cleaner) look(ctx context.Context) scene {
-	s := scene{self: c.o.Group.Self().Machine, machines: c.machines(ctx)}
+// parallel runs do for 0 to n-1, at most parallelGit at a time, and waits for all.
+func parallel(n int, do func(i int)) {
+	var wg sync.WaitGroup
+	free := make(chan struct{}, parallelGit)
+	for i := range n {
+		free <- struct{}{}
+		wg.Go(func() {
+			do(i)
+			<-free
+		})
+	}
+	wg.Wait()
+}
+
+func (c *Cleaner) look(ctx context.Context, wait bool) scene {
+	s := scene{self: c.o.Group.Self().Machine, machines: c.machines(ctx), runs: c.o.Runs.All(ctx), wait: wait}
 	for _, w := range c.o.Scanner.Worktrees(ctx, false, "").Worktrees {
 		if _, err := os.Stat(w.Path); err == nil {
 			s.folders = append(s.folders, w)
 		}
 	}
-	for _, dir := range c.seen(ctx, s.folders) {
-		s.mains = append(s.mains, c.readMain(ctx, dir))
-	}
+	dirs := c.seen(ctx, s.folders)
+	s.mains = make([]mainCheckout, len(dirs))
+	parallel(len(dirs), func(i int) { s.mains[i] = c.readMain(ctx, dirs[i]) })
 	return s
 }
 
@@ -185,7 +214,7 @@ func (c *Cleaner) machines(ctx context.Context) []machine {
 func (c *Cleaner) seen(ctx context.Context, folders []binding.WorktreeInfo) []string {
 	var dirs []string
 	for _, f := range folders {
-		dirs = append(dirs, f.Path)
+		dirs = append(dirs, f.Repo)
 	}
 	set := c.o.Settings.Now()
 	projects, err := c.o.Board.Projects()
@@ -199,17 +228,22 @@ func (c *Cleaner) seen(ctx context.Context, folders []binding.WorktreeInfo) []st
 			}
 		}
 	}
-	var found []string
-	for _, dir := range dirs {
-		common, err := c.git.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	slices.Sort(dirs)
+	dirs = slices.Compact(dirs)
+	found := make([]string, len(dirs))
+	// A folder can be a symbolic link. git gives the real path, which the line ids hold.
+	parallel(len(dirs), func(i int) {
+		common, err := c.git.Run(ctx, dirs[i], "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err == nil && filepath.Base(common) == ".git" {
-			found = append(found, filepath.Dir(common))
+			found[i] = filepath.Dir(common)
 		}
-	}
+	})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, dir := range found {
-		c.mains[dir] = true
+		if dir != "" {
+			c.mains[dir] = true
+		}
 	}
 	maps.DeleteFunc(c.mains, func(dir string, _ bool) bool {
 		_, err := os.Stat(dir)
@@ -408,8 +442,8 @@ func (c *Cleaner) openLink(key, dir string) string {
 }
 
 // openRun tells why the runs of the item stop a removal, or "". A run that is not known counts as open.
-func (c *Cleaner) openRun(ctx context.Context, key string) string {
-	run, ok, err := c.o.Runs.Of(ctx, key)
+func (c *Cleaner) openRun(all runbook.GroupRuns, key string) string {
+	run, ok, err := c.o.Runs.In(all, key)
 	switch {
 	case err != nil:
 		return err.Error()
@@ -442,7 +476,7 @@ func (c *Cleaner) itemLive(machines []machine, key string) bool {
 
 func (c *Cleaner) lines(ctx context.Context, s scene, key string) []CleanupLine {
 	out := []CleanupLine{}
-	run := c.openRun(ctx, key)
+	run := c.openRun(s.runs, key)
 	for _, m := range s.machines {
 		out = append(out, c.paneLines(m, key)...)
 	}
@@ -620,14 +654,15 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []C
 				b.local(m, l.name)
 			}
 		}
-		c.originLines(ctx, &b, m, key)
+		c.originLines(ctx, &b, m, key, s.wait)
 	}
 	c.trackedPulls(&b, key)
 	return b.lines
 }
 
-// originLines adds the lines of the branches of origin of m that are of the item.
-func (c *Cleaner) originLines(ctx context.Context, b *branchList, m mainCheckout, key string) {
+// originLines adds the lines of the branches of origin of m that are of the item. With no wait, a branch with no kept
+// read gives no line.
+func (c *Cleaner) originLines(ctx context.Context, b *branchList, m mainCheckout, key string, wait bool) {
 	if m.repo == "" {
 		return
 	}
@@ -635,7 +670,10 @@ func (c *Cleaner) originLines(ctx context.Context, b *branchList, m mainCheckout
 		if !c.ours(key, name, m.base) {
 			continue
 		}
-		read := c.remoteBranch(ctx, m.dir, m.repo, name, false)
+		read, _ := c.kept(m.dir + "|" + name)
+		if wait {
+			read = c.remoteBranch(ctx, m.dir, m.repo, name, false)
+		}
 		switch {
 		case read.err != nil:
 			c.o.Log.Debug("cleanup: no read of a branch", "repo", m.repo, "branch", name, "err", read.err) //nolint:sloglint // the line stays as it was
@@ -661,37 +699,37 @@ func (c *Cleaner) trackedPulls(b *branchList, key string) {
 
 // remoteRead is what the code host and origin tell of one branch.
 type remoteRead struct {
-	at           time.Time
+	at, checked  time.Time // the last answer of GitHub, and the last time that origin agreed with the read
 	open, merged *code.ChangeRequest
-	tip          string // the head commit of the branch on origin now, "" when the branch is gone
+	tip          string // the head commit of the branch on origin then, "" when the branch is gone
 	err          error
+}
+
+// settled tells that GitHub has no news of the branch: its tip is still the head that was merged, and the answer of
+// GitHub is not too old.
+func (r remoteRead) settled(tip string, now time.Time) bool {
+	return r.open == nil && r.merged != nil && r.tip == tip && r.merged.HeadSHA == tip && now.Sub(r.at) < pullsAge
+}
+
+// kept gives the kept read of a branch. id is the main checkout and the branch.
+func (c *Cleaner) kept(id string) (remoteRead, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	read, ok := c.reads[id]
+	return read, ok
 }
 
 // remoteBranch reads the pull requests and the tip of a branch. With fresh false a read of the last 10 minutes does.
 func (c *Cleaner) remoteBranch(ctx context.Context, main, repo, name string, fresh bool) remoteRead {
 	id := main + "|" + name
-	c.mu.Lock()
-	read, ok := c.reads[id]
-	c.mu.Unlock()
-	if ok && !fresh && time.Since(read.at) < pullsTTL {
+	now := c.o.Now()
+	if read, ok := c.kept(id); ok && !fresh && now.Sub(read.at) < pullsTTL {
 		return read
 	}
-	read = remoteRead{at: time.Now()}
-	host, branches, err := c.host(ctx, repo)
-	if err != nil {
+	read := remoteRead{at: now, checked: now}
+	var err error
+	if read.open, read.merged, err = c.pulls(ctx, repo, name); err != nil {
 		return remoteRead{err: err}
-	}
-	list, err := branches.ChangesOfBranch(ctx, host.RepoRef(repo), name)
-	if err != nil {
-		return remoteRead{err: err}
-	}
-	for _, p := range list { // newest first
-		switch {
-		case p.State == "OPEN" && read.open == nil:
-			read.open = &p
-		case p.State == "MERGED" && read.merged == nil:
-			read.merged = &p
-		}
 	}
 	if read.merged != nil {
 		ref, err := c.git.Run(ctx, main, "ls-remote", "--heads", "origin", "refs/heads/"+name)
@@ -704,6 +742,104 @@ func (c *Cleaner) remoteBranch(ctx context.Context, main, repo, name string, fre
 	c.reads[id] = read
 	c.mu.Unlock()
 	return read
+}
+
+// pulls asks GitHub for the newest open and the newest merged pull request of a branch.
+func (c *Cleaner) pulls(ctx context.Context, repo, name string) (open, merged *code.ChangeRequest, err error) {
+	host, branches, err := c.host(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	list, err := branches.ChangesOfBranch(ctx, host.RepoRef(repo), name)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range list { // newest first
+		switch {
+		case p.State == "OPEN" && open == nil:
+			open = &p
+		case p.State == "MERGED" && merged == nil:
+			merged = &p
+		}
+	}
+	return open, merged, nil
+}
+
+// refreshRemotes starts one refresh of the reads in the background, when a branch of origin of the items keys has no
+// read or an old one. It does not stop with the call that started it.
+func (c *Cleaner) refreshRemotes(s scene, keys []string) {
+	now := c.o.Now()
+	var old []mainCheckout // remote holds only the branches to read
+	for _, m := range s.mains {
+		if m.repo == "" {
+			continue
+		}
+		m.remote = slices.DeleteFunc(slices.Clone(m.remote), func(name string) bool {
+			read, ok := c.kept(m.dir + "|" + name)
+			return ok && now.Sub(read.checked) < pullsTTL ||
+				!slices.ContainsFunc(keys, func(key string) bool { return c.ours(key, name, m.base) })
+		})
+		if len(m.remote) > 0 {
+			old = append(old, m)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(old) == 0 || c.refreshing || now.Sub(c.refreshed) < remoteRetry {
+		return
+	}
+	c.refreshing, c.refreshed = true, now
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), remoteLimit)
+		defer cancel()
+		for _, m := range old {
+			c.readRemotes(ctx, m, m.remote)
+		}
+		c.mu.Lock()
+		c.refreshing = false
+		c.mu.Unlock()
+	}()
+}
+
+// readRemotes renews the reads of the branches names of origin of m. One ls-remote gives all tips. GitHub gets a call
+// only for a branch that can have news. On an error the old read stays.
+func (c *Cleaner) readRemotes(ctx context.Context, m mainCheckout, names []string) {
+	start := c.o.Now()
+	heads, err := c.git.Run(ctx, m.dir, "ls-remote", "--heads", "origin")
+	if err != nil {
+		c.o.Log.Debug("cleanup: no read of origin", "repo", m.repo, "err", err) //nolint:sloglint // as the reads of a branch
+		return
+	}
+	tips := map[string]string{}
+	for line := range strings.Lines(heads) {
+		sha, ref, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		tips[strings.TrimPrefix(ref, "refs/heads/")] = sha
+	}
+	for _, name := range names {
+		id, tip := m.dir+"|"+name, tips[name]
+		read, ok := c.kept(id)
+		if ok && read.settled(tip, start) {
+			read.checked = start
+		} else {
+			read = remoteRead{at: start, checked: start, tip: tip}
+			if tip != "" {
+				if read.open, read.merged, err = c.pulls(ctx, m.repo, name); err != nil {
+					c.o.Log.Debug("cleanup: no read of a branch", "repo", m.repo, "branch", name, "err", err) //nolint:sloglint // the line stays as it was
+					continue
+				}
+			}
+		}
+		c.remember(id, read, start)
+	}
+}
+
+// remember keeps a read of a refresh that started at since. A read that a line or a removal made after that stays.
+func (c *Cleaner) remember(id string, read remoteRead, since time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now, ok := c.reads[id]; !ok || now.at.Before(since) {
+		c.reads[id] = read
+	}
 }
 
 func (c *Cleaner) host(ctx context.Context, repo string) (code.CodeHost, code.BranchDeleter, error) {
