@@ -1037,6 +1037,9 @@ ul.rows {
   color: var(--mute);
   text-align: center;
 }
+.empty > .btn {
+  margin-top: 12px;
+}
 .note {
   display: flex;
   flex-wrap: wrap;
