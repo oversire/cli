@@ -142,7 +142,7 @@ A session works only on the home. It ends after 90 days with no use. When the ho
 | Answer the questions and permissions of agents | Yes | Yes |
 | Each other write | Yes | No: 403 |
 | Session stream | Read and type | Read only |
-| Host-only routes | Read the vendors again, remove a browser, change the access of a browser | None: 404 |
+| Host-only routes | Read the vendors again, remove a browser, change the access of a browser, make and remove an access key of the MCP server | None: 404 |
 
 The daemon checks the rights on each route and on each socket. No browser calls the protocol routes of the shims, the daemons and the hub, or `POST /v1/agent-secrets/resolve`: they give 404, also on loopback. The lists are in `internal/server/webrights.go`.
 
@@ -349,6 +349,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire arbor status [--json]` | Show the Arbor hub of this machine: state, owner, version, loopback and tailnet addresses, and the review folders. Bare `oversire arbor` is `status`. For an old hub it tells to run `arbor server restart`. On Windows the state is `unsupported`. |
 | `oversire arbor on\|off [--json]` | Turn the Arbor hub of the daemon on or off (`arbor.enabled` in `config.json`). A person only: an agent gets a refusal. It does not stop a hub of another owner. |
 | `oversire arbor sync [--json]` | Run one keeper pass now: start the Arbor hub when none runs, and add the review folders to it. |
+| `oversire mcp` | Serve the MCP tools of the home on stdin and stdout, for Claude Desktop. See "MCP". |
+| `oversire mcp key add\|ls\|rm` | Make, list or remove the access keys of the MCP server. See "MCP". |
 | `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code, or with a reporter code for cloud alerts. A reporter code adds no role. |
 | `oversire hub pair - [--hub URL] [--name NAME]` | Pair, and read the code from stdin. |
 | `oversire hub pair --account [--hub URL] [--name NAME]` | Pair as a runner with a code that the home makes with its cloud account (`cloud.runnerCode`). A person only, on the home machine. |
@@ -805,7 +807,7 @@ With the role `serve`, `daemon run` serves the API `/v1` of the local hub. The p
 | Listener | Address | Auth |
 |---|---|---|
 | Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with a header of a proxy, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json` (a `DELETE` of `/v1/mcp` needs none). A request of a web page also has the rules of "Browser access". |
-| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, or the session cookie of a paired browser, except `GET /v1/whoami`, the join routes and `/v1/web/session` and `/v1/web/pair`. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
+| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, or the session cookie of a paired browser, except `GET /v1/whoami`, the join routes and `/v1/web/session` and `/v1/web/pair`. `POST /v1/mcp` also takes an access key (see "MCP"). A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
 
 Each route has one of four access modes:
 
@@ -819,6 +821,7 @@ Each route has one of four access modes:
 A paired CLI is an `oversire` CLI on another machine with no daemon of its own (feature `cli-clients` in `GET /v1/whoami`). It joins the group as a device of kind `cli` (`POST /v1/group/requests` or `POST /v1/group/join` with `"kind":"cli"`). It gets a credential, but no secret and no roster entry. Its name is "oversire CLI on <machine>". With its credential it has the rights of loopback on the daemon, except the host-only routes. The host-only routes stay on the machine of the daemon:
 
 - the hook ingest `POST /v1/hooks/{harness}`;
+- the access keys of the MCP server: `POST /v1/mcp-keys` and `DELETE /v1/mcp-keys/{name}`;
 - the vendor accounts `GET /v1/vendor-accounts` (a new home copies them);
 - the group admin routes: `POST /v1/group/devices`, `DELETE /v1/group/members/{machine}`, `DELETE /v1/group/devices/{id}`, `POST /v1/group/home`, `POST /v1/group/rotate`, `GET /v1/group/peers`, `POST /v1/group/invites`, `POST /v1/group/offers`, `GET /v1/group/requests`, `POST /v1/group/requests/{id}/approve` and `/deny`, `POST /v1/group/enter`, `POST /v1/group/ask` and `POST /v1/group/admit`.
 
@@ -896,7 +899,7 @@ A merge of two rosters takes `name` and `cloud` from the side with the higher `v
 | `POST /v1/group/recover-home` | Host only | Body `{from, force}`. A WORKER (a member that is not the home) makes itself the home in place of `from`, the home that is lost. The guards, in order: this daemon is a member and is not the home; the group has no cloud (409 `A group with a cloud recovers through the hub.`); `from` is the home; no address of the old home answers `GET /v1/whoami` in 5 s (409 `<from> answers. Use Make home on <from>.`); the `lastSeen` of the old home in the roster of this daemon is 15 min ago or more, or `force` is true (409 with the time that is left). Each 409 changes nothing and has `error` and `home`. Then the takers run with a limit of 20 s. The old home does not answer, so each taker gives `offline`. Then `homeEpoch` goes up. The answer is `{ok, records, silentSeconds}`. `records` is 0. The move writes one `group.home_recovered` row (id `group:<groupId>:recovered:<ms>`) with `from`, `to`, `silentSeconds`, `forced` and `records`. |
 | `POST /v1/group/take-home` | Member | Internal: only the home daemon calls it, before it moves the home. The caller must be a daemon, and its machine must be the home. Each other caller gets 403. The caller copies the store, the events, the ledgers and the test maps of the old home, and answers `{ok, records, offline}`. It does not set the home: the home daemon sets it, so the roster has one writer. |
 
-The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`. A paired browser writes `device.paired` with the kind `web` and its access. A change of its access writes `device.access_changed`.
+The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`. A paired browser writes `device.paired` with the kind `web` and its access. A change of its access writes `device.access_changed`. An access key of the MCP server writes `device.paired` and `device.revoked` with the kind `mcp`. The use of a key writes no row.
 
 ### Updates
 
@@ -994,20 +997,46 @@ The routes of an older `oversire`, `POST /v1/app-calls` and `PUT /v1/app/setting
 
 #### MCP
 
-An AI client connects to the daemon with MCP over HTTP (OVERSIRE-1291). There is no stdio form. An agent with a terminal uses the commands: they also tell the daemon which session calls.
+An AI client connects to the daemon with MCP over HTTP (OVERSIRE-1291), or it starts the command `oversire mcp`. An agent with a terminal can use the commands: they also tell the daemon which session calls. Nothing installs MCP: each MCP server costs tokens in each chat. Settings › MCP in the web app gives the steps for each client.
+
+| Client | How it connects | Key |
+|---|---|---|
+| A program on the home, or on a machine with its own daemon | `http://127.0.0.1:7690/v1/mcp`. The daemon of a member sends the call to the home. | None |
+| A program on another machine of your tailnet | `http://<home>:7690/v1/mcp` | An access key |
+| Claude Desktop | It starts `oversire mcp`. | None |
+| claude.ai, ChatGPT | Not possible: they run on the internet. | |
 
 ```
 claude mcp add --transport http oversire http://127.0.0.1:7690/v1/mcp
-# Codex, in ~/.codex/config.toml
-[mcp_servers.oversire]
-url = "http://127.0.0.1:7690/v1/mcp"
+claude mcp add --transport http oversire http://<home>:7690/v1/mcp --header "Authorization: Bearer <key>"
 ```
 
-Nothing installs this: each MCP server costs tokens in each chat. A machine with its own daemon uses its own loopback address, and its daemon sends the call to the home. A machine with a paired CLI and no daemon uses the commands.
+**The command `oversire mcp`.** Claude Desktop starts only local programs. The command reads one JSON-RPC message from each line of stdin and sends it to `POST /v1/mcp` with the access of its machine: loopback, or the pair of a CLI (`oversire client pair`). A request that fails gets a JSON-RPC error with the code -32000. The command does not send a message two times.
+
+```json
+{"mcpServers": {"oversire": {"command": "/usr/local/bin/oversire", "args": ["mcp"]}}}
+```
+
+**Access keys.** A key is for one machine or client.
+
+| Command | What it does |
+|---|---|
+| `oversire mcp key add NAME [--json]` | Make a key. It shows one time. |
+| `oversire mcp key ls [--json]` | Show the addresses, the keys and their last use. |
+| `oversire mcp key rm NAME` | Remove a key. It stops at once. |
+
+Only a person makes or removes a key, on the home or in a paired browser with full access. An agent gets a refusal. The home keeps the SHA-256 of each key in `mcp-keys.json` (mode 0600). A key has no end time. All keys end when the home moves or its machine leaves the group.
+
+A key opens only `POST /v1/mcp`, on the Tailscale listener and on the HTTPS address. It runs the read actions and the changes of the list `keyActions` in `internal/server/webrights.go`: items, epics, plans, the intake, the queue lanes, the labels, states and memory of a project, pull requests and CI runs. `agents.ci` and `agents.pr` still apply. A key does not run an action of a person or of the home machine, `account.check` or `conduct.preview`. It cannot change settings, accounts or agents, run a vendor command, answer a question or a permission, or approve a step. It cannot give some args, for example a worktree of a new item or a file of an attachment. `tools/list` names only what the key can run. The rows of its changes have the via `mcp@<name>`.
+
+Text that a key writes can reach an agent: an item, the memory of a project, an item in a queue lane. With the autopilot on, a queue lane starts an agent. Give a key only to a client that you trust.
 
 | Route | Access | What it does |
 |---|---|---|
-| `POST /v1/mcp` | loopback, or a paired CLI | JSON-RPC: `initialize`, `ping`, `tools/list` and `tools/call`. A notification gets 202. A request with `Origin` or `Sec-Fetch-Site` gets 403. `GET` and `DELETE` get 405. |
+| `POST /v1/mcp` | loopback, a paired CLI, a member daemon that forwards the call of its CLI, or an access key | JSON-RPC: `initialize`, `ping`, `tools/list` and `tools/call`. A notification gets 202. A request with `Origin` or `Sec-Fetch-Site` gets 403. `GET` and `DELETE` get 405. |
+| `GET /v1/mcp-keys` | member | `McpServer` (`contract/schema/mcp.json`): the addresses, the count of the tools and the keys, with no values. |
+| `POST /v1/mcp-keys` | Host only, a person | Body `McpKeyNew`. 200 with `McpKeyMade`, the only answer with the value. 400: a bad name. 409: the name is in use, or this machine is not the home. |
+| `DELETE /v1/mcp-keys/{name}` | Host only, a person | 404: no such key. 409: this machine is not the home. |
 
 There is one tool for each family of ids (`item`, `ci`, `queue`). The input is `{action, input}`. `{"action": "docs"}` gives the operations of the family with their args. A call follows the rules of a command, and the caller is always an agent. Its name is the header `X-OverSire-Agent`, else the name of the client. An operation that only a person runs gives a refusal. The result is the summary and then the data as JSON, at most 24,000 bytes of data.
 
