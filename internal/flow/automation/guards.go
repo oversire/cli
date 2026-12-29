@@ -172,16 +172,19 @@ func reopenNote(s work.Snap, open []string, state, are, them string) string {
 
 type epicMemory struct {
 	Closed map[string]time.Time `json:"closed"` // "<store key>/<epic id>" → the time of the close
+	// The key of a done epic → the ids of the open items that the job knows there.
+	Known map[string][]string `json:"known,omitempty"`
 }
 
 // EpicClose sets an open epic with all items done to Done. It does so one time for each change to "all items done":
-// an epic that a user opens again stays open until an item opens.
+// an epic that a user opens again stays open until an item opens. A done epic with a new open item becomes active
+// again. A canceled epic stays.
 type EpicClose struct{ d Deps }
 
 func NewEpicClose(d Deps) *EpicClose { return &EpicClose{d} }
 
 func (c *EpicClose) Look(ctx context.Context) error {
-	m := epicMemory{Closed: map[string]time.Time{}}
+	m := epicMemory{Closed: map[string]time.Time{}, Known: map[string][]string{}}
 	if err := c.d.Memory.Load("epics", &m); err != nil {
 		return err
 	}
@@ -197,15 +200,22 @@ func (c *EpicClose) Look(ctx context.Context) error {
 	var errs []error
 	for _, s := range snaps {
 		if on := c.d.Settings.Now().Project(s.Summary.Identifier).CloseDoneEpics; on != nil && !*on {
+			// A later "on" starts with a new record.
+			maps.DeleteFunc(m.Known, func(k string, _ []string) bool { return strings.HasPrefix(k, epicKey(s, source.Epic{})) })
 			continue
+		}
+		// The reopen comes first: the snapshot does not show a close of this look.
+		reopens, err := c.openAgain(ctx, s, m)
+		if err != nil {
+			return err
 		}
 		failed, err := c.closeDone(ctx, s, m, now)
 		if err != nil {
 			return err
 		}
-		errs = append(errs, failed...)
+		errs = append(append(errs, reopens...), failed...)
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, c.d.Memory.Save("epics", m))...)
 }
 
 // closeDone closes the ready epics of a project. failed are the errors of the tracker. err stops the job: the memory is
@@ -228,8 +238,8 @@ func (c *EpicClose) closeDone(ctx context.Context, s work.Snap, m epicMemory, no
 		if err := c.d.Memory.Save("epics", m); err != nil {
 			return nil, err
 		}
-		who := event.Actor{Type: event.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
-		if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, t, e); err != nil {
+		why := source.Cause{Reason: "all-items-done"}
+		if err := c.d.Board.CloseEpic(ctx, epicActor(), s.Summary.Ref, t, e, why); err != nil {
 			failed = append(failed, fmt.Errorf("Epic auto-close: could not close %s: %w", e.Title, err)) //nolint:staticcheck // a person reads the text
 			if refused(err) {
 				delete(m.Closed, k)
@@ -237,16 +247,108 @@ func (c *EpicClose) closeDone(ctx context.Context, s work.Snap, m epicMemory, no
 					return nil, err
 				}
 			}
+			continue
+		}
+		m.Known[k] = []string{} // each open item after this opens the epic
+	}
+	return failed, nil
+}
+
+func epicActor() event.Actor {
+	return event.Actor{Type: event.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
+}
+
+// openAgain opens each done epic of a project that has a new open item. The first look at a done epic only records its
+// open items. An id leaves the record when the item is closed or in a different epic: an item that one read does not
+// have keeps it. failed and err are as in closeDone.
+func (c *EpicClose) openAgain(ctx context.Context, s work.Snap, m epicMemory) (failed []error, err error) {
+	if s.Index == nil {
+		return nil, nil
+	}
+	keys := map[string]string{} // the key of each item of the read, by id
+	for _, i := range s.Index {
+		keys[i.ID] = i.Key
+	}
+	for _, i := range s.Items {
+		keys[i.ID] = i.Key
+	}
+	done := map[string]source.Epic{}
+	for _, e := range s.Epics {
+		if e.State == source.EpicDone {
+			done[epicKey(s, e)] = e
+		}
+	}
+	maps.DeleteFunc(m.Known, func(k string, _ []string) bool {
+		_, ok := done[k]
+		return !ok && strings.HasPrefix(k, epicKey(s, source.Epic{}))
+	})
+	for k, e := range done {
+		open, _ := s.Progress(e)
+		known, seen := m.Known[k]
+		if !seen {
+			m.Known[k] = open
+			continue
+		}
+		added := slices.DeleteFunc(slices.Clone(open), func(id string) bool { return slices.Contains(known, id) })
+		if len(added) == 0 {
+			m.Known[k] = slices.DeleteFunc(known, func(id string) bool {
+				_, read := keys[id]
+				return read && !slices.Contains(open, id)
+			})
+			continue
+		}
+		if !c.d.Owns() {
+			continue
+		}
+		t, err := c.d.Board.Tracker(ctx, s.Summary.Ref.Account)
+		if err != nil {
+			return append(failed, err), nil
+		}
+		if _, ok := t.(source.EpicTracker); !ok || !source.Has(t, source.CapEpics) {
+			break
+		}
+		if err := c.d.Memory.Save("epics", m); err != nil {
+			return nil, err
+		}
+		if err := c.d.Board.OpenEpic(ctx, epicActor(), s.Summary.Ref, t, e, opened(added, keys)); err != nil {
+			failed = append(failed, fmt.Errorf("Epic auto-close: could not open %s again: %w", e.Title, err)) //nolint:staticcheck // a person reads the text
+			if refused(err) {
+				m.Known[k] = append(known, added...) // no new try for these items
+			}
+			continue
+		}
+		delete(m.Known, k)
+		delete(m.Closed, k)
+		if err := c.d.Memory.Save("epics", m); err != nil {
+			return nil, err
 		}
 	}
 	return failed, nil
+}
+
+// opened is the cause of a reopen. It names the first of the open items.
+func opened(ids []string, keys map[string]string) source.Cause {
+	named := make([]string, len(ids))
+	for n, id := range ids {
+		named[n] = keys[id]
+	}
+	text := slices.MinFunc(named, work.KeyOrder)
+	switch more := len(ids) - 1; more {
+	case 0:
+		text += " is open."
+	case 1:
+		text += " and 1 more item are open."
+	default:
+		text += fmt.Sprintf(" and %d more items are open.", more)
+	}
+	return source.Cause{Reason: "item-opened", Text: text}
 }
 
 // forget drops the mark of an epic that has an open item again, and each mark that ended.
 func (m *epicMemory) forget(snaps []work.Snap, now time.Time) {
 	for _, s := range snaps {
 		for _, e := range s.Epics {
-			if open, _ := s.Progress(e); open > 0 {
+			if open, _ := s.Progress(e); len(open) > 0 {
 				delete(m.Closed, epicKey(s, e))
 			}
 		}

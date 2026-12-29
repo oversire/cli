@@ -81,7 +81,7 @@ type EpicDraft struct {
 	StartDay, TargetDay string
 }
 
-// EpicPatch changes the given fields. Cause is the reason of a close.
+// EpicPatch changes the given fields. Cause is the reason of a change of the state.
 type EpicPatch struct {
 	Title, Goal, State, Lead, StartDay, TargetDay *string
 
@@ -229,10 +229,14 @@ func (op EditEpic) apply(r *run) (Result, error) {
 		return e.result(), nil
 	}
 	k := EpicUpdated{Epic: e.id, Title: e.title, Fields: fields}
+	summary := e.title + " updated: " + strings.Join(fields, ", ")
 	if e.state != old.state && !closed {
-		k.State = e.state
+		k.State, k.Reason = e.state, op.Cause.Reason
+		if op.Cause.Text != "" {
+			summary += ". " + op.Cause.Text
+		}
 	}
-	return e.result(), r.epicEvent(e, k, e.title+" updated: "+strings.Join(fields, ", "))
+	return e.result(), r.epicEvent(e, k, summary)
 }
 
 // closed writes the row of a close, with the number of the items that are still open.

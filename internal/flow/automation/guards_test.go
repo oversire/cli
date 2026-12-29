@@ -33,13 +33,18 @@ func abs(path string) string {
 	return out
 }
 
-type fakeVendors struct{ p vendors.Adapter }
+type fakeVendors struct {
+	p     vendors.Adapter
+	emits func(vendor, kind string) bool // nil: the vendor writes no row
+}
 
 func (v fakeVendors) Provider(context.Context, vendors.AccountID) (vendors.Adapter, error) {
 	return v.p, nil
 }
-func (fakeVendors) Name(string) string          { return "Fake" }
-func (fakeVendors) Emitted(string, string) bool { return false }
+func (fakeVendors) Name(string) string { return "Fake" }
+func (v fakeVendors) Emitted(vendor, kind string) bool {
+	return v.emits != nil && v.emits(vendor, kind)
+}
 
 type noSettingsRows struct{}
 
@@ -115,6 +120,8 @@ type rig struct {
 	db       *corestore.DB // core.db, with the memory of the jobs
 	bindings *binding.Index
 	binds    *binding.Binder
+	edit     func(*trackersource.TrackerRead) // changes what a poll reads
+	log      *event.Log                       // of the built-in tracker
 }
 
 // newRig has the fake project. FAKE-1 is in progress and has the open sub-item FAKE-3.
@@ -143,7 +150,7 @@ func newRig(t *testing.T) *rig {
 	r.must(err)
 	r.docs = poll.NewBook(poll.BookConfig{DB: m, Now: clock})
 	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
-	r.vendor = &fakeVendors{r.f}
+	r.vendor = &fakeVendors{p: r.f}
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,
 		Machine: func() string { return "mbp" }, Now: clock,
 		Refresh: func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
@@ -181,8 +188,11 @@ func (r *rig) poll() {
 	r.must(err)
 	epics, err := r.src.Epics(ctx, r.p)
 	r.must(err)
-	r.must(r.docs.PutProject(ctx, trackersource.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index,
-		Epics: epics, FetchedAt: r.now}, nil))
+	read := trackersource.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, Epics: epics, FetchedAt: r.now}
+	if r.edit != nil {
+		r.edit(&read)
+	}
+	r.must(r.docs.PutProject(ctx, read, nil))
 	r.board.Changed()
 }
 
@@ -191,8 +201,12 @@ func (r *rig) poll() {
 func (r *rig) builtin() (builtintest.Tracker, session.ItemRef, map[string]string) {
 	r.t.Helper()
 	ctx := r.t.Context()
-	home, _, _, _ := builtintest.Open(r.t, "APP")
-	r.src, r.vendor.p = home.(source), home
+	home, registry, _, log := builtintest.Open(r.t, "APP")
+	r.src, r.vendor.p, r.log = home.(source), home, log
+	r.vendor.emits = func(vendor, kind string) bool {
+		d, _ := registry.Descriptor(vendor)
+		return d.Emitted(kind)
+	}
 	projects, err := home.Projects(ctx)
 	r.must(err)
 	r.p = projects[0].Ref
@@ -406,19 +420,41 @@ func TestEpicClose(t *testing.T) {
 		r.poll()
 		return look(r)
 	}
-	openAgain := func(r *rig, epic trackersource.Epic) { // a person opens the epic
-		state := trackersource.EpicActive
+	// item sets the status of FAKE-3, then the job looks.
+	item := func(r *rig, status string) error {
+		r.status("i3", status)
+		r.poll()
+		return look(r)
+	}
+	set := func(r *rig, epic trackersource.Epic, state trackersource.EpicState) { // a person sets the state of the epic
 		_, err := r.f.FakeTracker.UpdateEpic(r.t.Context(), epic, trackersource.EpicPatch{State: &state})
 		r.must(err)
 		r.poll()
 	}
+	add := func(r *rig, epic trackersource.Epic) error { // an open item comes into the epic, then the job looks
+		ref, err := r.f.Create(r.t.Context(), r.p, trackersource.ItemDraft{Title: "More", Status: "todo"})
+		r.must(err)
+		r.must(r.f.SetEpic(r.t.Context(), ref, epic.ID))
+		r.poll()
+		return look(r)
+	}
+	off := func(r *rig) {
+		r.must(r.settings.EditProject(r.t.Context(), event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+			project["closeDoneEpics"] = false
+			return []string{"epicAutoClose"}, nil
+		}))
+	}
+	counts := func(r *rig, c trackersource.EpicCounts) {
+		r.edit = func(read *trackersource.TrackerRead) { read.Epics[0].Counts = &c }
+	}
 	for _, c := range []struct {
-		name   string
-		run    func(r *rig, epic trackersource.Epic) error
-		state  trackersource.EpicState
-		writes int
-		marked bool
-		fails  bool
+		name     string
+		run      func(r *rig, epic trackersource.Epic) error
+		state    trackersource.EpicState
+		writes   int
+		marked   bool // the mark of the close
+		reopened int  // the rows of a reopen
+		fails    bool
 	}{
 		{name: "an epic with all items done", run: func(r *rig, _ trackersource.Epic) error { return ready(r) }, state: trackersource.EpicDone, writes: 1, marked: true},
 		{name: "one item open", run: func(r *rig, _ trackersource.Epic) error { return look(r) }, state: trackersource.EpicActive},
@@ -428,23 +464,86 @@ func TestEpicClose(t *testing.T) {
 		}},
 		{name: "a person opened it again, also after a restart", state: trackersource.EpicActive, writes: 1, marked: true, run: func(r *rig, e trackersource.Epic) error {
 			r.must(ready(r))
-			openAgain(r, e)
+			set(r, e, trackersource.EpicActive)
 			return look(r)
 		}},
 		{name: "an item opens and closes again", state: trackersource.EpicDone, writes: 2, marked: true, run: func(r *rig, e trackersource.Epic) error {
 			r.must(ready(r))
-			openAgain(r, e)
-			r.status("i3", "todo")
-			r.poll()
-			r.must(look(r))
+			set(r, e, trackersource.EpicActive)
+			r.must(item(r, "todo"))
 			return ready(r)
 		}},
+		{name: "an item opens after the automatic close", state: trackersource.EpicActive, writes: 2, reopened: 1, run: func(r *rig, _ trackersource.Epic) error {
+			r.must(ready(r))
+			return item(r, "todo")
+		}},
+		{name: "an open item is added after the close", state: trackersource.EpicActive, writes: 2, reopened: 1, run: func(r *rig, e trackersource.Epic) error {
+			r.must(ready(r))
+			return add(r, e)
+		}},
+		{name: "a closed epic with open items at the first look", state: trackersource.EpicDone, run: func(r *rig, e trackersource.Epic) error {
+			set(r, e, trackersource.EpicDone)
+			r.must(look(r))
+			return look(r)
+		}},
+		{name: "a close by a person ends when the item closes and opens again", state: trackersource.EpicActive, writes: 1, reopened: 1, run: func(r *rig, e trackersource.Epic) error {
+			set(r, e, trackersource.EpicDone)
+			r.must(look(r))
+			r.must(item(r, "done"))
+			return item(r, "todo")
+		}},
+		{name: "an item that one read does not have is not new", state: trackersource.EpicDone, run: func(r *rig, e trackersource.Epic) error {
+			set(r, e, trackersource.EpicDone)
+			r.must(look(r))
+			r.edit = func(read *trackersource.TrackerRead) {
+				read.Items = slices.DeleteFunc(read.Items, func(i trackersource.Item) bool { return i.ID == "i3" })
+				read.Index = slices.DeleteFunc(read.Index, func(i trackersource.ItemStub) bool { return i.ID == "i3" })
+			}
+			r.poll()
+			r.must(look(r))
+			r.edit = nil
+			r.poll()
+			return look(r)
+		}},
+		{name: "a canceled epic with a new open item", state: trackersource.EpicCanceled, run: func(r *rig, e trackersource.Epic) error {
+			set(r, e, trackersource.EpicCanceled)
+			r.must(look(r))
+			return add(r, e)
+		}},
 		{name: "the switch of the project is off", state: trackersource.EpicActive, run: func(r *rig, _ trackersource.Epic) error {
-			r.must(r.settings.EditProject(r.t.Context(), event.Actor{Type: event.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
-				project["closeDoneEpics"] = false
-				return []string{"epicAutoClose"}, nil
-			}))
+			off(r)
 			return ready(r)
+		}},
+		{name: "the switch is off for a done epic", state: trackersource.EpicDone, writes: 1, run: func(r *rig, _ trackersource.Epic) error {
+			r.must(ready(r))
+			off(r)
+			r.must(look(r))
+			return item(r, "todo")
+		}},
+		{name: "a daemon with no lease does not open", state: trackersource.EpicDone, writes: 1, run: func(r *rig, _ trackersource.Epic) error {
+			r.must(ready(r))
+			r.owns = false
+			return item(r, "todo")
+		}},
+		{name: "a refusal of the reopen comes one time", state: trackersource.EpicDone, writes: 2, fails: true, run: func(r *rig, _ trackersource.Epic) error {
+			r.must(ready(r))
+			r.f.fail = &vendors.Error{Kind: vendors.ErrForbidden}
+			err := item(r, "todo")
+			r.must(look(r))
+			return err
+		}},
+		{name: "no index: the list can miss items", state: trackersource.EpicActive, run: func(r *rig, _ trackersource.Epic) error {
+			r.edit = func(read *trackersource.TrackerRead) { read.Index = nil }
+			return ready(r)
+		}},
+		{name: "the vendor counts an open item", state: trackersource.EpicActive, run: func(r *rig, _ trackersource.Epic) error {
+			counts(r, trackersource.EpicCounts{Total: 2, Done: 1})
+			return ready(r)
+		}},
+		{name: "the list has an open item that the vendor does not count", state: trackersource.EpicActive, run: func(r *rig, _ trackersource.Epic) error {
+			counts(r, trackersource.EpicCounts{Total: 1, Done: 1})
+			r.poll()
+			return look(r)
 		}},
 		{name: "a refusal of the tracker removes the mark", state: trackersource.EpicActive, writes: 1, fails: true, run: func(r *rig, _ trackersource.Epic) error {
 			r.f.fail = &vendors.Error{Kind: vendors.ErrForbidden}
@@ -470,11 +569,66 @@ func TestEpicClose(t *testing.T) {
 			}
 			epics, err := r.f.Epics(t.Context(), r.p)
 			r.must(err)
-			marked := strings.Contains(r.memory("epics"), `"`+r.p.StoreKey()+`/`+epic.ID+`"`)
+			var memory struct{ Closed map[string]string }
+			if data := r.memory("epics"); data != "" {
+				r.must(json.Unmarshal([]byte(data), &memory))
+			}
+			_, marked := memory.Closed[r.p.StoreKey()+"/"+epic.ID]
 			if epics[0].State != c.state || r.f.writes != c.writes || marked != c.marked {
 				t.Errorf("state %s, writes %d, memory %s", epics[0].State, r.f.writes, r.memory("epics"))
 			}
-			r.eventRows()
+			var reopens []event.Draft
+			for _, row := range r.eventRows() {
+				if strings.Contains(string(row.Payload), `"reason":"item-opened"`) {
+					reopens = append(reopens, row)
+				}
+			}
+			if len(reopens) != c.reopened {
+				t.Fatalf("rows: %+v", reopens)
+			}
+			if c.reopened > 0 {
+				row := reopens[0]
+				if row.Kind != "epic.updated" || row.ActorType != event.ActorSystem || row.Actor != "epic-auto-close" ||
+					!strings.HasPrefix(row.Summary, "The door updated: state. FAKE-") || !strings.HasSuffix(row.Summary, " is open.") {
+					t.Errorf("row: %+v %s", row, row.Payload)
+				}
+			}
 		})
+	}
+}
+
+// At the built-in tracker the store writes the rows of the close and of the reopen, with their reasons.
+func TestEpicCloseBuiltin(t *testing.T) {
+	r := newRig(t)
+	home, parent, ids := r.builtin()
+	part := session.ItemRef{Project: r.p}
+	items, err := home.Items(t.Context(), r.p, time.Time{}, 10)
+	r.must(err)
+	for _, i := range items {
+		if i.ID != parent.ID {
+			part.ID = i.ID
+		}
+	}
+	epics := home.(source)
+	epic, err := epics.CreateEpic(t.Context(), r.p, trackersource.EpicDraft{Title: "The door", State: trackersource.EpicActive})
+	r.must(err)
+	r.must(epics.SetEpic(t.Context(), part, epic.ID))
+	for _, name := range []string{"Done", "Todo"} {
+		id := ids[name]
+		r.must(home.Update(t.Context(), part, trackersource.ItemPatch{Status: &id}))
+		r.poll()
+		r.must(automation.NewEpicClose(r.deps()).Look(t.Context()))
+	}
+	rows, err := r.log.Between(t.Context(), []string{"epic.closed", "epic.updated"}, time.Time{}, time.Now().Add(time.Hour), 10)
+	r.must(err)
+	var got []string
+	for _, row := range rows {
+		var p struct{ Reason string }
+		r.must(json.Unmarshal(row.Payload, &p))
+		got = append(got, row.Kind+" "+p.Reason)
+	}
+	slices.Sort(got)
+	if want := []string{"epic.closed all-items-done", "epic.updated item-opened"}; !slices.Equal(got, want) || len(r.eventRows()) != 0 {
+		t.Errorf("rows %v, and %+v", got, r.eventRows())
 	}
 }

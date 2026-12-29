@@ -60,6 +60,10 @@ func TestPostEpicUpdate(t *testing.T) {
 		tracker.PostUpdate{Epic: e.ID, Health: "at_risk", Body: "late"},
 		tracker.PostUpdate{Epic: e.ID, Body: "no health"},
 		tracker.EditEpic{Epic: e.ID, EpicPatch: tracker.EpicPatch{State: ptr(tracker.EpicDone), Title: ptr("f"),
+			Cause: tracker.Cause{Reason: "all-items-done"}}},
+		tracker.EditEpic{Epic: e.ID, EpicPatch: tracker.EpicPatch{State: ptr(tracker.EpicActive),
+			Cause: tracker.Cause{Reason: "item-opened", Text: "AB-1 is open."}}},
+		tracker.EditEpic{Epic: e.ID, EpicPatch: tracker.EpicPatch{State: ptr(tracker.EpicDone),
 			Cause: tracker.Cause{Reason: "all-items-done"}}})
 	if got := f.epics()[0]; got.State != "done" || got.Health != "at_risk" || got.Title != "f" || !got.UpdatedAt.Equal(f.now) {
 		t.Errorf("epic = %+v", got)
@@ -70,6 +74,8 @@ func TestPostEpicUpdate(t *testing.T) {
 		`epic.updated | e updated: note | {"epic":"` + e.ID + `","title":"e","fields":["note"]}`,
 		`epic.closed | f done | {"epic":"` + e.ID + `","title":"f","state":"done","open":1,"reason":"all-items-done"}`,
 		`epic.updated | f updated: title | {"epic":"` + e.ID + `","title":"f","fields":["title"]}`,
+		`epic.updated | f updated: state. AB-1 is open. | {"epic":"` + e.ID + `","title":"f","fields":["state"],"state":"active","reason":"item-opened"}`,
+		`epic.closed | f done | {"epic":"` + e.ID + `","title":"f","state":"done","open":1,"reason":"all-items-done"}`,
 	})
 	for _, op := range []tracker.Op{
 		tracker.PostUpdate{Epic: e.ID, Health: "bad", Body: "x"},
