@@ -218,7 +218,7 @@ func (op EditEpic) apply(r *run) (Result, error) {
 	if err := r.update("epics", e.id, set); err != nil {
 		return Result{}, err
 	}
-	closed := e.state != old.state && (e.state == EpicDone || e.state == EpicCanceled)
+	closed := e.state != old.state && slices.Contains([]string{EpicDone, EpicCanceled}, e.state)
 	if closed {
 		fields = slices.DeleteFunc(fields, func(f string) bool { return f == "state" })
 		if err := r.closed(e, op.Cause.Reason); err != nil {

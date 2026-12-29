@@ -265,13 +265,7 @@ func (c *EpicClose) openAgain(ctx context.Context, s work.Snap, m epicMemory) (f
 	if s.Index == nil {
 		return nil, nil
 	}
-	keys := map[string]string{} // the key of each item of the read, by id
-	for _, i := range s.Index {
-		keys[i.ID] = i.Key
-	}
-	for _, i := range s.Items {
-		keys[i.ID] = i.Key
-	}
+	keys := itemKeys(s)
 	done := map[string]source.Epic{}
 	for _, e := range s.Epics {
 		if e.State == source.EpicDone {
@@ -284,20 +278,8 @@ func (c *EpicClose) openAgain(ctx context.Context, s work.Snap, m epicMemory) (f
 	})
 	for k, e := range done {
 		open, _ := s.Progress(e)
-		known, seen := m.Known[k]
-		if !seen {
-			m.Known[k] = open
-			continue
-		}
-		added := slices.DeleteFunc(slices.Clone(open), func(id string) bool { return slices.Contains(known, id) })
-		if len(added) == 0 {
-			m.Known[k] = slices.DeleteFunc(known, func(id string) bool {
-				_, read := keys[id]
-				return read && !slices.Contains(open, id)
-			})
-			continue
-		}
-		if !c.d.Owns() {
+		added := m.added(k, open, keys)
+		if len(added) == 0 || !c.d.Owns() {
 			continue
 		}
 		t, err := c.d.Board.Tracker(ctx, s.Summary.Ref.Account)
@@ -313,7 +295,7 @@ func (c *EpicClose) openAgain(ctx context.Context, s work.Snap, m epicMemory) (f
 		if err := c.d.Board.OpenEpic(ctx, epicActor(), s.Summary.Ref, t, e, opened(added, keys)); err != nil {
 			failed = append(failed, fmt.Errorf("Epic auto-close: could not open %s again: %w", e.Title, err)) //nolint:staticcheck // a person reads the text
 			if refused(err) {
-				m.Known[k] = append(known, added...) // no new try for these items
+				m.Known[k] = append(m.Known[k], added...) // no new try for these items
 			}
 			continue
 		}
@@ -324,6 +306,35 @@ func (c *EpicClose) openAgain(ctx context.Context, s work.Snap, m epicMemory) (f
 		}
 	}
 	return failed, nil
+}
+
+// itemKeys gives the key of each item of a read, by id.
+func itemKeys(s work.Snap) map[string]string {
+	keys := map[string]string{}
+	for _, i := range s.Index {
+		keys[i.ID] = i.Key
+	}
+	for _, i := range s.Items {
+		keys[i.ID] = i.Key
+	}
+	return keys
+}
+
+// added gives the open items of a done epic that the record does not have. With none, it updates the record.
+func (m *epicMemory) added(k string, open []string, read map[string]string) []string {
+	known, seen := m.Known[k]
+	if !seen {
+		m.Known[k] = open
+		return nil
+	}
+	added := slices.DeleteFunc(slices.Clone(open), func(id string) bool { return slices.Contains(known, id) })
+	if len(added) == 0 {
+		m.Known[k] = slices.DeleteFunc(known, func(id string) bool {
+			_, ok := read[id]
+			return ok && !slices.Contains(open, id)
+		})
+	}
+	return added
 }
 
 // opened is the cause of a reopen. It names the first of the open items.
