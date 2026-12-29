@@ -72,6 +72,15 @@ export function NavMark({ entry }: { entry: NavEntry }) {
   return entry.mark ?? (entry.icon ? <Icon name={entry.icon} /> : null)
 }
 
+export function FavMark({ entry }: { entry: NavEntry }) {
+  if (!entry.favorite) return null
+  return (
+    <span class="fav" role="img" aria-label="Favorite">
+      <Icon name="star" />
+    </span>
+  )
+}
+
 function NavRow({ entry, here }: { entry: NavEntry; here: boolean }) {
   const { menu } = entry
   return (
@@ -89,6 +98,7 @@ function NavRow({ entry, here }: { entry: NavEntry; here: boolean }) {
       >
         <NavMark entry={entry} />
         <span class="cut">{entry.label}</span>
+        <FavMark entry={entry} />
         <NavBadge entry={entry} />
       </Link>
       {menu && (

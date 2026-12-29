@@ -14,11 +14,11 @@ import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
 import { projectList } from '../work-kit/reads'
 import { write } from '../work-kit/state'
-import { onlyProject } from './model'
+import { byFavorite, onlyProject } from './model'
 
 // The key and the loader of the dialogs of the work kit.
 const projects = resource('project.list', projectList, ['state/feed'])
-// The entries need only "hidden". The marks read the images with useLooks.
+// The entries need "hidden" and "favorite". The marks read the images with useLooks.
 const looks = resource('project-hidden', (signal) => get<ProjectLooks>('/v1/project-looks', { signal }), [
   'state/looks',
 ])
@@ -60,20 +60,22 @@ async function copyLink(path: string): Promise<void> {
   }
 }
 
-const setHidden = async (project: string, hidden: boolean) => {
-  const r = await write(io, 'project.setLook', { project, hidden })
+const setLook = async (project: string, change: { hidden?: boolean; favorite?: boolean }) => {
+  const r = await write(io, 'project.setLook', { project, ...change })
   if (r) void looks.reload()
   return Boolean(r)
 }
 
 async function hide(key: string): Promise<void> {
-  if (!(await setHidden(key, true))) return
-  toast({ title: `${key} is hidden`, actions: [{ label: 'Undo', run: () => void setHidden(key, false) }] })
+  if (!(await setLook(key, { hidden: true }))) return
+  const undo = () => void setLook(key, { hidden: false })
+  toast({ title: `${key} is hidden`, actions: [{ label: 'Undo', run: undo }] })
 }
 
 function entry(project: ProjectRow, order: number): NavEntry {
   const key = project.identifier
   const to = `project/${key}`
+  const favorite = looks.data.value?.[key]?.favorite ?? false
   return {
     id: `project:${key}`,
     to,
@@ -81,20 +83,42 @@ function entry(project: ProjectRow, order: number): NavEntry {
     mark: <Mark project={project} />,
     section: 'projects',
     order,
+    favorite,
     menu: [
-      { label: 'Only this project', run: () => navigate(onlyProject(current.peek().path, key)) },
+      ...(canWrite.value
+        ? [
+            {
+              label: favorite ? 'Remove from favorites' : 'Add to favorites',
+              icon: 'star' as const,
+              run: () => void setLook(key, { favorite: !favorite }),
+            },
+            'separator' as const,
+          ]
+        : []),
+      {
+        label: 'Only this project',
+        icon: 'filter',
+        run: () => navigate(onlyProject(current.peek().path, key)),
+      },
       { label: 'Settings', icon: 'gear', run: () => navigate(`${to}/settings`) },
       ...(inOversire(project.url)
         ? []
-        : [{ label: 'Open in the tracker', run: () => void window.open(project.url, '_blank', 'noopener') }]),
+        : [
+            {
+              label: 'Open in the tracker',
+              icon: 'out' as const,
+              run: () => void window.open(project.url, '_blank', 'noopener'),
+            },
+          ]),
       { label: 'Copy link', icon: 'link', run: () => void copyLink(to) },
       ...(canWrite.value
         ? [
             {
               label: 'Refresh',
+              icon: 'refresh' as const,
               run: () => void write(io, 'project.refresh', { project: key }),
             },
-            { label: 'Hide', run: () => void hide(key) },
+            { label: 'Hide', icon: 'hide' as const, run: () => void hide(key) },
           ]
         : []),
     ],
@@ -102,5 +126,5 @@ function entry(project: ProjectRow, order: number): NavEntry {
 }
 
 export const nav = computed(() =>
-  (projects.data.value?.projects ?? []).filter((p) => !looks.data.value?.[p.identifier]?.hidden).map(entry),
+  byFavorite(projects.data.value?.projects ?? [], looks.data.value ?? {}).map(entry),
 )

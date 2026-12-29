@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ItemRow } from '../../api/wire/work'
-import { columns, groups, listRows, neighbor, onlyProject, openTab, words } from './model'
+import type { ItemRow, ProjectRow } from '../../api/wire/work'
+import { byFavorite, columns, groups, listRows, neighbor, onlyProject, openTab, words } from './model'
 
 const item = (key: string, more: Partial<ItemRow> = {}): ItemRow => ({
   key,
@@ -84,4 +84,20 @@ it.each([
   ['project/B', 'work/items?project=A'],
 ])('only this project from %s', (path, to) => {
   expect(onlyProject(path, 'A')).toBe(to)
+})
+
+it.each([
+  ['no favorite', {}, ['ABC', 'Acme', 'zeta']],
+  ['two favorites', { ZET: { favorite: true }, ACM: { favorite: true } }, ['Acme', 'zeta', 'ABC']],
+  ['a hidden favorite', { ZET: { favorite: true, hidden: true } }, ['ABC', 'Acme']],
+])('puts favorites first: %s', (_, looks, names) => {
+  const projects = [
+    { identifier: 'ZET', name: 'zeta' },
+    { identifier: 'ACM', name: 'Acme' },
+    { identifier: 'ABC', name: 'ABC' },
+  ].map((p) => ({ ...p, url: '' }))
+  const marked = Object.fromEntries(
+    Object.entries(looks).map(([key, look]) => [key, { mark: 'letter' as const, ...look }]),
+  )
+  expect(byFavorite(projects as ProjectRow[], marked).map((p) => p.name)).toEqual(names)
 })

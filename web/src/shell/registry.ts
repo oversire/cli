@@ -25,6 +25,7 @@ export type NavEntry = {
   label: string
   icon?: IconName
   mark?: VNode
+  favorite?: boolean
   menu?: MenuItem[]
   section: NavSection
   order: number

@@ -86,6 +86,22 @@
 .navrow:focus-within .navmenu {
   opacity: 1;
 }
+/* The star of a favorite. The button of the menu covers it. */
+.fav {
+  display: grid;
+  flex: none;
+  margin-left: auto;
+  color: var(--mute);
+}
+.fav .i {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+.navrow:hover .fav,
+.navrow:focus-within .fav {
+  visibility: hidden;
+}
 .pj {
   display: grid;
   place-items: center;

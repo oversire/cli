@@ -42,9 +42,10 @@ type ProjectLook struct {
 	Mark  string `json:"mark" contract:"enum=image|emoji|letter type=string"`
 	Emoji string `json:"emoji,omitempty"`
 	// #RRGGBB of the letter. Missing: the page picks one.
-	Color  string `json:"color,omitempty"` // #RRGGBB of the letter; empty: the page picks one
-	Hidden bool   `json:"hidden,omitempty"`
-	Muted  bool   `json:"muted,omitempty"`
+	Color    string `json:"color,omitempty"` // #RRGGBB of the letter; empty: the page picks one
+	Hidden   bool   `json:"hidden,omitempty"`
+	Muted    bool   `json:"muted,omitempty"`
+	Favorite bool   `json:"favorite,omitempty"`
 	// Changes with the image of GET /v1/projects/{key}/icon.
 	Rev string `json:"rev,omitempty"`
 }
@@ -132,7 +133,7 @@ func (b *Book) Looks() map[string]ProjectLook {
 			continue
 		}
 		local := s.Project(key)
-		look := ProjectLook{Mark: MarkLetter, Color: local.Color, Hidden: local.Hidden, Muted: local.Muted}
+		look := ProjectLook{Mark: MarkLetter, Color: local.Color, Hidden: local.Hidden, Muted: local.Muted, Favorite: local.Favorite}
 		if p.Logo != nil && p.Logo.Kind == "icon" && p.Logo.Color != "" {
 			look.Color = p.Logo.Color
 		}

@@ -1,5 +1,6 @@
 // The pure parts of the project page.
-import type { ItemRow } from '../../api/wire/work'
+import type { ProjectLooks } from '../../api/wire/project-look'
+import type { ItemRow, ProjectRow } from '../../api/wire/work'
 import { filterRows } from '../work-kit/item'
 
 export const day = (iso: string): string =>
@@ -60,6 +61,14 @@ export function groups(rows: ItemRow[], states: State[], epics?: State[]): Group
 export function neighbor(states: State[], id: string | undefined, step: -1 | 1): State | undefined {
   const at = states.findIndex((s) => s.id === id)
   return at < 0 ? undefined : states[at + step]
+}
+
+// The projects of the sidebar: not hidden, the favorites first, and each group in order of name.
+export function byFavorite(projects: ProjectRow[], looks: ProjectLooks): ProjectRow[] {
+  const rank = (p: ProjectRow) => (looks[p.identifier]?.favorite ? 0 : 1)
+  return projects
+    .filter((p) => !looks[p.identifier]?.hidden)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
 }
 
 // The entry "Only this project" keeps a page that has a project filter.

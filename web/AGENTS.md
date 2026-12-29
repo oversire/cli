@@ -136,7 +136,7 @@ type RouteProps = { params: Record<string, string>; query: URLSearchParams }
 type Route = { path: string; view: FunctionComponent<RouteProps>; nav?: string /* id of the current entry */
              ; bare?: boolean /* no sidebar and no bar */ }
             | { path: string; redirect: string }
-type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?: VNode
+type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?: VNode; favorite?: boolean /* a star */
   menu?: MenuItem[]; section: 'main' | 'projects' | 'views' | 'foot'; order: number; badge?: ReadonlySignal<Badge | undefined> }
 type Badge = { count: number; state?: StatusKind; label: string }        // label: "2 need you"
 type Slot = 'work' | 'item' | 'epic' | 'project'

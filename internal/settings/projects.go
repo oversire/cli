@@ -106,6 +106,7 @@ type ProjectSettings struct {
 	Color          string            `json:"color"` // #RRGGBB
 	Hidden         bool              `json:"hidden"`
 	Muted          bool              `json:"muted"`
+	Favorite       bool              `json:"favorite"`
 	Notifications  json.RawMessage   `json:"notifications,omitempty"` // an override of notices.items
 	Categories     map[string]string `json:"categories"`
 	GitHub         []string          `json:"github"` // each an org or owner/repo
