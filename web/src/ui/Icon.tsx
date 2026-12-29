@@ -99,6 +99,9 @@ const ICONS = {
     </>
   ),
   menu: () => <path d="M2.5 5h11M2.5 8h11M2.5 11h11" />,
+  out: () => <path d="M9 3h4v4M13 3 7.5 8.5M11 9.5V13H3V5h3.5" />,
+  max: () => <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />,
+  min: () => <path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5" />,
 }
 
 export type IconName = keyof typeof ICONS

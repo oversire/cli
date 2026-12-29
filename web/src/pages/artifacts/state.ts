@@ -136,6 +136,17 @@ export function viewer(link: string, machine: string, here: string | undefined):
   return { href: link }
 }
 
+// Where a click on a row goes: an artifact of this machine opens in the app.
+export function openRow(
+  row: ArtifactRow,
+  here: string | undefined,
+  version?: number,
+): { to: string } | Viewer {
+  if (row.machine !== here)
+    return viewer(version ? `${row.local}/v/${version}` : row.local, row.machine, here)
+  return { to: `artifacts/view/${encodeURIComponent(row.id)}${version ? `?v=${version}` : ''}` }
+}
+
 // The link of the copy on its target. Only a web address opens. A copy on This Mac is the artifact page itself.
 export function copyTarget(row: ArtifactRow, here: string | undefined): Viewer | undefined {
   if (!row.copy) return

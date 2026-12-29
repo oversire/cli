@@ -134,7 +134,8 @@ type PageArea = {
 }
 type RouteProps = { params: Record<string, string>; query: URLSearchParams }
 type Route = { path: string; view: FunctionComponent<RouteProps>; nav?: string /* id of the current entry */
-             ; bare?: boolean /* no sidebar and no bar */ }
+             ; bare?: boolean /* no sidebar and no bar */
+             ; fills?: boolean /* ?full=1 hides the sidebar and the bar; the view stays mounted */ }
             | { path: string; redirect: string }
 type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?: VNode
   menu?: MenuItem[]; section: 'main' | 'projects' | 'views' | 'foot'; order: number; badge?: ReadonlySignal<Badge | undefined> }
@@ -181,7 +182,7 @@ Put each tab, filter and selected row in the path or the query.
 | tabs `work/review`, `item/changes`, route `work/review/:key` | 1199 |
 | `insights/...` | 1200 |
 | `settings/...`, tab `project/settings` | 1201 |
-| `artifacts/...`, tab `item/artifacts` | 1202 |
+| `artifacts/...`, `artifacts/view/:id` (an artifact of this machine in a frame), tab `item/artifacts` | 1202 |
 | `snap/...` | 1203 |
 | `pair` / `catalog` | 1193 / 1194 |
 

@@ -71,3 +71,69 @@
   width: 100%;
   overflow-wrap: anywhere;
 }
+
+/* An artifact in the app: one bar, then the page of the artifact. */
+.sheet:has(> .art-view) {
+  display: flex;
+}
+.art-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.art-view > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 10px 0 16px;
+  box-shadow: 0 1px var(--line);
+}
+.art-view .crumb {
+  flex: none;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+}
+.art-view .crumb a::after {
+  content: "/";
+  margin-left: 6px;
+}
+.art-view .hd {
+  flex: 1;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.art-view .hd > .grow {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.art-view h1 {
+  overflow: hidden;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.art-view .acts {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.art-view > .empty,
+.art-view > .note {
+  margin: 16px;
+}
+.art-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}

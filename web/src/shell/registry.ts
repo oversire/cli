@@ -12,6 +12,7 @@ export type Route =
       view: FunctionComponent<RouteProps>
       nav?: string // id of the current entry
       bare?: boolean // no sidebar and no bar
+      fills?: boolean // ?full=1 hides the sidebar and the bar
     }
   | { path: string; redirect: string }
 export type MenuItem =

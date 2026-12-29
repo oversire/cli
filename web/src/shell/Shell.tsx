@@ -225,9 +225,12 @@ function Frame() {
   useGlobalKeys()
   useUpdateNotice()
   useConnectionNotice()
+  const { path, query } = current.value
+  const route = registry().match(path)?.route
+  const full = route && 'view' in route && route.fills && query.get('full') === '1'
   return (
     <>
-      <div class="shell">
+      <div class={full ? 'shell full' : 'shell'}>
         <Boundary part="sidebar">
           <Sidebar />
         </Boundary>
