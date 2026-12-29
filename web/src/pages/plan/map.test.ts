@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { EpicView } from '../../api/wire/work'
+import { drawEpic, epicPlan } from './epicMap'
 import { layout } from './layout'
 import { type MapEntry, menuEntries } from './mapMenu'
-import { doneItem, drawMap, PlanModel, startClosed, tipFacts } from './mapModel'
+import { drawMap, type MapNode, PlanModel, startClosed, tipFacts } from './mapModel'
 import { type Fixture, planOf } from './planFixture'
 
 const items: Record<string, Fixture> = {
@@ -53,21 +55,6 @@ describe('the map', () => {
     expect(closed.nodes.map((n) => n.key)).toEqual(['SLING-9', 'OV-4', 'SLING-12'])
   })
 
-  it.each([0, 3, 41])('draws %i done items at the left of Today', (n) => {
-    const done = Array.from({ length: n }, (_, i) => doneItem(`OV-${i + 10}`, 'Done', 'a'))
-    const full = drawMap(model, l, new Set(), done)
-    const open = drawMap(model, l, new Set())
-    expect(full.done).toHaveLength(n)
-    expect(full.done.every((d) => d.x + d.w < full.today)).toBe(true)
-    expect(Math.max(0, ...full.done.map((d) => d.y))).toBeLessThan(full.height)
-    expect(full.nodes.map((d) => d.x - full.today)).toEqual(open.nodes.map((d) => d.x - open.today))
-    expect(full.today > open.today).toBe(n > 0)
-    expect(full.lines.map((x) => x.kind)).toEqual(open.lines.map((x) => x.kind))
-    expect(full.lanes.at(-1)?.name).toBe('Open items')
-    // The arrow goes from the first day to the done items.
-    expect(model.next([...full.done, ...full.nodes], 'OV-1', 'left') !== undefined).toBe(n > 0)
-  })
-
   it.each([
     [
       'an item with slack',
@@ -90,12 +77,6 @@ describe('the map', () => {
     ],
   ])('gives the facts of the tooltip of %s', (_, key, facts) => {
     expect(tipFacts(model, key)).toEqual(facts)
-  })
-
-  it('gives no forecast and no slack for a done item', () => {
-    const done = new PlanModel(planOf({ 'OV-9': { epic: 'a', state: 'done' } }, ['a']))
-    expect(tipFacts(done, 'OV-9')).toEqual([['Epic', 'Epic a']])
-    expect([done.word('OV-9'), done.slackNote('OV-9')]).toEqual(['Done', ''])
   })
 
   it('starts the lanes off the critical path closed when more than 300 items are open', () => {
@@ -162,5 +143,93 @@ describe('the map', () => {
     expect(acts.find((e) => e !== 'separator' && e.act.do === 'unlink')).toMatchObject({
       act: { do: 'unlink', from: 'SLING-12', to: 'OV-4' },
     })
+  })
+})
+
+const linksOf = (text: string) =>
+  text.split(' ').map((pair) => {
+    const [from = '', to = ''] = pair.split('>')
+    return { from, to }
+  })
+
+// The nodes that cover a node of the same column.
+const covered = (nodes: MapNode[]) =>
+  nodes.filter((a) => nodes.some((b) => a !== b && a.x === b.x && Math.abs(a.y - b.y) <= a.h))
+
+describe('the map of an epic', () => {
+  it.each([
+    ['a chain with far links', 'a b c d', 'a>b b>c c>d a>c a>d', 'a>b b>c c>d a>c a>d', 0],
+    ['an item before its one dependent', 'a b c d', 'a>b b>c d>c', 'a>b b>c d>c', 0],
+    ['items with no link', 'a b c d', 'a>b', 'a>b', 2],
+    ['a cycle', 'a b c', 'a>b b>c c>a', 'a>b b>c', 0],
+    ['no link at all', 'a b', 'a>a', '', 2],
+  ])('draws %s', (_, keys, links, drawn, alone) => {
+    const d = drawEpic(keys.split(' '), linksOf(links))
+    const x = new Map(d.nodes.map((n) => [n.key, n.x]))
+    const want = drawn ? linksOf(drawn) : []
+    expect([...x.keys()].sort()).toEqual(keys.split(' '))
+    // Each drawn link has one arrow, at the item that waits, and its blocker is in a column before it.
+    const arrows = d.lines.filter((l) => l.arrow).map((l) => `${l.from}>${l.to.join()}`)
+    expect(arrows.sort()).toEqual(want.map((l) => `${l.from}>${l.to}`).sort())
+    expect(want.filter((l) => (x.get(l.from) ?? 0) >= (x.get(l.to) ?? 0))).toEqual([])
+    expect(covered(d.nodes)).toEqual([])
+    // The items with no link are below the heading of their block.
+    const linked = new Set(d.lines.flatMap((l) => [l.from, ...l.to]))
+    const below = d.nodes.filter((n) => !linked.has(n.key) && n.y > (d.alone?.y ?? d.height))
+    expect([d.alone?.count ?? 0, below.length]).toEqual([alone, alone])
+    expect(d.nodes.filter((n) => n.y + n.h > d.height || n.x + n.w > d.width)).toEqual([])
+  })
+
+  it('gives the far links of one item one track', () => {
+    const d = drawEpic(['a', 'b', 'c', 'd'], linksOf('a>b b>c c>d a>c a>d'))
+    expect(d.lines.filter((l) => !l.arrow).map((l) => [l.from, l.to])).toEqual([
+      ['a', ['c', 'd']],
+      ['a', ['d']],
+    ])
+  })
+
+  const members = [
+    { key: 'OV-0', title: 'Zero', state: 'done' },
+    { key: 'OV-1', title: 'One', state: 'done' },
+    { key: 'OV-2', title: 'Two', state: 'waits' },
+    { key: 'OV-3', title: 'Three', state: 'ready' },
+    { key: 'OV-4', title: 'Four', state: 'ready' },
+  ]
+  const links = linksOf('OV-0>OV-1 OV-1>OV-2')
+  const epic = { id: 'a', title: 'Epic a', members, links } as unknown as EpicView
+  const plan = planOf({ 'OV-2': { epic: 'a', blockers: ['OV-7'] }, 'OV-7': { epic: 'b' } }, ['a'])
+  const full = new PlanModel(epicPlan(plan, epic))
+
+  it('adds the done items with their links, and keeps the blockers outside the epic', () => {
+    expect([full.blockers('OV-1'), full.dependents('OV-1')]).toEqual([['OV-0'], ['OV-2']])
+    expect(full.blockers('OV-2')).toEqual(['OV-7', 'OV-1'])
+  })
+
+  it('gives the words of a done item', () => {
+    expect(tipFacts(full, 'OV-1')).toEqual([
+      ['Waited for', 'OV-0'],
+      ['Unblocked', 'OV-2'],
+      ['Epic', 'Epic a'],
+    ])
+    expect(full.spoken('OV-1')).toBe('OV-1, One, done, waited for 0')
+    expect([full.word('OV-1'), full.slackNote('OV-1')]).toEqual(['Done', ''])
+  })
+
+  it.each([
+    ['right', 'OV-0', 'OV-1'],
+    ['left', 'OV-2', 'OV-1'],
+    ['left', 'OV-0', undefined],
+    ['right', 'OV-3', 'OV-4'], // two items with no link
+    ['left', 'OV-4', 'OV-3'],
+  ] as const)('the arrow %s from %s goes to %s', (dir, from, to) => {
+    const keys = members.map((m) => m.key)
+    expect(full.next(drawEpic(keys, links).nodes, from, dir)).toBe(to)
+  })
+
+  it('takes the links on the way to an item and from it', () => {
+    const path = new PlanModel(planOf({ a: {}, b: { blockers: ['a'] }, c: { blockers: ['a', 'b'] } })).onPath(
+      'b',
+    )
+    expect([path('a', 'b'), path('b', 'c'), path('a', 'c')]).toEqual([true, true, false])
   })
 })

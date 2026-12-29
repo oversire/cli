@@ -1,5 +1,4 @@
-// The drawing of the map: the nodes are buttons and the lines are SVG. One node is a Tab stop, and one of the
-// done items.
+// The drawing of the map: the nodes are buttons and the lines are SVG. One node is a Tab stop.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import {
@@ -8,6 +7,7 @@ import {
   dateLabel,
   GLYPHS,
   type MapDrawing,
+  type MapLine,
   type MapNode,
   PAD,
   type PlanModel,
@@ -32,15 +32,17 @@ export type CanvasProps = {
 
 const ARROWS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const
 
+// The item whose links show: the one below the pointer, else the one selected item.
+const focusOf = ({ selection }: CanvasProps, hover: string): string =>
+  selection.length > 1 ? '' : hover || (selection[0] ?? '')
+
 // The keys that show at full strength, or undefined for all.
-function kept({ model, selection, find }: CanvasProps, hover: string): Set<string> | undefined {
+function kept({ model, find }: CanvasProps, one: string): Set<string> | undefined {
   if (find.trim()) {
     const all = [...model.items.keys(), ...model.plan.external.map((e) => e.key)]
     return new Set(all.filter((k) => model.matches(k, find)))
   }
-  const one = hover || (selection.length === 1 ? selection[0] : '')
-  // A done item has no links to show.
-  return one && selection.length < 2 && model.glyph(one) !== 'done' ? new Set(model.chain(one)) : undefined
+  return one ? new Set(model.chain(one)) : undefined
 }
 
 // The selected node stays at its place on the screen when a live update moves it.
@@ -107,12 +109,15 @@ function Lines({
   drawing,
   only,
   keep,
+  path,
 }: {
   drawing: MapDrawing
   only: boolean
   keep?: Set<string> | undefined
+  path?: ((from: string, to: string) => boolean) | undefined // the links of one item
 }) {
-  const { width, height, days, today } = drawing
+  const { width, height, days } = drawing
+  const epic = !days // the columns of the map of an epic are not days
   const marker = (id: string, size: number, ref: number) => (
     <marker
       id={id}
@@ -127,24 +132,33 @@ function Lines({
       <path d="M0 0 8 4 0 8z" />
     </marker>
   )
+  const on = (l: MapLine) =>
+    path
+      ? l.to.some((to) => path(l.from, to))
+      : !keep || (keep.has(l.from) && l.to.some((to) => keep.has(to)))
+  const lines = drawing.lines.map((l) => ({ l, on: on(l), hot: epic && !!path && on(l) }))
+  // The lines of the item draw on top.
+  lines.sort((a, b) => Number(a.hot) - Number(b.hot))
   return (
     <svg width={width} height={height} aria-hidden="true">
       <defs>
         {marker('plan-critical', 9, 3)}
-        {marker('plan-link', 6, 4)}
+        {marker('plan-link', epic ? 7 : 6, epic ? 6 : 4)}
+        {marker('plan-hot', 7, 6)}
       </defs>
       {Array.from({ length: Math.ceil(days / 2) }, (_, n) => (
-        <path key={n} class="plan-grid" d={`M${today + n * 2 * DAY - 12} 0V${height}`} />
+        <path key={n} class="plan-grid" d={`M${PAD + n * 2 * DAY - 12} 0V${height}`} />
       ))}
-      {drawing.lines.map((l) => {
+      {lines.map(({ l, on, hot }) => {
         const hide = only && l.kind !== 'critical'
-        const dim = keep && !(keep.has(l.from) && keep.has(l.to))
+        const end = l.kind === 'critical' ? 'critical' : hot ? 'hot' : 'link'
         return (
           <path
-            key={`${l.from} ${l.to}`}
-            class={`plan-line ${l.kind}${dim ? ' dim' : ''}${hide ? ' hide' : ''}`}
+            // Two parts of a long line can have the same ends.
+            key={`${l.from} ${l.to.join()} ${l.d}`}
+            class={`plan-line ${l.kind}${on ? '' : ' dim'}${hot ? ' hot' : ''}${hide ? ' hide' : ''}`}
             d={l.d}
-            marker-end={`url(#plan-${l.kind === 'critical' ? 'critical' : 'link'})`}
+            marker-end={l.arrow ? `url(#plan-${end})` : undefined}
           />
         )
       })}
@@ -185,16 +199,13 @@ export function MapCanvas(props: CanvasProps) {
   const box = useRef<HTMLDivElement>(null)
   const [focused, setFocused] = useState('')
   const [hover, setHover] = useState('')
-  const nodes = drawing.nodes.filter((n) => !criticalOnly || n.critical)
-  const done = criticalOnly ? [] : drawing.done
-  const all = [...done, ...nodes]
-  // The Tab stop of a group of nodes: the focus, else the selection, else the critical path.
-  const stopOf = (group: MapNode[]) => {
-    const has = (k: string | undefined) => !!k && group.some((n) => n.key === k)
-    return [focused, selection[0], group.find((n) => n.critical)?.key].find(has) ?? group[0]?.key
-  }
-  const stops = [stopOf(nodes), stopOf(done)]
-  const keep = kept(props, hover)
+  const all = drawing.nodes.filter((n) => !criticalOnly || n.critical)
+  // The Tab stop: the focus, else the selection, else the critical path.
+  const has = (k: string | undefined) => !!k && all.some((n) => n.key === k)
+  const stop = [focused, selection[0], all.find((n) => n.critical)?.key].find(has) ?? all[0]?.key
+  const one = focusOf(props, hover)
+  const keep = kept(props, one)
+  const path = one && !props.find.trim() ? model.onPath(one) : undefined
   const { tip, show, hide } = useTip()
   const told = tip && all.some((n) => n.key === tip.key) ? tip : undefined
   useKeptPlace(
@@ -268,7 +279,7 @@ export function MapCanvas(props: CanvasProps) {
       'plan-nd',
       n.critical && 'cr',
       n.outside && 'ext',
-      n.lane === 'done' && 'done',
+      model.glyph(n.key) === 'done' && 'done',
       model.items.get(n.key)?.noSpec && 'nospec',
       on && 'on',
       keep && !keep.has(n.key) && 'dim',
@@ -280,22 +291,19 @@ export function MapCanvas(props: CanvasProps) {
         n={n}
         model={model}
         class={look.filter(Boolean).join(' ')}
-        stop={stops.includes(n.key)}
+        stop={n.key === stop}
         on={on}
         told={n.key === told?.key}
       />
     )
   }
   const nodeAt = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
-  // The x of the block of the done items ends at the lanes of the open ones.
-  const lanesAt = drawing.today - PAD
-
   return (
     <>
       {/* biome-ignore lint/a11y/useSemanticElements: a group of the nodes, not form fields */}
       <div
         ref={box}
-        class="plan-map"
+        class={drawing.days ? 'plan-map' : 'plan-map epic'}
         role="group"
         aria-label="Map of the items. The arrow keys follow the links. Shift and click selects more items."
         onKeyDown={onKeyDown}
@@ -337,28 +345,24 @@ export function MapCanvas(props: CanvasProps) {
         }}
       >
         <div style={{ zoom, width: `${drawing.width}px` }}>
-          <div class="plan-axis s m" aria-hidden="true">
-            {drawing.done.length > 0 && <span style={{ left: `${PAD}px` }}>Done</span>}
-            {Array.from({ length: Math.ceil(drawing.days / 2) }, (_, n) => (
-              <span
-                key={n}
-                class={n ? undefined : 'today'}
-                style={{ left: `${drawing.today + n * 2 * DAY}px` }}
-              >
-                {n ? dateLabel(addDays(model.plan.start, n * 2)) : 'Today'}
-              </span>
-            ))}
-          </div>
+          {drawing.days > 0 && (
+            <div class="plan-axis s m" aria-hidden="true">
+              {Array.from({ length: Math.ceil(drawing.days / 2) }, (_, n) => (
+                <span key={n} class={n ? undefined : 'today'} style={{ left: `${PAD + n * 2 * DAY}px` }}>
+                  {n ? dateLabel(addDays(model.plan.start, n * 2)) : 'Today'}
+                </span>
+              ))}
+            </div>
+          )}
           <div class="plan-canvas" style={{ height: `${drawing.height}px` }}>
-            {drawing.done.length > 0 && <div class="plan-done" style={{ width: `${lanesAt - 6}px` }} />}
-            <Lines drawing={drawing} only={criticalOnly} keep={keep} />
-            {drawing.done.map(node)}
+            <Lines drawing={drawing} only={criticalOnly} keep={keep} path={path} />
+            {drawing.alone && (
+              <div class="map-alone" style={{ top: `${drawing.alone.y}px` }}>
+                <b>No links</b> <span class="m">{drawing.alone.count}</span>
+              </div>
+            )}
             {drawing.lanes.map((lane) => (
-              <div
-                key={lane.id}
-                class="plan-lane"
-                style={{ top: `${lane.y}px`, left: drawing.done.length ? `${lanesAt}px` : 0 }}
-              >
+              <div key={lane.id} class="plan-lane" style={{ top: `${lane.y}px` }}>
                 <div class="f">
                   <button
                     type="button"

@@ -83,6 +83,9 @@
 .plan-line.outside {
   stroke-dasharray: 1.5 4;
 }
+#plan-hot path {
+  fill: var(--ink);
+}
 #plan-critical path {
   fill: var(--ink);
 }
@@ -90,7 +93,10 @@
   fill: var(--edge);
 }
 .plan-map .dim {
-  opacity: 0.2;
+  opacity: 0.34;
+}
+.plan-map .plan-line.dim {
+  opacity: 0.16;
 }
 .plan-map .hide {
   visibility: hidden;
@@ -375,27 +381,54 @@
   .plan-tl {
     --label: 110px;
   }
-  .plan-tl-sub {
+  .plan-tl-sub,
+  .tools > .map-key {
     display: none;
   }
 }
 
-/* The done items of an epic are before today. */
 .plan-nd.done {
   background: var(--soft);
   border-color: var(--line);
+  color: var(--ink);
 }
+
 .plan-nd:hover,
 .plan-nd[aria-describedby] {
   border-color: var(--ink);
 }
-.plan-done {
+
+/* The map of one epic. An open item has a border of its own, and a link is thin until its item is in focus. */
+.plan-map.epic .plan-line {
+  stroke-width: 1.1;
+  opacity: 0.75;
+}
+.plan-map.epic .plan-line.hot {
+  stroke: var(--ink);
+  stroke-width: 2;
+  opacity: 1;
+}
+.plan-map.epic .plan-line.dim {
+  opacity: 0.16;
+}
+.plan-map.epic .plan-nd:not(.done) {
+  border: 2px solid var(--sky);
+  background: var(--sel);
+  color: var(--ink);
+}
+.plan-map.epic .plan-nd:hover,
+.plan-map.epic .plan-nd[aria-describedby] {
+  border-color: var(--ink);
+}
+.map-alone {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
-  border-right: 1px solid var(--edge);
+  right: 0;
+  left: 16px;
+  font-size: 12px;
+}
+.map-key svg {
+  flex: none;
+  fill: var(--edge);
 }
 
 .node-tip {
