@@ -135,6 +135,11 @@ type Plan struct {
 	slots                 map[string]slot
 	end                   int // the first day after all open work, at least 1
 	loaded, total, failed int // the relation reads of the keys of the plan
+	// What the state of an item that is no node needs. raw are all blockers by key, finished or not.
+	raw      map[string][]string
+	finished map[string]bool
+	outside  func(key string) (done, known bool)
+	sig      Signals
 }
 
 // Plan builds the plan from the loaded relations. An epic scope uses the plan of the whole project.
@@ -530,9 +535,9 @@ func (g blockerGraph) reaches(a, b string) bool {
 
 // build makes the nodes and their open blockers. A blocker that closes a cycle is left out.
 func (p *Plan) build(sel selection, relations map[string][]source.ItemRelation, sig Signals, outside func(string) (bool, bool)) {
-	raw := rawBlockers(relations)
+	raw, finished := rawBlockers(relations), p.snap.finishedKeys()
+	p.raw, p.finished, p.outside, p.sig = raw, finished, outside, sig
 	blockers := blockerGraph{}
-	finished := p.snap.finishedKeys()
 	for _, k := range slices.SortedFunc(maps.Keys(sel.items), KeyOrder) {
 		i := sel.items[k]
 		n := planNode{epic: sel.epic[k], parent: sel.parent[k], title: i.Title, days: duration(i)}
@@ -905,7 +910,51 @@ func (p Plan) EpicText() string {
 	return text
 }
 
-// EpicJSON is the epic, its progress, its members, its numbered steps and its forecast.
+// memberState is the state of a member of an epic, also of one that is no node: of a done item, or of an item of a
+// closed epic. ok is false when the status is not known.
+func (p Plan) memberState(m member) (state planState, ok bool) {
+	k := strings.ToUpper(m.key)
+	if n, ok := p.nodes[k]; ok {
+		return n.state, true
+	}
+	if _, ok := p.snap.Option(m.status); !ok {
+		return "", false
+	}
+	if p.snap.Closed(m.status) {
+		return stateDone, true
+	}
+	var n planNode
+	for _, b := range p.raw[k] {
+		if b != k {
+			n = n.withExternal(b, p.finished, p.outside)
+		}
+	}
+	i, ok := p.snap.item(m.id)
+	if !ok {
+		i = source.Item{ID: m.id, Key: m.key, StatusOptionID: m.status}
+	}
+	return p.settled(n, i, false, p.sig.Working[k], p.sig.Input[k]).state, true
+}
+
+// links gives each link between the members, done or not, also the links of a cycle.
+func (p Plan) links(members []member) []PlanLink {
+	in := map[string]bool{}
+	for _, m := range members {
+		in[strings.ToUpper(m.key)] = true
+	}
+	var out []PlanLink
+	for to := range in {
+		for _, from := range p.raw[to] {
+			if in[from] {
+				out = append(out, PlanLink{From: from, To: to})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b PlanLink) int { return cmp.Or(KeyOrder(a.From, b.From), KeyOrder(a.To, b.To)) })
+	return slices.Compact(out)
+}
+
+// EpicJSON is the epic, its progress, its members, its links, its numbered steps and its forecast.
 func (p Plan) EpicJSON(shortID string) map[string]any {
 	e := *p.scope.Epic
 	r := p.snap.rollup(e, p.today)
@@ -931,8 +980,8 @@ func (p Plan) EpicJSON(shortID string) map[string]any {
 	if r.lateDays > 0 {
 		out["lateDays"] = r.lateDays
 	}
-	members := []map[string]any{}
-	for _, m := range p.snap.members(e.ID) {
+	all, members := p.snap.members(e.ID), []map[string]any{}
+	for _, m := range all {
 		if m.key == "" {
 			continue
 		}
@@ -940,12 +989,15 @@ func (p Plan) EpicJSON(shortID string) map[string]any {
 		if o, ok := p.snap.Option(m.status); ok {
 			row["status"] = o.Name
 		}
-		if n, ok := p.nodes[strings.ToUpper(m.key)]; ok {
-			row["state"] = n.state
+		if state, ok := p.memberState(m); ok {
+			row["state"] = state
 		}
 		members = append(members, row)
 	}
 	out["members"] = members
+	if links := p.links(all); links != nil {
+		out["links"] = links
+	}
 	if steps.next != "" {
 		out["next"] = steps.next
 	}

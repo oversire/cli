@@ -156,7 +156,7 @@ func (b *Board) shortIDs() map[string]string {
 	return out
 }
 
-type member struct{ key, status string }
+type member struct{ id, key, status string }
 
 // members gives the loaded and the index-only items of an epic, one for each id.
 func (s Snap) members(epic string) []member {
@@ -166,7 +166,7 @@ func (s Snap) members(epic string) []member {
 		if !seen[id] {
 			seen[id] = true
 			if of == epic {
-				out = append(out, member{key, status})
+				out = append(out, member{id, key, status})
 			}
 		}
 	}

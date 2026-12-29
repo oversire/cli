@@ -528,7 +528,9 @@ type EpicView struct {
 	Done    []string     `json:"done"`
 	Steps   []EpicStep   `json:"steps"`
 	Members []EpicMember `json:"members"`
-	Next    string       `json:"next,omitempty"`
+	// All links between the members, done or not. from blocks to.
+	Links []PlanLink `json:"links,omitempty"`
+	Next  string     `json:"next,omitempty"`
 	// The changes that the tracker does not have. Not set: it has them all.
 	Unsent *Unsent `json:"unsent,omitempty"`
 }

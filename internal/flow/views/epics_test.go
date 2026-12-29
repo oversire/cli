@@ -136,6 +136,24 @@ func (r *planRig) put(p source.TrackerRead) {
 	}
 }
 
+// closeEpic reads the project of the epic again with the epic done.
+func (r *planRig) closeEpic(id string) {
+	r.t.Helper()
+	refs, err := r.docs.ProjectRefs()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, ref := range refs {
+		p, _ := r.docs.Project(ref)
+		for n := range p.Epics {
+			if p.Epics[n].ID == id {
+				p.Epics[n].State = source.EpicDone
+				r.put(p)
+			}
+		}
+	}
+}
+
 // loadRelations reads the relations of all items of the testdata files.
 func (r *planRig) loadRelations() {
 	r.t.Helper()
@@ -177,6 +195,7 @@ func TestEpicReads(t *testing.T) {
 		summary        string
 		data           string // the fields that the data has
 		fresh          bool   // no relation is loaded yet
+		closed         string // the epic that is done before the call
 	}{
 		{name: "list of a project", id: "epic.list", args: `{"project":"oversire"}`, summary: "9 epics.", data: `[
 			{"project":"OVERSIRE","id":"rd","shortId":"rd","title":"Review desk","state":"active","progress":"6 of 10 done","next":[],"lateDays":2},
@@ -196,6 +215,16 @@ func TestEpicReads(t *testing.T) {
 					{"number":8,"key":"OVERSIRE-425","state":"working","slack":9},
 					{"number":9,"key":"OVERSIRE-426","state":"waits","waitsOnStep":7,"start":"2026-11-19","end":"2026-11-20"},
 					{"number":10,"key":"OVERSIRE-429","state":"waits","waitsOnStep":9}]}`},
+		{name: "show the links of done items", id: "epic.show", args: `{"epic":"rd"}`,
+			data: `{"next":"OVERSIRE-426","forecast":{"start":"2026-11-02","end":"2026-11-21","lateBy":5},
+				"steps":[{"key":"OVERSIRE-421","start":"2026-11-16"},{"key":"OVERSIRE-425"},{"key":"OVERSIRE-426"},{"key":"OVERSIRE-429"}],
+				"links":[{"from":"OVERSIRE-316","to":"OVERSIRE-321"},{"from":"OVERSIRE-321","to":"OVERSIRE-421"},
+					{"from":"OVERSIRE-421","to":"OVERSIRE-426"},{"from":"OVERSIRE-426","to":"OVERSIRE-429"}]}`},
+		{name: "show a closed epic", id: "epic.show", args: `{"epic":"cs"}`, closed: "cs",
+			data: `{"state":"done","steps":[],
+				"members":[{"key":"OVERSIRE-300","state":"done"},{"key":"OVERSIRE-301","state":"done"},{"key":"OVERSIRE-431","state":"ready"},
+					{"key":"OVERSIRE-432","state":"waits"},{"key":"OVERSIRE-433","state":"waits"}],
+				"links":[{"from":"OVERSIRE-431","to":"OVERSIRE-432"},{"from":"OVERSIRE-432","to":"OVERSIRE-433"}]}`},
 		{name: "plan of a project", id: "epic.plan", args: `{"project":"OVERSIRE"}`,
 			summary: "OVERSIRE: 9 open epics, 21 open steps, the work ends Nov 27.",
 			data: `{"project":"OVERSIRE","end":"2026-11-27",
@@ -250,6 +279,11 @@ func TestEpicReads(t *testing.T) {
 			r := all
 			if tc.fresh {
 				r = newPlanRig(t, today, nil, demoSignals(), "plan_demo.json")
+			}
+			if tc.closed != "" {
+				r = newPlanRig(t, today, nil, demoSignals(), "plan_demo.json")
+				r.loadRelations()
+				r.closeEpic(tc.closed)
 			}
 			r.t = t
 			res, data := r.call(tc.id, tc.args)
