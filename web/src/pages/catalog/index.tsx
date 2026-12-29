@@ -47,6 +47,7 @@ import { STATE_WORDS, StatusGlyph, type StatusKind } from '../../ui/StatusGlyph'
 import { Strip } from '../../ui/Strip'
 import { Switch } from '../../ui/Switch'
 import type { StripBlock } from '../../ui/stripLayout'
+import { Table } from '../../ui/Table'
 import { Tag } from '../../ui/Tag'
 import { TextArea } from '../../ui/TextArea'
 import { TextInput } from '../../ui/TextInput'
@@ -337,6 +338,28 @@ function Lists({ scheme }: { scheme: string }) {
             />
           ))}
         </Rows>
+      </Section>
+      <Section title="Table">
+        <Table
+          label={`Example table, ${scheme}`}
+          rows={rows}
+          rowKey={(d) => String(d.id)}
+          sort={{ by: 'name', down: false }}
+          columns={[
+            {
+              id: 'name',
+              label: 'Name',
+              sortable: true,
+              look: 'main',
+              cell: (d) => (
+                <button type="button" class="lk" data-fid={`${scheme}:table:${d.id}`}>
+                  {d.title}
+                </button>
+              ),
+            },
+            { id: 'key', label: 'Ticket', width: 110, cell: (d) => `DEMO-${d.id}` },
+          ]}
+        />
       </Section>
       <Section title="Pane">
         <div class="cat-pane">

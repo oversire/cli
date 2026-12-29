@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactCopy, ArtifactRow } from '../../api/wire/artifact'
-import { ago, answer, copyMark, copyTarget, filtersOf, listRows, sessionMark, viewer } from './state'
+import {
+  ago,
+  answer,
+  copyMark,
+  copyTarget,
+  filtersOf,
+  listRows,
+  sessionMark,
+  sortOf,
+  sortParam,
+  sortRows,
+  viewer,
+} from './state'
 
 const AT = '2026-12-01T10:00:00Z'
 const LATER = '2026-12-02T10:00:00Z'
@@ -112,4 +124,52 @@ it('ago counts minutes, hours and days', () => {
   const now = Date.parse(LATER)
   const times = [0, 5, 130, 3000].map((m) => ago(now - m * 60_000, now))
   expect(times).toEqual(['now', '5 min ago', '2 h ago', '2 d ago'])
+})
+
+describe('sortRows', () => {
+  // Each column: "a" is before "b" in an ascending sort.
+  const a = row('a', {
+    title: 'Alpha',
+    kind: 'canvas',
+    tickets: ['WEB-2'],
+    machine: 'mba',
+    copy: copy({ version: 2 }),
+    session: { state: 'broken' },
+  })
+  const b = row('b', {
+    title: 'beta',
+    kind: 'doc',
+    tickets: ['WEB-10'],
+    machine: 'mbp',
+    updatedAt: LATER,
+    copy: copy({ version: 10 }),
+    session: { state: 'live' },
+  })
+  const none = row('none', {
+    title: 'zeta',
+    kind: 'report',
+    machine: 'top',
+    updatedAt: '2026-11-01T10:00:00Z',
+  })
+  const ids = (param: string | null) => sortRows([b, none, a], sortOf(param)).map((r) => r.id)
+
+  it.each<[string, string[], string[]]>([
+    ['name', ['a', 'b', 'none'], ['none', 'b', 'a']],
+    ['type', ['a', 'b', 'none'], ['none', 'b', 'a']],
+    ['ticket', ['a', 'b', 'none'], ['b', 'a', 'none']],
+    ['machine', ['a', 'b', 'none'], ['none', 'b', 'a']],
+    ['changed', ['none', 'a', 'b'], ['b', 'a', 'none']],
+    ['published', ['none', 'a', 'b'], ['b', 'a', 'none']],
+    ['session', ['a', 'b', 'none'], ['b', 'a', 'none']],
+  ])('by %s in both directions', (by, up, down) => {
+    expect(ids(by)).toEqual(up)
+    expect(ids(`-${by}`)).toEqual(down)
+  })
+
+  it('shows the newest change first by default', () => {
+    expect(ids(null)).toEqual(['b', 'a', 'none'])
+    expect(ids('nothing')).toEqual(['b', 'a', 'none'])
+    expect(sortParam(sortOf(null))).toBeUndefined()
+    expect(sortParam(sortOf('-name'))).toBe('-name')
+  })
 })

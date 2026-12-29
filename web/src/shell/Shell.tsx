@@ -172,13 +172,13 @@ function Page() {
 function rowKeys(e: KeyboardEvent): boolean {
   if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.ctrlKey || e.metaKey) return false
   const target = e.target as HTMLElement
-  const links = [...(sheetElement()?.querySelectorAll<HTMLElement>('.row .lk') ?? [])]
+  const links = [...(sheetElement()?.querySelectorAll<HTMLElement>('.row .lk, .grid .lk') ?? [])]
   if (e.key === 'ArrowDown' && target.matches('.sheet h1') && links[0]) {
     links[0].focus()
     e.preventDefault()
     return true
   }
-  if (!target.matches('.row .lk')) return false
+  if (!target.matches('.row .lk, .grid .lk')) return false
   listKeys(e, links)
   return true
 }

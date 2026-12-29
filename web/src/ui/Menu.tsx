@@ -42,7 +42,7 @@ export function Menu({ trigger, items }: MenuProps) {
   const latest = useRef(items)
   latest.current = items
   useEffect(() => {
-    const row = ref.current?.closest<HTMLElement>('.row')
+    const row = ref.current?.closest<HTMLElement>('.row, .grid tr')
     if (!row) return
     const context = (e: MouseEvent) => {
       e.preventDefault()
