@@ -143,7 +143,7 @@ func TestBuiltInOverrideAndReset(t *testing.T) {
 	if err := f.book.RemoveCard(ctx, usage.BuiltInCard, person); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ = f.book.Card(ctx, usage.BuiltInCard, nil); v.Edited || len(v.Card.Rows) != 4 {
+	if v, _ = f.book.Card(ctx, usage.BuiltInCard, nil); v.Edited || len(v.Card.Rows) != 6 {
 		t.Errorf("not reset: %+v", v)
 	}
 	rows := f.events.take(t)

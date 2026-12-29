@@ -26,19 +26,22 @@ import (
 
 const (
 	agentUsageLine = `  oversire agent usage [NAME] [--item KEY | --epic KEY | --project P] [--by agent|phase|model|item|day|session]
-                       [--since D] [--until D] [--cost] [--json]       show the tokens of an agent, or of all agents
+                       [--since D] [--until D] [--cost] [--list] [--json]
+                                                       show the tokens of an agent, or of all agents
 `
 	agentAccountUsageLine = `  oversire agent account usage [ACCOUNT] [--item KEY | --epic KEY | --project P] [--by account|agent|model|phase|day]
-                       [--since D] [--until D] [--cost] [--json]       show the tokens of an agent account, or of all
+                       [--since D] [--until D] [--cost] [--list] [--json]
+                                                       show the tokens of an agent account, or of all
 `
-	itemUsageLine = `  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
+	itemUsageLine = `  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--list] [--json]
                                                        show the tokens of an item by phase
 `
-	epicUsageLine = `  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
+	epicUsageLine = `  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--list] [--json]
                                                        show the tokens of an epic and its items
 `
 	usageFlagsHelp = `--since is 30d, 7d, 24h, 2w, today, a date or an RFC 3339 time (default 30d). --until is a date or a time. A date is in your zone.
 A group with no agent shows (no agent), with no account unknown, and with no project Other. --cost adds the list value and the estimated cost (USD). A value with ≈ is not final.
+--list prices each model at the list price of the API, also for an account with no price.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 )
 
@@ -245,8 +248,9 @@ func (c *CLI) usageReport(ctx context.Context, u usageCmd, args []string) error 
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
-	printUsage(c.out, page, f.cost)
-	if f.cost && page.Total.Cost == nil {
+	withCost := f.cost || f.list
+	printUsage(c.out, page, withCost)
+	if withCost && page.Total.Cost == nil {
 		fmt.Fprintln(c.stderr(), "The home daemon does not price usage. Update it: oversire update")
 	}
 	return nil
@@ -258,7 +262,7 @@ func (u usageCmd) bad(err error) error { return &ExitError{2, fmt.Errorf("%w\n%s
 // usageFlags holds the flags and the words of a usage command.
 type usageFlags struct {
 	by, since, until, item, epic, project string
-	asJSON, cost, tree                    bool
+	asJSON, cost, list, tree              bool
 	words                                 []string
 }
 
@@ -272,6 +276,7 @@ func (u usageCmd) flags(args []string) (usageFlags, error) {
 	fs.StringVar(&f.until, "until", "", "the end")
 	fs.BoolVar(&f.asJSON, "json", false, "print the page as JSON")
 	fs.BoolVar(&f.cost, "cost", false, "show the cost")
+	fs.BoolVar(&f.list, "list", false, "show the cost at the list price")
 	if u.scopeFlags {
 		fs.StringVar(&f.item, "item", "", "the item")
 		fs.StringVar(&f.epic, "epic", "", "the epic")
@@ -358,7 +363,10 @@ func (c *CLI) usageQuery(dims []string, scope usageScope, f usageFlags) (url.Val
 	if tz := c.usageZone(); tz != "" {
 		q.Set("tz", tz)
 	}
-	if f.cost {
+	switch {
+	case f.list:
+		q.Set("cost", "list")
+	case f.cost:
 		q.Set("cost", "1")
 	}
 	return q, nil
