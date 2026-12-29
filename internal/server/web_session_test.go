@@ -136,6 +136,7 @@ type webReply struct {
 	code   int
 	body   string
 	cookie *http.Cookie
+	header http.Header
 }
 
 // send makes a call. base is loopHost or tailHost. header holds name and value pairs.
@@ -168,7 +169,7 @@ func (h *home) send(base, method, path, body string, header ...string) webReply 
 	}
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	out := webReply{code: w.Code, body: w.Body.String()}
+	out := webReply{code: w.Code, body: w.Body.String(), header: w.Header()}
 	if c := w.Result().Cookies(); len(c) == 1 {
 		out.cookie = c[0]
 	}

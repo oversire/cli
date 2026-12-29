@@ -27,6 +27,7 @@ export const PAGES = [
     title: 'AI for short jobs',
     answer: 'OverSire uses it for the triage, the cause of a failed run and the summary.',
   },
+  { id: 'mcp', title: 'MCP', answer: 'An AI client uses MCP to read and change your work in OverSire.' },
   {
     id: 'alerts',
     title: 'Alerts',

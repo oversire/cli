@@ -227,7 +227,7 @@
           "type": "string"
         },
         "via": {
-          "description": "hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on this machine), web@<browser> (a paired browser), poll, webhook, daemon.",
+          "description": "hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on this machine), web@<browser> (a paired browser), mcp@<key> (an MCP client with an access key), poll, webhook, daemon.",
           "minLength": 1,
           "type": "string"
         }

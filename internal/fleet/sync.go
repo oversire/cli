@@ -757,7 +757,7 @@ func Discover[T any](ctx context.Context, s *Syncer, peers []Peer, machine func(
 // revoked writes the device.revoked row of d. by is remove or leave.
 func (s *Syncer) revoked(ctx context.Context, d GroupDevice, by string, who event.Actor) {
 	if s.Rows != nil {
-		s.Rows.Add(ctx, deviceRow(d, KindDeviceRevoked, "revoked", "Revoked "+d.Name,
+		s.Rows.Add(ctx, DeviceRow(d, KindDeviceRevoked, "revoked", "Revoked "+d.Name,
 			map[string]string{"by": by}, who, s.store.clock()))
 	}
 }
