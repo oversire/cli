@@ -192,7 +192,8 @@
 .ep-items td.num {
   width: 84px;
 }
-.ep-lines tbody tr {
+/* On the cells: WebKit draws no shadow on a table row. */
+.ep-lines tbody tr > * {
   box-shadow: inset 0 1px var(--line);
 }
 .ep-lines tbody th,
@@ -220,6 +221,10 @@
 .ep-plain thead th {
   color: var(--mute);
   font-weight: 500;
+}
+/* The columns take the width of their values, so two values do not touch. */
+.ep-waits {
+  table-layout: auto;
 }
 .ep-waits th:first-child {
   width: 28%;
@@ -408,8 +413,15 @@
   /* A row of the list takes two lines: the text has the full width. */
   .ep-events,
   .ep-events tbody,
+  .ep-events tbody tr.day,
   .ep-events .day th {
     display: block;
+  }
+  .ep-events tbody tr {
+    box-shadow: inset 0 1px var(--line);
+  }
+  .ep-events tbody tr > * {
+    box-shadow: none;
   }
   .ep-events tbody tr:not(.day) {
     display: flex;
@@ -442,7 +454,15 @@
   .ep-items td.num {
     width: 64px;
   }
-  .ep-longest td.cut {
+  .ep-waits th,
+  .ep-waits td {
+    padding-right: 6px;
+  }
+  .ep-waits th:first-child {
+    width: auto;
+  }
+  .ep-longest td.cut,
+  .ep-waits td {
     white-space: normal;
   }
 }

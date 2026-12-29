@@ -157,6 +157,18 @@ function Lanes({ list, axis }: { list: Lane[]; axis: Scale }) {
                   </text>
                 </g>
               ))}
+              {/* Below the lanes, so that a box hides no mark. The arrows reach the gaps last. */}
+              {axis.gaps.map((g, i) => (
+                <rect
+                  key={g.x}
+                  class="gap"
+                  x={(g.x + g.w / 2) * width - 3}
+                  y={20}
+                  width={6}
+                  height={height - 20}
+                  {...marks.mark(values.length - axis.gaps.length + i, `Cut: ${duration(g.ms)} with no work`)}
+                />
+              ))}
               {drawn.map(({ lane, placed }, row) => {
                 const y = TOP + row * ROW + ROW / 2
                 return (
@@ -186,17 +198,6 @@ function Lanes({ list, axis }: { list: Lane[]; axis: Scale }) {
                   </g>
                 )
               })}
-              {axis.gaps.map((g) => (
-                <rect
-                  key={g.x}
-                  class="gap"
-                  x={(g.x + g.w / 2) * width - 3}
-                  y={20}
-                  width={6}
-                  height={height - 20}
-                  {...marks.mark(next++, `Cut: ${duration(g.ms)} with no work`)}
-                />
-              ))}
             </svg>
           )}
         </div>
