@@ -385,6 +385,12 @@ func TestMergedListNeedsParam(t *testing.T) {
 	if code != 200 || len(page.Reviews) != 1 || page.Reviews[0].MergedAt == nil || len(page.Reviews[0].Landed) != 1 || page.Reviews[0].State != review.ReviewMerged {
 		t.Fatal(code, body)
 	}
+	for keys, want := range map[string]int{"app-1,APP-9": 1, "APP-9": 0} {
+		_, body = send(t, "GET", loop+"/v1/reviews?merged=1&keys="+keys, "")
+		if got := decodeAs[review.ReviewsPage](t, body).Reviews; len(got) != want || got == nil {
+			t.Errorf("keys=%s: %s", keys, body)
+		}
+	}
 }
 
 func TestRoutesFold(t *testing.T) {

@@ -88,7 +88,26 @@ func (rt *ReviewRoutes) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := rt.listHere(r.Context(), reviewKind(r), review.FoldOf(q), q.Get("merged") == "1")
+	page.Reviews = withKeys(page.Reviews, q.Get("keys"))
 	replyReview(w, http.StatusOK, page, err)
+}
+
+// withKeys keeps the reviews of the query keys=K1,K2. No keys gives all.
+func withKeys(list []review.ReviewSummary, keys string) []review.ReviewSummary {
+	if keys == "" {
+		return list
+	}
+	want := map[string]bool{}
+	for key := range strings.SplitSeq(keys, ",") {
+		want[strings.ToUpper(key)] = true
+	}
+	out := []review.ReviewSummary{}
+	for _, row := range list {
+		if want[strings.ToUpper(row.Key)] {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // listHere lists the reviews of this machine, and with merged also the merged code reviews.

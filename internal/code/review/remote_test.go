@@ -154,7 +154,8 @@ func TestListAllAsksWithFold(t *testing.T) {
 	var query string
 	mini := member(t, "mini", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		query = req.URL.RawQuery
-		server.WriteJSON(w, http.StatusOK, review.ReviewsPage{Reviews: []review.ReviewSummary{},
+		// An old member ignores keys, so it gives each row.
+		server.WriteJSON(w, http.StatusOK, review.ReviewsPage{Reviews: []review.ReviewSummary{{Key: "APP-1"}, {Key: "APP-2"}},
 			NotPushed: []work.NotPushed{{Root: "/r", Repo: "app", Base: "main", Ahead: 1}}})
 	}))
 	off := false
@@ -163,6 +164,10 @@ func TestListAllAsksWithFold(t *testing.T) {
 	loop, _ := serveDeps(t, review.NewRig(t).Engine, server.ReviewDeps{Machines: myMachines(t, "mbp", mini), Settings: func() settings.Settings { return set }})
 	code, body := send(t, "GET", loop+"/v1/reviews?all=1&merged=1", "")
 	if page := decodeAs[review.ReviewsPage](t, body); code != 200 || len(page.NotPushed) != 1 || page.NotPushed[0].Machine != "mini" || query != "fold=1&merged=1&nofold=SLING" {
+		t.Fatal(code, query, body)
+	}
+	code, body = send(t, "GET", loop+"/v1/reviews?all=1&merged=1&keys=app-2", "")
+	if page := decodeAs[review.ReviewsPage](t, body); code != 200 || len(page.Reviews) != 1 || page.Reviews[0].Key != "APP-2" || query != "fold=1&keys=app-2&merged=1&nofold=SLING" {
 		t.Fatal(code, query, body)
 	}
 }
