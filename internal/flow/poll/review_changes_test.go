@@ -270,6 +270,13 @@ func TestChanges(t *testing.T) {
 			p.t.Fatal(err)
 		}
 	}
+	merged := func(p *pulls) {
+		list, _ := p.host.Changes(p.t.Context(), vendors.RepoRef{}, code.ChangeFilter{})
+		list[0].State, list[0].UpdatedAt = "MERGED", time.Now().Format(time.RFC3339)
+		if err := p.docs.PutChanges(p.t.Context(), "fake/app", nil, list[:1]); err != nil {
+			p.t.Fatal(err)
+		}
+	}
 	unloaded := func(p *pulls) {
 		if err := p.docs.PutChanges(p.t.Context(), "fake/app", nil, nil); err != nil {
 			p.t.Fatal(err)
@@ -287,6 +294,10 @@ func TestChanges(t *testing.T) {
 		{name: "list", id: "pr.list", args: `{"mine":true,"state":"open"}`, status: callOK, summary: "1 PR.",
 			data: `"head":"FAKE-1","base":"main","draft":false,"author":"me","mine":true,"updatedAt":"2026-10-01T10:00:01Z","headSha":"abc1234","item":"FAKE-1","additions":3,"deletions":1}`},
 		{name: "list of the others", id: "pr.list", args: `{"mine":false}`, status: callOK, summary: "0 PRs.", data: `{"prs":[],"total":0}`},
+		{name: "list the merged ones", id: "pr.list", args: `{"state":"merged"}`, before: merged, status: callOK, summary: "1 PR.",
+			data: `"state":"MERGED"`},
+		{name: "a merged one is no review request", id: "pr.list", args: `{"mine":false}`, before: merged, status: callOK, summary: "0 PRs."},
+		{name: "get a merged one", id: "pr.get", args: pr1, before: merged, status: callOK, summary: "fake/app#1 Add the fake (merged)."},
 		{name: "get", id: "pr.get", args: pr1, status: callOK, summary: "fake/app#1 Add the fake (open).",
 			data: `"runs":[{"id":"3","workflow":"test"},{"id":"1","workflow":"lint"}]`},
 		{name: "get a pull request that is not loaded", id: "pr.get", args: `{"repo":"fake/app","number":9}`, status: callNo,

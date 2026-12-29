@@ -53,8 +53,9 @@ type actionRunner interface {
 // pullDocs gives the loaded pull requests (poll.Book).
 type pullDocs interface {
 	CodeUser() string
-	TrackedRepos(s settings.Settings) []string // by name, with no case
-	Changes(repo string) ([]code.ChangeRequest, bool)
+	TrackedRepos(s settings.Settings) []string        // by name, with no case
+	Changes(repo string) ([]code.ChangeRequest, bool) // the open ones
+	EndedChanges(repo string) []code.ChangeRequest    // merged or closed lately
 }
 
 // repoChanges are the loaded pull requests of one tracked repo.
@@ -73,6 +74,15 @@ func loadedChanges(b *work.Board, d pullDocs, repo string) (user string, out []r
 		}
 	}
 	return d.CodeUser(), out
+}
+
+// known gives the pull requests of loadedChanges, and after them those that merged or closed lately.
+func (c *Changes) known(repo string) (user string, out []repoChanges) {
+	user, out = loadedChanges(c.o.Board, c.o.Docs, repo)
+	for n := range out {
+		out[n].List = append(out[n].List, c.o.Docs.EndedChanges(out[n].Repo)...)
+	}
+	return user, out
 }
 
 // openAsk is the input of review.openPR.
@@ -197,10 +207,12 @@ func (c *Changes) list(_ context.Context, call app.Call) (app.Answer, error) {
 		pr   code.ChangeRequest
 	}
 	var all []found
-	user, repos := loadedChanges(c.o.Board, c.o.Docs, a.Repo)
+	user, repos := c.known(a.Repo)
 	for _, r := range repos {
 		for _, p := range r.List {
-			if (a.Mine == nil || mine(user, p) == *a.Mine) && (a.State == "" || strings.EqualFold(p.State, a.State)) {
+			// A review request is open.
+			asked := a.Mine != nil && !*a.Mine && a.State == "" && !strings.EqualFold(p.State, "open")
+			if (a.Mine == nil || mine(user, p) == *a.Mine) && (a.State == "" || strings.EqualFold(p.State, a.State)) && !asked {
 				all = append(all, found{r.Repo, p})
 			}
 		}
@@ -226,7 +238,7 @@ func (c *Changes) loaded(repo string, number int) (user, name string, p code.Cha
 	if repo == "" {
 		return "", "", p, false
 	}
-	user, repos := loadedChanges(c.o.Board, c.o.Docs, repo)
+	user, repos := c.known(repo)
 	for _, r := range repos {
 		if i := slices.IndexFunc(r.List, func(p code.ChangeRequest) bool { return p.Number == number }); i >= 0 {
 			return user, r.Repo, r.List[i], true

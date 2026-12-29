@@ -228,6 +228,12 @@ func (b *Book) Changes(repo string) ([]code.ChangeRequest, bool) {
 	return slices.Clone(d.PRs), ok
 }
 
+// EndedChanges gives the pull requests of repo that merged or closed lately: see PRs.Ended.
+func (b *Book) EndedChanges(repo string) []code.ChangeRequest {
+	d, _ := keepDoc[PRs](b, ci.PRsKind, repo)
+	return slices.Clone(d.Ended)
+}
+
 // doc is one change of a write. A nil body drops the doc.
 type doc struct {
 	kind, id string
