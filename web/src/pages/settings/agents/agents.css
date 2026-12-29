@@ -78,6 +78,37 @@
   grid-column: 2 / -1;
 }
 
+/* The accounts: each button has the same width, so each bar ends at the same place. */
+.rows.accts > .row.ag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px;
+  column-gap: 12px;
+  align-items: start;
+}
+.accts .row .act {
+  justify-content: flex-end;
+}
+.accts .ag-limit {
+  grid-template-columns: 90px minmax(60px, 1fr) minmax(64px, auto);
+  font-variant-numeric: tabular-nums;
+}
+.accts .ag-limit > .f {
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+.accts .ag-limit > .when {
+  justify-content: flex-start;
+}
+@media (max-width: 760px) {
+  .rows.accts > .row.ag-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .accts .row .act {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
+
 .ag-pre {
   margin: 0;
   font: 12px / 1.5 var(--mono);

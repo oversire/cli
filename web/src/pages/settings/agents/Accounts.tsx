@@ -50,7 +50,7 @@ export function Accounts() {
           }
         >
           {(d) => (
-            <List label="Accounts">
+            <List label="Accounts" cols="accts">
               {(d.defined ?? []).map((a) => (
                 <Item
                   key={a.def.id}
@@ -138,7 +138,7 @@ function Limits({ page, onSaveAs }: LimitsProps) {
         empty={(d) => (d.accounts.length ? undefined : 'No machine gave the limits of an account yet.')}
       >
         {(d) => (
-          <List label="Limits of the accounts">
+          <List label="Limits of the accounts" cols="accts">
             {d.accounts.map((a) => (
               <li key={a.id} class="row tall ag-row">
                 <div class="two">
@@ -184,6 +184,8 @@ type WindowProps = {
 
 function Window({ account, window: w, acked, onAck }: WindowProps) {
   const level = LEVELS[w.level]
+  const resets = w.resetsAt ? `resets ${dateTime(String(w.resetsAt))}` : ''
+  const when = [level?.word, resets].filter(Boolean).join(', ')
   const name = [WINDOWS[w.key], w.scope].filter(Boolean).join(' ')
   const used = `${Math.round(w.usedPercent)}% used`
   const target = { account, window: windowRef(w) }
@@ -197,10 +199,9 @@ function Window({ account, window: w, acked, onAck }: WindowProps) {
       <span class="f">
         {level && <StatusGlyph state={level.state} />}
         {used}
-        {level ? `, ${level.word}` : ''}
       </span>
       <span class="when f ag-wrap m">
-        {w.resetsAt ? `Resets ${dateTime(String(w.resetsAt))}` : ''}
+        {when.charAt(0).toUpperCase() + when.slice(1)}
         {level && (
           <Button
             small

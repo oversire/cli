@@ -85,13 +85,24 @@ export function Browsers() {
     >
       <Loaded of={devices} empty={(page) => (page.devices.length ? undefined : 'No browser is paired.')}>
         {(page) => (
-          <Lines label="Browsers">
+          <Lines label="Browsers" cols="dev">
             {page.devices.map((d) => (
               <Line
                 key={d.deviceId}
                 title={d.name}
                 tags={d.deviceId === s?.deviceId && <Tag>this browser</Tag>}
-                sub={`${d.active ? 'Open now' : d.lastSeen ? `Seen ${ago(d.lastSeen, Date.now())}` : 'Never seen'} · paired ${new Date(d.pairedAt).toLocaleDateString()}`}
+                sub={`Paired ${new Date(d.pairedAt).toLocaleDateString()}`}
+                cells={[
+                  '',
+                  '',
+                  <span class="fact">
+                    {d.active
+                      ? 'Open now'
+                      : d.lastSeen
+                        ? `seen ${ago(d.lastSeen, Date.now())}`
+                        : 'never seen'}
+                  </span>,
+                ]}
               >
                 <Select
                   aria-label={`Access of ${d.name}`}

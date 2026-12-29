@@ -158,30 +158,29 @@ export function Needs({ needs, asked }: { needs: NeedsList; asked: ReadonlySet<s
       {rows.length === 0 ? (
         <p class="empty">Nothing else waits for you.</p>
       ) : (
-        <div class="home-list">
-          <Rows label="Needs you">
-            {rows.map((r) => (
-              <Row
-                key={`${r.kind}|${r.key}`}
-                id={r.id}
-                to={pageOf(r)}
-                title={r.title || r.reason}
-                state={STATES[r.kind] ?? 'you'}
-                k={r.key}
-                sub={[r.title && r.reason, r.detail, age(r.at, now)].filter(Boolean).join(' · ')}
-                actions={
-                  <>
-                    {r.acts.map((a) => (
-                      <Act key={a.label} row={r} act={a} />
-                    ))}
-                    <More row={r} />
-                  </>
-                }
-                showActions
-              />
-            ))}
-          </Rows>
-        </div>
+        <Rows label="Needs you" cols="ask">
+          {rows.map((r) => (
+            <Row
+              key={`${r.kind}|${r.key}`}
+              id={r.id}
+              to={pageOf(r)}
+              title={r.title || r.reason}
+              state={STATES[r.kind] ?? 'you'}
+              ticket={r.key}
+              sub={[r.title && r.reason, r.detail].filter(Boolean).join(' · ')}
+              cells={[<span class="age fact">{age(r.at, now)}</span>]}
+              actions={
+                <>
+                  {r.acts.map((a) => (
+                    <Act key={a.label} row={r} act={a} />
+                  ))}
+                  <More row={r} />
+                </>
+              }
+              showActions
+            />
+          ))}
+        </Rows>
       )}
     </Section>
   )

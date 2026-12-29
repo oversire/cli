@@ -89,6 +89,8 @@ export function Worktrees({ query }: RouteProps) {
         const all = trees(data.list, data.lines)
         const rows = linked ? all.filter((t) => t.key) : all
         const bulk = canWrite.value ? bulkRemoval(rows, data.lines) : undefined
+        // The link buttons make the button column wide, in each section.
+        const linking = canWrite.value && rows.some((t) => t.state === 'unlinked')
         return (
           <>
             <div class="tools">
@@ -104,7 +106,7 @@ export function Worktrees({ query }: RouteProps) {
                 </Button>
               )}
             </div>
-            <Pane class="start-trees">
+            <Pane class={linking ? 'start-trees linking' : 'start-trees'}>
               {data.list.machines.map(
                 (m) =>
                   (m.offline || m.tooOld) && (
@@ -121,7 +123,7 @@ export function Worktrees({ query }: RouteProps) {
                 if (!group.length) return null
                 return (
                   <Section key={state} title={title} count={group.length}>
-                    <Rows label={title}>
+                    <Rows label={title} cols="tree">
                       {group.map((t) => (
                         <TreeRow
                           key={`${t.machine}:${t.path}`}
@@ -223,11 +225,11 @@ function TreeRow(props: RowProps) {
   const items = menu(props)
   const to = sessionPage(t) || (t.key && `item/${t.key}`)
   const why = t.state === 'unsafe' ? t.lines.filter((l) => !l.safe || !l.removable) : []
-  const meta = [repoName(t), t.branch || 'no branch', t.machine, changes(t)].filter(Boolean).join(' · ')
+  const meta = [repoName(t), t.branch || 'no branch'].filter(Boolean).join(' · ')
   return (
     <li class="row tall">
       <div class="two">
-        <div class="f start-name">
+        <div class="title">
           {to ? (
             <Link to={to} class="lk" data-fid={id}>
               {t.name}
@@ -237,13 +239,17 @@ function TreeRow(props: RowProps) {
               {t.name}
             </button>
           )}
-          {t.key && <Tag>{t.key}</Tag>}
-          {t.session && <Tag>{resume ? 'Limited' : 'Live'}</Tag>}
         </div>
         <div class="s m">{meta}</div>
         {why.length > 0 && <div class="s m">{why.map((l) => l.detail).join(' ')}</div>}
         {t.state === 'unlinked' && t.guess && <div class="s m">{guessText(t)}</div>}
       </div>
+      <span class="k">{t.key}</span>
+      <span class="cell s m">{t.session && <Tag>{resume ? 'Limited' : 'Live'}</Tag>}</span>
+      <span class="cell s m">{changes(t)}</span>
+      <span class="cell s m">
+        <span class="fact">{t.machine}</span>
+      </span>
       <span class="act">
         {canWrite.value && t.state === 'unlinked' && <LinkButtons tree={t} ask={ask} reload={reload} />}
         <Menu trigger={<IconButton small icon="more" label={`Actions of ${t.name}`} />} items={items} />

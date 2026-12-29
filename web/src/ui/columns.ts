@@ -1,5 +1,23 @@
 // The columns of an aligned list. parts.css has the widths of each set.
-export type Cols = 'item' | 'member' | 'epic' | 'epic2' | 'lane' | 'next' | 'review' | 'change'
+export type Cols =
+  | 'item'
+  | 'member'
+  | 'epic'
+  | 'epic2'
+  | 'lane'
+  | 'next'
+  | 'review'
+  | 'change'
+  | 'ask'
+  | 'act'
+  | 'pull'
+  | 'session'
+  | 'tree'
+  | 'short'
+  | 'mach'
+  | 'dev'
+  | 'rt'
+  | 'proj'
 
 // The width of the key column, in letters: the longest key of the page. A long name of a group does not make
 // the column wider than 14.

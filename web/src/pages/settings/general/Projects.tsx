@@ -248,7 +248,13 @@ function Tracked() {
             }
           >
             {(d) => (
-              <List label="Tracked projects">
+              <List label="Tracked projects" cols="proj">
+                <li class="row hdr" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span class="k">Key</span>
+                  <span class="head s m">Artifacts go to</span>
+                </li>
                 {d.workspaces.flatMap((w) =>
                   (w.projects ?? [])
                     .filter((p) => p.tracked)
@@ -260,18 +266,20 @@ function Tracked() {
                       return (
                         <Item
                           key={`${w.id}/${p.key}`}
+                          lead={
+                            <ProjectMark
+                              name={p.name}
+                              hue={look?.color ?? 'var(--sky)'}
+                              image={look?.image}
+                            />
+                          }
                           title={
                             <>
-                              <ProjectMark
-                                name={p.name}
-                                hue={look?.color ?? 'var(--sky)'}
-                                image={look?.image}
-                              />
                               <b>{p.name}</b>
-                              <span class="k">{p.key}</span>
                               {entry.muted && <Tag>Muted</Tag>}
                             </>
                           }
+                          k={p.key}
                           sub={detail(shown, nameOf(w), entry)}
                         >
                           <Link
@@ -281,16 +289,13 @@ function Tracked() {
                           >
                             Settings
                           </Link>
-                          <span class="f">
-                            <span>Artifacts go to</span>
-                            <Select
-                              aria-label={`Artifacts go to, ${p.name}`}
-                              disabled={!canWrite.value}
-                              value={target}
-                              options={options(targets, target)}
-                              onChange={(e) => void moveTo(key, e.currentTarget.value)}
-                            />
-                          </span>
+                          <Select
+                            aria-label={`Artifacts go to, ${p.name}`}
+                            disabled={!canWrite.value}
+                            value={target}
+                            options={options(targets, target)}
+                            onChange={(e) => void moveTo(key, e.currentTarget.value)}
+                          />
                         </Item>
                       )
                     }),

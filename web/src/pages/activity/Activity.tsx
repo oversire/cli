@@ -81,39 +81,46 @@ function EventRow({ line }: { line: Line }) {
   const domain = domainOf(e.kind)
   const { to, url } = target(e)
   const text = line.count > 1 ? `${line.count} changes. ${e.summary}` : e.summary || e.kind
+  const kind = line.count > 1 ? 'item changes' : e.kind.replace(/[._]/g, ' ')
+  const word = kind.charAt(0).toUpperCase() + kind.slice(1)
   return (
-    <li class="row act-row">
-      <span class="tag">
-        <Icon name={domain.icon} />
-        {line.count > 1 ? 'item changes' : e.kind.replace(/[._]/g, ' ')}
+    <li class="row">
+      <span class="cell s m">
+        <time class="fact" dateTime={e.at}>
+          {time.format(new Date(e.at))}
+        </time>
       </span>
-      {to ? (
-        <Link to={to} class="lk" data-fid={line.id}>
-          {text}
-        </Link>
-      ) : url ? (
-        <a class="lk" href={url} target="_blank" rel="noopener" data-fid={line.id}>
-          {text}
-        </a>
-      ) : (
-        <span>{text}</span>
-      )}
-      {e.item && <span class="k">{e.item}</span>}
-      <span class="grow" />
-      <span class="s m">{e.actor}</span>
-      <time class="s m" dateTime={e.at}>
-        {time.format(new Date(e.at))}
-      </time>
-      {(to || url) && (
-        <span class="act h">
+      <span class="lead kind s m" title={word}>
+        <Icon name={domain.icon} />
+        <span>{word}</span>
+      </span>
+      <div class="two">
+        <div class="title">
+          {to ? (
+            <Link to={to} class="lk" data-fid={line.id} title={text}>
+              {text}
+            </Link>
+          ) : url ? (
+            <a class="lk" href={url} target="_blank" rel="noopener" data-fid={line.id} title={text}>
+              {text}
+            </a>
+          ) : (
+            <span class="lk">{text}</span>
+          )}
+        </div>
+      </div>
+      <span class="k">{e.item}</span>
+      <span class="cell s m">{e.actor}</span>
+      <span class="act h">
+        {(to || url) && (
           <IconButton
             small
             icon="link"
             label={`Copy the link of: ${text}`}
             onClick={() => void copyLink(url ?? to ?? '')}
           />
-        </span>
-      )}
+        )}
+      </span>
     </li>
   )
 }
@@ -125,7 +132,7 @@ function Days({ feed, older }: { feed: Feed; older(): void }) {
     <div class="act-list">
       {days(feed.events).map((d) => (
         <Section key={d.day} title={dayTitle(d.day, now)}>
-          <Rows label={dayTitle(d.day, now)}>
+          <Rows label={dayTitle(d.day, now)} cols="act">
             {d.lines.map((l) => (
               <EventRow key={l.id} line={l} />
             ))}

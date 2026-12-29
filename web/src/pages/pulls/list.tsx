@@ -59,8 +59,8 @@ function Entry({ pr, runs }: { pr: PullRow; runs: CIRunView[] | undefined }) {
       id={`${pr.repo}#${pr.number}`}
       to={pullPath(pr)}
       title={pr.title}
-      {...(checks ? { state: checks.state ?? 'idle' } : {})}
-      {...(pr.item ? { k: pr.item } : {})}
+      {...(checks ? { state: checks.state ?? 'idle' } : { lead: null })}
+      ticket={pr.item ?? ''}
       sub={facts.filter(Boolean).join(' · ')}
       actions={<Actions pr={pr} runs={runs} />}
       showActions
@@ -114,7 +114,7 @@ export function ListPage({ query }: RouteProps) {
               {groups.length === 0 && <p class="empty">No {state} pull request.</p>}
               {groups.map((g) => (
                 <Section key={g.title} title={g.title} count={g.rows.length}>
-                  <Rows label={g.title}>
+                  <Rows label={g.title} cols="pull">
                     {g.rows.map((pr) => (
                       <Entry key={`${pr.repo}#${pr.number}`} pr={pr} runs={runs} />
                     ))}

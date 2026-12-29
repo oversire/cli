@@ -135,13 +135,14 @@ export function Summary({ params }: RouteProps) {
               const next = q.lanes.flatMap((l) => l.entries).slice(0, 5)
               if (!next.length) return <p class="empty">The queue is empty.</p>
               return (
-                <Rows label="Next in the queue">
+                <Rows label="Next in the queue" cols="short">
                   {next.map((e, i) => (
                     <Row
                       key={e.key}
                       id={e.key}
                       to={`item/${e.key}`}
-                      title={`${i + 1}. ${e.title}`}
+                      title={e.title}
+                      lead={<span class="s m">{i + 1}</span>}
                       k={e.key}
                     />
                   ))}

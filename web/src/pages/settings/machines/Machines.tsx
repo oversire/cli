@@ -17,7 +17,6 @@ import { Section } from '../../../ui/Section'
 import { Select } from '../../../ui/Select'
 import { Slots } from '../../../ui/Slots'
 import { Status } from '../../../ui/Status'
-import { Tag } from '../../../ui/Tag'
 import { TextInput } from '../../../ui/TextInput'
 import { toast } from '../../../ui/toast'
 import { HomeOnly } from '../frame/HomeOnly'
@@ -130,7 +129,7 @@ export function MachineList() {
                 </HomeOnly>
               }
             >
-              <Lines label="My machines">
+              <Lines label="My machines" cols="mach">
                 {rows.map((r) => (
                   <Machine key={r.name} row={r} group={g.name} />
                 ))}
@@ -157,32 +156,32 @@ function Machine({ row, group }: { row: MachineRow; group: string }) {
   const mute = notices.book.data.value
     ? () => void notices.set({ mutedMachines: muted ? others : [...others, row.name] })
     : undefined
+  const roles = [
+    row.here && 'this machine',
+    row.home && 'home',
+    (chosen ? chosen === row.name : row.home) && 'runs the sessions',
+    muted && 'muted',
+  ]
+    .filter(Boolean)
+    .join(', ')
   return (
     <Line
       title={row.name}
-      tags={
-        <>
-          {row.here && <Tag>this machine</Tag>}
-          {row.home && <Tag>HOME</Tag>}
-          {(chosen ? chosen === row.name : row.home) && <Tag>SESSIONS</Tag>}
-          {muted && <Tag>MUTED</Tag>}
-        </>
-      }
-      sub={
-        <span class="f wrap">
+      sub={roles && roles.charAt(0).toUpperCase() + roles.slice(1)}
+      cells={[
+        <span class="fact">
           <Status state={row.online ? 'pass' : 'stop'}>{onlineText(row, Date.now())}</Status>
-          <span class="n">{row.host}</span>
-          {row.version && <span class="n">{row.version}</span>}
-        </span>
-      }
+        </span>,
+        row.version,
+        row.slots && (
+          <Slots
+            used={row.slots.used}
+            total={row.slots.total}
+            label={`${row.slots.used} of ${row.slots.total} test slots in use`}
+          />
+        ),
+      ]}
     >
-      {row.slots && (
-        <Slots
-          used={row.slots.used}
-          total={row.slots.total}
-          label={`${row.slots.used} of ${row.slots.total} test slots in use`}
-        />
-      )}
       {session.value?.access === 'full' && (
         <>
           {row.behind && row.online && !row.here && (
@@ -409,13 +408,16 @@ export function Devices() {
   }
   return (
     <Section title="Apps and command lines" count={devices.length}>
-      <Lines label="Apps and command lines">
+      <Lines label="Apps and command lines" cols="dev">
         {devices.map((d) => (
           <Line
             key={d.deviceId}
             title={d.name}
-            tags={<Tag>{d.kind === 'cli' ? 'CLI' : 'APP'}</Tag>}
-            sub={`${d.machine} · ${d.lastSeen ? `seen ${ago(d.lastSeen, Date.now())}` : 'never seen'}`}
+            cells={[
+              d.kind === 'cli' ? 'CLI' : 'App',
+              d.machine,
+              <span class="fact">{d.lastSeen ? `seen ${ago(d.lastSeen, Date.now())}` : 'never seen'}</span>,
+            ]}
           >
             <HomeOnly>
               <Button

@@ -1263,10 +1263,133 @@ dialog[open] {
 .c-change > .row > .cell {
   max-width: 320px;
 }
-/* A narrow window gives the title more room: the reviews lose two columns, the epics one. */
+.c-short > .row > .cell {
+  max-width: 240px;
+}
+.rows.c-ask {
+  --c: 16px minmax(0, 1fr) auto 30px minmax(156px, auto);
+}
+.rows.c-act {
+  --c: 40px 172px minmax(0, 1fr) auto minmax(0, 168px) 28px;
+}
+.rows.c-pull {
+  --c: 16px minmax(0, 1fr) auto minmax(150px, auto);
+}
+.rows.c-session {
+  --c: 16px minmax(0, 1fr) auto 92px 30px minmax(92px, auto);
+}
+.rows.c-tree {
+  --c: minmax(0, 1fr) auto 60px 92px 76px var(--b, 28px);
+}
+.rows.c-short {
+  --c: 16px auto minmax(0, 1fr) auto;
+}
+.rows.c-mach {
+  --c: minmax(0, 1fr) 168px 60px 62px minmax(28px, auto);
+}
+.rows.c-dev {
+  --c: minmax(0, 1fr) 34px 60px 112px minmax(212px, auto);
+}
+.rows.c-rt {
+  --c: minmax(0, 1fr) 64px 92px minmax(236px, auto);
+}
+.rows.c-proj {
+  --c: 18px minmax(0, 1fr) auto auto;
+}
+/* A button takes the width of its column. A menu stays at the right edge. */
+.c-ask > .row > .act > .btn {
+  flex: 1;
+  justify-content: center;
+}
+.c-ask .gap {
+  width: 28px;
+}
+.c-ask .two > .s {
+  overflow: visible;
+  white-space: normal;
+}
+.c-ask .opts {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.c-act .kind {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.c-act .kind .i {
+  flex: none;
+}
+.rows.cols > .hdr {
+  min-height: 24px;
+  background: none;
+}
+.c-dev .sel {
+  width: 140px;
+}
+.rows.c-proj .k {
+  width: auto;
+}
+.rows.c-proj .act {
+  align-items: center;
+}
+.c-proj .sel {
+  width: 150px;
+}
+.c-proj .head {
+  width: 150px;
+  margin-left: auto;
+}
+@media (min-width: 761px) {
+  .rows.c-ask .lk {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+/* A narrow window gives the title more room: a list loses a column, or its buttons wrap. */
 @media (min-width: 761px) and (max-width: 1100px) {
   .c-change > .row > .cell {
     max-width: 200px;
+  }
+  .rows.c-act {
+    --c: 40px 130px minmax(0, 1fr) auto 28px;
+  }
+  .c-act > .row > .cell:nth-child(5),
+  .c-mach > .row > .cell:nth-child(4),
+  .c-dev > .row > .cell:nth-child(2),
+  .c-dev > .row > .cell:nth-child(3),
+  .c-rt > .row > .cell:nth-child(2) {
+    display: none;
+  }
+  .rows.c-mach {
+    --c: minmax(0, 1fr) 150px 60px minmax(28px, auto);
+  }
+  .rows.c-dev {
+    --c: minmax(0, 1fr) 112px 140px;
+  }
+  .rows.c-rt {
+    --c: minmax(0, 1fr) 92px 140px;
+  }
+  .rows.c-proj {
+    --c: 18px minmax(0, 1fr) auto 150px;
+  }
+  .rows:is(.c-dev, .c-rt, .c-proj) .act {
+    flex-wrap: wrap;
+  }
+  .rows.c-tree {
+    --c: minmax(0, 1fr) auto 60px var(--b, 28px);
+  }
+  .c-tree > .row > .cell:nth-child(4),
+  .c-tree > .row > .cell:nth-child(5) {
+    display: none;
   }
   .rows.c-review {
     --c: 16px auto minmax(0, 1fr) 104px 32px 30px minmax(70px, auto);
@@ -1288,39 +1411,38 @@ dialog[open] {
 /* A phone shows the glyph, the key above the title, one fact and the needed button. */
 @media (max-width: 760px) {
   .rows.cols {
-    grid-template-columns: 18px minmax(0, 1fr) auto;
+    grid-template-columns: [lead] 18px [main] minmax(0, 1fr) [fact] auto;
   }
-  .rows.c-epic2 {
-    grid-template-columns: minmax(0, 1fr) auto;
+  /* A list with no glyph. */
+  .rows:is(.c-epic2, .c-tree, .c-mach, .c-dev, .c-rt) {
+    grid-template-columns: [lead main] minmax(0, 1fr) [fact] auto;
   }
   .rows.cols > .row {
     row-gap: 2px;
     padding-block: 8px;
   }
   .rows.cols > .row > :is(.g, .lead) {
-    grid-area: 1 / 1 / span 2;
+    grid-area: 1 / lead / span 2;
     align-self: center;
   }
   .rows.cols > .row > .k {
     display: block;
-    grid-area: 1 / 2;
+    grid-area: 1 / main;
     width: auto;
   }
   .rows.cols > .row > .two {
-    grid-area: 1 / 2;
+    grid-area: 1 / main;
   }
-  .rows.c-epic2 > .row > .two {
-    grid-column: 1;
-  }
-  .rows.cols > .row > .k:not(:empty) ~ .two {
-    grid-area: 2 / 2 / auto / -1;
+  .rows.cols > .row > .k:not(:empty) ~ .two,
+  .rows.cols > .row > .two:has(~ .k:not(:empty)) {
+    grid-area: 2 / main / auto / -1;
   }
   .rows.cols > .row > .act {
     grid-column: 1 / -1;
     justify-content: flex-start;
     padding-left: 30px;
   }
-  .rows.c-epic2 > .row > .act {
+  .rows:is(.c-epic2, .c-tree, .c-mach, .c-dev, .c-rt) > .row > .act {
     padding-left: 0;
   }
   .rows.cols .title {
@@ -1331,15 +1453,29 @@ dialog[open] {
     white-space: normal;
   }
   .rows.cols > .row > .cell,
-  .c-item > .row > .act.h,
-  .c-member > .row > .act.h,
-  .rows.cols > .row > .act:empty {
+  .rows:is(.c-item, .c-member, .c-act) > .row > .act.h,
+  .rows.cols > .row > .act:empty,
+  .rows.cols > .hdr,
+  .c-ask .gap {
     display: none;
+  }
+  /* The icon stays. A screen reader still gets the word. */
+  .c-act .kind > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  /* A menu alone stays beside the title. */
+  .rows.cols > .row > .act:has(> .menuwrap:only-child) {
+    grid-area: 2 / fact;
+    justify-content: flex-end;
+    padding-left: 0;
   }
   .rows.cols > .row > .cell:has(> .fact) {
     display: block;
-    grid-row: 1;
-    grid-column: -2 / -1;
+    grid-area: 1 / fact;
+    max-width: 40vw;
     text-align: right;
   }
 }
