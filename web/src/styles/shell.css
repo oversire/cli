@@ -192,21 +192,6 @@
   background: var(--bg);
 }
 
-/* A page that fills the window. */
-.shell.full {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-.shell.full > .side,
-.shell.full > .tabbar {
-  display: none;
-}
-.shell.full > .sheet {
-  margin: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
 /* Search and commands */
 .palette > .dg {
   gap: 0;
@@ -345,4 +330,19 @@
   .palette .mi {
     height: 44px;
   }
+}
+
+/* A page that fills the window. */
+.shell.full {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.shell.full > .side,
+.shell.full > .tabbar {
+  display: none;
+}
+.shell.full > .sheet {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
 }

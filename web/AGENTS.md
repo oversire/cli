@@ -26,7 +26,7 @@ cli/web/
   index.html  package.json  package-lock.json  tsconfig.json  vite.config.ts  biome.json
   src/main.tsx
   src/api/     client.ts  blobs.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
-  src/shell/   registry.ts  areas.ts  router.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
+  src/shell/   registry.ts  areas.ts  router.ts  title.ts  macTab.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
   src/ui/      one file for each part (section 7)                              [1192, 1194]
   src/vendor/  markdown-it, highlight.js, Mermaid: third-party files. Do not edit  [1194]
   src/styles/  tokens.css  base.css  shell.css [1192]   parts.css [1192, then 1194]
@@ -169,7 +169,13 @@ export function href(to: string): string
 export function setQuery(patch: Record<string, string | undefined>): void   // replaces the history entry
 export function back(): void
 export const current: ReadonlySignal<{ path: string; query: URLSearchParams }>
+export function startRouter(view: () => ViewState, newTab?: (to: string) => boolean): () => void  // true: the page opens elsewhere
+export function samePage(routes: { path: string }[], a: string, b: string): boolean  // same first segment and required parameters
 ```
+
+`src/shell/title.ts`: `document.title` is `pageTitle(name, view) · OverSire`, for example "DCE: Map". `PageHead` sets the name (`name`, else `title`), and `NavTabs` sets the view: the label of each tab but the first. Thus each tab of the Mac window and each line of its Back list is different.
+
+`src/shell/macTab.ts`: in the window of OverSire.app, it sends the view and the mark of the page to the tab, and it opens a new tab for a link of a pinned tab. In a browser it does nothing. `main.tsx` keeps `theme-color` equal to the ground color: the title bar takes it.
 
 Put each tab, filter and selected row in the path or the query.
 
@@ -216,7 +222,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Status` | `state: StatusKind`, children = the word |
 | `StatusGlyph` | `state`, `label` (needed when no word is near) |
 | `Kbd` | children |
-| `PageHead` | `title`, `mark?` (below the title), `answer?`, `actions?`, `crumb?: {to, label}[]` |
+| `PageHead` | `title`, `name?` (of the tab, else `title`), `mark?` (below the title), `answer?`, `actions?`, `crumb?: {to, label}[]` |
 | `Loaded` | `of: Resource<T>`, `empty?: (data) => string \| undefined`, `children: (data) => VNode` |
 | `Dialog` | `title`, `onClose()`, `width?`, children. Native `<dialog>`, focus goes back to the opener |
 | `ask(o)` | `{title, body, yes, risk?}` gives `Promise<boolean>` |

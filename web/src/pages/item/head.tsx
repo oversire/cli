@@ -281,6 +281,7 @@ export function Head({ itemKey, item, changed }: { itemKey: string; item?: ItemV
     <>
       <PageHead
         title={item?.title ?? itemKey}
+        name={item ? `${itemKey} ${item.title}` : itemKey}
         mark={item && <FieldMark unsent={item.unsent} field="title" />}
         crumb={crumbOf(itemKey, item?.project ?? itemKey.replace(/-\d+$/, ''))}
         answer={item && <Place item={item} changed={changed} />}
