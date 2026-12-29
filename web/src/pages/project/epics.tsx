@@ -1,4 +1,5 @@
 // The tab "Epics" of a project. The text and the done switch are in the URL.
+import { hasWords } from '../../shell/keys'
 import type { RouteProps } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
 import { Loaded } from '../../ui/Loaded'
@@ -38,7 +39,7 @@ export function ProjectEpics({ params, query }: RouteProps) {
             <EpicRows
               project={project}
               epics={shownEpics(list, { project, mine: false, done }).filter((e) =>
-                e.title.toLowerCase().includes(text.trim().toLowerCase()),
+                hasWords(text, e.shortId, e.title),
               )}
               changed={() => void epics.reload()}
             />

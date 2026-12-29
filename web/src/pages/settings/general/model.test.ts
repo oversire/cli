@@ -83,6 +83,7 @@ describe('the repository list', () => {
     ['tracked', '', ['acme/api'], ['acme', 'me']],
     ['problems', '', ['acme/api'], ['acme', 'me']],
     ['all', 'WEB', ['acme/web'], ['acme']],
+    ['all', 'web acme', ['acme/web'], ['acme']],
   ] as const)('filter %s with "%s"', (filter, text, repos, logins) => {
     const groups = ownerGroups(owners, hooks, ['Acme'], filter, text)
     expect(groups.map((g) => g.login)).toEqual(logins)

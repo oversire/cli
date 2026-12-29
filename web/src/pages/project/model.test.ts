@@ -41,6 +41,8 @@ describe('listRows', () => {
   it.each([
     ['the key', 'a-2', ['A-2']],
     ['the title', 'first', ['A-1']],
+    ['the words in any order', 'first the', ['A-1']],
+    ['a done item', 'a-3', ['A-3']],
     ['nothing', 'zzz', []],
   ])('filters by a text that matches %s', (_, text, keys) => {
     expect(listRows(rows, ['sub'], { ...facts, text }).map((r) => r.key)).toEqual(keys)

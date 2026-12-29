@@ -7,7 +7,8 @@ import { type PaletteRow, PaletteSearch, type PaletteView } from './paletteModel
 import { type Command, type NavEntry, pageCommands, registry } from './registry'
 import { navigate } from './router'
 
-export const paletteOpen = signal(false)
+// A text opens the palette with this text in the field.
+export const paletteOpen = signal<boolean | string>(false)
 
 function fromCommand(group: string, c: Command): PaletteRow {
   return { id: `cmd:${c.id}`, title: c.title, group, icon: c.icon, keys: c.keys, run: () => c.run() }
@@ -29,11 +30,13 @@ function ownRows(): PaletteRow[][] {
   ]
 }
 
-function useSearch(): PaletteSearch {
+function useSearch(first: string): PaletteSearch {
   const [, setAnswers] = useState(0)
-  const [search] = useState(
-    () => new PaletteSearch(registry().sources, navigate, () => setAnswers((n) => n + 1)),
-  )
+  const [search] = useState(() => {
+    const made = new PaletteSearch(registry().sources, navigate, () => setAnswers((n) => n + 1))
+    made.ask(first)
+    return made
+  })
   useEffect(() => () => search.stop(), [search])
   return search
 }
@@ -48,12 +51,12 @@ function said(query: string, { rows, busy, failed }: PaletteView): string {
 
 const failure = (group: string) => `The search of the ${group.toLowerCase()} failed.`
 
-function Search() {
-  const [query, setQuery] = useState('')
+function Search({ first }: { first: string }) {
+  const [query, setQuery] = useState(first)
   const [chosen, setChosen] = useState<string>() // the row that the user moved to, else the first
   const enter = useRef(false) // Enter came before the answer
   const list = useRef<HTMLDivElement>(null)
-  const search = useSearch()
+  const search = useSearch(first)
   const view = search.view(ownRows())
   const { rows, busy, moving, failed } = view
   const at = Math.max(
@@ -151,5 +154,6 @@ function Search() {
 }
 
 export function Palette() {
-  return paletteOpen.value ? <Search /> : null
+  const open = paletteOpen.value
+  return open === false ? null : <Search first={open === true ? '' : open} />
 }

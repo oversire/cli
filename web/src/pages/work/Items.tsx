@@ -9,6 +9,7 @@ import { Switch } from '../../ui/Switch'
 import { TextInput } from '../../ui/TextInput'
 import { ItemRow } from '../work-kit/ItemRow'
 import { filterRows, groupWork } from '../work-kit/item'
+import { NoItems } from '../work-kit/NoItems'
 import { useItems, useSessions } from '../work-kit/reads'
 import { useCleanup, useNeeds, usePlans, useQueue } from './data'
 import { marksOf } from './model'
@@ -68,11 +69,17 @@ export function ItemsTab({ query }: RouteProps) {
       <Pane keys={items.data.value?.rows.map((r) => r.key) ?? []}>
         <Loaded of={items}>
           {(data) => {
-            const groups = groupWork(filterRows(data.rows, { text }), { by, marks, now, allDone })
+            // A text also finds the done items.
+            const groups = groupWork(filterRows(data.rows, { text }), {
+              by,
+              marks,
+              now,
+              allDone: allDone || text.trim() !== '',
+            })
             return (
               <div class="work-groups">
                 {data.cut && <p class="note">The list is not complete. The daemon cut it.</p>}
-                {groups.length === 0 && <p class="empty">No items.</p>}
+                {groups.length === 0 && <NoItems text={text} />}
                 {groups.map((g) => (
                   <Section key={g.id} title={g.title} count={g.rows.length}>
                     <Rows label={g.title} cols="item">

@@ -1,7 +1,9 @@
 // The dialogs of the intake page: merge into an item, and a new intake item.
+
 import { useState } from 'preact/hooks'
 import type { IntakeRow } from '../../api/wire/intake'
 import type { ItemList } from '../../api/wire/work'
+import { hasWords } from '../../shell/keys'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
@@ -23,9 +25,8 @@ export function MergeDialog({ row, like, onPick, onClose }: MergeProps) {
   const items = useLive(openItems(row.project))
   const [text, setText] = useState('')
   const matches = (data: ItemList) => {
-    const q = text.trim().toLowerCase()
     return data.items
-      .filter((i) => i.key !== row.key && `${i.key} ${i.title}`.toLowerCase().includes(q))
+      .filter((i) => i.key !== row.key && hasWords(text, i.key, i.title))
       .sort((a, b) => Number(b.key === like) - Number(a.key === like))
       .slice(0, 20)
   }

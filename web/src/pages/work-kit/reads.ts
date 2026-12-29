@@ -33,6 +33,19 @@ export async function read<T>(id: string, args: object = {}, signal?: AbortSigna
   return r.data as T
 }
 
+export type TicketHit = { key: string; title: string; status?: string; project?: string; intake?: string }
+
+// The tickets and the intake items that have the words. The daemon reads only its own data.
+export const searchTickets = (query: string, signal?: AbortSignal) =>
+  read<{ items: TicketHit[]; slow?: { group: string }[] }>(
+    'search.all',
+    { query, loaded: true, limit: 25 },
+    signal,
+  )
+
+export const ticketPath = (t: TicketHit): string =>
+  (t.intake ? ['intake', t.project ?? '', t.intake] : ['item', t.key]).map(encodeURIComponent).join('/')
+
 export const itemList = (args: object, signal?: AbortSignal) => read<ItemList>('item.list', args, signal)
 export const itemView = (key: string, signal?: AbortSignal) =>
   read<ItemView>('item.get', { key, full: true }, signal)

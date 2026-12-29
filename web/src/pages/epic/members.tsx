@@ -1,8 +1,10 @@
 // The tabs "Steps" and "Items" of an epic.
+
 import { useState } from 'preact/hooks'
 import { useResource } from '../../api/resource'
 import { canWrite } from '../../api/session'
 import type { EpicView, ItemRow } from '../../api/wire/work'
+import { hasWords } from '../../shell/keys'
 import { setQuery } from '../../shell/router'
 import { Button } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
@@ -119,9 +121,7 @@ export const Items = withEpic(function ItemsBody({ view, query, reload }) {
   const items = useItems(view.project)
   const known = new Map(items.data.value?.items.map((i) => [i.key, i]))
   const text = query.get('q') ?? ''
-  const members = view.members.filter((m) =>
-    `${m.key} ${m.title}`.toLowerCase().includes(text.trim().toLowerCase()),
-  )
+  const members = view.members.filter((m) => hasWords(text, m.key, m.title))
   return (
     <>
       <div class="tools">

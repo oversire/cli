@@ -1,5 +1,7 @@
 // The map of a plan: the facts of each key, the drawing and the words. The geometry is that of the approved preview.
+
 import type { PlanExternal, PlanItem, ProjectPlan } from '../../api/wire/plan'
+import { hasWords } from '../../shell/keys'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { isOpen, type Layout, projectOf, slotOf } from './layout'
 
@@ -160,7 +162,7 @@ export class PlanModel {
   }
 
   matches(key: string, text: string): boolean {
-    return `${key} ${this.title(key)}`.toLowerCase().includes(text.trim().toLowerCase())
+    return hasWords(text, key, this.title(key))
   }
 
   // The node for an arrow key. Right goes to a dependent and Left to a blocker, critical first. Up and Down go in

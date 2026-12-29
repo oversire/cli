@@ -8,9 +8,10 @@ import type { Event, EventPage } from '../../api/wire/event'
 import type { ReviewDetail } from '../../api/wire/review'
 import type { RunbookRun } from '../../api/wire/runbook'
 import type { ItemView } from '../../api/wire/work'
+import { navigate } from '../../shell/router'
 import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
-import { catchUp, itemView, needs, projectList, read } from '../work-kit/reads'
+import { catchUp, itemView, needs, projectList, read, searchTickets, ticketPath } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 
 export const itemPath = (key: string, tail = ''): `/v1/${string}` =>
@@ -30,7 +31,13 @@ export const useItem = (key: string) =>
   useResource(
     `item:${key}`,
     async (signal) => {
-      const view = await itemView(key, signal)
+      const view = await itemView(key, signal).catch(async (err: unknown) => {
+        // The key of an item that waits in the intake opens it there.
+        const found = await searchTickets(key, signal).catch(() => undefined)
+        const waits = found?.items.find((t) => t.key === key && t.intake)
+        if (waits && !signal.aborted) navigate(ticketPath(waits), { replace: true })
+        throw err
+      })
       readAt.set(key, Date.now())
       return view
     },

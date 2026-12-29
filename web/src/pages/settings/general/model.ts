@@ -1,7 +1,9 @@
 // The pure rules of the pages General, Projects, Repositories, Vendors, Alerts and Logs.
+
 import type { AlertHistoryRow, AlertRequest } from '../../../api/wire/alerts'
 import type { VendorKind } from '../../../api/wire/app-call'
 import type { LogLine } from '../../../api/wire/logs'
+import { hasWords } from '../../../shell/keys'
 
 // The value at a path with dots, for example "items.comment.any".
 export function read(value: unknown, path: string): unknown {
@@ -62,16 +64,15 @@ export function ownerGroups(
   filter: RepoFilter,
   text: string,
 ): OwnerGroup[] {
-  const q = text.trim().toLowerCase()
   const hookOf = new Map(hooks.map((h) => [h.target.toLowerCase(), h]))
   return owners.flatMap((o) => {
     const rows = (o.repos ?? []).map((r) => ({ ...r, hook: hookOf.get(r.repo.toLowerCase()) }))
     const repos = rows.filter(
       (r) =>
-        r.repo.toLowerCase().includes(q) &&
+        hasWords(text, r.repo) &&
         (filter === 'all' || (filter === 'tracked' ? r.tracked : !!r.hook && !isLive(r.hook))),
     )
-    const keep = repos.length > 0 || (!q && !!o.error)
+    const keep = repos.length > 0 || (!text.trim() && !!o.error)
     if (!keep) return []
     return {
       login: o.id,

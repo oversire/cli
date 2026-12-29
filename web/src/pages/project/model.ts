@@ -27,13 +27,14 @@ export type Facts = {
 // A list in the query of the URL, for example "mine,done".
 export const words = (value: string | null): string[] => (value ? value.split(',') : [])
 
-// The rows of the list. Sub-items and done items show only when the user asks for them.
+// The rows of the list. Sub-items show only when the user asks for them, done items also with a text.
 export function listRows(rows: ItemRow[], show: string[], f: Facts): ItemRow[] {
   const on = new Set(show)
+  const done = on.has('done') || Boolean(f.text?.trim())
   return filterRows(rows, f).filter(
     (r) =>
       (on.has('sub') || !r.parent) &&
-      (on.has('done') || r.group !== 'done') &&
+      (done || r.group !== 'done') &&
       (!on.has('mine') || r.assignees.includes(f.me)) &&
       (!on.has('session') || f.sessions.has(r.key)) &&
       (!on.has('ci') || f.failing.has(r.key)),

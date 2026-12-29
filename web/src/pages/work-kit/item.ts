@@ -1,5 +1,7 @@
 // The sort, the groups and the filters of item rows.
+
 import type { ItemRow } from '../../api/wire/work'
+import { hasWords } from '../../shell/keys'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 // What the daemon knows of the keys, apart from the tracker.
@@ -81,13 +83,10 @@ function projectGroups(rows: ItemRow[], marks: Marks): Group[] {
   }))
 }
 
-// Keeps the rows of a project, and the rows where the key, the title or a label has the text.
+// Keeps the rows of a project, and the rows where the key, the title and the labels have each word.
 export function filterRows(rows: ItemRow[], f: { text?: string; project?: string }): ItemRow[] {
-  const text = f.text?.trim().toLowerCase() ?? ''
   return rows.filter(
-    (r) =>
-      (!f.project || r.project === f.project) &&
-      (!text || [r.key, r.title, ...r.labels].some((s) => s.toLowerCase().includes(text))),
+    (r) => (!f.project || r.project === f.project) && hasWords(f.text ?? '', r.key, r.title, ...r.labels),
   )
 }
 

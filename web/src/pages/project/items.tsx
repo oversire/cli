@@ -1,4 +1,5 @@
 // The tab "Items" of a project. The group, the filters and the closed groups are in the URL.
+
 import type { VNode } from 'preact'
 import { useResource } from '../../api/resource'
 import type { ItemRow as Item } from '../../api/wire/work'
@@ -12,6 +13,7 @@ import { Rows } from '../../ui/Rows'
 import { Segmented } from '../../ui/Segmented'
 import { TextInput } from '../../ui/TextInput'
 import { ItemRow } from '../work-kit/ItemRow'
+import { NoItems } from '../work-kit/NoItems'
 import { people } from '../work-kit/reads'
 import { useEpics, useItems, useMarks, useStates } from './data'
 import { type Group, groups, listRows, SHOW, words } from './model'
@@ -104,7 +106,7 @@ export function Items({ params, query }: RouteProps) {
             <Loaded of={items.open}>
               {() => (
                 <>
-                  {!list.length && <p class="empty">No items.</p>}
+                  {!list.length && <NoItems text={text} />}
                   {list.map((g) => (
                     <GroupSection
                       key={`${by}:${g.id}`}

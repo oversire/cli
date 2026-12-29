@@ -1,4 +1,5 @@
 // The pure logic of the review desk.
+
 import { ApiError, errorText } from '../../api/client'
 import type {
   CodeAnchor,
@@ -22,6 +23,7 @@ import type {
   SubmitReview,
   Verdict,
 } from '../../api/wire/review'
+import { hasWords } from '../../shell/keys'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 export const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
@@ -165,10 +167,7 @@ export const ownerOf = (file: { item?: string }, key: string): string => file.it
 export const fileID = (f: ReviewFile, key: string): string => `${ownerOf(f, key)}:${f.repo}/${f.path}`
 
 export function filterFiles(files: ReviewFile[], search: string, repo: string): ReviewFile[] {
-  const q = search.trim().toLowerCase()
-  return files.filter(
-    (f) => (!repo || f.repo === repo) && (!q || `${f.repo}/${f.path}`.toLowerCase().includes(q)),
-  )
+  return files.filter((f) => (!repo || f.repo === repo) && hasWords(search, `${f.repo}/${f.path}`))
 }
 
 export type FileGroup = { id: string; uncommitted: boolean; files: ReviewFile[] }
