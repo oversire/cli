@@ -326,7 +326,12 @@ func (s *Store) Search(ctx context.Context, words string, projects []string, lim
 	for _, w := range strings.Fields(words) {
 		// A word with no letter and no digit has no token.
 		if strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
-			terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
+			term := `"` + strings.ReplaceAll(w, `"`, `""`) + `"*`
+			// One letter starts a word of most bodies, and the rank of all of them is slow.
+			if utf8.RuneCountInString(w) == 1 {
+				term = "{key title} : " + term
+			}
+			terms = append(terms, term)
 		}
 	}
 	if len(terms) == 0 {

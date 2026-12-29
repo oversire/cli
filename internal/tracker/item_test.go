@@ -399,6 +399,7 @@ func TestSearch(t *testing.T) {
 		"only signs":        {words: `" * % ( :`},
 		"signs and a word":  {words: `"parser" *`, want: []string{"Other"}},
 		"accent":            {words: "párser", want: []string{"Other"}},
+		"one letter":        {words: "f"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			items, err := f.s.Search(f.ctx(), tc.words, tc.projects, cmp.Or(tc.limit, 10))
