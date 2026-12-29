@@ -21,6 +21,10 @@
 .start-bar {
   flex-wrap: wrap;
 }
+/* The state of the check has the height of the button that takes its place, so the rows do not move. */
+.start-check {
+  min-height: 30px;
+}
 .start-trees {
   display: flex;
   flex-direction: column;
@@ -43,6 +47,9 @@
 }
 /* A phone has no width for the link buttons next to the text. They go below it, menu at the right. */
 @media (max-width: 760px) {
+  .start-check {
+    min-height: 44px;
+  }
   .start-trees .row:has(.btn:not(.ic)) {
     flex-wrap: wrap;
     row-gap: 6px;

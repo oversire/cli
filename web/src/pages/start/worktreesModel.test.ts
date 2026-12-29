@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CleanupLine, GroupWorktrees, WorktreeInfo } from '../../api/wire/daemon'
-import { bulkRemoval, changes, guessText, removal, trees } from './worktreesModel'
+import { bulkRemoval, changes, guessText, removal, shownLines, trees } from './worktreesModel'
 
 const tree = (path: string, more: Partial<WorktreeInfo> = {}): WorktreeInfo => ({
   path,
@@ -82,6 +82,28 @@ describe('the groups', () => {
     ['quick', 'unlinked', '', '/w/c/quick'],
   ])('puts %s in %s', (name, state, key, dir) => {
     expect(row(name)).toMatchObject({ state, key, dir })
+  })
+})
+
+describe('the check of the lines', () => {
+  it('knows only the links before the lines', () => {
+    const states = trees(list, undefined).map((t) => `${t.name} ${t.state}`)
+    expect(states).toEqual([
+      'abc-1/cli unlinked',
+      'abc-1/cloud unlinked',
+      'abc-4/cli linked',
+      'dirty unlinked',
+      'live unlinked',
+      'quick unlinked',
+    ])
+  })
+
+  it.each([
+    ['shows the first lines', undefined, lines, false, lines],
+    ['holds the first lines for a user in the list', undefined, lines, true, undefined],
+    ['shows the next lines at once', {}, lines, true, lines],
+  ])('%s', (_, shown, now, stay, want) => {
+    expect(shownLines(shown, now, stay)).toBe(want)
   })
 })
 
