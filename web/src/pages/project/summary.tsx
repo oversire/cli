@@ -77,7 +77,15 @@ function Goal({ project }: { project: string }) {
   )
 }
 
-function EpicRows({ project, epics, plan }: { project: string; epics: EpicRow[]; plan: Plan | undefined }) {
+function EpicProgress({
+  project,
+  epics,
+  plan,
+}: {
+  project: string
+  epics: EpicRow[]
+  plan: Plan | undefined
+}) {
   const open = epics.filter((e) => e.state !== 'done' && e.state !== 'canceled')
   if (!open.length) return <p class="empty">No open epics.</p>
   return (
@@ -118,7 +126,7 @@ export function Summary({ params }: RouteProps) {
       <div class="project-two">
         <Section title="Epics">
           <Loaded of={epics}>
-            {(list) => <EpicRows project={project} epics={list} plan={plan.data.value} />}
+            {(list) => <EpicProgress project={project} epics={list} plan={plan.data.value} />}
           </Loaded>
         </Section>
         <Section title="Next in the queue">

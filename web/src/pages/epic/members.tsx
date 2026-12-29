@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks'
 import { useResource } from '../../api/resource'
 import { canWrite } from '../../api/session'
 import type { EpicView, ItemRow } from '../../api/wire/work'
+import { setQuery } from '../../shell/router'
 import { Button } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
 import { Dialog } from '../../ui/Dialog'
@@ -109,23 +110,33 @@ async function takeOut(view: EpicView, key: string, reload: () => void): Promise
   toast({ title: `${key} is not in the epic`, actions: [{ label: 'Undo', run: () => void undo() }] })
 }
 
-export const Items = withEpic(function ItemsBody({ view, reload }) {
+export const Items = withEpic(function ItemsBody({ view, query, reload }) {
   const [adding, setAdding] = useState(false)
   // The item list has the facts that the item menu needs.
   const items = useItems(view.project)
   const known = new Map(items.data.value?.items.map((i) => [i.key, i]))
+  const text = query.get('q') ?? ''
+  const members = view.members.filter((m) =>
+    `${m.key} ${m.title}`.toLowerCase().includes(text.trim().toLowerCase()),
+  )
   return (
     <>
-      {canWrite.value && (
-        <div class="tools f end">
-          <Button onClick={() => setAdding(true)}>Add items</Button>
-        </div>
-      )}
+      <div class="tools">
+        <TextInput
+          type="search"
+          aria-label="Filter the items"
+          placeholder="Filter the items"
+          value={text}
+          onInput={(e) => setQuery({ q: e.currentTarget.value || undefined })}
+        />
+        <span class="grow" />
+        {canWrite.value && <Button onClick={() => setAdding(true)}>Add items</Button>}
+      </div>
       <Pane>
-        {view.members.length ? (
+        {members.length ? (
           <div class="epic-items">
             <Rows label="Items">
-              {view.members.map((m) => {
+              {members.map((m) => {
                 const item = known.get(m.key)
                 return (
                   <Row
@@ -157,7 +168,7 @@ export const Items = withEpic(function ItemsBody({ view, reload }) {
             </Rows>
           </div>
         ) : (
-          <p class="empty">This epic has no items.</p>
+          <p class="empty">{view.members.length ? 'No item matches.' : 'This epic has no items.'}</p>
         )}
       </Pane>
       {adding && <AddDialog view={view} reload={reload} close={() => setAdding(false)} />}

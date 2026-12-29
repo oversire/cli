@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemRow } from '../../api/wire/work'
-import { columns, groups, listRows, neighbor, onlyProject, words } from './model'
+import { columns, groups, listRows, neighbor, onlyProject, openTab, words } from './model'
 
 const item = (key: string, more: Partial<ItemRow> = {}): ItemRow => ({
   key,
@@ -15,7 +15,7 @@ const item = (key: string, more: Partial<ItemRow> = {}): ItemRow => ({
 })
 
 const rows = [
-  item('A-1', { statusId: 'todo', assignees: ['Me'], epic: 'e1' }),
+  item('A-1', { statusId: 'todo', assignees: ['Me'], epic: 'e1', title: 'The first' }),
   item('A-2', { statusId: 'doing', parent: 'A-1' }),
   item('A-3', { statusId: 'done', group: 'done' }),
 ]
@@ -37,6 +37,14 @@ describe('listRows', () => {
   ])('show=%s', (show, keys) => {
     expect(listRows(rows, words(show), facts).map((r) => r.key)).toEqual(keys)
   })
+
+  it.each([
+    ['the key', 'a-2', ['A-2']],
+    ['the title', 'first', ['A-1']],
+    ['nothing', 'zzz', []],
+  ])('filters by a text that matches %s', (_, text, keys) => {
+    expect(listRows(rows, ['sub'], { ...facts, text }).map((r) => r.key)).toEqual(keys)
+  })
 })
 
 it('groups by state and by epic', () => {
@@ -45,6 +53,14 @@ it('groups by state and by epic', () => {
     ['One', 1],
     ['No epic', 2],
   ])
+})
+
+it.each([
+  ['list', 'q=x&by=epic', 'items?q=x&by=epic'],
+  ['list', '', 'items'],
+  ['board', '', undefined],
+])('opens the old list address in Items: %s?%s', (tab, query, want) => {
+  expect(openTab(tab, new URLSearchParams(query))).toBe(want)
 })
 
 describe('board moves', () => {

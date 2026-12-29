@@ -9,7 +9,8 @@ import { Switch } from '../../ui/Switch'
 import { TextInput } from '../../ui/TextInput'
 import { ItemRow } from '../work-kit/ItemRow'
 import { filterRows, groupWork } from '../work-kit/item'
-import { useCleanup, useItems, useNeeds, usePlans, useQueue, useSessions } from './data'
+import { useItems, useSessions } from '../work-kit/reads'
+import { useCleanup, useNeeds, usePlans, useQueue } from './data'
 import { marksOf } from './model'
 
 export function ItemsTab({ query }: RouteProps) {

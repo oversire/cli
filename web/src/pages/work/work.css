@@ -22,21 +22,3 @@
     margin-left: 28px;
   }
 }
-.work-epics .row {
-  flex-wrap: wrap;
-  row-gap: 4px;
-  padding-block: 8px;
-}
-.work-epics .row .two {
-  flex-basis: 260px;
-}
-.work-epic {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-}
-.work-epic .bar {
-  width: 220px;
-  max-width: 100%;
-}

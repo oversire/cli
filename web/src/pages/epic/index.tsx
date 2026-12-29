@@ -5,6 +5,7 @@ import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
 import { TabView } from '../../ui/Pane'
 import { Changes } from './changes'
+import { useEpic } from './data'
 import { Head } from './head'
 import { Items, Steps } from './members'
 import { Time, Timeline, Usage } from './numbers'
@@ -16,12 +17,17 @@ function EpicPage(props: RouteProps) {
   const tabs = slotTabs('epic')
   const shown = tabs.find((t) => t.id === tab) ?? tabs[0]
   const base = `epic/${project}/${id}`
+  const items = useEpic(props.params).data.value?.members.length
   return (
     <div class="pg fix">
       <Head params={props.params} />
       <NavTabs
         label="Epic"
-        tabs={tabs.map((t, i) => ({ to: i === 0 && !tab ? base : `${base}/${t.id}`, label: t.label }))}
+        tabs={tabs.map((t, i) => ({
+          to: i === 0 && !tab ? base : `${base}/${t.id}`,
+          label: t.label,
+          ...(t.id === 'items' && items !== undefined && { count: items }),
+        }))}
       />
       {shown && (
         <Boundary part={`epic/${shown.id}`}>

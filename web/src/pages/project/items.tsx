@@ -1,4 +1,4 @@
-// The tab "List" of a project. The group, the filters and the closed groups are in the URL.
+// The tab "Items" of a project. The group, the filters and the closed groups are in the URL.
 import type { VNode } from 'preact'
 import { useResource } from '../../api/resource'
 import type { ItemRow as Item } from '../../api/wire/work'
@@ -10,6 +10,7 @@ import { Loaded } from '../../ui/Loaded'
 import { Pane } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Segmented } from '../../ui/Segmented'
+import { TextInput } from '../../ui/TextInput'
 import { ItemRow } from '../work-kit/ItemRow'
 import { people } from '../work-kit/reads'
 import { useEpics, useItems, useMarks, useStates } from './data'
@@ -40,7 +41,7 @@ function GroupSection({ group, shut, toggle, row }: SectionProps) {
 
 const csv = (list: string[]) => (list.length ? list.join() : undefined)
 
-export function List({ params, query }: RouteProps) {
+export function Items({ params, query }: RouteProps) {
   const key = (params.key ?? '').toUpperCase()
   const items = useItems(key)
   const states = useStates(key)
@@ -50,9 +51,10 @@ export function List({ params, query }: RouteProps) {
   const by = query.get('by') === 'epic' ? 'epic' : 'state'
   const show = words(query.get('show'))
   const closed = words(query.get('closed'))
+  const text = query.get('q') ?? ''
   const me = team.data.value?.find((p) => p.me)?.name ?? ''
 
-  const rows = listRows(items.rows, show, { me, sessions: marks.sessions, failing: marks.urgent })
+  const rows = listRows(items.rows, show, { me, sessions: marks.sessions, failing: marks.urgent, text })
   const list = groups(
     rows,
     states.data.value ?? [],
@@ -63,13 +65,20 @@ export function List({ params, query }: RouteProps) {
   return (
     <>
       <div class="tools">
+        <TextInput
+          type="search"
+          aria-label="Filter the items"
+          placeholder="Filter the items"
+          value={text}
+          onInput={(e) => setQuery({ q: e.currentTarget.value || undefined })}
+        />
         <Segmented
           label="Group by"
           value={by}
           onChange={(v) => setQuery({ by: v === 'epic' ? v : undefined, closed: undefined })}
           options={[
-            { value: 'state', label: 'State' },
-            { value: 'epic', label: 'Epic' },
+            { value: 'state', label: 'By state' },
+            { value: 'epic', label: 'By epic' },
           ]}
         />
         <Chips label="Show" options={SHOW} value={show} onChange={(v) => setQuery({ show: csv(v) })} />

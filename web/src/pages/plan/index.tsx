@@ -13,9 +13,9 @@ export const area: PageArea = {
   ],
   tabs: [
     { slot: 'work', id: 'lanes', label: 'Queues', order: 20, view: Queues },
-    { slot: 'project', id: 'map', label: 'Map', order: 20, view: PlanMap, ownPane: true },
-    { slot: 'project', id: 'timeline', label: 'Timeline', order: 30, view: Timeline, ownPane: true },
-    { slot: 'project', id: 'queue', label: 'Queue', order: 40, view: ProjectQueue },
+    { slot: 'project', id: 'map', label: 'Map', order: 50, view: PlanMap, ownPane: true },
+    { slot: 'project', id: 'timeline', label: 'Timeline', order: 60, view: Timeline, ownPane: true },
+    { slot: 'project', id: 'queue', label: 'Queue', order: 70, view: ProjectQueue },
   ],
   commands: [{ id: 'queue.go', title: 'Go to the queues', run: () => navigate('work/lanes') }],
 }

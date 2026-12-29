@@ -8,7 +8,8 @@ import { PageHead } from '../../ui/PageHead'
 import { TabView } from '../../ui/Pane'
 import { NewEpic } from '../work-kit/NewEpic'
 import { NewItem, type NewItemValues } from '../work-kit/NewItem'
-import { useItems, useQueue } from './data'
+import { useItems } from '../work-kit/reads'
+import { useQueue } from './data'
 import './work.css'
 
 // The values of the dialog that the URL holds.
