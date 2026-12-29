@@ -16,6 +16,7 @@ import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { copy } from '../../ui/LogView'
 import { Menu, type MenuItem, openMenu } from '../../ui/Menu'
+import { Pane } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
@@ -89,8 +90,8 @@ export function Worktrees({ query }: RouteProps) {
         const rows = linked ? all.filter((t) => t.key) : all
         const bulk = canWrite.value ? bulkRemoval(rows, data.lines) : undefined
         return (
-          <div class="start-trees">
-            <div class="f start-bar">
+          <>
+            <div class="tools">
               <Switch
                 label="Only worktrees with an item"
                 checked={linked}
@@ -103,47 +104,49 @@ export function Worktrees({ query }: RouteProps) {
                 </Button>
               )}
             </div>
-            {data.list.machines.map(
-              (m) =>
-                (m.offline || m.tooOld) && (
-                  <p key={m.machine} class="note">
-                    {m.offline
-                      ? `${m.machine} is offline.`
-                      : `The daemon on ${m.machine} is too old for this list.`}
-                  </p>
-                ),
-            )}
-            {!rows.length && <p class="empty">No worktrees.</p>}
-            {STATES.map(([state, title]) => {
-              const group = rows.filter((t) => t.state === state)
-              if (!group.length) return null
-              return (
-                <Section key={state} title={title} count={group.length}>
-                  <Rows label={title}>
-                    {group.map((t) => (
-                      <TreeRow
-                        key={`${t.machine}:${t.path}`}
-                        tree={t}
-                        resume={data.resume.find((a) =>
-                          a.path?.startsWith(`/v1/sessions/${t.session}/resume`),
-                        )}
-                        busy={busy}
-                        remove={(r) => void remove(r, [r.args], r.risk)}
-                        ask={(kind) => setAsked({ kind, tree: t })}
-                        reload={reload}
-                      />
-                    ))}
-                  </Rows>
-                </Section>
-              )
-            })}
-            {asked?.kind === 'link' && (
-              <LinkDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
-            )}
-            {asked?.kind === 'make' && (
-              <MakeDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
-            )}
-          </div>
+            <Pane class="start-trees">
+              {data.list.machines.map(
+                (m) =>
+                  (m.offline || m.tooOld) && (
+                    <p key={m.machine} class="note">
+                      {m.offline
+                        ? `${m.machine} is offline.`
+                        : `The daemon on ${m.machine} is too old for this list.`}
+                    </p>
+                  ),
+              )}
+              {!rows.length && <p class="empty">No worktrees.</p>}
+              {STATES.map(([state, title]) => {
+                const group = rows.filter((t) => t.state === state)
+                if (!group.length) return null
+                return (
+                  <Section key={state} title={title} count={group.length}>
+                    <Rows label={title}>
+                      {group.map((t) => (
+                        <TreeRow
+                          key={`${t.machine}:${t.path}`}
+                          tree={t}
+                          resume={data.resume.find((a) =>
+                            a.path?.startsWith(`/v1/sessions/${t.session}/resume`),
+                          )}
+                          busy={busy}
+                          remove={(r) => void remove(r, [r.args], r.risk)}
+                          ask={(kind) => setAsked({ kind, tree: t })}
+                          reload={reload}
+                        />
+                      ))}
+                    </Rows>
+                  </Section>
+                )
+              })}
+              {asked?.kind === 'link' && (
+                <LinkDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
+              )}
+              {asked?.kind === 'make' && (
+                <MakeDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
+              )}
+            </Pane>
+          </>
         )
       }}
     </Loaded>

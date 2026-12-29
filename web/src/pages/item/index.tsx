@@ -3,6 +3,7 @@ import { type PageArea, type RouteProps, type SlotTab, slotTabs } from '../../sh
 import { Boundary } from '../../ui/Boundary'
 import { Loaded } from '../../ui/Loaded'
 import { NavTabs } from '../../ui/NavTabs'
+import { Pane } from '../../ui/Pane'
 import { useItem } from './data'
 import { Head } from './head'
 import { OverviewTab } from './overview'
@@ -22,7 +23,7 @@ function ItemPage({ params, query }: RouteProps) {
   const tabs = slotTabs('item').filter((t) => !item?.deleted || t.id === 'overview')
   const shown = tabs.find((t) => t.id === params.tab) ?? tabs[0]
   return (
-    <div class="pg it-page">
+    <div class="pg fix it-page">
       <div class="it-head">
         <Head itemKey={key} {...(item ? { item } : {})} changed={() => void read.reload()} />
       </div>
@@ -34,17 +35,19 @@ function ItemPage({ params, query }: RouteProps) {
           ...(t.id === 'subitems' && item?.subTotal ? { count: item.subTotal } : {}),
         }))}
       />
-      <Loaded of={read}>
-        {() =>
-          shown ? (
-            <Boundary part={`item/${shown.id}`}>
-              <shown.view params={{ ...params, key }} query={query} />
-            </Boundary>
-          ) : (
-            <p />
-          )
-        }
-      </Loaded>
+      <Pane>
+        <Loaded of={read}>
+          {() =>
+            shown ? (
+              <Boundary part={`item/${shown.id}`}>
+                <shown.view params={{ ...params, key }} query={query} />
+              </Boundary>
+            ) : (
+              <p />
+            )
+          }
+        </Loaded>
+      </Pane>
     </div>
   )
 }

@@ -140,7 +140,8 @@ type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?:
   menu?: MenuItem[]; section: 'main' | 'projects' | 'views' | 'foot'; order: number; badge?: ReadonlySignal<Badge | undefined> }
 type Badge = { count: number; state?: StatusKind; label: string }        // label: "2 need you"
 type Slot = 'work' | 'item' | 'epic' | 'project'
-type SlotTab = { slot: Slot; id: string; label: string; order: number; view: FunctionComponent<RouteProps> }
+type SlotTab = { slot: Slot; id: string; label: string; order: number; view: FunctionComponent<RouteProps>
+                 ; ownPane?: boolean /* the view draws its filter row and its own Pane */ }
 type Command = { id: string; title: string; icon?: IconName; keys?: string; run(): void }
 type PaletteSource = { group: string; items(signal: AbortSignal): Promise<PaletteItem[]> }
 type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string }
@@ -187,6 +188,9 @@ Put each tab, filter and selected row in the path or the query.
 
 Focus rules:
 
+- A page with tabs or a filter row has the root `pg fix`. The head, the tabs and the row (`.tools`) stay, and a `Pane` scrolls. A phone (760 px or less) and a low window (520 px or less) scroll the sheet, and the tabs stay at the top. The settings keep their list of pages.
+- `scrollBox()` in `ui/Pane.tsx` gives the element that scrolls now. Do not read the scroll of `.sheet`.
+- With the focus on the title or on the page, the arrows, Page Up, Page Down, Space, Home and End scroll it.
 - On navigation the shell scrolls to the top, focuses the `h1`, sets `document.title` to "<title> · OverSire" and announces the title. So each view draws `PageHead` on the first paint, also while it loads.
 - On Back the shell restores the scroll position and the element with the same `data-fid`.
 - A live update never calls `focus()` and never changes the scroll. Key each list by a stable id. Do not replace data with a spinner.
@@ -232,6 +236,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | Part | Props |
 | --- | --- |
 | `Section` | `title`, `mark?` (next to the title), `count?`, `end?`, children |
+| `Pane`, `TabView` | `Pane: class?`, children (the scroll box of a `pg fix` page). `TabView: tab: SlotTab, params, query` draws a tab in a `Pane`, or alone with `ownPane` |
 | `Rows`, `Row` | `Rows: label`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)` |
 | `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
 | `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` also opens on a right click and on the menu key |

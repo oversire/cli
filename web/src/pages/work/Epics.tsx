@@ -11,6 +11,7 @@ import { Bar } from '../../ui/Bar'
 import { Button } from '../../ui/Button'
 import { LinkButton } from '../../ui/LinkButton'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { ProjectMark } from '../../ui/ProjectMark'
 import { Row, Rows } from '../../ui/Rows'
 import { Select } from '../../ui/Select'
@@ -155,7 +156,7 @@ export function EpicsTab({ query }: RouteProps) {
   const projects = [...new Set((epics.data.value ?? []).map((e) => e.project))].sort()
   return (
     <>
-      <div class="work-bar">
+      <div class="tools">
         <Select
           aria-label="Project"
           value={filter.project}
@@ -173,17 +174,19 @@ export function EpicsTab({ query }: RouteProps) {
           onChange={(on) => setQuery({ done: on ? '1' : undefined })}
         />
       </div>
-      <Loaded of={epics}>
-        {(data) => (
-          <List
-            epics={shownEpics(data, filter)}
-            looks={looks.data.value}
-            runs={runs.data.value ?? []}
-            agents={(e) => agentsOn(e, items.data.value?.rows ?? [], sessions.data.value ?? [])}
-            changed={() => void epics.reload()}
-          />
-        )}
-      </Loaded>
+      <Pane>
+        <Loaded of={epics}>
+          {(data) => (
+            <List
+              epics={shownEpics(data, filter)}
+              looks={looks.data.value}
+              runs={runs.data.value ?? []}
+              agents={(e) => agentsOn(e, items.data.value?.rows ?? [], sessions.data.value ?? [])}
+              changed={() => void epics.reload()}
+            />
+          )}
+        </Loaded>
+      </Pane>
     </>
   )
 }

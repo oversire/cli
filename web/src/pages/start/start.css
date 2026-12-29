@@ -17,8 +17,7 @@
   overflow-wrap: anywhere;
 }
 .start-files,
-.start-buttons,
-.start-bar {
+.start-buttons {
   flex-wrap: wrap;
 }
 .start-trees {

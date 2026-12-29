@@ -34,6 +34,7 @@ import { NavTabs } from '../../ui/NavTabs'
 import { OpenIn } from '../../ui/OpenIn'
 import { Options } from '../../ui/Options'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { ProjectMark } from '../../ui/ProjectMark'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
@@ -320,6 +321,15 @@ function Lists({ scheme }: { scheme: string }) {
             />
           ))}
         </Rows>
+      </Section>
+      <Section title="Pane">
+        <div class="cat-pane">
+          <Pane>
+            {rows.map((d) => (
+              <p key={d.id}>{d.title}</p>
+            ))}
+          </Pane>
+        </div>
       </Section>
     </>
   )

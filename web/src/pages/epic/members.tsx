@@ -8,6 +8,7 @@ import { Checkbox } from '../../ui/Checkbox'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
@@ -116,47 +117,49 @@ export const Items = withEpic(function ItemsBody({ view, reload }) {
   return (
     <>
       {canWrite.value && (
-        <div class="f end">
+        <div class="tools f end">
           <Button onClick={() => setAdding(true)}>Add items</Button>
         </div>
       )}
-      {view.members.length ? (
-        <div class="epic-items">
-          <Rows label="Items">
-            {view.members.map((m) => {
-              const item = known.get(m.key)
-              return (
-                <Row
-                  key={m.key}
-                  id={m.key}
-                  to={`item/${m.key}`}
-                  title={m.title}
-                  k={m.key}
-                  state={memberGlyph(m.state)}
-                  actions={
-                    <>
-                      {canWrite.value && (
-                        <Button small onClick={() => void takeOut(view, m.key, reload)}>
-                          Take out
-                        </Button>
-                      )}
-                      {item && <ItemMenu item={item} changed={reload} />}
-                    </>
-                  }
-                  end={
-                    <>
-                      {!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
-                      <span class="s m">{m.status}</span>
-                    </>
-                  }
-                />
-              )
-            })}
-          </Rows>
-        </div>
-      ) : (
-        <p class="empty">This epic has no items.</p>
-      )}
+      <Pane>
+        {view.members.length ? (
+          <div class="epic-items">
+            <Rows label="Items">
+              {view.members.map((m) => {
+                const item = known.get(m.key)
+                return (
+                  <Row
+                    key={m.key}
+                    id={m.key}
+                    to={`item/${m.key}`}
+                    title={m.title}
+                    k={m.key}
+                    state={memberGlyph(m.state)}
+                    actions={
+                      <>
+                        {canWrite.value && (
+                          <Button small onClick={() => void takeOut(view, m.key, reload)}>
+                            Take out
+                          </Button>
+                        )}
+                        {item && <ItemMenu item={item} changed={reload} />}
+                      </>
+                    }
+                    end={
+                      <>
+                        {!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
+                        <span class="s m">{m.status}</span>
+                      </>
+                    }
+                  />
+                )
+              })}
+            </Rows>
+          </div>
+        ) : (
+          <p class="empty">This epic has no items.</p>
+        )}
+      </Pane>
       {adding && <AddDialog view={view} reload={reload} close={() => setAdding(false)} />}
     </>
   )

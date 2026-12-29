@@ -9,6 +9,7 @@ import { Link } from '../../ui/Link'
 import { Menu } from '../../ui/Menu'
 import { NavTabs } from '../../ui/NavTabs'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
 import { Status } from '../../ui/Status'
 import { Switch } from '../../ui/Switch'
@@ -159,10 +160,10 @@ export function ListPage({ tab, query }: { tab: Tab } & Pick<RouteProps, 'query'
     setQuery({ chips: kept.length ? kept.join(',') : undefined })
   }
   return (
-    <div class="pg">
+    <div class="pg fix">
       <PageHead title={title} answer={answer(tab, latest, rows)} actions={<RunsActions />} />
       <RunsTabs />
-      <div class="f run-filters">
+      <div class="tools run-filters">
         <Chips
           label="Show"
           value={chips.length ? chips : ['all']}
@@ -181,16 +182,18 @@ export function ListPage({ tab, query }: { tab: Tab } & Pick<RouteProps, 'query'
           onChange={(on) => setQuery({ latest: on ? '1' : '0' })}
         />
       </div>
-      <Problems ci={ci} verify={verify} />
-      {loading && <p class="empty">Loading</p>}
-      {!loading && rows.length === 0 && <p class="empty">No run for this filter.</p>}
-      {rows.length > 0 && (
-        <Rows label={title}>
-          {rows.map((r) => (
-            <RunRow key={r.id} run={r} />
-          ))}
-        </Rows>
-      )}
+      <Pane>
+        <Problems ci={ci} verify={verify} />
+        {loading && <p class="empty">Loading</p>}
+        {!loading && rows.length === 0 && <p class="empty">No run for this filter.</p>}
+        {rows.length > 0 && (
+          <Rows label={title}>
+            {rows.map((r) => (
+              <RunRow key={r.id} run={r} />
+            ))}
+          </Rows>
+        )}
+      </Pane>
       <RunDialogs />
     </div>
   )

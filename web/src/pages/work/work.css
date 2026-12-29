@@ -1,17 +1,3 @@
-.work-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.work-bar .inp {
-  width: 260px;
-  max-width: 100%;
-}
-.work-bar .ctl {
-  width: auto;
-  gap: 8px;
-}
 .work-groups {
   display: flex;
   flex-direction: column;

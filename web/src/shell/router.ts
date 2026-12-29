@@ -4,7 +4,7 @@ const BASE = '/ui/'
 
 export type Location = { path: string; query: URLSearchParams }
 // The view state of a history entry, for Back: the scroll position and the focused data-fid.
-export type ViewState = { top: number; fid?: string }
+export type ViewState = { top: number; left?: number; fid?: string }
 export type Arrival = { restore?: ViewState }
 
 const location$ = signal<Location>({ path: '', query: new URLSearchParams() })

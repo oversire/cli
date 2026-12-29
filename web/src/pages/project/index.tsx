@@ -2,6 +2,7 @@
 import { type PageArea, type RouteProps, slotTabs } from '../../shell/registry'
 import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
+import { TabView } from '../../ui/Pane'
 import { Board } from './board'
 import { useProjects } from './data'
 import { Head } from './head'
@@ -19,7 +20,7 @@ function ProjectPage(props: RouteProps) {
   const shown = tabs.find((t) => t.id === tab) ?? tabs[0]
   const base = `project/${key}`
   return (
-    <div class="pg">
+    <div class="pg fix">
       <Head projectKey={project} summary={shown?.id === 'summary'} />
       {!untracked && (
         <>
@@ -29,7 +30,7 @@ function ProjectPage(props: RouteProps) {
           />
           {shown && (
             <Boundary part={`project/${shown.id}`}>
-              <shown.view {...props} />
+              <TabView tab={shown} {...props} />
             </Boundary>
           )}
         </>
@@ -43,7 +44,7 @@ export const area: PageArea = {
   nav,
   tabs: [
     { slot: 'project', id: 'summary', label: 'Summary', order: 10, view: Summary },
-    { slot: 'project', id: 'list', label: 'List', order: 50, view: List },
+    { slot: 'project', id: 'list', label: 'List', order: 50, view: List, ownPane: true },
     { slot: 'project', id: 'board', label: 'Board', order: 60, view: Board },
   ],
 }

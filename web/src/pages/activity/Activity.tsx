@@ -11,6 +11,7 @@ import { IconButton } from '../../ui/IconButton'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { PageHead } from '../../ui/PageHead'
+import { Pane, scrollBox } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
@@ -64,11 +65,11 @@ function logOf(kind: string, project: string): Log {
 
 // New rows at the top must not move the rows that show.
 function useKeptScroll(top: number | undefined): void {
-  const sheet = document.querySelector('.sheet')
-  const height = sheet?.scrollHeight ?? 0
+  const box = scrollBox()
+  const height = box?.scrollHeight ?? 0
   const last = useRef(top)
   useLayoutEffect(() => {
-    if (sheet && last.current !== top && sheet.scrollTop > 0) sheet.scrollTop += sheet.scrollHeight - height
+    if (box && last.current !== top && box.scrollTop > 0) box.scrollTop += box.scrollHeight - height
     last.current = top
   }, [top])
 }
@@ -151,9 +152,9 @@ export function Activity({ query }: RouteProps) {
       toast({ title: err.message, state: 'fail' })
     })
   return (
-    <div class="pg">
+    <div class="pg fix">
       <PageHead title="Activity" answer="All that people, agents and vendors did." />
-      <div class="act-bar">
+      <div class="tools">
         <Chips
           label="Kind"
           value={[kind]}
@@ -174,9 +175,11 @@ export function Activity({ query }: RouteProps) {
           ]}
         />
       </div>
-      <Loaded of={feed} empty={(f) => (f.events.length ? undefined : 'No activity.')}>
-        {(f) => <Days key={log.key} feed={f} older={older} />}
-      </Loaded>
+      <Pane>
+        <Loaded of={feed} empty={(f) => (f.events.length ? undefined : 'No activity.')}>
+          {(f) => <Days key={log.key} feed={f} older={older} />}
+        </Loaded>
+      </Pane>
     </div>
   )
 }

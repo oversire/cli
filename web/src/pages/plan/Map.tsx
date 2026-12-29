@@ -10,6 +10,7 @@ import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
 import { Loaded } from '../../ui/Loaded'
 import { openMenu } from '../../ui/Menu'
+import { Pane } from '../../ui/Pane'
 import { Segmented } from '../../ui/Segmented'
 import { Select } from '../../ui/Select'
 import { TextInput } from '../../ui/TextInput'
@@ -124,8 +125,8 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
   const facts = { model, selection, queued, write: canWrite.value }
 
   return (
-    <div class="plan-stack">
-      <div class="f plan-wrap">
+    <>
+      <div class="tools">
         <Segmented
           label="View"
           options={[
@@ -170,40 +171,42 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
           Fit
         </Button>
       </div>
-      <Relations of={plan.relations} />
-      <MapCanvas
-        model={model}
-        drawing={drawing}
-        selection={selection}
-        find={find}
-        criticalOnly={only}
-        zoom={zoom}
-        zoomBy={zoomBy}
-        pick={(key, extend) => {
-          if (!extend) select([key])
-          else select(selection.includes(key) ? selection.filter((k) => k !== key) : [...selection, key])
-        }}
-        clear={() => select([])}
-        open={(key) => run({ do: 'open', key })}
-        menu={(key, x, y) => {
-          const of = selection.includes(key) ? selection : [key]
-          if (of !== selection) select(of)
-          openMenu(
-            { x, y },
-            menuEntries({ ...facts, selection: of }).map((e) => {
-              if (e === 'separator') return e
-              const { act, ...item } = e
-              return { ...item, run: () => run(act, of) }
-            }),
-          )
-        }}
-        toggleLane={(id) => {
-          const next = new Set(closed)
-          if (!next.delete(id)) next.add(id)
-          setClosed(next)
-        }}
-      />
-      <ItemBar {...facts} run={run} fallback={drawing.nodes.find((n) => n.critical)?.key} />
+      <Pane class="map">
+        <Relations of={plan.relations} />
+        <MapCanvas
+          model={model}
+          drawing={drawing}
+          selection={selection}
+          find={find}
+          criticalOnly={only}
+          zoom={zoom}
+          zoomBy={zoomBy}
+          pick={(key, extend) => {
+            if (!extend) select([key])
+            else select(selection.includes(key) ? selection.filter((k) => k !== key) : [...selection, key])
+          }}
+          clear={() => select([])}
+          open={(key) => run({ do: 'open', key })}
+          menu={(key, x, y) => {
+            const of = selection.includes(key) ? selection : [key]
+            if (of !== selection) select(of)
+            openMenu(
+              { x, y },
+              menuEntries({ ...facts, selection: of }).map((e) => {
+                if (e === 'separator') return e
+                const { act, ...item } = e
+                return { ...item, run: () => run(act, of) }
+              }),
+            )
+          }}
+          toggleLane={(id) => {
+            const next = new Set(closed)
+            if (!next.delete(id)) next.add(id)
+            setClosed(next)
+          }}
+        />
+        <ItemBar {...facts} run={run} fallback={drawing.nodes.find((n) => n.critical)?.key} />
+      </Pane>
       {blocker && (
         <Blocker
           model={model}
@@ -214,7 +217,7 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 

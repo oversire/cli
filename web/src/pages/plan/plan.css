@@ -1,11 +1,21 @@
-.plan-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
 .plan-wrap {
   flex-wrap: wrap;
+}
+/* The map takes the rest of the page. The bar of the selection is below it. */
+.pg.fix > .pane.map {
+  gap: 12px;
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+/* The sheet scrolls, so the map has a height of its own. */
+@media (max-width: 760px), (max-height: 520px) {
+  .pg.fix > .pane.map {
+    overflow: visible;
+  }
+  .pg.fix > .pane.map > .plan-map {
+    flex: none;
+    height: max(360px, calc(100dvh - 200px));
+  }
 }
 .plan-form {
   display: flex;
@@ -16,7 +26,8 @@
 /* The map */
 .plan-map {
   position: relative;
-  height: max(420px, calc(100dvh - 400px));
+  flex: 1;
+  min-height: 120px;
   overflow: auto;
   border-radius: 10px;
   box-shadow: 0 0 0 1px var(--line);
@@ -347,9 +358,6 @@
 }
 
 @media (max-width: 760px) {
-  .plan-map {
-    height: max(360px, calc(100dvh - 460px));
-  }
   .plan-bar {
     position: sticky;
     bottom: 0;

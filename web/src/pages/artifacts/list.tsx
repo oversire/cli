@@ -11,6 +11,7 @@ import { Icon } from '../../ui/Icon'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Select } from '../../ui/Select'
 import { Status } from '../../ui/Status'
@@ -161,7 +162,7 @@ function FilterBar({ rows, filters }: { rows: ArtifactRow[]; filters: Filters })
   }, [])
   const kinds = [...new Set(rows.map((r) => r.kind ?? 'html'))].sort()
   return (
-    <div ref={ref} class="art-filters">
+    <div ref={ref} class="tools art-filters">
       <Chips
         label="Kind"
         options={kinds.map((k) => ({ value: k, label: kindOf(k).word }))}
@@ -204,23 +205,25 @@ function Found({
   return (
     <>
       {page.artifacts.length > 0 && <FilterBar rows={page.artifacts} filters={filters} />}
-      {filters.id && (
-        <div class="note">
-          <span class="grow">The list shows one artifact.</span>
-          <Button small onClick={() => setQuery({ id: undefined })}>
-            Show all
-          </Button>
-        </div>
-      )}
-      <ArtifactList page={page} rows={rows} reload={reload} />
-      {page.artifacts.length === 0 && (
-        <p class="empty">
-          No artifacts yet. An agent makes one with <code>oversire artifact new</code>.
-        </p>
-      )}
-      {page.artifacts.length > 0 && rows.length === 0 && (
-        <p class="empty">No artifact matches these filters.</p>
-      )}
+      <Pane>
+        {filters.id && (
+          <div class="note">
+            <span class="grow">The list shows one artifact.</span>
+            <Button small onClick={() => setQuery({ id: undefined })}>
+              Show all
+            </Button>
+          </div>
+        )}
+        <ArtifactList page={page} rows={rows} reload={reload} />
+        {page.artifacts.length === 0 && (
+          <p class="empty">
+            No artifacts yet. An agent makes one with <code>oversire artifact new</code>.
+          </p>
+        )}
+        {page.artifacts.length > 0 && rows.length === 0 && (
+          <p class="empty">No artifact matches these filters.</p>
+        )}
+      </Pane>
     </>
   )
 }
@@ -229,7 +232,7 @@ export function ArtifactsPageView({ params, query }: RouteProps) {
   const r = useArtifacts()
   const data = r.data.value
   return (
-    <div class="pg">
+    <div class="pg fix">
       <PageHead title="Artifacts" answer={data && answer(data.artifacts)} />
       <Loaded of={r}>
         {(page) => <Found page={page} filters={filtersOf(params, query)} reload={() => r.reload()} />}

@@ -8,6 +8,7 @@ import { setQuery } from '../../shell/router'
 import { buttonClass } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { read } from '../work-kit/reads'
@@ -83,27 +84,29 @@ export const Changes = withEpic(function ChangesBody({ view, query }) {
   const approved = query.get('approved') === '1'
   return (
     <>
-      <div class="f end">
+      <div class="tools f end">
         <Checkbox
           label="Show approved"
           checked={approved}
           onChange={(on) => setQuery({ approved: on ? '1' : undefined })}
         />
       </div>
-      <Loaded of={reviews}>
-        {(page) => {
-          // With no tracker pull requests, the reviews still show.
-          const list = changes(view.members, page.reviews, pulls.data.value?.prs ?? [], approved)
-          if (!list.length) return <p class="empty">No changes to show.</p>
-          return (
-            <Rows label="Changes">
-              {list.map((c) => (
-                <ChangeRow key={c.key} c={c} />
-              ))}
-            </Rows>
-          )
-        }}
-      </Loaded>
+      <Pane>
+        <Loaded of={reviews}>
+          {(page) => {
+            // With no tracker pull requests, the reviews still show.
+            const list = changes(view.members, page.reviews, pulls.data.value?.prs ?? [], approved)
+            if (!list.length) return <p class="empty">No changes to show.</p>
+            return (
+              <Rows label="Changes">
+                {list.map((c) => (
+                  <ChangeRow key={c.key} c={c} />
+                ))}
+              </Rows>
+            )
+          }}
+        </Loaded>
+      </Pane>
     </>
   )
 })

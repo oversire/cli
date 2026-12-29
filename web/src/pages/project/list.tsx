@@ -7,6 +7,7 @@ import { setQuery } from '../../shell/router'
 import { Button } from '../../ui/Button'
 import { Chips } from '../../ui/Chips'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Segmented } from '../../ui/Segmented'
 import { ItemRow } from '../work-kit/ItemRow'
@@ -61,7 +62,7 @@ export function List({ params, query }: RouteProps) {
   const now = new Date()
   return (
     <>
-      <div class="f project-tools">
+      <div class="tools">
         <Segmented
           label="Group by"
           value={by}
@@ -83,41 +84,43 @@ export function List({ params, query }: RouteProps) {
           </Button>
         )}
       </div>
-      {items.more && <p class="s m">The list does not have all items. Open the tracker for the others.</p>}
-      <Loaded of={states}>
-        {() => (
-          <Loaded of={items.open}>
-            {() => (
-              <>
-                {!list.length && <p class="empty">No items.</p>}
-                {list.map((g) => (
-                  <GroupSection
-                    key={`${by}:${g.id}`}
-                    group={g}
-                    shut={closed.includes(g.id)}
-                    toggle={() =>
-                      setQuery({
-                        closed: csv(
-                          closed.includes(g.id) ? closed.filter((c) => c !== g.id) : [...closed, g.id],
-                        ),
-                      })
-                    }
-                    row={(item) => (
-                      <ItemRow
-                        key={item.key}
-                        item={item}
-                        marks={marks}
-                        now={now}
-                        changed={() => void items.reload()}
-                      />
-                    )}
-                  />
-                ))}
-              </>
-            )}
-          </Loaded>
-        )}
-      </Loaded>
+      <Pane>
+        {items.more && <p class="s m">The list does not have all items. Open the tracker for the others.</p>}
+        <Loaded of={states}>
+          {() => (
+            <Loaded of={items.open}>
+              {() => (
+                <>
+                  {!list.length && <p class="empty">No items.</p>}
+                  {list.map((g) => (
+                    <GroupSection
+                      key={`${by}:${g.id}`}
+                      group={g}
+                      shut={closed.includes(g.id)}
+                      toggle={() =>
+                        setQuery({
+                          closed: csv(
+                            closed.includes(g.id) ? closed.filter((c) => c !== g.id) : [...closed, g.id],
+                          ),
+                        })
+                      }
+                      row={(item) => (
+                        <ItemRow
+                          key={item.key}
+                          item={item}
+                          marks={marks}
+                          now={now}
+                          changed={() => void items.reload()}
+                        />
+                      )}
+                    />
+                  ))}
+                </>
+              )}
+            </Loaded>
+          )}
+        </Loaded>
+      </Pane>
     </>
   )
 }

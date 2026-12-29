@@ -32,9 +32,3 @@
   align-items: center;
   gap: 5px;
 }
-.act-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}

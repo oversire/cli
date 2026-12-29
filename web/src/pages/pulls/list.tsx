@@ -7,6 +7,7 @@ import { Button } from '../../ui/Button'
 import { Chips } from '../../ui/Chips'
 import { Loaded } from '../../ui/Loaded'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Segmented } from '../../ui/Segmented'
@@ -83,7 +84,7 @@ export function ListPage({ query }: RouteProps) {
     { title: 'My pull requests', rows: rows.filter((p) => p.mine) },
   ].filter((g) => g.rows.length)
   return (
-    <div class="pg pulls">
+    <div class="pg fix pulls">
       <PageHead
         title={list.data.value ? plural(mine.filter(isOpen).length, 'open pull request') : 'Pull requests'}
         answer={
@@ -92,7 +93,7 @@ export function ListPage({ query }: RouteProps) {
             : 'OverSire keeps a merged or closed pull request for 24 hours.'
         }
       />
-      <div class="f run-filters">
+      <div class="tools run-filters">
         <Segmented
           label="State"
           options={Object.entries(NAMES).map(([value, label]) => ({ value, label }))}
@@ -106,22 +107,24 @@ export function ListPage({ query }: RouteProps) {
           onChange={(next) => setQuery({ orgs: next.length ? next.join(',') : undefined })}
         />
       </div>
-      <Loaded of={list}>
-        {() => (
-          <>
-            {groups.length === 0 && <p class="empty">No {state} pull request.</p>}
-            {groups.map((g) => (
-              <Section key={g.title} title={g.title} count={g.rows.length}>
-                <Rows label={g.title}>
-                  {g.rows.map((pr) => (
-                    <Entry key={`${pr.repo}#${pr.number}`} pr={pr} runs={runs} />
-                  ))}
-                </Rows>
-              </Section>
-            ))}
-          </>
-        )}
-      </Loaded>
+      <Pane>
+        <Loaded of={list}>
+          {() => (
+            <>
+              {groups.length === 0 && <p class="empty">No {state} pull request.</p>}
+              {groups.map((g) => (
+                <Section key={g.title} title={g.title} count={g.rows.length}>
+                  <Rows label={g.title}>
+                    {g.rows.map((pr) => (
+                      <Entry key={`${pr.repo}#${pr.number}`} pr={pr} runs={runs} />
+                    ))}
+                  </Rows>
+                </Section>
+              ))}
+            </>
+          )}
+        </Loaded>
+      </Pane>
       <PullDialogs />
       <RunDialogs />
     </div>
