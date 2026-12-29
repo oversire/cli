@@ -85,6 +85,22 @@ func newKeyHome(t *testing.T) *keyHome {
 	return h
 }
 
+// keysGone waits until the file has no key: a change of the group deletes the keys in the background.
+func (h *keyHome) keysGone() {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b, err := os.ReadFile(filepath.Join(h.dir, "mcp-keys.json"))
+		if err == nil && !strings.Contains(string(b), "laptop") {
+			break
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatal("the keys stay", string(b), err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (h *keyHome) newKeys() *server.MCPKeys {
 	return server.NewMCPKeys(filepath.Join(h.dir, "mcp-keys.json"), h.store, &h.rows,
 		slog.New(slog.NewTextHandler(&h.logs, nil)), func() time.Time { return h.now })
@@ -282,17 +298,7 @@ func TestMCPKeyAccess(t *testing.T) {
 		h.moveHome()
 		h.want(h.mcp(tailHost, key, "ping", `{}`), http.StatusUnauthorized)
 		// The change of the home deletes the keys, so the key stays dead when the home comes back.
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			b, err := os.ReadFile(filepath.Join(h.dir, "mcp-keys.json"))
-			if err == nil && !strings.Contains(string(b), "laptop") {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the keys stay", string(b), err)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		h.keysGone()
 		if err := h.store.RecoverHome("mini", "mbp"); err != nil {
 			t.Fatal(err)
 		}
@@ -309,6 +315,7 @@ func TestMCPKeyAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.want(h.mcp(tailHost, key, "ping", `{}`), http.StatusUnauthorized)
+		h.keysGone()
 	})
 }
 
@@ -428,4 +435,5 @@ func TestMCPKeys(t *testing.T) {
 	if got := h.list(); got.URL != "" || len(got.Keys) != 0 {
 		t.Fatal(got)
 	}
+	h.keysGone()
 }
