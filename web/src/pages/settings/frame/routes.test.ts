@@ -10,6 +10,7 @@ describe('settings paths', () => {
     ['settings/projects', 'projects'],
     ['settings/projects/other', 'projects'],
     ['settings/logs/errors', 'logs'],
+    ['settings/mcp/codex', 'mcp'],
     ['settings/notifications', 'settings/alerts'],
     ['settings/projects/repos', 'settings/repos'],
     ['settings/projects/linking', 'settings/projects'],

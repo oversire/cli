@@ -5,10 +5,11 @@ import { PAGES, type PageId, type Parts } from './frame/pages'
 import { SETTINGS_PATHS } from './frame/routes'
 import { general } from './general'
 import { machines } from './machines'
+import { mcp } from './mcp'
 import { ProjectSettings } from './project'
 import './settings.css'
 
-const parts: Parts<PageId> = { ...general, ...agents, ...machines }
+const parts: Parts<PageId> = { ...general, ...agents, ...mcp, ...machines }
 
 const routes: Route[] = SETTINGS_PATHS.map((r) => {
   if (!('page' in r)) return r
