@@ -115,7 +115,8 @@ export class PaletteSearch {
     const name = fold(query)
     const named = ranked.filter((r) => fold(r.title.split(' · ')[0] ?? '') === name)
     const key = keyOf(query)
-    const exact = [...found, ...ranked].find((r) => r.key?.toUpperCase() === key)
+    // A key has a digit. The key of a row of the settings is the title of its page.
+    const exact = /\d/.test(key) ? [...found, ...ranked].find((r) => r.key?.toUpperCase() === key) : undefined
     const shown = found.filter((r) => hasWords(query, r.title, r.key))
     const listedWords = ranked.filter((r) => hasWords(query, text(r)))
     const all = [...(exact ? [exact] : []), ...rows, ...named, ...shown, ...listedWords, ...found, ...ranked]

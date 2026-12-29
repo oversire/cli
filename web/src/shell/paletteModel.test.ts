@@ -94,12 +94,17 @@ describe('PaletteSearch', () => {
   })
 
   it('puts the tickets before the lists, but what has exactly the name before the tickets', async () => {
-    const { ask, view } = setup([item('Rename · oversire/cli#1'), item('Rename the app · oversire/cli#2')])
+    const { ask, view } = setup([
+      item('A setting', 'Rename'),
+      item('Rename · oversire/cli#1'),
+      item('Rename the app · oversire/cli#2'),
+    ])
     await (await ask('rename')).answer([item('A ticket to rename'), item('In the body')])
     expect(view().rows).toEqual([
       'Rename · oversire/cli#1',
       'A ticket to rename',
       'Rename the app · oversire/cli#2',
+      'A setting',
       'In the body',
     ])
   })
