@@ -383,6 +383,9 @@
     order: 1;
     width: 100%;
   }
+  .plan-queue .rows.cols > .row > .cell:has(> .fact) {
+    max-width: 48vw;
+  }
   /* A queue row with buttons gives its title one line. */
   .plan-tl {
     --label: 110px;
