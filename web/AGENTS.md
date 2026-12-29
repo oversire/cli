@@ -10,7 +10,7 @@ Makers: [1192] = shell ticket OVERSIRE-1192. [1194] = design system ticket OVERS
 
 - Change only `cli/web/src/pages/<area>/`. Change no shared file. Regenerated `src/api/wire/*.ts` is the one exception.
 - A new shared part starts in your own folder. Do not import a different page folder. Use a slot (section 5) to share a page.
-- One exception: `src/pages/work-kit/` has the item row, the item menu, the state menu, the dialogs, the reads and the marks of unsent changes. It has no route. Only the pages of that ticket import it.
+- One exception: `src/pages/work-kit/` has the item row, the item menu, the state menu, the dialogs, the reads, the queue rows and the marks of unsent changes. It has no route. Only the pages of that ticket import it, and the pages of OVERSIRE-1198.
 - One more exception: `src/pages/pulls/` imports the fix dialog, the writes, the data hook, the status words and the `run-*` classes of `src/pages/runs/`. Both folders are pages of OVERSIRE-1196.
 - No new npm package. Only `Markdown` sets `innerHTML`. No CDN. No remote image.
 - Data comes from `/v1` only. Before 1193, run `npm run dev` with `OVERSIRE_DEV_DAEMON=<test daemon>` (the URL of a daemon that you start with its own `OVERSIRE_DAEMON_HOME` and port).
@@ -181,6 +181,7 @@ export function samePage(routes: { path: string }[], a: string, b: string): bool
 `src/shell/macTab.ts`: in the window of OverSire.app, it sends the view and the mark of the page to the tab, and it opens a new tab for a link of a pinned tab. In a browser it does nothing. `main.tsx` keeps `theme-color` equal to the ground color: the title bar takes it.
 
 Put each tab, filter and selected row in the path or the query.
+A saved preference of `shell/prefs.ts` has only what holds for each place, for example an order. At the open, a value of the URL wins.
 
 | Paths | Area ticket |
 | --- | --- |
@@ -246,9 +247,9 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | --- | --- |
 | `Section` | `title`, `mark?` (next to the title), `count?`, `end?`, children |
 | `Pane`, `TabView` | `Pane: keys? (the keys of its aligned lists), class?`, children (the scroll box of a `pg fix` page). `TabView: tab: SlotTab, params, query` draws a tab in a `Pane`, or alone with `ownPane` |
-| `Rows`, `Row` | `Rows: label, cols? (a `Cols` of `ui/columns.ts`)`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)`. With `cols` the columns of the rows are equal: `lead?, ticket?, cells?` too, a prop that is given keeps its column, and `end` is after the title. The cell that a phone shows has the class `fact`. A list with its own `li` (activity, worktrees, settings) keeps the same order of parts |
+| `Rows`, `Row` | `Rows: label, cols? (a `Cols` of `ui/columns.ts`)`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)`. With `cols` the columns of the rows are equal: `lead?, ticket?, cells?` too, a prop that is given keeps its column, and `end` is after the title. The cell that a phone shows has the class `fact`. A list with its own `li` (activity, worktrees, settings) keeps the same order of parts. A key is never cut: `--k` is only the minimum width of the key column |
 | `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
-| `Table` | `label, columns: ({id, label, width?, num?, sortable?, look?, cell(row)})[], rows, rowKey, sort?, onSort?`. A real table with a header that stays. A sortable header is a button. The name column has `look: 'main'`, and its `.lk` with `data-fid` covers the row. `stat` and `acts` headers have no text on screen. A phone shows the facts below the name |
+| `Table` | `label, columns: ({id, label, width?, num?, sortable?, look?, cell(row)})[], rows, rowKey, sort?, onSort?, class?`. A real table with a header that stays. A sortable header is a button. The name column has `look: 'main'`, and its `.lk` with `data-fid` covers the row. `stat` and `acts` headers have no text on screen. A phone shows the facts below the name |
 | `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` or a table row also opens on a right click and on the menu key |
 | `Field` | `label`, `error?`, `hint?`, children (links `aria-describedby`) |
 | `TextInput`, `TextArea`, `Select` | native attributes; `Select: options: {value, label}[]` |
@@ -259,6 +260,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Bar` | `label`, `parts: {percent, state?}[]` (meter; text in `label`) |
 | `Slots` | `used`, `total`, `label` |
 | `Lane` | `label`, `spans: {from, to, kind: 'work'\|'wait'\|'other'}[]`, `from`, `to`, `ended?` |
+| `Charts` | `Columns: label, series, days, format, marks` (stacked columns), `Legend: series`, `useMarks(values)` (the marks of a chart are one Tab stop, with a tooltip), `useWidth`, `StackedBars`, `DayBars`, `HourCells`, `HBars`, `Spark`, `Table`. A `series` is `{name, color, pattern}`. The colors of the series are `--s0` to `--s5` |
 | `Strip` | `label`, `lanes: {id, label}[]`, `blocks: {id, lane, start, end?, usualEnd?, state, label}[]`, `marks?: {at, label}[]`, `range: {from, to} \| 'live'`, `selected?`, `onSelect?(id)`, `onOpen?(id)`; pure `layoutStrip()` in `ui/stripLayout.ts` |
 | `LogView` | `label`, `lines: {id, time?, text, kind?: 'cmd'\|'ok'\|'err'\|'ask'\|'note', unit?}[]`, `live?`, `unit?`, `onClearUnit?` (has search, Errors only `e`, Follow `f`, copy) |
 | `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of `src/vendor/`, loaded on first use; raw HTML off; a remote image shows as a link) |
@@ -273,7 +275,7 @@ The page `catalog` (palette: "Parts catalog") shows each part in light and in da
 
 Preact 11 adds no `px` to a number in `style`. Write the unit.
 
-Not shared: time bar chart and horizontal bars (1200), map, project timeline (1198), project board (1195), diff and code lines (1199), xterm terminal (1197), artifact frame (1202), snap editor (1203). Code and files open in Arbor.
+Not shared: map, project timeline (1198), project board (1195), diff and code lines (1199), xterm terminal (1197), artifact frame (1202), snap editor (1203). Code and files open in Arbor.
 
 ## 8. Copy from arbor/web (keep the names; fix both copies)
 

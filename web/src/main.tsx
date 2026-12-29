@@ -12,6 +12,7 @@ import { Boundary } from './ui/Boundary'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/parts.css'
+import './styles/charts.css'
 import './styles/shell.css'
 
 // The window of OverSire.app takes the color of its title bar from theme-color.

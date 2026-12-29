@@ -21,7 +21,10 @@
       "favorite": true,
       "unread": true,
       "subDone": 1,
-      "subTotal": 3
+      "subTotal": 3,
+      "doneAt": "2026-12-24T09:12:00Z",
+      "blockedBy": ["CAR-38"],
+      "blocks": ["CAR-43", "CAR-44"]
     }
   ],
   "total": 12,

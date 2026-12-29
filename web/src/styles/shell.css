@@ -159,6 +159,8 @@
   flex: none;
 }
 .pane {
+  /* The box of the absolute parts in it: a hidden caption must not make the sheet scroll. */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 24px;

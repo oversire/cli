@@ -136,15 +136,17 @@ func TestEventsLsNoDaemon(t *testing.T) {
 	}
 }
 
-// tailLog tells the cursor of each subscription of a stream.
+// tailLog tells the cursor and the topics of each subscription of a stream.
 type tailLog struct {
 	*event.Log
-	subs chan int64
+	subs   chan int64
+	topics chan []string
 }
 
 func (l tailLog) Subscribe(ctx context.Context, topics []string, after int64) (<-chan event.Frame, error) {
 	frames, err := l.Log.Subscribe(ctx, topics, after)
 	if err == nil {
+		l.topics <- topics
 		l.subs <- after
 	}
 	return frames, err
@@ -169,7 +171,7 @@ func newTailHome(t *testing.T, c *CLI) *tailHome {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &tailHome{t: t, db: db, log: tailLog{log, make(chan int64, 8)}, conns: make(chan *websocket.Conn, 8)}
+	h := &tailHome{t: t, db: db, log: tailLog{log, make(chan int64, 8), make(chan []string, 8)}, conns: make(chan *websocket.Conn, 8)}
 	stream := webserver.NewStream(h.log, webserver.NewSignals(), "test")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +296,35 @@ func TestEventsTail(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEventsTailTopics(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{"--item X-1", "item/X-1"},
+		{"--item X-1 --tree", "kind/*"},
+		{"--item EPIC-AB12 --tree", "kind/*"},
+		{"--item EPIC-AB12 --tree --kinds git.*", "kind/git.*"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			c, _, _ := testCLI(t, "")
+			h := newTailHome(t, c)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- c.events(ctx, append([]string{"tail"}, strings.Fields(tc.args)...)) }()
+			select {
+			case got := <-h.log.topics:
+				if strings.Join(got, ",") != tc.want {
+					t.Errorf("topics %v, want %s", got, tc.want)
+				}
+			case <-time.After(30 * time.Second):
+				t.Error("no subscription")
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

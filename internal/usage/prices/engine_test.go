@@ -230,6 +230,40 @@ func TestCostGroupsAndLimit(t *testing.T) {
 
 func withGroup(c usage.UsageCell, g int) usage.UsageCell { c.Group = g; return c }
 
+func TestListCost(t *testing.T) {
+	z := berlin(t)
+	fee := 200.0
+	m := int64(1_000_000)
+	all := usage.TokenCounts{Input: m, Output: m, CacheRead: m, CacheWrite5m: m, CacheWrite1h: m}
+	e := newEngine(t, nil, "2026-12-14 12:00", []usage.RateCard{zaiCard(t)},
+		usage.AccountPricing{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: &fee},
+		usage.AccountPricing{Account: "claude:free", Kind: usage.PricingNone})
+	cells := func(account, model string) []usage.UsageCell {
+		c := cell(account, model, "", "2026-12-10 10:00", z, all)
+		c.Group = 0
+		return []usage.UsageCell{c}
+	}
+	for _, tt := range []struct {
+		account, model string
+		usd            float64
+		unpriced       []string
+	}{
+		{"claude:free", "claude-opus-5-6", 37.2, nil},
+		{"claude:personal", "claude-opus-5-6", 37.2, nil},
+		{"claude:free", "glm-5.3", 300, nil}, // only the second card has it, with no discount
+		{"claude:free", "no-such-model", 0, []string{"no-such-model"}},
+	} {
+		total, groups, err := e.ListCost(context.Background(), cells(tt.account, tt.model), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if total.USD != tt.usd || total.ListUSD != tt.usd || total.Provisional || !slices.Equal(total.UnpricedModels, tt.unpriced) ||
+			total.ByKind == nil || groups[0].USD != tt.usd {
+			t.Errorf("%s %s: %+v", tt.account, tt.model, total)
+		}
+	}
+}
+
 func TestAgentPrice(t *testing.T) {
 	z := berlin(t)
 	fee := 200.0
@@ -239,7 +273,7 @@ func TestAgentPrice(t *testing.T) {
 		usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai", DiscountPct: &acct})
 	now := day("2026-12-14 12:00", z)
 	v := e.AgentPrice(agent.AgentDef{Name: "claude-max", Model: "opus", Account: "claude:personal"}, nil, now)
-	if v.Kind != usage.PricingSubscription || v.Model != "claude-opus-5-5" || v.Row == nil || v.Row.Input != 4 || *v.Fee != 200 || v.Period != usage.PeriodMonthly {
+	if v.Kind != usage.PricingSubscription || v.Model != "claude-opus-5-6" || v.Row == nil || v.Row.Input != 4 || *v.Fee != 200 || v.Period != usage.PeriodMonthly {
 		t.Errorf("%+v", v)
 	}
 	v = e.AgentPrice(agent.AgentDef{Name: "glm", Model: "glm-5.3", Account: "claude:zai"}, nil, now)

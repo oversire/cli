@@ -7,12 +7,12 @@ import type { VerifyNote } from '../../api/wire/verify-findings-ai'
 import type { RouteProps } from '../../shell/registry'
 import { announce } from '../../ui/announce'
 import { Button } from '../../ui/Button'
+import { DayBars, Spark, Table } from '../../ui/Charts'
 import { Facts } from '../../ui/Facts'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { Section } from '../../ui/Section'
 import { toast } from '../../ui/toast'
-import { DayBars, Spark, Table } from './charts'
 import { ciAnswer, day, delta, int, one, percent, periodText, plural } from './format'
 import {
   act,

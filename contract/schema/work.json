@@ -636,6 +636,13 @@
         "lead": {
           "type": "string"
         },
+        "links": {
+          "description": "All links between the members, done or not. from blocks to.",
+          "items": {
+            "$ref": "plan.json#/$defs/PlanLink"
+          },
+          "type": "array"
+        },
         "members": {
           "items": {
             "$ref": "#/$defs/EpicMember"
@@ -883,7 +890,25 @@
           },
           "type": "array"
         },
+        "blockedBy": {
+          "description": "Only with the filter epic.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "blocks": {
+          "description": "Only with the filter epic.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "createdAt": {
+          "type": "string"
+        },
+        "doneAt": {
+          "description": "Only with the filter epic.",
           "type": "string"
         },
         "dueDate": {
@@ -986,6 +1011,20 @@
           },
           "type": "array"
         },
+        "blockedBy": {
+          "description": "Only with the filter epic.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "blocks": {
+          "description": "Only with the filter epic.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "body": {
           "type": "string"
         },
@@ -1016,6 +1055,10 @@
         },
         "deleted": {
           "$ref": "#/$defs/ItemDeleted"
+        },
+        "doneAt": {
+          "description": "Only with the filter epic.",
+          "type": "string"
         },
         "dueDate": {
           "type": "string"

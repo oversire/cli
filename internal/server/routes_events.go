@@ -100,7 +100,7 @@ func (r *EventRoutes) item(w http.ResponseWriter, req *http.Request) {
 	}
 	kinds := kindList(q.Get("kinds"))
 	tree := q.Get("tree")
-	page, err := r.events.Log().Query(req.Context(), event.EventQuery{Item: req.PathValue("key"), Tree: tree == "1" || tree == "true",
+	page, err := r.events.Query(req.Context(), event.EventQuery{Item: req.PathValue("key"), Tree: tree == "1" || tree == "true",
 		After: after, Kinds: kinds, Limit: limit})
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, err.Error())

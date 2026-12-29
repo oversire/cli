@@ -1,5 +1,6 @@
 // Generated from contract/schema/work.json by "go test ./web -run TestWireTypes -update". Do not edit.
 import type * as actions from './actions'
+import type * as plan from './plan'
 
 export type CIDigest = {
   day: string
@@ -171,6 +172,7 @@ export type EpicView = {
   id: string
   lateDays?: number
   lead?: string
+  links?: plan.PlanLink[]
   members: EpicMember[]
   mine?: boolean
   next?: string
@@ -238,7 +240,10 @@ export type ItemRelated = {
 
 export type ItemRow = {
   assignees: string[]
+  blockedBy?: string[]
+  blocks?: string[]
   createdAt?: string
+  doneAt?: string
   dueDate?: string
   epic?: string
   estimate?: string
@@ -265,6 +270,8 @@ export type ItemView = {
   areas?: string[]
   assignees: string[]
   attachments?: ItemAttachment[]
+  blockedBy?: string[]
+  blocks?: string[]
   body?: string
   can?: string[]
   commentCount: number
@@ -273,6 +280,7 @@ export type ItemView = {
   createdAt?: string
   cut?: string
   deleted?: ItemDeleted
+  doneAt?: string
   dueDate?: string
   epic?: string
   epicInfo?: EpicInfo

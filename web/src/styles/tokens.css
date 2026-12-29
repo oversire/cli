@@ -16,6 +16,13 @@
   --sky: light-dark(#0069a6, #5bb8ee);
   --pur: light-dark(#8e4b75, #d68bb4);
   --focus: light-dark(#0072b2, #56b4e9);
+  /* The series of a chart. */
+  --s0: light-dark(#8a909a, #5d636d);
+  --s1: light-dark(#2f8fcb, #2f8fcb);
+  --s2: light-dark(#0e9f78, #0e9f78);
+  --s3: light-dark(#c48300, #d08c00);
+  --s4: light-dark(#d06ca0, #d06ca0);
+  --s5: light-dark(#7f74d8, #7f74d8);
   --add: light-dark(#e3f4ee, #0f2a22);
   --del: light-dark(#fbeae0, #331a0c);
   --shadow:

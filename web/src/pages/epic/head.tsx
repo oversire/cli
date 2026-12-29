@@ -61,7 +61,9 @@ function Writes({ view, changed }: { view: EpicView; changed(): void }) {
         </Button>
       )}
       {closed ? (
-        <Button onClick={() => void run('epic.update', { ...epic, state: 'active' }, changed)}>Reopen</Button>
+        <Button onClick={() => void run('epic.update', { ...epic, state: 'active' }, changed)}>
+          Open again
+        </Button>
       ) : (
         <Button onClick={() => void close()}>Close epic</Button>
       )}
@@ -75,6 +77,8 @@ export function Head({ params }: { params: Record<string, string> }) {
   const view = epic.data.value
   const project = params.project ?? ''
   const changed = () => void epic.reload()
+  // A closed epic has no end to tell.
+  const end = view && view.state !== 'done' && view.state !== 'canceled' && endText(view).replace(/\.$/, '')
   return (
     <>
       <PageHead
@@ -84,7 +88,9 @@ export function Head({ params }: { params: Record<string, string> }) {
           { to: `project/${project}/epics`, label: 'Epics' },
           { to: `project/${project}`, label: project },
         ]}
-        answer={view && `${view.progress.done} of ${view.progress.total} done. ${endText(view)}`}
+        answer={
+          view && [`${view.progress.done} of ${view.progress.total} done`, end].filter(Boolean).join(' · ')
+        }
         actions={
           view && (
             <>

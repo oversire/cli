@@ -18,5 +18,6 @@
     { "number": 1, "key": "CAR-42", "title": "Fix the login", "state": "ready", "waitsOnStep": 1, "waitsOnKey": "CAR-7", "start": "2026-12-24", "end": "2026-12-26", "slack": 0, "critical": true }
   ],
   "members": [{ "key": "CAR-7", "title": "Ship the API", "status": "Done", "state": "done" }],
+  "links": [{ "from": "CAR-7", "to": "CAR-42" }],
   "next": "CAR-42"
 }

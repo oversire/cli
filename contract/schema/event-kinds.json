@@ -3231,6 +3231,12 @@
               "at_risk",
               "off_track"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "item-opened"
+            ]
           }
         },
         "additionalProperties": false,

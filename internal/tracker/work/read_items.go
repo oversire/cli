@@ -86,11 +86,13 @@ func (r *Reads) Actions() []app.Action {
 			"The timeline of an item: status changes, field changes and comments, oldest first.", r.history,
 			key, arg("limit", app.ArgInt, "At most this many entries, the newest.")),
 		read("item.list", "Items", "item list",
-			"Lists items, active first. Filters: `project`, `group` (a list of todo, progress, review, blocked, done), "+
+			"Lists items, active first. Filters: `project`, `epic`, `group` (a list of todo, progress, review, blocked, done), "+
 				"`assignee` (a name, or me), `label`, `text`, `createdSince` (a day as YYYY-MM-DD), `updatedSince`. It lists the loaded "+
 				"items: each open item and the newest closed ones. With the `project` of an OverSire project, or with `updatedSince`, "+
-				"it also reads all closed items of OverSire projects, the newest first. `offset` gives the next page. Returns {items, total}.",
-			r.list, project, arg("group", app.ArgString, "One or more of todo, progress, review, blocked, done. Separate with commas."),
+				"it also reads all closed items of OverSire projects, the newest first. With `epic`, it lists the members of the epic, "+
+				"also the closed ones. `offset` gives the next page. Returns {items, total}.",
+			r.list, project, arg("epic", app.ArgString, "The short ID, id or title of an epic. The rows then also have doneAt, blockedBy and blocks."),
+			arg("group", app.ArgString, "One or more of todo, progress, review, blocked, done. Separate with commas."),
 			arg("assignee", app.ArgString, "An assignee name or id, or me."), arg("label", app.ArgString, "A label name."),
 			arg("text", app.ArgString, "Words in the key, title or body."),
 			arg("createdSince", app.ArgString, "Only items made on this day or later, as YYYY-MM-DD. An item with no creation time is left out."),
@@ -593,6 +595,7 @@ func (w *words) UnmarshalJSON(b []byte) error {
 // itemQuery is the args of item.list.
 type itemQuery struct {
 	Project      string `json:"project"`
+	Epic         string `json:"epic"`
 	Group        words  `json:"group"`
 	Assignee     string `json:"assignee"`
 	Label        string `json:"label"`
@@ -608,6 +611,7 @@ type itemFilter struct {
 	groups                map[string]bool
 	assignee, label, text string // text is in lower case
 	since, updated        time.Time
+	epic                  string // the id of the epic
 }
 
 func (q itemQuery) filter() (f itemFilter, err error) {
@@ -629,6 +633,9 @@ func (q itemQuery) filter() (f itemFilter, err error) {
 }
 
 func (f itemFilter) matches(s Snap, i source.Item) bool {
+	if f.epic != "" && i.EpicID != f.epic {
+		return false
+	}
 	if len(f.groups) > 0 && !f.groups[string(s.Group(i.StatusOptionID))] {
 		return false
 	}
@@ -661,17 +668,35 @@ func (r *Reads) list(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err := c.Decode(&in); err != nil {
 		return app.Answer{}, err
 	}
-	projects, err := r.projects(in.Project)
+	f, err := in.filter()
 	if err != nil {
 		return app.Answer{}, err
 	}
-	f, err := in.filter()
+	var projects []Snap
+	if in.Epic == "" {
+		projects, err = r.projects(in.Project)
+	} else {
+		var hit EpicHit
+		if hit, err = r.b.Epic(in.Epic, in.Project); err == nil {
+			// The epic has its members. A parent of a member can be an item that did not load.
+			s := hit.Project
+			parents := make([]string, len(s.Items))
+			for n, i := range s.Items {
+				parents[n] = i.ParentID
+			}
+			s.ProjectSnapshot = r.b.filled(s.ProjectSnapshot, parents)
+			projects, f.epic = []Snap{s}, hit.Epic.ID
+		}
+	}
 	if err != nil {
 		return app.Answer{}, err
 	}
 	page, err := r.page(ctx, projects, in, f)
 	if err != nil {
 		return app.Answer{}, err
+	}
+	if f.epic != "" {
+		r.memberFacts(ctx, page.Items)
 	}
 	summary := fmt.Sprintf("%d items.", page.Total)
 	if page.Total == 1 {
@@ -691,7 +716,8 @@ func (r *Reads) page(ctx context.Context, projects []Snap, in itemQuery, f itemF
 		return ItemList{}, err
 	}
 	// The board has a part of the closed items only. A named project, or a time, reads them from the ticket store.
-	fromStore := (len(f.groups) == 0 || f.groups[string(source.StatusDone)]) && (in.Project != "" || !f.updated.IsZero())
+	// An epic has its members already.
+	fromStore := f.epic == "" && (len(f.groups) == 0 || f.groups[string(source.StatusDone)]) && (in.Project != "" || !f.updated.IsZero())
 	out := ItemList{Items: []ItemRow{}}
 	for _, s := range projects {
 		var list []source.Item
@@ -715,6 +741,43 @@ func (r *Reads) page(ctx context.Context, projects []Snap, in itemQuery, f itemF
 		}
 	}
 	return out, nil
+}
+
+// memberFacts adds the done date and the links of each row of an epic.
+func (r *Reads) memberFacts(ctx context.Context, rows []ItemRow) {
+	var done []string
+	for _, row := range rows {
+		if row.Group == string(source.StatusDone) {
+			done = append(done, row.Key)
+		}
+	}
+	var at map[string]time.Time
+	if r.b.o.StateChanges != nil && len(done) > 0 {
+		var err error
+		if at, err = r.b.o.StateChanges(ctx, done); err != nil {
+			r.b.o.Log.WarnContext(ctx, "work: no done dates", "err", err)
+		}
+	}
+	relations := r.rel.all()
+	for n := range rows {
+		row := &rows[n]
+		key := strings.ToUpper(row.Key)
+		if row.Group == string(source.StatusDone) {
+			row.DoneAt = Stamp(at[key])
+		}
+		for _, x := range relations[key] {
+			switch x.Kind {
+			case source.RelBlockedBy:
+				row.BlockedBy = append(row.BlockedBy, strings.ToUpper(x.Item.Key))
+			case source.RelBlocks:
+				row.Blocks = append(row.Blocks, strings.ToUpper(x.Item.Key))
+			}
+		}
+		for _, keys := range []*[]string{&row.BlockedBy, &row.Blocks} {
+			slices.SortFunc(*keys, KeyOrder)
+			*keys = slices.Compact(*keys)
+		}
+	}
 }
 
 // every gives a built-in project with each open item and each closed one with activity from since on, in one read of

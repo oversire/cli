@@ -76,6 +76,7 @@ type Query struct {
 	Item, Project string
 	// Tree adds the rows of the sub-items of Item. WithItem keeps only rows with an item.
 	Tree, WithItem bool
+	Items          []string // with Tree: more items whose rows and sub-item rows also come
 	Kinds          []string // a kind that ends with .* takes the domain
 	Since          time.Time
 	After, Before  int64 // After holds without Newest, Before with it
@@ -221,9 +222,18 @@ func (q Query) filter() (filter, error) {
 		if key == "" {
 			return f, fmt.Errorf("event: item %q is not a key", q.Item)
 		}
-		if q.Tree {
+		switch {
+		case q.Tree && len(q.Items) > 0:
+			list, err := json.Marshal(append([]string{key}, q.Items...))
+			if err != nil {
+				return f, fmt.Errorf("event: items: %w", err)
+			}
+			in := " IN (SELECT value FROM json_each(?))"
+			f.add("(item"+in+" OR parent_item"+in+" OR item IN (SELECT item FROM item_links WHERE parent"+in+"))",
+				string(list), string(list), string(list))
+		case q.Tree:
 			f.add("(item = ? OR parent_item = ? OR item IN (SELECT item FROM item_links WHERE parent = ?))", key, key, key)
-		} else {
+		default:
 			f.add("item = ?", key)
 		}
 	}
@@ -496,6 +506,38 @@ func (l *Log) Parents(ctx context.Context, items []string) (map[string]string, e
 	err := l.links(ctx, `SELECT item, parent FROM item_links WHERE item IN (SELECT value FROM json_each(?))
 		AND parent IS NOT NULL AND parent <> ''`, items, func(item, parent string) { out[item] = parent })
 	return out, err
+}
+
+// StateChanges gives the time of the newest status change of each item. An item with no row is absent.
+func (l *Log) StateChanges(ctx context.Context, items []string) (map[string]time.Time, error) {
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		keys = append(keys, UpperKey(item))
+	}
+	list, err := json.Marshal(keys)
+	if err != nil {
+		return nil, fmt.Errorf("event: state changes: %w", err)
+	}
+	// "+kind" reads through the index of the item.
+	rows, err := l.db.Read(ctx).QueryContext(ctx, `SELECT item, MAX(at) FROM events WHERE item IN (SELECT value FROM json_each(?))
+		AND +kind = 'item.state_changed' GROUP BY item`, string(list))
+	if err != nil {
+		return nil, fmt.Errorf("event: state changes: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var item string
+		var at int64
+		if err := rows.Scan(&item, &at); err != nil {
+			return nil, fmt.Errorf("event: state changes: %w", err)
+		}
+		out[item] = time.UnixMilli(at).UTC()
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("event: state changes: %w", err)
+	}
+	return out, nil
 }
 
 // Children gives the items that have one of items as the parent.

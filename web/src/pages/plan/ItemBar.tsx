@@ -1,17 +1,11 @@
 // The facts of the selection and its buttons, at the bottom of the map.
 import { Button } from '../../ui/Button'
 import { LinkButton } from '../../ui/LinkButton'
-import { StatusGlyph } from '../../ui/StatusGlyph'
+import { Status } from '../../ui/Status'
 import { MAX_TOGETHER, type MapAct, type MenuFacts, ownKeys } from './mapMenu'
-import { GLYPHS, type PlanModel } from './mapModel'
+import { GLYPHS, linkWords, names } from './mapModel'
 
 type Props = MenuFacts & { run(act: MapAct): void }
-
-const list = (model: PlanModel, keys: string[]) => {
-  if (!keys.length) return 'Nothing'
-  const names = keys.slice(0, 2).map((k) => model.short(k))
-  return `${names.join(', ')}${keys.length > 2 ? ` and ${keys.length - 2} more` : ''}`
-}
 
 function Many({ model, selection, write, queued, run }: Props) {
   const { own, note } = ownKeys(model, selection)
@@ -71,30 +65,34 @@ function Buttons({ model, write, run, item }: Props & { item: string }) {
 function One(props: Props & { item: string }) {
   const { model, item } = props
   const found = model.items.get(item)
+  const words = linkWords(found?.state === 'done')
+  const span = found?.state === 'done' ? '' : model.span(item)
+  const note = model.slackNote(item)
   return (
     <>
       <div class="grow">
         <div class="f s">
-          <StatusGlyph state={GLYPHS[model.glyph(item)].state} />
+          <Status state={GLYPHS[model.glyph(item)].state}>{model.word(item)}</Status>
           <span class="k">{item}</span>
-          <span class="m">{model.word(item)}</span>
         </div>
         <div class="cut plan-bar-title">{model.title(item)}</div>
-        <div class="s m">{model.slackNote(item)}</div>
+        {note && <div class="s m">{note}</div>}
       </div>
       {found && (
         <dl class="plan-facts">
+          {span && (
+            <div>
+              <dt>Forecast</dt>
+              <dd>{span}</dd>
+            </div>
+          )}
           <div>
-            <dt>Forecast</dt>
-            <dd>{(found.state !== 'done' && model.span(item)) || 'Done'}</dd>
+            <dt>{words.up}</dt>
+            <dd>{names(model.blockers(item)) || 'Nothing'}</dd>
           </div>
           <div>
-            <dt>Waits for</dt>
-            <dd>{list(model, model.blockers(item))}</dd>
-          </div>
-          <div>
-            <dt>Unblocks</dt>
-            <dd>{list(model, model.dependents(item))}</dd>
+            <dt>{words.down}</dt>
+            <dd>{names(model.dependents(item)) || 'Nothing'}</dd>
           </div>
         </dl>
       )}

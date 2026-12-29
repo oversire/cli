@@ -2,7 +2,7 @@
 import type { PullRow } from '../../api/wire/ci'
 import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
-import type { EpicMember, EpicView } from '../../api/wire/work'
+import type { EpicMember, EpicView, ItemRow } from '../../api/wire/work'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 export const day = (iso: string): string =>
@@ -10,6 +10,9 @@ export const day = (iso: string): string =>
     day: 'numeric',
     month: 'short',
   })
+
+export const clock = (iso: string): string =>
+  new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
 type Ends = Pick<EpicView, 'state' | 'forecast' | 'targetDate' | 'lateDays'>
 
@@ -130,7 +133,7 @@ function change(m: EpicMember, review: ReviewSummary | undefined, pulls: PullRow
   }
 }
 
-// The members that have a review or a pull request. An approved one shows only with showApproved.
+// The members that have a review or a pull request. An approved one that is not merged shows only with showApproved.
 export function changes(
   members: EpicMember[],
   reviews: ReviewSummary[],
@@ -145,18 +148,89 @@ export function changes(
         pulls.filter((p) => p.item === m.key),
       ),
     )
-    .filter((c) => (c.review || c.pulls.length > 0) && (showApproved || !c.approved))
+    .filter((c) => (c.review || c.pulls.length > 0) && (showApproved || c.merged || !c.approved))
 }
 
+export type ChangeRow = Change & {
+  state: string
+  repos: string[]
+  commits?: number
+  added?: number
+  removed?: number
+  mergedAt?: string
+}
+
+const sum = (list: (number | undefined)[]): number | undefined =>
+  list.some((n) => n !== undefined) ? list.reduce<number>((all, n) => all + (n ?? 0), 0) : undefined
+
+// The facts of a change, from its review or else from its pull requests.
+export function changeRow(c: Change): ChangeRow {
+  const { review, pulls } = c
+  const open = pulls.some((p) => p.state.toLowerCase() === 'open')
+  const landed = review?.landed ?? []
+  const repos = review?.repos ?? []
+  const names = review
+    ? [...repos, ...landed].map((r) => r.name)
+    : pulls.map((p) => p.repo.split('/').pop() ?? '')
+  const lines = review ? repos : pulls.map((p) => ({ added: p.additions, removed: p.deletions }))
+  // A merged review has the commits that landed. An open one has the commits ahead of its base.
+  const commits = c.merged ? landed.map((r) => r.commits) : repos.map((r) => r.ahead)
+  const facts = {
+    commits: sum(commits),
+    added: sum(lines.map((r) => r.added)),
+    removed: sum(lines.map((r) => r.removed)),
+    mergedAt: review?.mergedAt,
+  }
+  return {
+    ...c,
+    state: c.merged ? 'merged' : c.approved ? 'approved' : (review?.state ?? (open ? 'open' : 'closed')),
+    repos: [...new Set(names)],
+    // No key for an unknown fact.
+    ...(Object.fromEntries(Object.entries(facts).filter(([, v]) => v !== undefined)) as Pick<
+      ChangeRow,
+      keyof typeof facts
+    >),
+  }
+}
+
+export type MemberRow = EpicMember & { item?: ItemRow; group: string; links: number }
+
+// group is the state group of the filter. Backlog and Canceled come from the name of the status.
+export function memberRow(m: EpicMember, item: ItemRow | undefined): MemberRow {
+  const status = (item?.status ?? m.status ?? '').toLowerCase()
+  const fallback =
+    m.state === 'done' ? 'done' : m.state === 'working' || m.state === 'input' ? 'progress' : 'todo'
+  const named = status.includes('cancel') ? 'canceled' : status.includes('backlog') ? 'backlog' : undefined
+  return {
+    ...m,
+    ...(item && { item }),
+    group: named ?? item?.group ?? fallback,
+    links: (item?.blockedBy?.length ?? 0) + (item?.blocks?.length ?? 0),
+  }
+}
+
+// "< 1 s", "41 s", "8 min", "3 h", "147 h 17 min".
 export function duration(ms: number): string {
+  if (ms < 1000) return '< 1 s'
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds} s`
   const minutes = Math.round(ms / 60_000)
   const hours = Math.floor(minutes / 60)
-  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`
+  if (!hours) return `${minutes} min`
+  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`
 }
 
+// "842", "6K", "2.3M", "574M", "3.40B".
 export function count(n: number): string {
-  if (n < 1000) return String(n)
-  return n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`
+  if (n < 1000) return String(Math.round(n))
+  if (n < 999_500) return `${Math.round(n / 1000)}K`
+  if (n < 999_500_000) return `${(n / 1e6).toFixed(n < 99_950_000 ? 1 : 0)}M`
+  return `${(n / 1e9).toFixed(2)}B`
 }
 
-export const money = (usd: number): string => `$${usd.toFixed(2)}`
+// "$918", "$1.23", "2¢", "$0".
+export function money(usd: number): string {
+  if (usd >= 10) return `$${Math.round(usd).toLocaleString('en-US')}`
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  return usd > 0 ? `${Math.max(1, Math.round(usd * 100))}¢` : '$0'
+}

@@ -156,7 +156,7 @@ func (b *Board) shortIDs() map[string]string {
 	return out
 }
 
-type member struct{ key, status string }
+type member struct{ id, key, status string }
 
 // members gives the loaded and the index-only items of an epic, one for each id.
 func (s Snap) members(epic string) []member {
@@ -166,7 +166,7 @@ func (s Snap) members(epic string) []member {
 		if !seen[id] {
 			seen[id] = true
 			if of == epic {
-				out = append(out, member{key, status})
+				out = append(out, member{id, key, status})
 			}
 		}
 	}
@@ -205,6 +205,7 @@ func (s Snap) count(epic string) (r rollup) {
 // closed and an item is open.
 func (s Snap) rollup(e source.Epic, today int) rollup {
 	r := s.count(e.ID)
+	listed := r.total - r.done // the open members of the list: the counts of the vendor can be old
 	if c := e.Counts; c != nil {
 		r.total, r.done, r.started = c.Total, c.Done, c.InProgress+c.Blocked
 	}
@@ -212,14 +213,20 @@ func (s Snap) rollup(e source.Epic, today int) rollup {
 	if !e.TargetDate.IsZero() && !e.State.Closed() && r.open > 0 {
 		r.lateDays = max(0, today-civilDay(e.TargetDate))
 	}
-	r.readyToClose = !e.State.Closed() && r.total > 0 && r.open == 0
+	r.readyToClose = !e.State.Closed() && r.total > 0 && r.open == 0 && listed == 0
 	return r
 }
 
-// Progress counts the open members of an epic. An epic is ready to close when it is open and all its members are done.
-func (s Snap) Progress(e source.Epic) (open int, readyToClose bool) {
-	r := s.rollup(e, 0) // the day counts only for the late days
-	return r.open, r.readyToClose
+// Progress gives the ids of the open members of an epic. An epic is ready to close when it is open and all its members
+// are done. With no index the list can have only the newest items, so no epic is ready then.
+func (s Snap) Progress(e source.Epic) (open []string, readyToClose bool) {
+	for _, m := range s.members(e.ID) {
+		if !s.Closed(m.status) {
+			open = append(open, m.id)
+		}
+	}
+	// The day counts only for the late days.
+	return open, s.Index != nil && s.rollup(e, 0).readyToClose
 }
 
 // nextReady gives the loaded items of an epic that can start: open, not in progress or review, not blocked. Priority

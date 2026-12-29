@@ -53,7 +53,6 @@ func (d linkedDesk) Provider(ctx context.Context, id vendorbook.AccountID) (vend
 type builtinRig struct {
 	*rig
 	tracker builtintest.Tracker
-	rel     *work.Relations
 	events  *usage.Events
 	frames  atomic.Int64
 	seen    int64         // the last row that changes gave
@@ -117,9 +116,8 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	}
 	r.writer = sessionbook.NewWriter(rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, r.linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
-		Refresh: refresh, Now: func() time.Time { return time.Now().Add(time.Duration(r.late.Load())) }})
+		Refresh: refresh, Now: func() time.Time { return time.Now().Add(time.Duration(r.late.Load())) }, StateChanges: rows.Log().StateChanges})
 	r.actions(dir, time.Now)
-	r.rel = work.NewRelations(r.board, telemetry)
 	r.book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return work.Signals{} }).Actions()...)
 	r.cursor = func() string { return string(cursors.Get("oversire/home")) }
 	run, stop := context.WithCancel(context.Background())
@@ -358,6 +356,53 @@ func TestBuiltinCategories(t *testing.T) {
 		if got := r.view("ABC-1").Status; got != status {
 			t.Errorf("%s gives %q, want %q", word, got, status)
 		}
+	}
+}
+
+func TestItemListOfEpic(t *testing.T) {
+	r := acrossRig(t)
+	// A closed member, with a link to and from an item out of the epic.
+	r.do("", "item.create", `{"project":"ABC","title":"Closed one"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Not a member"}`)
+	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-3"]}`)
+	for _, args := range []string{`{"key":"ABC-1","kind":"blockedBy","other":"ABC-3"}`, `{"key":"ABC-3","kind":"blocks","other":"ABC-4"}`} {
+		r.do("", "item.relate", args)
+	}
+	r.do("", "item.setStatus", `{"key":"ABC-3","status":"Done"}`)
+	r.changes() // the rows of the writes are in the log
+
+	list := func(args string) map[string]work.ItemRow {
+		t.Helper()
+		var page work.ItemList
+		if err := json.Unmarshal([]byte(r.read("item.list", args)), &page); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]work.ItemRow{}
+		for _, row := range page.Items {
+			out[row.Key] = row
+		}
+		return out
+	}
+	facts := func(row work.ItemRow) string {
+		return fmt.Sprint(row.DoneAt != "", row.BlockedBy, row.Blocks)
+	}
+	r.read("epic.show", `{"epic":"Big work","project":"ABC"}`) // it loads the links, as the page does
+	got := list(`{"epic":"Big work","project":"ABC"}`)
+	want := map[string]string{
+		"ABC-1": "false [ABC-3 XYZ-1] []",
+		"ABC-2": "false [] []",
+		"ABC-3": "true [] [ABC-1 ABC-4]",
+	}
+	if len(got) != len(want) {
+		t.Errorf("the members = %+v", got)
+	}
+	for key, w := range want {
+		if have := facts(got[key]); have != w {
+			t.Errorf("%s = %s, want %s", key, have, w)
+		}
+	}
+	if have := facts(list(`{"project":"ABC"}`)["ABC-3"]); have != "false [] []" {
+		t.Errorf("ABC-3 with no epic = %s", have)
 	}
 }
 

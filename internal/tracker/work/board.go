@@ -67,6 +67,8 @@ type Options struct {
 	Outbox *Outbox
 	// Notify tells the open pages to read again. Nil: none.
 	Notify func()
+	// StateChanges gives the time of the newest status change of each item. Nil: no done dates.
+	StateChanges func(ctx context.Context, items []string) (map[string]time.Time, error)
 }
 
 // Options gives the parts of the board, with the defaults set.

@@ -114,6 +114,22 @@ func (e *Events) written(ctx context.Context, seqs []int64) ([]event.Record, err
 	return out, nil
 }
 
+// Query reads the event log. With Tree, the key of an epic also gives the rows of its items and of their sub-items.
+func (e *Events) Query(ctx context.Context, q event.EventQuery) (event.EventPage, error) {
+	key := event.UpperKey(q.Item)
+	if !q.Tree || key == "" {
+		return e.log.Query(ctx, q)
+	}
+	epics, err := e.rows.loadEpics(ctx)
+	if err != nil {
+		return event.EventPage{}, err
+	}
+	if !epics.epics[key] {
+		return e.log.Query(ctx, q)
+	}
+	return e.log.Records(ctx, event.Query{Item: key, Tree: true, Items: epics.members(key), Kinds: q.Kinds, After: q.After, Limit: q.Limit})
+}
+
 // ClearOutbox drops the rows that wait for another home. On the home they are home already.
 func (e *Events) ClearOutbox(ctx context.Context) error {
 	if err := e.log.UplinkTo(ctx, 0); err != nil {

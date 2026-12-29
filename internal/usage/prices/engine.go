@@ -1,11 +1,13 @@
 package prices
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +29,7 @@ type factorVal struct {
 // Engine prices cells for one point in time. Make one for each request: it keeps the factors that it reads.
 type Engine struct {
 	cards   map[string]*Card
+	order   []*Card // the built-in card, then the other cards by id
 	pricing map[string]usage.AccountPricing
 	usage   ItemUsage
 	links   usage.AccountLinks
@@ -56,6 +59,15 @@ func NewEngine(cards []usage.RateCard, pricing []usage.AccountPricing, rows Item
 		}
 		e.cards[rc.ID] = c
 	}
+	first := func(c *Card) int {
+		if c.card.ID == usage.BuiltInCard {
+			return 0
+		}
+		return 1
+	}
+	e.order = slices.SortedFunc(maps.Values(e.cards), func(a, b *Card) int {
+		return cmp.Or(first(a)-first(b), strings.Compare(a.card.ID, b.card.ID))
+	})
 	for _, p := range pricing {
 		if err := p.Check(); err != nil {
 			slog.Warn("prices: skip a pricing", "account", p.Account, "err", err)
@@ -128,10 +140,28 @@ func unpriced(t usage.TokenCounts, model string) tally {
 // Cost prices the cells. It gives the cost of all cells and of each group (a cell with Group -1 is in the total only).
 // Each money value has 6 decimals: round half away from zero, once for each sum.
 func (e *Engine) Cost(ctx context.Context, cells []usage.UsageCell, groups int) (total usage.UsageCost, byGroup []usage.UsageCost, err error) {
+	return sum(cells, groups, func(c usage.UsageCell) (tally, error) { return e.cell(ctx, c) })
+}
+
+// ListCost prices the cells at the list price, as Cost does. It ignores the pricing of the accounts.
+func (e *Engine) ListCost(_ context.Context, cells []usage.UsageCell, groups int) (total usage.UsageCost, byGroup []usage.UsageCost, err error) {
+	return sum(cells, groups, func(c usage.UsageCell) (tally, error) {
+		day := c.Hour.In(e.zone)
+		card := e.cardOf(c.Model, day)
+		if card == nil {
+			return unpriced(c.Tokens, c.Model), nil
+		}
+		list, _ := card.List(c.Model, day, c.Tokens) // the card has a row for the model
+		return tally{parts: list, list: list.Sum()}, nil
+	})
+}
+
+// sum adds the price of each cell to the total and to its group.
+func sum(cells []usage.UsageCell, groups int, price func(usage.UsageCell) (tally, error)) (usage.UsageCost, []usage.UsageCost, error) {
 	var all tally
 	parts := make([]tally, groups)
 	for _, c := range cells {
-		t, err := e.cell(ctx, c)
+		t, err := price(c)
 		if err != nil {
 			return usage.UsageCost{}, nil, err
 		}
@@ -140,7 +170,7 @@ func (e *Engine) Cost(ctx context.Context, cells []usage.UsageCell, groups int) 
 			parts[c.Group].add(t)
 		}
 	}
-	byGroup = make([]usage.UsageCost, groups)
+	byGroup := make([]usage.UsageCost, groups)
 	for i, t := range parts {
 		byGroup[i] = t.cost()
 	}
@@ -368,12 +398,12 @@ func (e *Engine) Reference(provider agent.AgentProvider, cells []usage.UsageCell
 	return &v, card.card.ID
 }
 
-// listed tells whether any card has a row for the model.
-func (e *Engine) listed(model string, day time.Time) bool {
-	for _, c := range e.cards {
+// cardOf gives the first card of e.order that has a row for the model on day, or nil.
+func (e *Engine) cardOf(model string, day time.Time) *Card {
+	for _, c := range e.order {
 		if _, ok := c.Row(model, day.In(e.zone)); ok {
-			return true
+			return c
 		}
 	}
-	return false
+	return nil
 }

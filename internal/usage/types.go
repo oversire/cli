@@ -182,6 +182,7 @@ type UsageQuery struct {
 	Agent, Account, Item, Epic, Project, Model, Phase, Harness, Machine string
 	Session, Scope, Day, TZ                                             string
 	Tree, Cost                                                          bool
+	List                                                                bool // with Cost: the list price, for each account
 	Since, Until                                                        time.Time
 	Limit                                                               int
 }

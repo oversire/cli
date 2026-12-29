@@ -21,3 +21,6 @@ function stored<T extends string>(key: string) {
 export const theme = stored<Theme>('oversire.theme')
 // The route that a new tab opens. '' is Home.
 export const firstPage = stored('oversire.firstPage')
+// The order and the state filter of the two epic tables, as a query string. '' is the default.
+export const epicItemsView = stored('oversire.epicItems')
+export const epicChangesView = stored('oversire.epicChanges')

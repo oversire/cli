@@ -3,10 +3,10 @@ import { resource } from '../../api/resource'
 import type { VerifyBypass, VerifyBypassRow, VerifyRepoStats, VerifyStats } from '../../api/wire/verify-stats'
 import type { RouteProps } from '../../shell/registry'
 import { Bar } from '../../ui/Bar'
+import { HourCells, Table } from '../../ui/Charts'
 import { Facts } from '../../ui/Facts'
 import { Loaded } from '../../ui/Loaded'
 import { Section } from '../../ui/Section'
-import { HourCells, Table } from './charts'
 import { clock, delta, int, localTime, one, percent, plural, span } from './format'
 import { DaysSwitch, Frame, OrgMenu, type Range, range, Tiles, useLive } from './frame'
 
@@ -87,7 +87,7 @@ function Numbers({ s }: { s: VerifyStats }) {
       <div class="two-c">
         <Section title="Slots in use" end={<span class="s m">by machine, now</span>}>
           {s.slots.length ? (
-            <ul class="hbars">
+            <ul class="gauges">
               {s.slots.map((m) => {
                 const text = `${one(m.used).replace('.0', '')} of ${m.total}`
                 const full = m.total > 0 && m.used >= m.total

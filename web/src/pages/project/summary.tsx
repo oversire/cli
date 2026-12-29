@@ -1,22 +1,28 @@
-// The tab "Summary" of a project: the goal, the epics and the next items of the queue.
+// The tab "Summary" of a project: the goal, the open epics and the next items of the queue.
 import { useState } from 'preact/hooks'
 import { useResource } from '../../api/resource'
 import { canWrite } from '../../api/session'
+import type { QueueProject } from '../../api/wire/plan'
 import type { EpicRow } from '../../api/wire/work'
 import type { RouteProps } from '../../shell/registry'
 import { Bar } from '../../ui/Bar'
 import { Button } from '../../ui/Button'
+import { keyWidth } from '../../ui/columns'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
 import { Icon } from '../../ui/Icon'
+import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
+import { Status } from '../../ui/Status'
 import { TextArea } from '../../ui/TextArea'
+import { closed } from '../work-kit/epics'
 import { io } from '../work-kit/ItemMenu'
+import { nextRows, useQueues, waitRows } from '../work-kit/queue'
 import { read } from '../work-kit/reads'
 import { write } from '../work-kit/state'
-import { type Plan, useEpics, usePlan, useQueue } from './data'
+import { type Plan, useEpics, usePlan } from './data'
 import { day } from './model'
 
 function GoalDialog({ project, text, saved }: { project: string; text: string; saved(done: boolean): void }) {
@@ -86,28 +92,32 @@ function EpicProgress({
   epics: EpicRow[]
   plan: Plan | undefined
 }) {
-  const open = epics.filter((e) => e.state !== 'done' && e.state !== 'canceled')
-  if (!open.length) return <p class="empty">No open epics.</p>
+  if (!epics.length) return <p class="empty">No open epics.</p>
   return (
-    <Rows label="Epics">
-      {open.map((e) => {
+    <Rows label="Epics" cols="epic2">
+      {epics.map((e) => {
         const end = plan?.epics.find((p) => p.id === e.id)?.forecast.end
-        const text = `${e.done} of ${e.total} done${end ? `, ends ${day(end)}` : ''}`
+        const facts = `${e.done} of ${e.total} done, ${e.started} in progress`
+        const part = (n: number) => (e.total ? (100 * n) / e.total : 0)
         return (
           <Row
             key={e.id}
             id={e.id}
             to={`epic/${project}/${e.shortId}`}
             title={e.title}
-            sub={
-              <>
-                {text}
-                <Bar
-                  label={text}
-                  parts={[{ percent: e.total ? (100 * e.done) / e.total : 0, state: 'pass' }]}
-                />
-              </>
-            }
+            cells={[
+              <span class="fact">
+                {e.done} of {e.total}
+              </span>,
+              <Bar
+                label={facts}
+                parts={[
+                  { percent: part(e.done), state: 'pass' },
+                  { percent: part(e.started), state: 'run' },
+                ]}
+              />,
+              end && day(end),
+            ]}
           />
         )
       })}
@@ -115,41 +125,87 @@ function EpicProgress({
   )
 }
 
+const NEXT = 8 // the next items of the queue that the summary shows
+
+function NextItems({ p }: { p: QueueProject | undefined }) {
+  const next = p ? nextRows(p) : []
+  const rows = next.slice(0, NEXT)
+  const needs = p?.needs.length ?? 0
+  const waits = p ? waitRows(p).length : 0
+  return (
+    <>
+      {rows.length === 0 ? (
+        <p class="empty">The queue is empty.</p>
+      ) : (
+        <div style={{ '--k': keyWidth(rows.map((r) => r.key)) }}>
+          <Rows label="Next in the queue" cols="short">
+            {rows.map((r, i) => (
+              <Row
+                key={r.key}
+                id={r.key}
+                to={`item/${r.key}`}
+                title={r.title || r.key}
+                lead={<span class="s m">{i + 1}</span>}
+                k={r.key}
+                cells={[<span class="fact">{r.short}</span>]}
+              />
+            ))}
+          </Rows>
+        </div>
+      )}
+      {(needs > 0 || waits > 0) && (
+        <p class="s m project-more">
+          {needs > 0 && (
+            <Status state="warn">
+              {needs} {needs === 1 ? 'needs' : 'need'} you
+            </Status>
+          )}
+          {needs > 0 && waits > 0 && <span aria-hidden="true">·</span>}
+          {waits > 0 && (
+            <span>
+              {waits} {waits === 1 ? 'waits' : 'wait'} for a different item
+            </span>
+          )}
+        </p>
+      )}
+    </>
+  )
+}
+
 export function Summary({ params }: RouteProps) {
   const project = (params.key ?? '').toUpperCase()
   const epics = useEpics(project)
   const plan = usePlan(project)
-  const queued = useQueue(project)
+  const queues = useQueues(project)
+  const open = epics.data.value?.filter((e) => !closed(e))
+  const queued = queues.data.value?.projects[0]
   return (
     <>
       <Goal project={project} />
       <div class="project-two">
-        <Section title="Epics">
+        <Section
+          title="Epics"
+          {...(open && { count: open.length })}
+          end={
+            <Link class="s" to={`project/${project}/epics`}>
+              All epics
+            </Link>
+          }
+        >
           <Loaded of={epics}>
-            {(list) => <EpicProgress project={project} epics={list} plan={plan.data.value} />}
+            {() => <EpicProgress project={project} epics={open ?? []} plan={plan.data.value} />}
           </Loaded>
         </Section>
-        <Section title="Next in the queue">
-          <Loaded of={queued}>
-            {(q) => {
-              const next = q.lanes.flatMap((l) => l.entries).slice(0, 5)
-              if (!next.length) return <p class="empty">The queue is empty.</p>
-              return (
-                <Rows label="Next in the queue" cols="short">
-                  {next.map((e, i) => (
-                    <Row
-                      key={e.key}
-                      id={e.key}
-                      to={`item/${e.key}`}
-                      title={e.title}
-                      lead={<span class="s m">{i + 1}</span>}
-                      k={e.key}
-                    />
-                  ))}
-                </Rows>
-              )
-            }}
-          </Loaded>
+        <Section
+          title="Next in the queue"
+          {...(queued && { count: nextRows(queued).length })}
+          end={
+            <Link class="s" to={`project/${project}/queue`}>
+              Open the queue
+            </Link>
+          }
+        >
+          <Loaded of={queues}>{(view) => <NextItems p={view.projects[0]} />}</Loaded>
         </Section>
       </div>
     </>

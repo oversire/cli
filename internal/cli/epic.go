@@ -37,12 +37,13 @@ const epicUsage = `usage:
   oversire epic plan <epic> [--project P]
   oversire epic scope <epic|KEY> [--project P] [--json]
   oversire epic auto-close [on|off] [--project P]
-  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
+  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--list] [--json]
 Each command takes --json, --harness H and --session ID. <epic> is the short ID, the id, the key or the title of the epic.
 Without --project, the search covers all projects.
 The state is planned, active, paused, done or canceled. The value none removes a date or the lead.
 A health or a note file posts an epic update. --note-file takes a path, or - for stdin.
-auto-close with no value shows the setting. on closes an epic when all its items are done. off keeps it open.
+auto-close with no value shows the setting. on closes an epic when all its items are done, and opens a done epic again
+when an item of it opens or an open item is added. off does not change the state of an epic.
 The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 const projectUsage = `usage:
@@ -1105,8 +1106,8 @@ const epicHelp = `  oversire epic list [--project P]                     list th
   oversire epic close <epic> [--project P]             set an epic to done
   oversire epic add <epic> KEY... [--project P]        put items in an epic
   oversire epic remove KEY... [--project P]            take items out of their epic
-  oversire epic auto-close [on|off] [--project P]      show or set: close an epic when all its items are done
-  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
+  oversire epic auto-close [on|off] [--project P]      show or set: close done epics, reopen on an open item
+  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--list] [--json]
                                                        show the tokens of an epic and its items
 `
 

@@ -298,7 +298,7 @@ func TestAgentTable(t *testing.T) {
 }
 
 func TestItemEpicTokensCost(t *testing.T) {
-	_, d, run := newUsageCLI(t, usage.TokenUsagePage{})
+	_, d, run := newUsageCLI(t, usage.TokenUsagePage{Total: usage.TokenUsageTotal{Messages: 1, Cost: &usage.UsageCost{USD: 2, ListUSD: 2}}})
 	if _, err := run("item", "usage", "OVERSIRE-859", "--cost"); err != nil {
 		t.Fatal(err)
 	}
@@ -307,4 +307,8 @@ func TestItemEpicTokensCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantQuery(t, d.last(t), "epic=OVERSIRE-844&by=item&cost=1&tz=Europe/Berlin")
+	if out, err := run("epic", "usage", "OVERSIRE-844", "--list"); err != nil || !strings.Contains(out, "EST. COST") {
+		t.Fatal(out, err)
+	}
+	wantQuery(t, d.last(t), "epic=OVERSIRE-844&by=item&cost=list&tz=Europe/Berlin")
 }
