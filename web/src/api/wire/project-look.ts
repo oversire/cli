@@ -4,6 +4,7 @@ import type * as refs from './refs'
 export type ProjectLook = {
   color?: string
   emoji?: string
+  favorite?: boolean
   hidden?: boolean
   mark: "image" | "emoji" | "letter"
   muted?: boolean

@@ -221,7 +221,7 @@ func TestStableLinkWaitsForFirstFile(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(body, "Waiting for the first edit") || !strings.Contains(body, "Title waiting") {
 		t.Fatalf("%d %s", w.Code, body)
 	}
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src /artifacts/"+token+"/events") {
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src http://example.com/artifacts/"+token+"/events") {
 		t.Fatalf("csp %q", w.Header().Get("Content-Security-Policy"))
 	}
 	if !strings.Contains(body, "/artifacts/"+token+"/events") {
@@ -804,7 +804,8 @@ func TestWaitingPageCSP(t *testing.T) {
 	w := get(t, e, "/artifacts/"+token)
 	csp := w.Header().Get("Content-Security-Policy")
 	for _, want := range []string{
-		"connect-src /artifacts/" + token + "/events /artifacts/" + token + "/state",
+		"connect-src http://example.com/artifacts/" + token + "/events http://example.com/artifacts/" + token + "/state",
+		"frame-ancestors 'self'",
 		"img-src data:",
 		"script-src 'nonce-",
 		"default-src 'none'",
@@ -820,6 +821,9 @@ func TestWaitingPageCSP(t *testing.T) {
 	nonce, _, _ := strings.Cut(csp[i:], "'")
 	if nonce == "" || !strings.Contains(w.Body.String(), `nonce="`+nonce+`"`) {
 		t.Fatalf("nonce %q in csp %q", nonce, csp)
+	}
+	if got := w.Header().Get("X-Frame-Options"); got != "SAMEORIGIN" {
+		t.Fatalf("X-Frame-Options %q", got)
 	}
 }
 

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/mcp.json",
+  "title": "OverSire MCP access",
+  "description": "The access to the MCP server of the home for a client on another machine. A key opens only POST /v1/mcp. GET /v1/mcp-keys gives McpServer, POST /v1/mcp-keys makes a key (McpKeyNew, McpKeyMade) and DELETE /v1/mcp-keys/{name} removes it.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "McpKey": {
+      "additionalProperties": false,
+      "description": "An access key of the MCP server of the home. Its value is not kept: MCPKeyMade has it one time.",
+      "properties": {
+        "lastUsed": {
+          "$ref": "daemon.json#/$defs/Date"
+        },
+        "madeAt": {
+          "$ref": "daemon.json#/$defs/Date"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9._-]{1,40}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "madeAt"
+      ],
+      "type": "object"
+    },
+    "McpKeyMade": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/mcp-keys. No other answer holds the value of a key.",
+      "properties": {
+        "key": {
+          "pattern": "^ovs_mcp_",
+          "type": "string"
+        },
+        "madeAt": {
+          "$ref": "daemon.json#/$defs/Date"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9._-]{1,40}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "madeAt",
+        "key"
+      ],
+      "type": "object"
+    },
+    "McpKeyNew": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/mcp-keys.",
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9._-]{1,40}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "McpServer": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/mcp-keys: how a client reaches the MCP server, and the keys.",
+      "properties": {
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/McpKey"
+          },
+          "type": "array"
+        },
+        "localUrl": {
+          "description": "The address for a program on this machine. It takes no key.",
+          "type": "string"
+        },
+        "tools": {
+          "description": "The count of the MCP tools.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "description": "The address for another machine, over Tailscale. Absent: this machine is not the home, or has no Tailscale listener.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tools",
+        "localUrl",
+        "keys"
+      ],
+      "type": "object"
+    }
+  }
+}

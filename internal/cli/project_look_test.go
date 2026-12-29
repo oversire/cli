@@ -42,11 +42,11 @@ func TestProjectLookAndIcon(t *testing.T) {
 		}
 		return strings.Join(strings.Fields(out.String()), " ")
 	}
-	if s := run("look"); !strings.HasSuffix(s, "ACME letter - off off") {
+	if s := run("look"); !strings.HasSuffix(s, "ACME letter - off off off") {
 		t.Fatal(s)
 	}
 	run("icon", "acme", "--set", in)
-	if s := run("look", "acme"); !strings.HasSuffix(s, "ACME image - off off") {
+	if s := run("look", "acme"); !strings.HasSuffix(s, "ACME image - off off off") {
 		t.Fatal(s)
 	}
 	run("icon", "ACME", "--out", got)
@@ -58,7 +58,7 @@ func TestProjectLookAndIcon(t *testing.T) {
 		t.Fatal(s)
 	}
 	for _, bad := range [][]string{{"icon", "ACME"}, {"icon", "ACME", "--clear", "--out", got}, {"icon", "ACME", "--set", text},
-		{"look", "ACME", "--hidden", "yes"}, {"look", "--muted", "on"}, {"look", "A", "B"}} {
+		{"look", "ACME", "--hidden", "yes"}, {"look", "ACME", "--favorite", "yes"}, {"look", "--muted", "on"}, {"look", "A", "B"}} {
 		if err := c.Dispatch(context.Background(), append([]string{"project"}, bad...)); exitCode(err) != 2 {
 			t.Error(bad, err)
 		}
@@ -74,8 +74,8 @@ func TestProjectLookAndMemoryActions(t *testing.T) {
 		action string // empty: a usage error
 		args   string
 	}{
-		{[]string{"look", "acme", "--icon", "org:acme", "--color", "none", "--hidden", "on", "--muted", "off"}, "project.setLook",
-			`{"color":"none","hidden":true,"icon":"org:acme","muted":false,"project":"ACME"}`},
+		{[]string{"look", "acme", "--icon", "org:acme", "--color", "none", "--hidden", "on", "--muted", "off", "--favorite", "on"}, "project.setLook",
+			`{"color":"none","favorite":true,"hidden":true,"icon":"org:acme","muted":false,"project":"ACME"}`},
 		{[]string{"memory", "acme"}, "project.memory", `{"project":"ACME"}`},
 		{[]string{"memory", "acme", "--add", "Use fakes."}, "project.setMemory", `{"project":"ACME","text":"Use fakes."}`},
 		{[]string{"memory", "acme", "--edit", "fact-1", "Use real code."}, "project.setMemory", `{"id":"fact-1","project":"ACME","text":"Use real code."}`},

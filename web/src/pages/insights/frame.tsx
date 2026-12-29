@@ -9,6 +9,7 @@ import { current, setQuery } from '../../shell/router'
 import { Link } from '../../ui/Link'
 import { NavTabs } from '../../ui/NavTabs'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { Segmented } from '../../ui/Segmented'
 import { Select } from '../../ui/Select'
 import type { Delta } from './format'
@@ -98,16 +99,18 @@ type FrameProps = {
   answer?: ComponentChildren
   actions?: ComponentChildren
   crumb?: { to: string; label: string }[]
+  tools?: ComponentChildren // the filter row, which stays
   children: ComponentChildren
 }
 
-export function Frame({ title, answer, actions, crumb, children }: FrameProps) {
+export function Frame({ title, answer, actions, crumb, tools, children }: FrameProps) {
   const counts = useLive(findingCounts(''))
   return (
-    <div class="pg ins">
+    <div class="pg fix ins">
       <PageHead title={title} answer={answer} actions={actions} {...(crumb ? { crumb } : {})} />
       <Tabs found={counts.data.value?.counts?.new} />
-      {children}
+      {tools && <div class="tools">{tools}</div>}
+      <Pane>{children}</Pane>
     </div>
   )
 }

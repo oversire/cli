@@ -25,13 +25,18 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
+// mcpSessionHeader is the header of the session of the MCP server.
+const mcpSessionHeader = "Mcp-Session-Id"
+
 // DaemonClient calls the loopback API of the local daemon, or the paired daemon of a CLI in client mode.
 type DaemonClient struct {
 	base    string
 	http    *http.Client
 	maxBody int64  // the largest answer; 0 is 1 MiB
 	agent   string // the agent session that runs the command; each call sends it as X-OverSire-Agent
-	machine string // the member that has the artifact of an artifact call; see on
+	// mcpSession is the session of an MCP call.
+	mcpSession string
+	machine    string // the member that has the artifact of an artifact call; see on
 	// contentType is the type of a body that is not JSON.
 	contentType string
 	stream      *io.SectionReader // a body that is read while it is sent, in place of the bytes of a call
@@ -91,11 +96,14 @@ var clientTransport = func() http.RoundTripper { //nolint:gochecknoglobals // on
 	return t
 }()
 
-// authorize adds the agent, the credential of the CLI and the trace of its context to req.
+// authorize adds the agent, the MCP session, the credential of the CLI and the trace of its context to req.
 func (d DaemonClient) authorize(req *http.Request) {
 	obs.Inject(req.Context(), req.Header)
 	if d.agent != "" {
 		req.Header.Set(app.AgentHeader, d.agent)
+	}
+	if d.mcpSession != "" {
+		req.Header.Set(mcpSessionHeader, d.mcpSession)
 	}
 	if d.token != "" {
 		req.Header.Set("Authorization", "Bearer "+d.token)

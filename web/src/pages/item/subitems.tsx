@@ -51,7 +51,7 @@ export function SubItemsTab({ params }: RouteProps) {
               />
             </span>
           </div>
-          <Rows label="Sub-items">
+          <Rows label="Sub-items" cols="short">
             {subItems.map((s) => (
               <Row
                 key={s.key}

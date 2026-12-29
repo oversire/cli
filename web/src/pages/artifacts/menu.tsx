@@ -18,12 +18,13 @@ import { ask } from '../../ui/ask'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { IconButton } from '../../ui/IconButton'
+import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { copy } from '../../ui/LogView'
 import { Menu, type MenuItem } from '../../ui/Menu'
 import { Options } from '../../ui/Options'
 import { toast } from '../../ui/toast'
-import { ago, copyTarget, targetTitle, type Viewer, viewer } from './state'
+import { ago, copyTarget, openRow, targetTitle, type Viewer } from './state'
 
 export type Panel = 'versions' | 'move' | 'link' | 'shares'
 
@@ -196,7 +197,7 @@ function Versions({ of, close }: PanelProps) {
         {(d) => (
           <ul class="art-list">
             {d.versions.map((v) => {
-              const to = viewer(v.local ?? `${of.row.local}/v/${v.n}`, of.row.machine, of.here)
+              const to = openRow(of.row, of.here, v.n)
               const text = `v${v.n}${v.label ? ` · ${v.label}` : ''}`
               return (
                 <li key={v.n}>
@@ -204,6 +205,10 @@ function Versions({ of, close }: PanelProps) {
                     <span>
                       {text} · {to.off}
                     </span>
+                  ) : 'to' in to ? (
+                    <Link to={to.to} onClick={close}>
+                      {text}
+                    </Link>
                   ) : (
                     <a href={to.href}>{text}</a>
                   )}
@@ -357,12 +362,10 @@ type RowMenuProps = { row: ArtifactRow; reload(): Promise<void>; show(panel: Pan
 export function RowMenu({ row, reload, show }: RowMenuProps) {
   const of = new RowActions(row, reload)
   return (
-    <span class="act h">
-      <Menu
-        trigger={<IconButton small icon="more" label={`Actions for ${of.label}`} />}
-        items={of.menu(canWrite.value, show)}
-      />
-    </span>
+    <Menu
+      trigger={<IconButton small icon="more" label={`Actions for ${of.label}`} />}
+      items={of.menu(canWrite.value, show)}
+    />
   )
 }
 

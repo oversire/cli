@@ -105,6 +105,7 @@ export function Head({ projectKey, summary }: { projectKey: string; summary: boo
   return (
     <PageHead
       title={end ? `Ends on ${day(end)}` : name}
+      name={name}
       {...(end && { crumb: [{ to: `project/${projectKey}`, label: name }] })}
       answer={end && critical ? `${open ?? ''} ${critical} on the critical path set this date.` : open}
       actions={project && <Actions project={project} />}

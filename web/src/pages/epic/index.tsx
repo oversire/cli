@@ -3,7 +3,8 @@ import type { FunctionComponent } from 'preact'
 import { type PageArea, type RouteProps, slotTabs } from '../../shell/registry'
 import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
-import { epicList } from '../work-kit/reads'
+import { TabView } from '../../ui/Pane'
+import { epicList, useEpic } from '../work-kit/reads'
 import { Changes } from './changes'
 import { Head } from './head'
 import { Items, Steps } from './members'
@@ -16,37 +17,42 @@ function EpicPage(props: RouteProps) {
   const tabs = slotTabs('epic')
   const shown = tabs.find((t) => t.id === tab) ?? tabs[0]
   const base = `epic/${project}/${id}`
+  const items = useEpic(props.params).data.value?.members.length
   return (
-    <div class="pg">
+    <div class="pg fix">
       <Head params={props.params} />
       <NavTabs
         label="Epic"
-        tabs={tabs.map((t, i) => ({ to: i === 0 && !tab ? base : `${base}/${t.id}`, label: t.label }))}
+        tabs={tabs.map((t, i) => ({
+          to: i === 0 && !tab ? base : `${base}/${t.id}`,
+          label: t.label,
+          ...(t.id === 'items' && items !== undefined && { count: items }),
+        }))}
       />
       {shown && (
         <Boundary part={`epic/${shown.id}`}>
-          <shown.view {...props} />
+          <TabView tab={shown} {...props} />
         </Boundary>
       )}
     </div>
   )
 }
 
-const tab = (id: string, label: string, order: number, view: FunctionComponent<RouteProps>) => ({
-  slot: 'epic' as const,
-  id,
-  label,
-  order,
-  view,
-})
+const tab = (
+  id: string,
+  label: string,
+  order: number,
+  view: FunctionComponent<RouteProps>,
+  ownPane = false,
+) => ({ slot: 'epic' as const, id, label, order, view, ownPane })
 
 export const area: PageArea = {
   routes: [{ path: 'epic/:project/:id/:tab?', view: EpicPage }],
   tabs: [
     tab('overview', 'Overview', 10, Overview),
     tab('steps', 'Steps', 20, Steps),
-    tab('items', 'Items', 30, Items),
-    tab('changes', 'Changes', 40, Changes),
+    tab('items', 'Items', 30, Items, true),
+    tab('changes', 'Changes', 40, Changes, true),
     tab('usage', 'Usage', 50, Usage),
     tab('time', 'Time', 60, Time),
     tab('timeline', 'Timeline', 70, Timeline),

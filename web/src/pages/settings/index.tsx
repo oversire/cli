@@ -5,10 +5,11 @@ import { PAGES, type PageId, type Parts } from './frame/pages'
 import { SETTINGS_PATHS } from './frame/routes'
 import { general } from './general'
 import { machines } from './machines'
+import { mcp } from './mcp'
 import { ProjectSettings } from './project'
 import './settings.css'
 
-const parts: Parts<PageId> = { ...general, ...agents, ...machines }
+const parts: Parts<PageId> = { ...general, ...agents, ...mcp, ...machines }
 
 const routes: Route[] = SETTINGS_PATHS.map((r) => {
   if (!('page' in r)) return r
@@ -40,6 +41,8 @@ export const area: PageArea = {
     { id: 'machines', to: 'settings/machines', label: 'Machines', icon: 'mac', section: 'foot', order: 10 },
     { id: 'settings', to: 'settings', label: 'Settings', icon: 'gear', section: 'foot', order: 20 },
   ],
-  tabs: [{ slot: 'project', id: 'settings', label: 'Settings', order: 90, view: ProjectSettings }],
+  tabs: [
+    { slot: 'project', id: 'settings', label: 'Settings', order: 90, view: ProjectSettings, ownPane: true },
+  ],
   sources: [{ group: 'Settings', items: async () => found }],
 }

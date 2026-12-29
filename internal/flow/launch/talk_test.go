@@ -237,6 +237,19 @@ func TestTalk(t *testing.T) {
 	}
 }
 
+// A link holds a session id. A folder with no session has the key of its binding.
+func TestKeyOf(t *testing.T) {
+	r := newRig(t)
+	door := flowtest.Abs("/work/door")
+	r.link("FAKE-1", "p9", "mbp")
+	r.bind("FAKE-2", door)
+	for id, want := range map[string]string{"p9": "FAKE-1", "": "FAKE-2"} {
+		if got := r.desk.KeyOf(session.DaemonSession{ID: id, Machine: "mbp", Cwd: door}); got != want {
+			t.Errorf("session %q: %q, want %q", id, got, want)
+		}
+	}
+}
+
 // order.start does not wait for the session: order.get reads the order.
 func TestStartOnMachine(t *testing.T) {
 	r := newRig(t)

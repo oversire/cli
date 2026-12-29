@@ -102,3 +102,42 @@ type WebHTTPS struct {
 	// Why HTTPS does not work now.
 	Error string `json:"error,omitempty"`
 }
+
+// An access key of the MCP server of the home. Its value is not kept: MCPKeyMade has it one time.
+//
+//contract:mcp McpKey
+type MCPKey struct {
+	Name     string     `json:"name" contract:"pattern=^[A-Za-z0-9._-]{1,40}$"`
+	MadeAt   time.Time  `json:"madeAt" contract:"ref=daemon.Date"`
+	LastUsed *time.Time `json:"lastUsed,omitempty" contract:"ref=daemon.Date"`
+}
+
+// The body of POST /v1/mcp-keys.
+//
+//contract:mcp McpKeyNew
+type MCPKeyNew struct {
+	Name string `json:"name" contract:"pattern=^[A-Za-z0-9._-]{1,40}$"`
+}
+
+// The answer of POST /v1/mcp-keys. No other answer holds the value of a key.
+//
+//contract:mcp McpKeyMade
+type MCPKeyMade struct {
+	Name   string    `json:"name" contract:"pattern=^[A-Za-z0-9._-]{1,40}$"`
+	MadeAt time.Time `json:"madeAt" contract:"ref=daemon.Date"`
+	Key    string    `json:"key" contract:"pattern=^ovs_mcp_"`
+}
+
+// The answer of GET /v1/mcp-keys: how a client reaches the MCP server, and the keys.
+//
+//contract:mcp McpServer
+type MCPServer struct {
+	// The count of the MCP tools.
+	Tools int `json:"tools" contract:"minimum=0"`
+	// The address for another machine, over Tailscale. Absent: this machine is not the home, or has no Tailscale
+	// listener.
+	URL string `json:"url,omitempty"`
+	// The address for a program on this machine. It takes no key.
+	LocalURL string   `json:"localUrl"`
+	Keys     []MCPKey `json:"keys"`
+}

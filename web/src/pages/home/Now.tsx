@@ -278,7 +278,8 @@ function Review({ r }: { r: ReviewSummary }) {
       to={to}
       title={r.title ?? r.key}
       state="wait"
-      k={r.key}
+      ticket={r.key}
+      cells={['']}
       sub={`${r.repos.map((repo) => repo.name).join(', ')} · +${added} −${removed}`}
       actions={
         <>
@@ -290,6 +291,7 @@ function Review({ r }: { r: ReviewSummary }) {
               Merge
             </LinkButton>
           )}
+          <span class="gap" />
         </>
       }
       showActions
@@ -310,13 +312,11 @@ export function Ready() {
       rows={(d) => d.reviews.filter((r) => r.kind === 'code' && r.state === 'ready')}
     >
       {(list) => (
-        <div class="home-list">
-          <Rows label="Ready to land">
-            {list.map((r) => (
-              <Review key={`${r.machine}:${r.key}`} r={r} />
-            ))}
-          </Rows>
-        </div>
+        <Rows label="Ready to land" cols="ask">
+          {list.map((r) => (
+            <Review key={`${r.machine}:${r.key}`} r={r} />
+          ))}
+        </Rows>
       )}
     </Part>
   )

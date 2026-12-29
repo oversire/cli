@@ -5,9 +5,11 @@ import { Boundary } from '../../ui/Boundary'
 import { Button } from '../../ui/Button'
 import { NavTabs } from '../../ui/NavTabs'
 import { PageHead } from '../../ui/PageHead'
+import { TabView } from '../../ui/Pane'
 import { NewEpic } from '../work-kit/NewEpic'
 import { NewItem, type NewItemValues } from '../work-kit/NewItem'
-import { useItems, useQueue } from './data'
+import { useItems } from '../work-kit/reads'
+import { useQueue } from './data'
 import './work.css'
 
 // The values of the dialog that the URL holds.
@@ -41,7 +43,7 @@ export function Work(props: RouteProps) {
   const close = () =>
     setQuery({ new: undefined, title: undefined, goal: undefined, ...(!epics && { project: undefined }) })
   return (
-    <div class="pg">
+    <div class="pg fix">
       <PageHead
         title="Work"
         answer={answer || undefined}
@@ -56,7 +58,7 @@ export function Work(props: RouteProps) {
       <NavTabs label="Work" tabs={tabs.map((t) => ({ to: `work/${t.id}`, label: t.label }))} />
       {tab && (
         <Boundary part={`work/${tab.id}`}>
-          <tab.view {...props} />
+          <TabView tab={tab} {...props} />
         </Boundary>
       )}
       {dialog === 'item' && (

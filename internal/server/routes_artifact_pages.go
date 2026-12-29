@@ -27,7 +27,24 @@ func (h *ArtifactRoutes) servePage(w http.ResponseWriter, r *http.Request, rec a
 	}
 	// A reload makes a new cap, so no cache may keep the page of an old cap.
 	w.Header().Set("Cache-Control", "no-store")
+	if viewer == "owner" {
+		w = ownFrame{w}
+	}
 	return h.s.Host().ServeHost(w, r, cap, opts)
+}
+
+// ownFrame lets the UI, which has the same origin, show an owner page in a frame.
+type ownFrame struct{ http.ResponseWriter }
+
+// WriteHeader replaces the frame headers here: the library sets DENY just before it writes.
+func (w ownFrame) WriteHeader(code int) {
+	frameSelf(w.Header())
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func frameSelf(h http.Header) {
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Security-Policy", h.Get("Content-Security-Policy")+"; frame-ancestors 'self'")
 }
 
 // stableRoute serves the newest state in place, so the address bar keeps the stable link. A
@@ -153,10 +170,16 @@ func (h *ArtifactRoutes) waitingPage(w http.ResponseWriter, r *http.Request, rec
 	reload := "/artifacts/" + token + "/events"
 	state := "/artifacts/" + token + "/state"
 	body := waitingHTML(html.EscapeString(titleOf(rec)), html.EscapeString(rec.Name), reload, state, nonce)
+	// A CSP source needs a host: the browser ignores a path alone.
+	origin := "http://" + r.Host
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		origin = "https://" + r.Host
+	}
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/html; charset=utf-8")
 	hdr.Set("Content-Security-Policy", fmt.Sprintf(
-		"default-src 'none'; script-src 'nonce-%s'; style-src 'unsafe-inline'; connect-src %s %s; img-src data:; base-uri 'none'; form-action 'none'", nonce, reload, state))
+		"default-src 'none'; script-src 'nonce-%s'; style-src 'unsafe-inline'; connect-src %s %s; img-src data:; base-uri 'none'; form-action 'none'", nonce, origin+reload, origin+state))
+	frameSelf(hdr)
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Referrer-Policy", "no-referrer")
 	hdr.Set("Cache-Control", "no-store")

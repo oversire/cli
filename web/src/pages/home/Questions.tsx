@@ -55,23 +55,19 @@ function answer(q: Question, choice: string): void {
   })
 }
 
-// The options of a question with one item and one choice are buttons.
+// The options of a question with one item and one choice are buttons on the second line.
 function Options({ q }: { q: Question }) {
   const [item, more] = q.items
   const one = q.answerable && item && !more && (item.kind === 'single' || item.kind === 'approve')
-  const to = `needs/${encodeURIComponent(q.id)}`
+  if (!one || !item.options.length) return null
   return (
-    <>
-      {one &&
-        item.options.map((o, i) => (
-          <Button key={o} small kind={i ? 'default' : 'main'} onClick={() => answer(q, o)}>
-            {o}
-          </Button>
-        ))}
-      <LinkButton small kind="ghost" to={to}>
-        {one && item.options.length > 0 ? 'More' : 'Answer'}
-      </LinkButton>
-    </>
+    <span class="opts">
+      {item.options.map((o, i) => (
+        <Button key={o} small kind={i ? 'default' : 'main'} onClick={() => answer(q, o)}>
+          {o}
+        </Button>
+      ))}
+    </span>
   )
 }
 
@@ -81,26 +77,37 @@ export function Questions({ list, rows }: { list: Question[]; rows: NeedsRow[] }
   const now = new Date()
   return (
     <Section title="Questions" count={shown.length}>
-      <div class="home-list">
-        <Rows label="Questions">
-          {shown.map((q) => {
-            const row = rows.find((r) => questionOf(r) === q.id)
-            return (
-              <Row
-                key={q.id}
-                id={q.id}
-                to={`needs/${encodeURIComponent(q.id)}`}
-                title={q.items.map((i) => i.text).join(' / ') || 'Asks a question'}
-                state="you"
-                {...(q.key && { k: q.key })}
-                sub={[row?.title, age(q.askedAt, now)].filter(Boolean).join(' · ')}
-                actions={<Options q={q} />}
-                showActions
-              />
-            )
-          })}
-        </Rows>
-      </div>
+      <Rows label="Questions" cols="ask">
+        {shown.map((q) => {
+          const to = `needs/${encodeURIComponent(q.id)}`
+          return (
+            <Row
+              key={q.id}
+              id={q.id}
+              to={to}
+              title={q.items.map((i) => i.text).join(' / ') || 'Asks a question'}
+              state="you"
+              ticket={q.key ?? ''}
+              sub={
+                <>
+                  {rows.find((r) => questionOf(r) === q.id)?.title}
+                  <Options q={q} />
+                </>
+              }
+              cells={[<span class="age fact">{age(q.askedAt, now)}</span>]}
+              actions={
+                <>
+                  <LinkButton small to={to}>
+                    Answer
+                  </LinkButton>
+                  <span class="gap" />
+                </>
+              }
+              showActions
+            />
+          )
+        })}
+      </Rows>
     </Section>
   )
 }

@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -369,6 +371,94 @@ func TestRemoveBranchWithBar(t *testing.T) {
 	}
 }
 
+// TestPendingDoesNotWaitForRemotes blocks GitHub: the full read gives the local lines at once, and the refresh goes on
+// when the context of the call ends.
+func TestPendingDoesNotWaitForRemotes(t *testing.T) {
+	r := newRig(t)
+	r.leftovers(r.mbp)
+	hold := make(chan struct{})
+	r.host.hold = hold
+	ctx, cancel := context.WithCancel(t.Context())
+	got := r.pending(ctx)
+	cancel()
+	close(hold)
+	if _, ok := got["Remote branch fake-1/pushed"]; ok || len(got) != 2 {
+		t.Fatalf("before GitHub answers: %v", got)
+	}
+	r.await(func(got map[string]cleanup.CleanupLine) bool { return got["Remote branch fake-1/pushed"].Safe })
+}
+
+// TestReadRemotes moves the clock between full reads: each one starts a refresh of the reads that are old. git lists
+// the branches in the order of their names, so a change of z-moved tells that the refresh read the others.
+func TestReadRemotes(t *testing.T) {
+	const same, gone, late, moved = "fake-1/a-same", "fake-1/b-gone", "fake-1/c-late", "fake-1/z-moved"
+	r := newRig(t)
+	for _, name := range []string{same, gone, late, moved} {
+		r.pushed(name, "MERGED")
+	}
+	r.git(r.origin, "branch", "-D", gone)
+	calls := func(refreshes, ofSame, ofMoved int) {
+		t.Helper()
+		got := []int{r.cmds.count("ls-remote --heads origin"), r.host.asked(same), r.host.asked(gone), r.host.asked(moved)}
+		if want := []int{refreshes, ofSame, 0, ofMoved}; !slices.Equal(got, want) {
+			t.Fatalf("ls-remote and the GitHub calls of a-same, b-gone and z-moved: %v, want %v", got, want)
+		}
+	}
+	line := func(got map[string]cleanup.CleanupLine, name string) cleanup.CleanupLine {
+		return got["Remote branch "+name]
+	}
+	got := r.await(func(got map[string]cleanup.CleanupLine) bool { return line(got, moved).Safe })
+	calls(1, 1, 1)
+	if len(got) != 3 || !line(got, same).Safe {
+		t.Fatalf("a branch that is gone has no line: %v", got)
+	}
+
+	// A removal does not act on a kept read: the line is safe, but origin has a new commit.
+	r.commitOrigin(late)
+	old := line(r.pending(t.Context()), late)
+	_, errs := r.cleaner.Run(t.Context(), person, "FAKE-1", []cleanup.CleanupLine{old}, true)
+	if !old.Safe || len(errs) != 1 || !strings.Contains(errs[0].Error(), "It has a commit after the merge of PR #3.") {
+		t.Fatalf("line %+v, errs %v", old, errs)
+	}
+
+	// The same tip needs no call. A new tip needs one.
+	r.commitOrigin(moved)
+	r.later(11 * time.Minute)
+	r.await(func(got map[string]cleanup.CleanupLine) bool { return !line(got, moved).Removable })
+	calls(2, 1, 2)
+
+	// After some hours the refresh asks GitHub again for a tip that did not change: it can have a new pull request.
+	r.host.add(code.ChangeRequest{Number: 9, State: "OPEN", HeadRefName: same})
+	r.later(7 * time.Hour)
+	r.await(func(got map[string]cleanup.CleanupLine) bool { _, ok := got["PR #9 is still open"]; return ok })
+	if n := r.host.asked(same); n != 2 {
+		t.Fatalf("GitHub calls of a-same: %d", n)
+	}
+}
+
+// TestPendingLimits counts what one full read asks of git and of the daemons.
+func TestPendingLimits(t *testing.T) {
+	r := newRig(t)
+	for i := range 20 {
+		r.worktree(r.mbp, fmt.Sprintf("w%d", i), fmt.Sprintf("fake-%d/w%d", 1+4*(i%2), i))
+	}
+	got, err := r.cleaner.Pending(t.Context())
+	r.must(err)
+	if len(got["FAKE-1"]) != 10 || len(got["FAKE-5"]) != 10 {
+		t.Fatalf("lines %v", got)
+	}
+	// Each worktree has its own --git-dir read. The read of the main checkout runs one time.
+	if n := r.cmds.count("--path-format=absolute --git-common-dir"); n != 1 {
+		t.Errorf("%d reads of the main checkout", n)
+	}
+	if r.cmds.most > 8 {
+		t.Errorf("%d git commands at one time", r.cmds.most)
+	}
+	if a, b := r.mbp.runReads.Load(), r.mini.runReads.Load(); a != 1 || b != 1 {
+		t.Errorf("reads of the runs: mbp %d, mini %d", a, b)
+	}
+}
+
 var person = event.Actor{Type: event.ActorHuman, Via: "cli"}
 
 // daemon is the /v1 API of one machine of the group.
@@ -385,6 +475,7 @@ type daemon struct {
 	trees    []binding.WorktreeInfo
 	bound    []binding.WorktreeBinding
 	old      bool // it has no worktree routes
+	runReads atomic.Int32
 }
 
 func (d *daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -401,6 +492,7 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case path == "/v1/workspaces":
 		webserver.WriteJSON(w, http.StatusOK, session.DaemonWorkspacesPage{Workspaces: d.spaces})
 	case path == "/v1/runbook-runs":
+		d.runReads.Add(1)
 		webserver.WriteJSON(w, http.StatusOK, append([]runbook.RunbookRun{}, d.runs...))
 	case req.Method == http.MethodDelete:
 		d.remove(w, req, strings.TrimPrefix(path, "/v1/workspaces/"))
@@ -442,11 +534,36 @@ func (d *daemon) remove(w http.ResponseWriter, req *http.Request, id string) {
 // codeHost is the fake with the pull requests of the test, and a delete of the branch in origin.
 type codeHost struct {
 	*adaptertest.FakeCodeHost
-	r       *rig
+	r    *rig
+	hold chan struct{} // when set, ChangesOfBranch waits until it closes
+
+	mu      sync.Mutex
 	changes []code.ChangeRequest
+	calls   map[string]int // the calls of ChangesOfBranch, by branch
 }
 
-func (h *codeHost) ChangesOfBranch(_ context.Context, _ vendors.RepoRef, branch string) ([]code.ChangeRequest, error) {
+func (h *codeHost) add(c code.ChangeRequest) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.changes = append(h.changes, c)
+}
+
+func (h *codeHost) asked(branch string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.calls[branch]
+}
+
+func (h *codeHost) ChangesOfBranch(ctx context.Context, _ vendors.RepoRef, branch string) ([]code.ChangeRequest, error) {
+	if h.hold != nil {
+		<-h.hold
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls[branch]++
 	var out []code.ChangeRequest
 	for _, c := range h.changes {
 		if c.HeadRefName == branch {
@@ -478,6 +595,40 @@ func (w worktrees) Worktrees() []gitwatch.Worktree {
 	return out
 }
 
+// commands counts the git commands, and the most that run at one time.
+type commands struct {
+	mu            sync.Mutex
+	lines         []string
+	running, most int
+}
+
+func (c *commands) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
+	c.mu.Lock()
+	c.lines = append(c.lines, strings.Join(args, " "))
+	c.running++
+	c.most = max(c.most, c.running)
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.running--
+		c.mu.Unlock()
+	}()
+	return proc.Local{}.Run(ctx, exe, args, stdin)
+}
+
+// count gives the number of commands that end with tail.
+func (c *commands) count(tail string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, line := range c.lines {
+		if strings.HasSuffix(line, tail) {
+			n++
+		}
+	}
+	return n
+}
+
 type noSessions struct{}
 
 func (noSessions) All() []session.DaemonSession             { return nil }
@@ -496,6 +647,8 @@ type rig struct {
 	set                *settings.Book
 	index              *binding.Index
 	cleaner            *cleanup.Cleaner
+	cmds               *commands
+	skew               atomic.Int64 // the clock of the cleaner is this far ahead
 	refreshed          []string
 }
 
@@ -509,7 +662,7 @@ func newRig(t *testing.T) *rig {
 		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"} {
 		t.Setenv(k, v)
 	}
-	r := &rig{t: t, root: root, main: filepath.Join(root, "code", "fake"), origin: filepath.Join(root, "origin.git")}
+	r := &rig{t: t, root: root, main: filepath.Join(root, "code", "fake"), origin: filepath.Join(root, "origin.git"), cmds: &commands{}}
 	r.must(os.MkdirAll(r.main, 0o755))
 	r.git(root, "init", "-q", "--bare", "-b", "main", r.origin)
 	r.git(r.main, "init", "-q", "-b", "main")
@@ -561,7 +714,7 @@ func newRig(t *testing.T) *rig {
 		Members: []fleet.GroupMember{self, {Machine: "mini", Host: mini.url, Roles: []string{"serve"}}},
 		Devices: []fleet.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: fleet.DeviceDaemon, Machine: "mbp"}}}}))
 
-	r.host = &codeHost{FakeCodeHost: adaptertest.NewFakeCodeHost(), r: r}
+	r.host = &codeHost{FakeCodeHost: adaptertest.NewFakeCodeHost(), r: r, calls: map[string]int{}}
 	r.index = binding.NewIndex("mbp", nil)
 	board := work.NewBoard(work.Options{Docs: d, Settings: r.set, Vendors: flowtest.Vendors{Adapter: r.host}, Machine: func() string { return "mbp" },
 		Refresh: func(_ context.Context, v vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error) {
@@ -575,8 +728,8 @@ func newRig(t *testing.T) *rig {
 	reviews := review.NewEngine(review.Deps{Store: review.NewStore(db), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
 	watch := gitwatch.NewWatcher(t.Context(), nil, nil, nil, nil, nil, db, nil)
-	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
-		Reviews: reviews, Watch: watch,
+	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: r.cmds,
+		Reviews: reviews, Watch: watch, Now: func() time.Time { return time.Now().Add(time.Duration(r.skew.Load())) },
 		Scanner: binding.NewScanner(worktrees{r}, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),
 		ItemOf:  func(string, code.ChangeRequest) string { return "" },
 		Log:     slog.New(slog.DiscardHandler)})
@@ -634,9 +787,36 @@ func (r *rig) branch(name string) { r.git(r.main, "branch", name) }
 // pushed makes a branch of origin with a pull request in state at its tip. The checkout knows it only as origin/name.
 func (r *rig) pushed(name, state string) {
 	r.git(r.main, "push", "-q", "origin", "main:refs/heads/"+name)
-	n := len(r.host.changes) + 1
-	r.host.changes = append(r.host.changes, code.ChangeRequest{Number: n, State: state, HeadRefName: name,
+	r.host.add(code.ChangeRequest{Number: len(r.host.changes) + 1, State: state, HeadRefName: name,
 		HeadSHA: strings.TrimSpace(r.git(r.main, "rev-parse", "main"))})
+}
+
+func (r *rig) later(d time.Duration) { r.skew.Add(int64(d)) }
+
+// pending gives the lines of FAKE-1 of a full read, by title.
+func (r *rig) pending(ctx context.Context) map[string]cleanup.CleanupLine {
+	r.t.Helper()
+	all, err := r.cleaner.Pending(ctx)
+	r.must(err)
+	out := map[string]cleanup.CleanupLine{}
+	for _, l := range all["FAKE-1"] {
+		out[l.Title] = l
+	}
+	return out
+}
+
+// await reads in full until ok, with a limit. Each read can start a refresh in the background.
+func (r *rig) await(ok func(map[string]cleanup.CleanupLine) bool) map[string]cleanup.CleanupLine {
+	r.t.Helper()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got := r.pending(r.t.Context())
+		if ok(got) {
+			return got
+		}
+		if time.Now().After(end) {
+			r.t.Fatalf("the reads do not change: %v", got)
+		}
+	}
 }
 
 // commitOrigin adds a commit to a branch of origin.

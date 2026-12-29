@@ -4965,7 +4965,8 @@
               "daemon",
               "app",
               "cli",
-              "web"
+              "web",
+              "mcp"
             ]
           },
           "machine": {
@@ -5015,7 +5016,8 @@
               "daemon",
               "app",
               "cli",
-              "web"
+              "web",
+              "mcp"
             ]
           },
           "machine": {

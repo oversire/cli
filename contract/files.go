@@ -158,6 +158,12 @@ package contract
 //
 //contract:file logs 1 OverSire daemon log
 
+// The access to the MCP server of the home for a client on another machine. A key opens only POST /v1/mcp. GET
+// /v1/mcp-keys gives McpServer, POST /v1/mcp-keys makes a key (McpKeyNew, McpKeyMade) and DELETE
+// /v1/mcp-keys/{name} removes it.
+//
+//contract:file mcp 1 OverSire MCP access
+
 // Short, editable facts that AI jobs read. The user edits them. An entry that the AI proposes is a suggestion
 // first.
 //

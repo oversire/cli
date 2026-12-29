@@ -214,6 +214,14 @@ func (s *Server) ClearWebCookie(w http.ResponseWriter, r *http.Request) {
 
 // PageURL gives the address of the web app on the tailnet, or "" when the daemon has no tailnet listener.
 func (s *Server) PageURL() string {
+	if base := s.TailnetURL(); base != "" {
+		return base + "/ui/"
+	}
+	return ""
+}
+
+// TailnetURL gives http://<name>:<port> of the Tailscale listener, or "" with none.
+func (s *Server) TailnetURL() string {
 	var names []string
 	if s.Names != nil {
 		names = s.Names()
@@ -225,9 +233,9 @@ func (s *Server) PageURL() string {
 		return ""
 	}
 	if len(names) > 0 {
-		return "http://" + strings.ToLower(names[0]) + ":" + strconv.Itoa(s.port) + "/ui/"
+		return "http://" + strings.ToLower(names[0]) + ":" + strconv.Itoa(s.port)
 	}
-	return "http://" + netip.AddrPortFrom(addrs[0], uint16(s.port)).String() + "/ui/"
+	return "http://" + netip.AddrPortFrom(addrs[0], uint16(s.port)).String()
 }
 
 // verifyBrowser gives the caller of a session token.

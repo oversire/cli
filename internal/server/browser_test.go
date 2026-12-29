@@ -60,6 +60,8 @@ func newWeb(t *testing.T) web {
 		Route{Pattern: "POST /v1/host", Access: HostOnly, Handle: echo},
 		Route{Pattern: "POST /v1/vendor-data/refresh", Access: HostOnly, Handle: echo},
 		Route{Pattern: "DELETE /v1/group/devices/{id}", Access: HostOnly, Handle: echo},
+		Route{Pattern: "POST /v1/mcp-keys", Access: HostOnly, Handle: echo},
+		Route{Pattern: "DELETE /v1/mcp-keys/{name}", Access: HostOnly, Handle: echo},
 		Route{Pattern: "POST /v1/questions/{id}/answer", Access: Member, Handle: echo},
 		Route{Pattern: "POST /v1/questions/{id}/hold", Access: Member, Handle: echo},
 		Route{Pattern: "POST /v1/runner-sessions/{id}/answer", Access: Member, Handle: echo},
@@ -305,6 +307,8 @@ func TestWebRights(t *testing.T) {
 		{"POST", "/v1/local", read, read, denied},
 		{"POST", "/v1/vendor-data/refresh", read, read, hidden},
 		{"DELETE", "/v1/group/devices/D1", read, read, hidden},
+		{"POST", "/v1/mcp-keys", read, read, hidden},
+		{"DELETE", "/v1/mcp-keys/laptop", read, read, hidden},
 		{"POST", "/v1/host", read, hidden, hidden},
 	}
 	levels := []struct {

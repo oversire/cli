@@ -226,10 +226,12 @@ func (d *Desk) KeyOf(s session.DaemonSession) string {
 	if k, ok := session.ItemOf(session.DaemonSession{Key: s.Key}); ok {
 		return k
 	}
-	if links, err := d.o.Links.All(); err == nil {
-		for key, l := range links {
-			if l.Pane != "" && l.Pane == s.ID {
-				return key
+	if s.ID != "" { // a link holds a session id
+		if links, err := d.o.Links.All(); err == nil {
+			for key, l := range links {
+				if l.Pane == s.ID {
+					return key
+				}
 			}
 		}
 	}

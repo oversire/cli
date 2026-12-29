@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { layout } from './layout'
 import { type MapEntry, menuEntries } from './mapMenu'
-import { drawMap, PlanModel, startClosed } from './mapModel'
+import { doneItem, drawMap, PlanModel, startClosed, tipFacts } from './mapModel'
 import { type Fixture, planOf } from './planFixture'
 
 const items: Record<string, Fixture> = {
@@ -51,6 +51,51 @@ describe('the map', () => {
     const closed = drawMap(model, l, new Set(['a']))
     expect(closed.ticks.map((t) => t.key)).toEqual(['OV-1', 'OV-2', 'OV-3'])
     expect(closed.nodes.map((n) => n.key)).toEqual(['SLING-9', 'OV-4', 'SLING-12'])
+  })
+
+  it.each([0, 3, 41])('draws %i done items at the left of Today', (n) => {
+    const done = Array.from({ length: n }, (_, i) => doneItem(`OV-${i + 10}`, 'Done', 'a'))
+    const full = drawMap(model, l, new Set(), done)
+    const open = drawMap(model, l, new Set())
+    expect(full.done).toHaveLength(n)
+    expect(full.done.every((d) => d.x + d.w < full.today)).toBe(true)
+    expect(Math.max(0, ...full.done.map((d) => d.y))).toBeLessThan(full.height)
+    expect(full.nodes.map((d) => d.x - full.today)).toEqual(open.nodes.map((d) => d.x - open.today))
+    expect(full.today > open.today).toBe(n > 0)
+    expect(full.lines.map((x) => x.kind)).toEqual(open.lines.map((x) => x.kind))
+    expect(full.lanes.at(-1)?.name).toBe('Open items')
+    // The arrow goes from the first day to the done items.
+    expect(model.next([...full.done, ...full.nodes], 'OV-1', 'left') !== undefined).toBe(n > 0)
+  })
+
+  it.each([
+    [
+      'an item with slack',
+      'OV-4',
+      [
+        ['Forecast', 'Nov 6 to Nov 7, 2 days of slack'],
+        ['Waits for', 'OV-2'],
+        ['Unblocks', 'SLING-12'],
+        ['Epic', 'Epic b'],
+      ],
+    ],
+    [
+      'an item on the critical path',
+      'OV-1',
+      [
+        ['Forecast', 'Nov 2 to Nov 3'],
+        ['Unblocks', 'OV-2, OV-3'],
+        ['Epic', 'Epic a'],
+      ],
+    ],
+  ])('gives the facts of the tooltip of %s', (_, key, facts) => {
+    expect(tipFacts(model, key)).toEqual(facts)
+  })
+
+  it('gives no forecast and no slack for a done item', () => {
+    const done = new PlanModel(planOf({ 'OV-9': { epic: 'a', state: 'done' } }, ['a']))
+    expect(tipFacts(done, 'OV-9')).toEqual([['Epic', 'Epic a']])
+    expect([done.word('OV-9'), done.slackNote('OV-9')]).toEqual(['Done', ''])
   })
 
   it('starts the lanes off the critical path closed when more than 300 items are open', () => {

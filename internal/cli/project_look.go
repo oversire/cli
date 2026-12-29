@@ -39,6 +39,7 @@ func (c *CLI) projectLook(ctx context.Context, args []string) error {
 	f.fs.String("color", "", "the color of the letter, #RRGGBB or none")
 	f.fs.String("hidden", "", "on or off")
 	f.fs.String("muted", "", "on or off")
+	f.fs.String("favorite", "", "on or off")
 	pos, err := f.parse(args)
 	if err == nil {
 		err = f.takeProject(pos)
@@ -55,7 +56,7 @@ func (c *CLI) projectLook(ctx context.Context, args []string) error {
 		switch v := fl.Value.String(); fl.Name {
 		case "icon", "color":
 			change[fl.Name] = v
-		case "hidden", "muted":
+		case "hidden", "muted", "favorite":
 			if v != "on" && v != "off" {
 				err = fmt.Errorf("--%s is on or off", fl.Name)
 			}
@@ -96,10 +97,11 @@ func (c *CLI) showProjectLooks(ctx context.Context, f *appFlags, p string) error
 		return c.ciJSON(looks)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "PROJECT\tMARK\tCOLOR\tHIDDEN\tMUTED")
+	fmt.Fprintln(tw, "PROJECT\tMARK\tCOLOR\tHIDDEN\tMUTED\tFAVORITE")
 	for _, key := range slices.Sorted(maps.Keys(looks)) {
 		l := looks[key]
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", key, strings.TrimSpace(l.Mark+" "+l.Emoji), dash(l.Color), onOff(l.Hidden), onOff(l.Muted))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", key, strings.TrimSpace(l.Mark+" "+l.Emoji), dash(l.Color),
+			onOff(l.Hidden), onOff(l.Muted), onOff(l.Favorite))
 	}
 	return tw.Flush()
 }

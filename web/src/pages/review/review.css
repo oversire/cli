@@ -28,12 +28,15 @@
 /* The files */
 .rv-files {
   position: sticky;
-  top: 12px;
+  top: calc(var(--under, 0px) + 12px);
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-height: calc(100vh - 40px);
   min-width: 0;
+}
+.pg.fix .rv-files {
+  max-height: calc(100vh - 240px);
 }
 .rv-files .inp {
   min-width: 0;
@@ -86,7 +89,7 @@
 }
 .rv-fh {
   position: sticky;
-  top: 0;
+  top: var(--under, 0px);
   z-index: 2;
   display: flex;
   flex-wrap: wrap;

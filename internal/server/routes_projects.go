@@ -47,13 +47,14 @@ func (a *ProjectActions) Actions() []Action {
 	str := func(name, help string) ActionArg { return ActionArg{Name: name, Type: ArgString, Help: help} }
 	return []Action{
 		{ID: "project.setLook", Title: "Set the look of a project", Kind: ActionChange, Command: "project look",
-			Help: "Changes how a project shows: the source of its icon, the color of its letter, and if it is hidden or muted. " +
+			Help: "Changes how a project shows: the source of its icon, the color of its letter, and if it is hidden, muted or a favorite. " +
 				"A missing arg stays as it is. Returns the changed fields.",
 			Args: []ActionArg{project,
 				str("icon", "auto, upload, tracker, letter, repo:owner/name or org:name."),
 				str("color", "#RRGGBB, or none."),
 				{Name: "hidden", Type: ArgBool, Help: "True: the sidebar does not show the project."},
-				{Name: "muted", Type: ArgBool, Help: "True: the project sends no notice."}},
+				{Name: "muted", Type: ArgBool, Help: "True: the project sends no notice."},
+				{Name: "favorite", Type: ArgBool, Help: "True: the project is first in the sidebar."}},
 			Run: a.setLook},
 		{ID: "project.artifacts", Title: "Artifact target", Kind: ActionRead, Command: "project artifacts", Args: []ActionArg{project},
 			Help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac or claude:<name>; null is This Mac) and its title.",
@@ -698,11 +699,12 @@ func iconChoice(v string) (string, bool) {
 
 // lookArgs are the args of project.setLook. A nil field stays.
 type lookArgs struct {
-	Project string  `json:"project"`
-	Icon    *string `json:"icon"`
-	Color   *string `json:"color"`
-	Hidden  *bool   `json:"hidden"`
-	Muted   *bool   `json:"muted"`
+	Project  string  `json:"project"`
+	Icon     *string `json:"icon"`
+	Color    *string `json:"color"`
+	Hidden   *bool   `json:"hidden"`
+	Muted    *bool   `json:"muted"`
+	Favorite *bool   `json:"favorite"`
 }
 
 // values gives the keys that the args change. A nil value removes the key.
@@ -728,7 +730,7 @@ func (in lookArgs) values() (map[string]any, error) {
 			return nil, NotAllowed("The color is #RRGGBB or none.")
 		}
 	}
-	for key, v := range map[string]*bool{"hidden": in.Hidden, "muted": in.Muted} {
+	for key, v := range map[string]*bool{"hidden": in.Hidden, "muted": in.Muted, "favorite": in.Favorite} {
 		if v == nil {
 			continue
 		}
@@ -758,7 +760,7 @@ func (a *ProjectActions) setLook(ctx context.Context, c Call) (Answer, error) {
 	}
 	var fields []string
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
-		for _, key := range []string{"icon", "color", "hidden", "muted"} {
+		for _, key := range []string{"icon", "color", "hidden", "muted", "favorite"} {
 			v, ok := values[key]
 			if !ok || v == project[key] {
 				continue

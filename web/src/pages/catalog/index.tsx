@@ -34,6 +34,7 @@ import { NavTabs } from '../../ui/NavTabs'
 import { OpenIn } from '../../ui/OpenIn'
 import { Options } from '../../ui/Options'
 import { PageHead } from '../../ui/PageHead'
+import { Pane } from '../../ui/Pane'
 import { ProjectMark } from '../../ui/ProjectMark'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
@@ -46,6 +47,7 @@ import { STATE_WORDS, StatusGlyph, type StatusKind } from '../../ui/StatusGlyph'
 import { Strip } from '../../ui/Strip'
 import { Switch } from '../../ui/Switch'
 import type { StripBlock } from '../../ui/stripLayout'
+import { Table } from '../../ui/Table'
 import { Tag } from '../../ui/Tag'
 import { TextArea } from '../../ui/TextArea'
 import { TextInput } from '../../ui/TextInput'
@@ -320,6 +322,53 @@ function Lists({ scheme }: { scheme: string }) {
             />
           ))}
         </Rows>
+      </Section>
+      <Section title="Rows with columns">
+        <Rows label={`Example columns, ${scheme}`} cols="item">
+          {rows.map((d) => (
+            <Row
+              key={d.id}
+              id={`${scheme}:cols:${d.id}`}
+              to="catalog"
+              title={d.title}
+              state={d.state}
+              k={`DEMO-${d.id}`}
+              actions={<IconButton small icon="more" label="Actions" />}
+              cells={[<Tag>1 of 3</Tag>, 'High', <span class="age fact">2d</span>]}
+            />
+          ))}
+        </Rows>
+      </Section>
+      <Section title="Table">
+        <Table
+          label={`Example table, ${scheme}`}
+          rows={rows}
+          rowKey={(d) => String(d.id)}
+          sort={{ by: 'name', down: false }}
+          columns={[
+            {
+              id: 'name',
+              label: 'Name',
+              sortable: true,
+              look: 'main',
+              cell: (d) => (
+                <button type="button" class="lk" data-fid={`${scheme}:table:${d.id}`}>
+                  {d.title}
+                </button>
+              ),
+            },
+            { id: 'key', label: 'Ticket', width: 110, cell: (d) => `DEMO-${d.id}` },
+          ]}
+        />
+      </Section>
+      <Section title="Pane">
+        <div class="cat-pane">
+          <Pane>
+            {rows.map((d) => (
+              <p key={d.id}>{d.title}</p>
+            ))}
+          </Pane>
+        </div>
       </Section>
     </>
   )

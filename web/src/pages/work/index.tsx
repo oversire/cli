@@ -12,8 +12,8 @@ export const area: PageArea = {
     { path: 'work/:tab?', view: Work, nav: 'work' },
   ],
   tabs: [
-    { slot: 'work', id: 'items', label: 'Items', order: 10, view: ItemsTab },
-    { slot: 'work', id: 'epics', label: 'Epics', order: 15, view: EpicsTab },
+    { slot: 'work', id: 'items', label: 'Items', order: 10, view: ItemsTab, ownPane: true },
+    { slot: 'work', id: 'epics', label: 'Epics', order: 15, view: EpicsTab, ownPane: true },
   ],
   nav: [{ id: 'work', to: 'work', label: 'Work', icon: 'work', section: 'main', order: 20 }],
   commands: [{ id: 'work.go', title: 'Go to Work', icon: 'work', keys: 'g w', run: () => navigate('work') }],
