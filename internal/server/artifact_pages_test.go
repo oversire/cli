@@ -191,6 +191,16 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 		refused(path, "null")
 	}
 
+	// The UI shows an owner page in a frame. No other page can be framed.
+	for _, c := range []struct{ path, frame, ancestors string }{
+		{stable, "SAMEORIGIN", "'self'"}, {stable + "/v/1", "SAMEORIGIN", "'self'"}, {shared, "DENY", ""}, {page.HostURL, "DENY", ""},
+	} {
+		h, csp := get(c.path)
+		if got := h.Get("X-Frame-Options"); got != c.frame || directive(csp, "frame-ancestors") != c.ancestors {
+			t.Errorf("%s: X-Frame-Options %q, %q", c.path, got, csp)
+		}
+	}
+
 	for _, path := range []string{stable + "/export?format=html", shared + "/export?format=html"} {
 		h, _ := get(path)
 		if !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") || h.Get("X-Content-Type-Options") != "nosniff" {
