@@ -1395,7 +1395,7 @@ dialog[open] {
 /* The aligned lists. The list is a grid, and each row shares its columns. ui/columns.ts names the sets. */
 .rows.cols {
   display: grid;
-  grid-template-columns: var(--c);
+  grid-template-columns: var(--cols);
   column-gap: 12px;
 }
 .rows.cols > .row {
@@ -1442,10 +1442,10 @@ dialog[open] {
   max-width: none;
 }
 .rows.c-item {
-  --c: 16px auto minmax(0, 1fr) auto 52px 50px 30px;
+  --cols: 16px auto minmax(0, 1fr) auto 52px 50px 30px;
 }
 .rows.c-member {
-  --c: 16px auto minmax(0, 1fr) auto 76px;
+  --cols: 16px auto minmax(0, 1fr) auto 76px;
 }
 /* The buttons are before the facts. */
 .c-item > .row > .cell,
@@ -1453,26 +1453,26 @@ dialog[open] {
   order: 1;
 }
 .rows.c-epic {
-  --c: 18px minmax(0, 1fr) 62px 180px 92px 76px minmax(92px, auto);
+  --cols: 18px minmax(0, 1fr) 62px 180px 92px 76px minmax(92px, auto);
 }
 .rows.c-epic2 {
-  --c: minmax(0, 1fr) 62px 180px 92px minmax(92px, auto);
+  --cols: minmax(0, 1fr) 62px 180px 92px minmax(92px, auto);
 }
 .rows.c-epic > .row,
 .rows.c-epic2 > .row {
   min-height: 42px;
 }
 .rows.c-lane {
-  --c: 18px auto minmax(0, 1fr) auto auto;
+  --cols: 18px auto minmax(0, 1fr) auto auto;
 }
 .rows.c-next {
-  --c: 20px auto minmax(0, 1fr) 150px minmax(118px, auto);
+  --cols: 20px auto minmax(0, 1fr) 150px minmax(118px, auto);
 }
 .rows.c-review {
-  --c: 16px auto minmax(0, 1fr) 104px 104px 32px 92px 30px minmax(70px, auto);
+  --cols: 16px auto minmax(0, 1fr) 104px 104px 32px 92px 30px minmax(70px, auto);
 }
 .rows.c-change {
-  --c: 16px auto minmax(0, 1fr) auto auto;
+  --cols: 16px auto minmax(0, 1fr) auto auto;
 }
 .c-change > .row > .cell {
   max-width: 320px;
@@ -1481,34 +1481,34 @@ dialog[open] {
   max-width: 240px;
 }
 .rows.c-ask {
-  --c: 16px minmax(0, 1fr) auto 30px minmax(156px, auto);
+  --cols: 16px minmax(0, 1fr) auto 30px minmax(156px, auto);
 }
 .rows.c-act {
-  --c: 40px 172px minmax(0, 1fr) auto minmax(0, 168px) 28px;
+  --cols: 40px 172px minmax(0, 1fr) auto minmax(0, 168px) 28px;
 }
 .rows.c-pull {
-  --c: 16px minmax(0, 1fr) auto minmax(150px, auto);
+  --cols: 16px minmax(0, 1fr) auto minmax(150px, auto);
 }
 .rows.c-session {
-  --c: 16px minmax(0, 1fr) auto 92px 30px minmax(92px, auto);
+  --cols: 16px minmax(0, 1fr) auto 92px 30px minmax(92px, auto);
 }
 .rows.c-tree {
-  --c: minmax(0, 1fr) auto 60px 92px 76px var(--b, 28px);
+  --cols: minmax(0, 1fr) auto 60px 92px 76px var(--b, 28px);
 }
 .rows.c-short {
-  --c: 16px auto minmax(0, 1fr) auto;
+  --cols: 16px auto minmax(0, 1fr) auto;
 }
 .rows.c-mach {
-  --c: minmax(0, 1fr) 168px 60px 62px minmax(28px, auto);
+  --cols: minmax(0, 1fr) 168px 60px 62px minmax(28px, auto);
 }
 .rows.c-dev {
-  --c: minmax(0, 1fr) 34px 60px 112px minmax(212px, auto);
+  --cols: minmax(0, 1fr) 34px 60px 112px minmax(212px, auto);
 }
 .rows.c-rt {
-  --c: minmax(0, 1fr) 64px 92px minmax(236px, auto);
+  --cols: minmax(0, 1fr) 64px 92px minmax(236px, auto);
 }
 .rows.c-proj {
-  --c: 18px minmax(0, 1fr) auto auto;
+  --cols: 18px minmax(0, 1fr) auto auto;
 }
 /* A button takes the width of its column. A menu stays at the right edge. */
 .c-ask > .row > .act > .btn {
@@ -1574,7 +1574,7 @@ dialog[open] {
     max-width: 200px;
   }
   .rows.c-act {
-    --c: 40px 130px minmax(0, 1fr) auto 28px;
+    --cols: 40px 130px minmax(0, 1fr) auto 28px;
   }
   .c-act > .row > .cell:nth-child(5),
   .c-mach > .row > .cell:nth-child(4),
@@ -1584,39 +1584,39 @@ dialog[open] {
     display: none;
   }
   .rows.c-mach {
-    --c: minmax(0, 1fr) 150px 60px minmax(28px, auto);
+    --cols: minmax(0, 1fr) 150px 60px minmax(28px, auto);
   }
   .rows.c-dev {
-    --c: minmax(0, 1fr) 112px 140px;
+    --cols: minmax(0, 1fr) 112px 140px;
   }
   .rows.c-rt {
-    --c: minmax(0, 1fr) 92px 140px;
+    --cols: minmax(0, 1fr) 92px 140px;
   }
   .rows.c-proj {
-    --c: 18px minmax(0, 1fr) auto 150px;
+    --cols: 18px minmax(0, 1fr) auto 150px;
   }
   .rows:is(.c-dev, .c-rt, .c-proj) .act {
     flex-wrap: wrap;
   }
   .rows.c-tree {
-    --c: minmax(0, 1fr) auto 60px var(--b, 28px);
+    --cols: minmax(0, 1fr) auto 60px var(--b, 28px);
   }
   .c-tree > .row > .cell:nth-child(4),
   .c-tree > .row > .cell:nth-child(5) {
     display: none;
   }
   .rows.c-review {
-    --c: 16px auto minmax(0, 1fr) 104px 32px 30px minmax(70px, auto);
+    --cols: 16px auto minmax(0, 1fr) 104px 32px 30px minmax(70px, auto);
   }
   .c-review > .row > .cell:nth-child(5),
   .c-review > .row > .cell:nth-child(7) {
     display: none;
   }
   .rows.c-epic {
-    --c: 18px minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
+    --cols: 18px minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
   }
   .rows.c-epic2 {
-    --c: minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
+    --cols: minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
   }
   .c-epic > .row > .cell:nth-child(6) {
     display: none;
