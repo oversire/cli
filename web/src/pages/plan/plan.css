@@ -8,6 +8,11 @@
 }
 
 /* The map */
+.map-zoom {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
 .plan-map {
   position: relative;
   min-height: 120px;

@@ -98,6 +98,15 @@ kbd {
   height: 32px;
   padding: 0 10px;
 }
+/* WebKit paints its own gradient without this. The two gradients make the arrow. */
+select.sel {
+  appearance: none;
+  padding-right: 28px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--mute) 50%) right 14px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--mute) 50%) right 9px center / 5px 5px no-repeat,
+    var(--panel);
+}
 .ta {
   min-height: 110px;
   padding: 10px 12px;
@@ -968,6 +977,7 @@ ul.rows {
 }
 .row .act {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 .row .act.h {
@@ -1552,9 +1562,6 @@ dialog[open] {
 }
 .rows.c-proj .k {
   width: auto;
-}
-.rows.c-proj .act {
-  align-items: center;
 }
 .c-proj .sel {
   width: 150px;

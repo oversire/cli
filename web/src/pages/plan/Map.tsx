@@ -185,16 +185,17 @@ function MapPage({ plan, epic, query, changed }: MapProps) {
           checked={only}
           onChange={(on) => setQuery({ only: on ? 'critical' : undefined })}
         />
-        <span class="grow" />
-        <Button small aria-label="Zoom out" onClick={() => zoomBy(-0.15)}>
-          −
-        </Button>
-        <Button small aria-label="Zoom in" onClick={() => zoomBy(0.15)}>
-          +
-        </Button>
-        <Button small onClick={() => fitAll(drawing.width, drawing.height)}>
-          Fit
-        </Button>
+        <span class="map-zoom">
+          <Button small aria-label="Zoom out" onClick={() => zoomBy(-0.15)}>
+            −
+          </Button>
+          <Button small aria-label="Zoom in" onClick={() => zoomBy(0.15)}>
+            +
+          </Button>
+          <Button small onClick={() => fitAll(drawing.width, drawing.height)}>
+            Fit
+          </Button>
+        </span>
       </div>
       <Pane class="map">
         <Relations of={plan.relations} />

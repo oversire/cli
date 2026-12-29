@@ -110,7 +110,7 @@ function Act({ row, act }: { row: NeedsRow; act: NeedsAct }) {
 }
 
 function More({ row }: { row: NeedsRow }) {
-  if (!canWrite.value) return null
+  if (!canWrite.value) return <span class="gap" />
   const snooze = async () => {
     await post('/v1/needs/snooze', { id: row.id, hours: 24 })
     await needsNow.reload()
