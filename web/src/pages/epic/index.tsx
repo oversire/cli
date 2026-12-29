@@ -8,9 +8,9 @@ import { epicList, useEpic } from '../work-kit/reads'
 import { Changes } from './changes'
 import { Head } from './head'
 import { Items, Steps } from './members'
-import { Timeline } from './numbers'
 import { Overview } from './overview'
 import { Time } from './time'
+import { Timeline } from './timeline'
 import { Usage } from './usage'
 import './epic.css'
 
@@ -57,7 +57,7 @@ export const area: PageArea = {
     tab('changes', 'Changes', 40, Changes, true),
     tab('usage', 'Usage', 50, Usage, true),
     tab('time', 'Time', 60, Time, true),
-    tab('timeline', 'Timeline', 70, Timeline),
+    tab('timeline', 'Timeline', 70, Timeline, true),
   ],
   sources: [
     {

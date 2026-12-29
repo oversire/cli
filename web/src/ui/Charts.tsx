@@ -231,7 +231,8 @@ export function stackText(series: Series[], day: Stack, format: (value: number) 
   return `${day.label}: ${format(sum(day.parts))}${parts.length ? `. ${parts.join(', ')}` : ''}`
 }
 
-export function Legend({ series }: { series: Series[] }) {
+// `extra` is the entries of a legend that are not a series, for example the marks of a chart.
+export function Legend({ series, extra }: { series: Series[]; extra?: ComponentChildren }) {
   return (
     <ul class="ch-legend s">
       {series.map((s) => (
@@ -240,6 +241,7 @@ export function Legend({ series }: { series: Series[] }) {
           {s.name}
         </li>
       ))}
+      {extra}
     </ul>
   )
 }

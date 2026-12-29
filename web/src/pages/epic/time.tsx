@@ -118,8 +118,11 @@ function cells(rows: AgentAtWork[], scale: Scale, count: number) {
   return out.map((c) => ({ agents: c.agents, blocked: c.blocked > 0.5 }))
 }
 
-const stretch = (r: AgentAtWork) =>
-  `${day(r.start)}, ${clock(r.start)} to ${clock(r.end)}: ${r.agents} ${r.agents === 1 ? 'agent' : 'agents'}${r.blocked ? ', all wait for you' : ''}`
+function stretch(r: AgentAtWork): string {
+  const [from, to] = [clock(r.start), clock(r.end)]
+  const who = `${r.agents} ${r.agents === 1 ? 'agent' : 'agents'}${r.blocked ? ', all wait for you' : ''}`
+  return `${day(r.start)}, ${from === to ? from : `${from} to ${to}`}: ${who}`
+}
 
 function Work({ rows }: { rows: AgentAtWork[] }) {
   const box = useRef<HTMLDivElement>(null)
