@@ -28,7 +28,7 @@ const eventsUsage = `usage:
   oversire events tail [--item KEY [--tree]] [--kinds a,b] [--project P] [--json]
 The list has the rows of the events table, oldest first. Without --item it has the rows of all items.
 --newest gives the newest rows first. --before N keeps the rows older than the row N, for the next page.
---tree adds the rows of the sub-items of KEY. --kinds is a comma list; git.* takes a domain.
+--tree adds the rows of the sub-items of KEY, or of all items of an epic. --kinds is a comma list; git.* takes a domain.
 --project P keeps the rows of one project, with no regard to case. --since T keeps the rows from the RFC 3339 time T.
 The two need the list of all items: they do not go with --item.
 --trace keeps the rows of one request. ID is the trace of a row (--json shows it) or its first 6 characters or more.
@@ -274,9 +274,10 @@ func (c *CLI) eventsTail(ctx context.Context, args []string) error {
 	}
 	t := &eventTail{cli: c, d: d, asJSON: *asJSON}
 	t.path, t.query = eventRoute(*item, *tree, *kinds, *project)
-	// The topics only wake the tail: the read of the rows has each filter.
+	// The topics only wake the tail: the read of the rows has each filter. The topic of an item does not wake for a row
+	// of an epic item, and an epic key can look like each other key.
 	switch {
-	case *item != "":
+	case *item != "" && !*tree:
 		t.topics = []string{"item/" + *item}
 	case *kinds != "":
 		for _, k := range strings.Split(*kinds, ",") {
