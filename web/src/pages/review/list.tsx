@@ -2,26 +2,27 @@
 import type { NotPushed, ReviewSummary, ReviewsPage } from '../../api/wire/review'
 import type { RouteProps } from '../../shell/registry'
 import { Button } from '../../ui/Button'
+import { keyWidth } from '../../ui/columns'
 import { LinkButton } from '../../ui/LinkButton'
 import { Loaded } from '../../ui/Loaded'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Status } from '../../ui/Status'
+import { age } from '../work-kit/item'
 import { useReviews } from './api'
-import { ago, count, deskPath, listGroups, pushCommand, repoNames, rowMark, totals } from './model'
+import { count, deskPath, listGroups, pushCommand, repoNames, rowMark, totals } from './model'
 import { copyText } from './parts'
 import './review.css'
+
+// A column cuts a long text, so the text is also its tooltip.
+const cut = (text: string) => <span title={text}>{text}</span>
+
+// The items of a change that is not pushed. The first key, and the number of the others.
+const itemKeys = ([first = '', ...more]: string[] = []) => (more.length ? `${first} +${more.length}` : first)
 
 function ReviewRow({ review }: { review: ReviewSummary }) {
   const mark = rowMark(review)
   const t = totals(review.repos)
-  const facts = [
-    mark.word,
-    review.machine,
-    repoNames(review.repos),
-    review.kind === 'code' ? `+${t.added} −${t.removed}` : '',
-    ago(review.readyAt ?? review.updatedAt, Date.now()),
-  ]
   return (
     <Row
       id={`${review.machine}:${review.kind}:${review.key}`}
@@ -29,7 +30,13 @@ function ReviewRow({ review }: { review: ReviewSummary }) {
       title={review.title || review.key}
       k={review.key}
       state={mark.state}
-      sub={facts.filter(Boolean).join(' · ')}
+      cells={[
+        cut(mark.word),
+        cut(repoNames(review.repos)),
+        cut(review.machine),
+        review.kind === 'code' && `+${t.added} −${t.removed}`,
+        <span class="age fact">{age(review.readyAt ?? review.updatedAt, new Date())}</span>,
+      ]}
       actions={
         <LinkButton small to={deskPath(review)}>
           Review
@@ -41,30 +48,48 @@ function ReviewRow({ review }: { review: ReviewSummary }) {
 }
 
 function Unpushed({ entry }: { entry: NotPushed }) {
-  // The path is last: a narrow screen cuts the end of the line.
-  const facts = [
-    entry.items?.join(', '),
-    `${count(entry.ahead, 'commit')} ahead of origin/${entry.base}`,
-    entry.machine,
-    entry.root,
-  ]
   return (
-    <li class="row tall">
+    <li class="row">
+      <span class="lead" />
+      <span class="k" title={entry.items?.join(', ')}>
+        {itemKeys(entry.items)}
+      </span>
       <div class="two">
-        <div>{entry.repo}</div>
-        <div class="s m cut">{facts.filter(Boolean).join(' · ')}</div>
+        <div class="title" title={entry.root}>
+          {entry.repo}
+        </div>
       </div>
-      <Button small onClick={() => void copyText(pushCommand(entry), 'The push command is copied')}>
-        Copy the push command
-      </Button>
+      <span class="cell s m">
+        <span class="fact" title={`${count(entry.ahead, 'commit')} ahead of origin/${entry.base}`}>
+          {count(entry.ahead, 'commit')} ahead
+        </span>
+      </span>
+      <span class="cell s m">{cut(entry.root.split('/').at(-1) ?? '')}</span>
+      <span class="cell s m">{cut(entry.machine ?? '')}</span>
+      <span class="cell" />
+      <span class="cell" />
+      <span class="act">
+        <Button
+          small
+          aria-label={`Copy the push command of ${entry.repo}`}
+          title="Copy the push command"
+          onClick={() => void copyText(pushCommand(entry), 'The push command is copied')}
+        >
+          Copy
+        </Button>
+      </span>
     </li>
   )
 }
 
 function ReviewList({ page }: { page: ReviewsPage }) {
   const groups = listGroups(page)
+  const keys = [
+    ...groups.flatMap((g) => g.rows.map((r) => r.key)),
+    ...page.notPushed.map((n) => itemKeys(n.items)),
+  ]
   return (
-    <div class="rv">
+    <div class="rv" style={{ '--k': keyWidth(keys) }}>
       {page.machines?.map(
         (m) =>
           m.error && (
@@ -77,7 +102,7 @@ function ReviewList({ page }: { page: ReviewsPage }) {
       {groups.length === 0 && page.notPushed.length === 0 && <p class="empty">Nothing to review</p>}
       {groups.map((g) => (
         <Section key={g.id} title={g.title} count={g.rows.length}>
-          <Rows label={g.title}>
+          <Rows label={g.title} cols="review">
             {g.rows.map((r) => (
               <ReviewRow key={`${r.machine}:${r.kind}:${r.key}`} review={r} />
             ))}
@@ -86,7 +111,7 @@ function ReviewList({ page }: { page: ReviewsPage }) {
       ))}
       {page.notPushed.length > 0 && (
         <Section title="Merged and not pushed" count={page.notPushed.length}>
-          <ul class="rows" aria-label="Merged and not pushed">
+          <ul class="rows cols c-review" aria-label="Merged and not pushed">
             {page.notPushed.map((n) => (
               <Unpushed key={`${n.machine}:${n.root}:${n.repo}`} entry={n} />
             ))}

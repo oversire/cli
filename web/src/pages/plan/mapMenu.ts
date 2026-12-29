@@ -24,7 +24,7 @@ export type MenuFacts = {
 
 // The keys of other projects in a selection of many items stay out of the commands.
 export function ownKeys(model: PlanModel, selection: string[]): { own: string[]; note: string } {
-  const own = selection.filter((k) => !model.isOutside(k))
+  const own = selection.filter((k) => !model.isOutside(k) && model.items.get(k)?.state !== 'done')
   const others = selection.filter((k) => model.isOutside(k))
   if (!others.length) return { own, note: '' }
   const names = [...new Set(others.map(projectOf))].sort().join(', ')
@@ -58,7 +58,7 @@ function oneEntries({ model, write, queued }: MenuFacts, key: string): MapEntry[
       : []
     return [...open, 'separator', chain, ...unlink, copy]
   }
-  if (!write) return [...open, 'separator', chain, copy]
+  if (!write || model.items.get(key)?.state === 'done') return [...open, 'separator', chain, copy]
   return [
     { label: 'Plan', act: { do: 'plan', key } },
     { label: 'Ship', act: { do: 'ship', key } },

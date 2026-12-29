@@ -10,6 +10,7 @@ import { Button } from '../ui/Button'
 import { LinkButton } from '../ui/LinkButton'
 import { MenuHost } from '../ui/Menu'
 import { PageHead } from '../ui/PageHead'
+import { scrollBox } from '../ui/Pane'
 import { listKeys } from '../ui/roving'
 import { Toasts, toast } from '../ui/toast'
 import { Help, helpOpen } from './Help'
@@ -105,9 +106,11 @@ function sheetElement(): HTMLElement | null {
 }
 
 export function viewState(): ViewState {
-  const top = sheetElement()?.scrollTop ?? 0
+  const box = scrollBox()
+  const top = box?.scrollTop ?? 0
+  const left = box?.scrollLeft ?? 0
   const fid = document.activeElement?.closest<HTMLElement>('[data-fid]')?.dataset.fid
-  return fid ? { top, fid } : { top }
+  return { top, ...(left && { left }), ...(fid && { fid }) }
 }
 
 // A new page starts at the top with the focus on its title. Back gives the scroll and the focus back.
@@ -115,7 +118,9 @@ function arrive(restore: ViewState | undefined): void {
   const sheet = sheetElement()
   if (!sheet) return
   const title = sheet.querySelector<HTMLElement>('h1')
-  sheet.scrollTop = restore?.top ?? 0
+  if (restore) scrollBox()?.scrollTo(restore.left ?? 0, restore.top)
+  // The map keeps its own place: it shows the selected item.
+  else for (const box of [sheet, sheet.querySelector('.pane')]) box?.scrollTo(0, 0)
   const before = restore?.fid
     ? sheet.querySelector<HTMLElement>(`[data-fid="${CSS.escape(restore.fid)}"]`)
     : null
@@ -167,14 +172,40 @@ function Page() {
 function rowKeys(e: KeyboardEvent): boolean {
   if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.ctrlKey || e.metaKey) return false
   const target = e.target as HTMLElement
-  const links = [...(sheetElement()?.querySelectorAll<HTMLElement>('.row .lk') ?? [])]
+  const links = [...(sheetElement()?.querySelectorAll<HTMLElement>('.row .lk, .grid .lk') ?? [])]
   if (e.key === 'ArrowDown' && target.matches('.sheet h1') && links[0]) {
     links[0].focus()
     e.preventDefault()
     return true
   }
-  if (!target.matches('.row .lk')) return false
+  if (!target.matches('.row .lk, .grid .lk')) return false
   listKeys(e, links)
+  return true
+}
+
+// The keys that scroll a page. A field, a button, a link, a list and an open layer keep their keys.
+function scrollKeys(e: KeyboardEvent): boolean {
+  if (e.altKey || e.ctrlKey || e.metaKey) return false
+  const target = e.target as HTMLElement
+  if (target !== document.body && !target.matches('.sheet h1')) return false
+  const box = scrollBox()
+  if (!box || document.querySelector('dialog[open], [role="menu"]')) return false
+  const page = box.clientHeight * 0.9
+  const by: Record<string, [number, number]> = {
+    ArrowUp: [0, -40],
+    ArrowDown: [0, 40],
+    ArrowLeft: [-40, 0],
+    ArrowRight: [40, 0],
+    PageUp: [0, -page],
+    PageDown: [0, page],
+    ' ': [0, e.shiftKey ? -page : page],
+    Home: [0, -box.scrollHeight],
+    End: [0, box.scrollHeight],
+  }
+  const to = by[e.key]
+  if (!to) return false
+  box.scrollBy(...to)
+  e.preventDefault()
   return true
 }
 
@@ -182,7 +213,7 @@ function useGlobalKeys(): void {
   useEffect(() => {
     const reader = new KeyReader(isMac())
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || rowKeys(e)) return
+      if (e.defaultPrevented || rowKeys(e) || scrollKeys(e)) return
       const hit = reader.read(e, [...pageCommands.peek(), ...registry().commands], {
         editable: isEditable(e.target),
         layer: document.querySelector('dialog[open], [role="menu"]') !== null,

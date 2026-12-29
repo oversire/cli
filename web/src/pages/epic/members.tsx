@@ -3,11 +3,13 @@ import { useState } from 'preact/hooks'
 import { useResource } from '../../api/resource'
 import { canWrite } from '../../api/session'
 import type { EpicView, ItemRow } from '../../api/wire/work'
+import { setQuery } from '../../shell/router'
 import { Button } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { Row, Rows } from '../../ui/Rows'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
@@ -22,8 +24,9 @@ import { memberGlyph } from './model'
 
 export const Steps = withEpic(function StepsBody({ view }) {
   if (!view.steps.length) return <p class="empty">No steps.</p>
+  const status = new Map(view.members.map((m) => [m.key, m.status]))
   return (
-    <Rows label="Steps">
+    <Rows label="Steps" cols="member">
       {view.steps.map((s) => {
         const waits = s.waitsOnStep ? `step ${s.waitsOnStep}` : s.waitsOnKey
         return (
@@ -36,6 +39,8 @@ export const Steps = withEpic(function StepsBody({ view }) {
             state={memberGlyph(s.state)}
             sub={waits && `Waits on ${waits}`}
             end={s.critical && <Tag>Critical path</Tag>}
+            actions={null}
+            cells={[<span class="fact">{status.get(s.key)}</span>]}
           />
         )
       })}
@@ -108,22 +113,32 @@ async function takeOut(view: EpicView, key: string, reload: () => void): Promise
   toast({ title: `${key} is not in the epic`, actions: [{ label: 'Undo', run: () => void undo() }] })
 }
 
-export const Items = withEpic(function ItemsBody({ view, reload }) {
+export const Items = withEpic(function ItemsBody({ view, query, reload }) {
   const [adding, setAdding] = useState(false)
   // The item list has the facts that the item menu needs.
   const items = useItems(view.project)
   const known = new Map(items.data.value?.items.map((i) => [i.key, i]))
+  const text = query.get('q') ?? ''
+  const members = view.members.filter((m) =>
+    `${m.key} ${m.title}`.toLowerCase().includes(text.trim().toLowerCase()),
+  )
   return (
     <>
-      {canWrite.value && (
-        <div class="f end">
-          <Button onClick={() => setAdding(true)}>Add items</Button>
-        </div>
-      )}
-      {view.members.length ? (
-        <div class="epic-items">
-          <Rows label="Items">
-            {view.members.map((m) => {
+      <div class="tools">
+        <TextInput
+          type="search"
+          aria-label="Filter the items"
+          placeholder="Filter the items"
+          value={text}
+          onInput={(e) => setQuery({ q: e.currentTarget.value || undefined })}
+        />
+        <span class="grow" />
+        {canWrite.value && <Button onClick={() => setAdding(true)}>Add items</Button>}
+      </div>
+      <Pane keys={members.map((m) => m.key)}>
+        {members.length ? (
+          <Rows label="Items" cols="member">
+            {members.map((m) => {
               const item = known.get(m.key)
               return (
                 <Row
@@ -143,20 +158,16 @@ export const Items = withEpic(function ItemsBody({ view, reload }) {
                       {item && <ItemMenu item={item} changed={reload} />}
                     </>
                   }
-                  end={
-                    <>
-                      {!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
-                      <span class="s m">{m.status}</span>
-                    </>
-                  }
+                  end={!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
+                  cells={[<span class="fact">{m.status}</span>]}
                 />
               )
             })}
           </Rows>
-        </div>
-      ) : (
-        <p class="empty">This epic has no items.</p>
-      )}
+        ) : (
+          <p class="empty">{view.members.length ? 'No item matches.' : 'This epic has no items.'}</p>
+        )}
+      </Pane>
       {adding && <AddDialog view={view} reload={reload} close={() => setAdding(false)} />}
     </>
   )

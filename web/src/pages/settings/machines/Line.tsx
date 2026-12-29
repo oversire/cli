@@ -3,19 +3,23 @@ import type { ComponentChildren } from 'preact'
 import { useRef } from 'preact/hooks'
 import { announce } from '../../../ui/announce'
 import { Button } from '../../../ui/Button'
+import type { Cols } from '../../../ui/columns'
 
-// With "block", the controls of a row stand below its title.
+// With "block", the controls of a row stand below its title. With cols, the rows share their columns.
 export function Lines({
   label,
   block,
+  cols,
   children,
 }: {
   label: string
   block?: boolean
+  cols?: Cols
   children: ComponentChildren
 }) {
+  const kind = cols ? `mch cols c-${cols}` : block ? 'mch block' : 'mch'
   return (
-    <ul class={block ? 'rows mch block' : 'rows mch'} aria-label={label}>
+    <ul class={`rows ${kind}`} aria-label={label}>
       {children}
     </ul>
   )
@@ -25,12 +29,13 @@ type Props = {
   title: string
   tags?: ComponentChildren
   sub?: ComponentChildren
+  cells?: ComponentChildren[] // in a list with cols. The controls are its last column.
   children?: ComponentChildren
 }
 
-export function Line({ title, tags, sub, children }: Props) {
+export function Line({ title, tags, sub, cells, children }: Props) {
   return (
-    <li class="row tall">
+    <li class={cells && !sub ? 'row' : 'row tall'}>
       <div class="two">
         <div class="f wrap">
           <span class="name">{title}</span>
@@ -38,7 +43,12 @@ export function Line({ title, tags, sub, children }: Props) {
         </div>
         {sub && <div class="s m">{sub}</div>}
       </div>
-      {children}
+      {cells?.map((cell, n) => (
+        <span key={n} class="cell s m">
+          {cell}
+        </span>
+      ))}
+      {cells ? <span class="act">{children}</span> : children}
     </li>
   )
 }

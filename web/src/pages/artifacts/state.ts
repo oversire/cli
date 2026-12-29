@@ -1,6 +1,7 @@
 import type { ArtifactRow, ArtifactSessionLink } from '../../api/wire/artifact'
 import type { IconName } from '../../ui/Icon'
 import type { StatusKind } from '../../ui/StatusGlyph'
+import type { Sort } from '../../ui/Table'
 
 export type Mark = { state: StatusKind; text: string }
 
@@ -49,6 +50,21 @@ export function sessionMark(link: ArtifactSessionLink): Mark {
   if (link.state === 'broken') return mark('fail', 'Link broken', ...name)
   if (link.state === 'none') return mark('idle', 'Not linked')
   return mark('idle', 'Linked', ...name, link.state)
+}
+
+// The short words of the table. The tooltip of each has the full text.
+export function copyWord({ copy: c }: ArtifactRow): string {
+  if (!c) return 'No version'
+  if (c.state === 'refused') return 'Refused'
+  if (c.state === 'failed') return 'Failed'
+  if (c.state === 'waiting') return 'Waiting'
+  if (c.private) return 'Private'
+  return c.static ? 'Static' : `v${c.version}`
+}
+
+export function sessionWord(link: ArtifactSessionLink | undefined): string {
+  if (!link || link.state === 'none') return ''
+  return link.state.charAt(0).toUpperCase() + link.state.slice(1)
 }
 
 // The newest change of the artifact: a version, or the draft.
@@ -109,6 +125,45 @@ export function listRows(rows: ArtifactRow[], f: Filters): ArtifactRow[] {
   return rows
     .filter((r) => tests.every((t) => t(r)))
     .sort((a, b) => changedAt(b) - changedAt(a) || a.id.localeCompare(b.id))
+}
+
+const SORT_KEYS: Record<string, (row: ArtifactRow) => string | number> = {
+  name: (r) => r.title || r.name,
+  type: (r) => kindOf(r.kind ?? 'html').word,
+  ticket: (r) => r.tickets[0] ?? '',
+  machine: (r) => r.machine,
+  changed: changedAt,
+  published: copyWord,
+  session: (r) => sessionWord(r.session),
+}
+
+const NEWEST: Sort = { by: 'changed', down: true }
+
+// The sort of the URL: "name" is ascending, "-changed" is descending.
+export function sortOf(param: string | null): Sort {
+  const down = param?.startsWith('-') ?? false
+  const by = param?.slice(down ? 1 : 0) ?? ''
+  return by in SORT_KEYS ? { by, down } : NEWEST
+}
+
+export function sortParam({ by, down }: Sort): string | undefined {
+  if (by === NEWEST.by && down === NEWEST.down) return undefined
+  return down ? `-${by}` : by
+}
+
+// A row with no value stays at the end, in both directions.
+export function sortRows(rows: ArtifactRow[], sort: Sort): ArtifactRow[] {
+  const key = SORT_KEYS[sort.by] ?? changedAt
+  const order = sort.down ? -1 : 1
+  return [...rows].sort((a, b) => {
+    const [x, y] = [key(a), key(b)]
+    const by =
+      x === '' || y === ''
+        ? Number(x === '') - Number(y === '')
+        : order *
+          (typeof x === 'number' ? x - Number(y) : x.localeCompare(String(y), undefined, { numeric: true }))
+    return by || a.id.localeCompare(b.id)
+  })
 }
 
 // The one line that answers the question of the page: what needs a look.

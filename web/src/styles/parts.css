@@ -1178,6 +1178,522 @@ dialog[open] {
   color: var(--mute);
 }
 
+/* The tables of ui/Table.tsx. */
+.grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.grid th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 32px;
+  padding: 0 12px 0 0;
+  background: var(--panel);
+  box-shadow: 0 1px var(--line);
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.grid th button {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.grid th button:hover,
+.grid th[aria-sort] button {
+  color: var(--ink);
+}
+.grid th button:focus-visible {
+  outline: 2px solid var(--focus);
+  border-radius: 4px;
+}
+.grid th .ar {
+  min-width: 9px;
+}
+.grid td {
+  height: 40px;
+  padding: 0 12px 0 0;
+  overflow: hidden;
+  color: var(--mute);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* The containing block of the link over the row. WebKit does not do this with position on a row. */
+.grid tbody tr {
+  transform: translate(0);
+}
+.grid tbody tr:hover td {
+  background: var(--soft);
+}
+.grid tbody tr:has(.lk:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.grid .main .name {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.grid .main .lk {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.grid .main .lk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.grid .main .lk:focus-visible {
+  outline: none;
+}
+.grid .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.grid th.num button {
+  flex-direction: row-reverse;
+}
+.grid .num + * {
+  padding-left: 14px;
+}
+.grid .num + .num {
+  padding-left: 0;
+}
+/* A key in its own column needs no line until the pointer or the keyboard is on it. */
+.grid td > a.k:not(:hover, :focus-visible) {
+  text-decoration: none;
+}
+/* Above the link of the name, which covers the row. */
+.grid td > a:not(.lk),
+.grid .acts-c .btn {
+  position: relative;
+  z-index: 1;
+}
+.grid .acts-c {
+  padding: 0;
+  text-align: right;
+  text-overflow: clip;
+}
+.grid .acts-c .btn {
+  vertical-align: middle;
+}
+.grid .acts-c .btn + .btn,
+.grid .acts-c .btn + .menuwrap {
+  margin-left: 4px;
+}
+.grid .st,
+.grid .kind {
+  font-size: 12px;
+  vertical-align: middle;
+}
+/* A state with a short word: the tooltip has the text. */
+.grid td > .st[title] {
+  position: relative;
+  z-index: 1;
+}
+.grid .kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.grid .stat {
+  padding: 0;
+  text-overflow: clip;
+}
+.pg.fix > .pane:has(> .grid) {
+  padding-top: 0;
+}
+/* A narrow window gives the name more room: each table loses two columns. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .grid :is([data-l="Type"], [data-l="Machine"], [data-l="Repository"], [data-l="Where"]) {
+    display: none;
+  }
+}
+/* A phone: the name has its own line, then the facts. No header. */
+@media (max-width: 760px) {
+  .grid,
+  .grid tbody {
+    display: block;
+  }
+  .grid thead,
+  .grid .acts-c,
+  .grid :is([data-l="Machine"], [data-l="Repository"], [data-l="Where"]) {
+    display: none;
+  }
+  .grid tr {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto auto 76px;
+    align-items: center;
+    gap: 3px 12px;
+    padding: 9px 0;
+    box-shadow: 0 1px var(--line);
+  }
+  .grid td {
+    height: auto;
+    padding: 0;
+  }
+  .grid .num + * {
+    padding-left: 0;
+  }
+  .grid .main {
+    grid-column: 1 / -1;
+  }
+  .grid .main .lk {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .grid .kind {
+    width: 16px;
+    overflow: hidden;
+  }
+  /* The runs: the state is beside the name. A button that is needed has its own line. */
+  .grid tr:has(.stat) {
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  }
+  .grid tr:has(.stat) .main {
+    grid-column: 2 / -1;
+    grid-row: 1;
+  }
+  .grid .stat {
+    grid-area: 1 / 1;
+  }
+  .grid tr:has(.stat) [data-l="Ticket"] {
+    grid-column: 2;
+  }
+  .grid .acts-c:has(.btn:not(.ic)) {
+    display: block;
+    grid-column: 2 / -1;
+    text-align: left;
+  }
+}
+/* A low window: the header stays below the tabs. */
+.pg.fix:has(> .tabs) .grid th {
+  top: var(--under, 0px);
+}
+/* The aligned lists. The list is a grid, and each row shares its columns. ui/columns.ts names the sets. */
+.rows.cols {
+  display: grid;
+  grid-template-columns: var(--cols);
+  column-gap: 12px;
+}
+.rows.cols > .row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+.rows.cols > .row > * {
+  min-width: 0;
+}
+.rows.cols > .row.tall {
+  padding-block: 6px;
+}
+.rows.cols .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rows.cols .title > :not(.lk) {
+  flex: none;
+}
+.rows.cols .k {
+  width: calc(var(--k, 14) * 1ch);
+}
+.rows.cols .k,
+.rows.cols .cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rows.cols .cell {
+  font-variant-numeric: tabular-nums;
+}
+.rows.cols .age {
+  display: block;
+  text-align: right;
+}
+.rows.cols .act {
+  justify-content: flex-end;
+}
+.rows.cols .bar {
+  width: 100%;
+  max-width: none;
+}
+.rows.c-item {
+  --cols: 16px auto minmax(0, 1fr) auto 52px 50px 30px;
+}
+.rows.c-member {
+  --cols: 16px auto minmax(0, 1fr) auto 76px;
+}
+/* The buttons are before the facts. */
+.c-item > .row > .cell,
+.c-member > .row > .cell {
+  order: 1;
+}
+.rows.c-epic {
+  --cols: 18px minmax(0, 1fr) 62px 180px 92px 76px minmax(92px, auto);
+}
+.rows.c-epic2 {
+  --cols: minmax(0, 1fr) 62px 180px 92px minmax(92px, auto);
+}
+.rows.c-epic > .row,
+.rows.c-epic2 > .row {
+  min-height: 42px;
+}
+.rows.c-lane {
+  --cols: 18px auto minmax(0, 1fr) auto auto;
+}
+.rows.c-next {
+  --cols: 20px auto minmax(0, 1fr) 150px minmax(118px, auto);
+}
+.rows.c-review {
+  --cols: 16px auto minmax(0, 1fr) 104px 104px 32px 92px 30px minmax(70px, auto);
+}
+.rows.c-change {
+  --cols: 16px auto minmax(0, 1fr) auto auto;
+}
+.c-change > .row > .cell {
+  max-width: 320px;
+}
+.c-short > .row > .cell {
+  max-width: 240px;
+}
+.rows.c-ask {
+  --cols: 16px minmax(0, 1fr) auto 30px minmax(156px, auto);
+}
+.rows.c-act {
+  --cols: 40px 172px minmax(0, 1fr) auto minmax(0, 168px) 28px;
+}
+.rows.c-pull {
+  --cols: 16px minmax(0, 1fr) auto minmax(150px, auto);
+}
+.rows.c-session {
+  --cols: 16px minmax(0, 1fr) auto 92px 30px minmax(92px, auto);
+}
+.rows.c-tree {
+  --cols: minmax(0, 1fr) auto 60px 92px 76px var(--b, 28px);
+}
+.rows.c-short {
+  --cols: 16px auto minmax(0, 1fr) auto;
+}
+.rows.c-mach {
+  --cols: minmax(0, 1fr) 168px 60px 62px minmax(28px, auto);
+}
+.rows.c-dev {
+  --cols: minmax(0, 1fr) 34px 60px 112px minmax(212px, auto);
+}
+.rows.c-rt {
+  --cols: minmax(0, 1fr) 64px 92px minmax(236px, auto);
+}
+.rows.c-proj {
+  --cols: 18px minmax(0, 1fr) auto auto;
+}
+/* A button takes the width of its column. A menu stays at the right edge. */
+.c-ask > .row > .act > .btn {
+  flex: 1;
+  justify-content: center;
+}
+.c-ask .gap {
+  width: 28px;
+}
+.c-ask .two > .s {
+  overflow: visible;
+  white-space: normal;
+}
+.c-ask .opts {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.c-act .kind {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.c-act .kind .i {
+  flex: none;
+}
+.rows.cols > .hdr {
+  min-height: 24px;
+  background: none;
+}
+.c-dev .sel {
+  width: 140px;
+}
+.rows.c-proj .k {
+  width: auto;
+}
+.rows.c-proj .act {
+  align-items: center;
+}
+.c-proj .sel {
+  width: 150px;
+}
+.c-proj .head {
+  width: 150px;
+  margin-left: auto;
+}
+@media (min-width: 761px) {
+  .rows.c-ask .lk {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+/* A narrow window gives the title more room: a list loses a column, or its buttons wrap. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .c-change > .row > .cell {
+    max-width: 200px;
+  }
+  .rows.c-act {
+    --cols: 40px 130px minmax(0, 1fr) auto 28px;
+  }
+  .c-act > .row > .cell:nth-child(5),
+  .c-mach > .row > .cell:nth-child(4),
+  .c-dev > .row > .cell:nth-child(2),
+  .c-dev > .row > .cell:nth-child(3),
+  .c-rt > .row > .cell:nth-child(2) {
+    display: none;
+  }
+  .rows.c-mach {
+    --cols: minmax(0, 1fr) 150px 60px minmax(28px, auto);
+  }
+  .rows.c-dev {
+    --cols: minmax(0, 1fr) 112px 140px;
+  }
+  .rows.c-rt {
+    --cols: minmax(0, 1fr) 92px 140px;
+  }
+  .rows.c-proj {
+    --cols: 18px minmax(0, 1fr) auto 150px;
+  }
+  .rows:is(.c-dev, .c-rt, .c-proj) .act {
+    flex-wrap: wrap;
+  }
+  .rows.c-tree {
+    --cols: minmax(0, 1fr) auto 60px var(--b, 28px);
+  }
+  .c-tree > .row > .cell:nth-child(4),
+  .c-tree > .row > .cell:nth-child(5) {
+    display: none;
+  }
+  .rows.c-review {
+    --cols: 16px auto minmax(0, 1fr) 104px 32px 30px minmax(70px, auto);
+  }
+  .c-review > .row > .cell:nth-child(5),
+  .c-review > .row > .cell:nth-child(7) {
+    display: none;
+  }
+  .rows.c-epic {
+    --cols: 18px minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
+  }
+  .rows.c-epic2 {
+    --cols: minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
+  }
+  .c-epic > .row > .cell:nth-child(6) {
+    display: none;
+  }
+}
+/* A phone shows the glyph, the key above the title, one fact and the needed button. */
+@media (max-width: 760px) {
+  .rows.cols {
+    grid-template-columns: [lead] 18px [main] minmax(0, 1fr) [fact] auto;
+  }
+  /* A list with no glyph. */
+  .rows:is(.c-epic2, .c-tree, .c-mach, .c-dev, .c-rt) {
+    grid-template-columns: [lead main] minmax(0, 1fr) [fact] auto;
+  }
+  .rows.cols > .row {
+    row-gap: 2px;
+    padding-block: 8px;
+  }
+  .rows.cols > .row > :is(.g, .lead) {
+    grid-area: 1 / lead / span 2;
+    align-self: center;
+  }
+  .rows.cols > .row > .k {
+    display: block;
+    grid-area: 1 / main;
+    width: auto;
+  }
+  .rows.cols > .row > .two {
+    grid-area: 1 / main;
+  }
+  .rows.cols > .row > .k:not(:empty) ~ .two,
+  .rows.cols > .row > .two:has(~ .k:not(:empty)) {
+    grid-area: 2 / main / auto / -1;
+  }
+  .rows.cols > .row > .act {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: 30px;
+  }
+  .rows:is(.c-epic2, .c-tree, .c-mach, .c-dev, .c-rt) > .row > .act {
+    padding-left: 0;
+  }
+  .rows.cols .title {
+    flex-wrap: wrap;
+  }
+  .rows.cols .lk,
+  .rows.cols .two > .s {
+    white-space: normal;
+  }
+  .rows.cols > .row > .cell,
+  .rows:is(.c-item, .c-member, .c-act) > .row > .act.h,
+  .rows.cols > .row > .act:empty,
+  .rows.cols > .hdr,
+  .c-ask .gap {
+    display: none;
+  }
+  /* The icon stays. A screen reader still gets the word. */
+  .c-act .kind > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  /* A menu alone stays beside the title. */
+  .rows.cols > .row > .act:has(> .menuwrap:only-child) {
+    grid-area: 2 / fact;
+    justify-content: flex-end;
+    padding-left: 0;
+  }
+  .rows.cols > .row > .cell:has(> .fact) {
+    display: block;
+    grid-area: 1 / fact;
+    max-width: 40vw;
+    text-align: right;
+  }
+}
+
 @media (max-width: 760px) {
   .btn {
     height: 44px;

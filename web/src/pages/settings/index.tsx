@@ -41,6 +41,8 @@ export const area: PageArea = {
     { id: 'machines', to: 'settings/machines', label: 'Machines', icon: 'mac', section: 'foot', order: 10 },
     { id: 'settings', to: 'settings', label: 'Settings', icon: 'gear', section: 'foot', order: 20 },
   ],
-  tabs: [{ slot: 'project', id: 'settings', label: 'Settings', order: 90, view: ProjectSettings }],
+  tabs: [
+    { slot: 'project', id: 'settings', label: 'Settings', order: 90, view: ProjectSettings, ownPane: true },
+  ],
   sources: [{ group: 'Settings', items: async () => found }],
 }

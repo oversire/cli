@@ -1,6 +1,7 @@
 import type { RouteProps } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
 import { Loaded } from '../../ui/Loaded'
+import { Pane } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Segmented } from '../../ui/Segmented'
@@ -8,7 +9,8 @@ import { Switch } from '../../ui/Switch'
 import { TextInput } from '../../ui/TextInput'
 import { ItemRow } from '../work-kit/ItemRow'
 import { filterRows, groupWork } from '../work-kit/item'
-import { useCleanup, useItems, useNeeds, usePlans, useQueue, useSessions } from './data'
+import { useItems, useSessions } from '../work-kit/reads'
+import { useCleanup, useNeeds, usePlans, useQueue } from './data'
 import { marksOf } from './model'
 
 export function ItemsTab({ query }: RouteProps) {
@@ -31,7 +33,7 @@ export function ItemsTab({ query }: RouteProps) {
   const now = new Date()
   return (
     <>
-      <div class="work-bar">
+      <div class="tools">
         <TextInput
           type="search"
           aria-label="Filter the items"
@@ -63,33 +65,35 @@ export function ItemsTab({ query }: RouteProps) {
           onChange={(on) => setQuery({ done: on ? '1' : undefined })}
         />
       </div>
-      <Loaded of={items}>
-        {(data) => {
-          const groups = groupWork(filterRows(data.rows, { text }), { by, marks, now, allDone })
-          return (
-            <div class="work-groups">
-              {data.cut && <p class="note">The list is not complete. The daemon cut it.</p>}
-              {groups.length === 0 && <p class="empty">No items.</p>}
-              {groups.map((g) => (
-                <Section key={g.id} title={g.title} count={g.rows.length}>
-                  <Rows label={g.title}>
-                    {g.rows.map((r) => (
-                      <ItemRow
-                        key={r.key}
-                        item={r}
-                        marks={marks}
-                        now={now}
-                        plan={plans.data.value?.has(r.key) ?? false}
-                        changed={() => void items.reload()}
-                      />
-                    ))}
-                  </Rows>
-                </Section>
-              ))}
-            </div>
-          )
-        }}
-      </Loaded>
+      <Pane keys={items.data.value?.rows.map((r) => r.key) ?? []}>
+        <Loaded of={items}>
+          {(data) => {
+            const groups = groupWork(filterRows(data.rows, { text }), { by, marks, now, allDone })
+            return (
+              <div class="work-groups">
+                {data.cut && <p class="note">The list is not complete. The daemon cut it.</p>}
+                {groups.length === 0 && <p class="empty">No items.</p>}
+                {groups.map((g) => (
+                  <Section key={g.id} title={g.title} count={g.rows.length}>
+                    <Rows label={g.title} cols="item">
+                      {g.rows.map((r) => (
+                        <ItemRow
+                          key={r.key}
+                          item={r}
+                          marks={marks}
+                          now={now}
+                          plan={plans.data.value?.has(r.key) ?? false}
+                          changed={() => void items.reload()}
+                        />
+                      ))}
+                    </Rows>
+                  </Section>
+                ))}
+              </div>
+            )
+          }}
+        </Loaded>
+      </Pane>
     </>
   )
 }

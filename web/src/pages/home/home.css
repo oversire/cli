@@ -1,23 +1,3 @@
-/* The rows of Home have long texts and buttons: they wrap. */
-.home-list .row {
-  flex-wrap: wrap;
-  row-gap: 6px;
-  padding-block: 8px;
-}
-.home-list .row .two {
-  flex-basis: 260px;
-}
-.home-list .row .lk {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.home-list .row .act {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-left: auto;
-}
 .home-bar {
   display: flex;
   flex-wrap: wrap;
@@ -43,6 +23,11 @@
   gap: 4px 12px;
   min-height: 34px;
   overflow-wrap: anywhere;
+}
+/* A long command of a test run wraps. */
+.home-move .k {
+  min-width: 0;
+  white-space: normal;
 }
 @media (max-width: 760px) {
   .home-lane {

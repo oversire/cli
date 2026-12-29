@@ -3,7 +3,7 @@ import type { PlanExternal, PlanItem, ProjectPlan } from '../../api/wire/plan'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { isOpen, type Layout, projectOf, slotOf } from './layout'
 
-export type Glyph = 'runs' | 'planning' | 'you' | 'ready' | 'waits' | 'input' | 'outside'
+export type Glyph = 'runs' | 'planning' | 'you' | 'ready' | 'waits' | 'input' | 'done' | 'outside'
 
 export const GLYPHS: Record<Glyph, { state: StatusKind; word: string }> = {
   runs: { state: 'run', word: 'Runs' },
@@ -12,6 +12,7 @@ export const GLYPHS: Record<Glyph, { state: StatusKind; word: string }> = {
   ready: { state: 'queue', word: 'Ready' },
   waits: { state: 'wait', word: 'Waits' },
   input: { state: 'warn', word: 'Needs your answer' },
+  done: { state: 'pass', word: 'Done' },
   outside: { state: 'idle', word: 'Other project' },
 }
 
@@ -74,6 +75,7 @@ export class PlanModel {
   glyph(key: string): Glyph {
     const i = this.items.get(key)
     if (!i) return 'outside'
+    if (i.state === 'done') return 'done'
     if (i.state === 'working') return 'runs'
     if (i.state === 'input') return 'input'
     if (i.planning) return 'planning'
@@ -107,6 +109,7 @@ export class PlanModel {
       planning: 'planning',
       you: 'started, no agent',
       ready: 'ready',
+      done: 'done',
       outside: '',
     }[this.glyph(key)]
     const parts = [key, i.title, state]
@@ -120,6 +123,7 @@ export class PlanModel {
   slackNote(key: string): string {
     const i = this.items.get(key)
     if (!i) return 'An item of another project. The dates do not include it.'
+    if (i.state === 'done') return ''
     if (i.critical) return 'One day of delay here moves the end by one day.'
     const note = `${count(i.slack ?? 0, 'day')} of slack. A shorter delay does not move the end.`
     return i.external.length ? `${note} It also waits for another project.` : note
@@ -166,9 +170,15 @@ export class PlanModel {
     if (!from) return undefined
     if (dir === 'left' || dir === 'right') {
       const linked = new Set(dir === 'left' ? this.blockers(key) : this.dependents(key))
-      return nodes
+      const to = nodes
         .filter((n) => linked.has(n.key))
         .sort((a, b) => Number(b.critical) - Number(a.critical) || a.y - b.y)[0]?.key
+      // The done items have no links. Their columns are before today.
+      const day = from.day + (dir === 'left' ? -1 : 1)
+      if (to || (from.day >= 0 && day >= 0)) return to
+      return nodes
+        .filter((n) => n.day === day)
+        .sort((a, b) => Math.abs(a.y - from.y) - Math.abs(b.y - from.y))[0]?.key
     }
     const sign = dir === 'down' ? 1 : -1
     return nodes
@@ -209,6 +219,8 @@ export type MapLine = {
 export type MapTick = { key: string; x: number; y: number; runs: boolean }
 export type MapDrawing = {
   nodes: MapNode[] // by day, then from the top
+  done: MapNode[] // the block at the left of today
+  today: number // the x of day 0
   lanes: MapLane[]
   lines: MapLine[] // the critical lines last
   ticks: MapTick[] // the items of the closed lanes
@@ -274,7 +286,7 @@ function path(a: MapNode, b: MapNode, critical: boolean): string {
 type Placed = { key: string; day: number; row: number; outside: boolean }
 
 // The nodes of an open lane below y, and the y after them.
-function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[], y: number) {
+function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[], y: number, today: number) {
   const tall = new Set(places.filter((p) => model.critical(p.key)).map((p) => p.row))
   const top: number[] = []
   let end = y
@@ -286,7 +298,7 @@ function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[
     const critical = model.critical(p.key)
     return {
       key: p.key,
-      x: PAD + p.day * DAY,
+      x: today + p.day * DAY,
       y: (top[p.row] ?? 0) + (tall.has(p.row) && !critical ? 19 : 0),
       w: critical ? WIDTH.critical : p.outside ? WIDTH.outside : WIDTH.small,
       h: critical ? HEIGHT.critical : HEIGHT.small,
@@ -300,12 +312,12 @@ function laneNodes(model: PlanModel, lane: string, rows: number, places: Placed[
 }
 
 // A closed lane shows one tick for each item.
-function laneTicks(model: PlanModel, places: Placed[], y: number): MapTick[] {
+function laneTicks(model: PlanModel, places: Placed[], y: number, today: number): MapTick[] {
   const perDay = new Map<number, number>()
   return places.map((p) => {
     const n = perDay.get(p.day) ?? 0
     perDay.set(p.day, n + 1)
-    return { key: p.key, x: PAD + p.day * DAY + n * 14, y, runs: model.glyph(p.key) === 'runs' }
+    return { key: p.key, x: today + p.day * DAY + n * 14, y, runs: model.glyph(p.key) === 'runs' }
   })
 }
 
@@ -331,7 +343,35 @@ function mapLines(model: PlanModel, nodes: MapNode[]): MapLine[] {
   return lines.sort((a, b) => Number(a.kind === 'critical') - Number(b.kind === 'critical'))
 }
 
-export function drawMap(model: PlanModel, l: Layout, closed: ReadonlySet<string>): MapDrawing {
+const DONE_STEP = 92
+
+// The done items in columns. A column has a day number before today, so the arrow keys find it.
+function doneNodes(items: PlanItem[]): MapNode[] {
+  const rows = items.length > 40 ? 12 : 6
+  const columns = Math.ceil(items.length / rows)
+  return items.map((i, n) => ({
+    key: i.key,
+    x: PAD + Math.floor(n / rows) * DONE_STEP,
+    y: 10 + (n % rows) * ROW,
+    w: WIDTH.small,
+    h: HEIGHT.small,
+    day: Math.floor(n / rows) - columns,
+    lane: 'done',
+    critical: false,
+    outside: false,
+  }))
+}
+
+// With `done`, the map of one epic: a block of its done items is before today.
+export function drawMap(
+  model: PlanModel,
+  l: Layout,
+  closed: ReadonlySet<string>,
+  done?: PlanItem[],
+): MapDrawing {
+  const block = doneNodes(done ?? [])
+  const last = block.at(-1)
+  const today = last ? last.x + DONE_STEP + 6 + PAD : PAD
   const nodes: MapNode[] = []
   const lanes: MapLane[] = []
   const ticks: MapTick[] = []
@@ -341,7 +381,7 @@ export function drawMap(model: PlanModel, l: Layout, closed: ReadonlySet<string>
     const other = lane.id === 'other'
     lanes.push({
       id: lane.id,
-      name: laneName(model, lane.id),
+      name: done && !other ? 'Open items' : laneName(model, lane.id),
       count: count(lane.keys.length, other ? 'link' : 'open item'),
       note: other ? '' : laneNote(model, lane.keys),
       y,
@@ -353,16 +393,50 @@ export function drawMap(model: PlanModel, l: Layout, closed: ReadonlySet<string>
       ...(l.places.get(key) ?? { day: 0, row: 0, outside: false }),
     }))
     if (open) {
-      const drawn = laneNodes(model, lane.id, lane.rows, places, y)
+      const drawn = laneNodes(model, lane.id, lane.rows, places, y, today)
       nodes.push(...drawn.nodes)
       y = drawn.end
     } else {
-      ticks.push(...laneTicks(model, places, y))
+      ticks.push(...laneTicks(model, places, y, today))
       y += TICKS
     }
   }
   nodes.sort((a, b) => a.day - b.day || a.y - b.y)
   const days = Math.max(l.days, ...nodes.map((n) => n.day + 2))
   const lines = mapLines(model, nodes)
-  return { nodes, lanes, lines, ticks, days, width: PAD * 2 + days * DAY, height: Math.max(60, y) }
+  const height = Math.max(60, y, ...block.map((n) => n.y + n.h + 8))
+  return { nodes, done: block, today, lanes, lines, ticks, days, width: today + days * DAY + PAD, height }
+}
+
+// A done item of an epic that the plan does not give, for example in a closed epic.
+export const doneItem = (key: string, title: string, epic: string): PlanItem => ({
+  key,
+  title,
+  epic,
+  state: 'done',
+  blockers: [],
+  dependents: [],
+  external: [],
+  days: 0,
+  critical: false,
+  noSpec: false,
+  planning: false,
+  started: false,
+})
+
+const names = (keys: string[]) =>
+  keys.length > 3 ? `${keys.slice(0, 3).join(', ')} and ${keys.length - 3} more` : keys.join(', ')
+
+// The lines of the tooltip of a node that need no read.
+export function tipFacts(model: PlanModel, key: string): [string, string][] {
+  const i = model.items.get(key)
+  const slack = i && !i.critical && i.slack ? `, ${count(i.slack, 'day')} of slack` : ''
+  const span = i?.state === 'done' ? '' : model.span(key)
+  const facts: [string, string][] = [
+    ['Forecast', span && span + slack],
+    ['Waits for', names(model.blockers(key))],
+    ['Unblocks', names(model.dependents(key))],
+    ['Epic', model.plan.epics.find((e) => e.id === i?.epic)?.name ?? ''],
+  ]
+  return facts.filter(([, value]) => value)
 }

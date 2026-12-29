@@ -3,7 +3,7 @@ import { Link } from '../ui/Link'
 import { PageHead } from '../ui/PageHead'
 import { paletteOpen } from './Palette'
 import { type NavEntry, registry } from './registry'
-import { ConnectionMark, NavBadge, NavMark, useDaemon } from './Sidebar'
+import { ConnectionMark, FavMark, NavBadge, NavMark, useDaemon } from './Sidebar'
 
 function Rows({ entries }: { entries: NavEntry[] }) {
   return (
@@ -17,6 +17,7 @@ function Rows({ entries }: { entries: NavEntry[] }) {
             {e.label}
           </Link>
           <span class="grow" />
+          <FavMark entry={e} />
           <NavBadge entry={e} />
         </div>
       ))}

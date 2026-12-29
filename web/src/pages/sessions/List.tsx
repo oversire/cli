@@ -6,6 +6,7 @@ import { Loaded } from '../../ui/Loaded'
 import { PageHead } from '../../ui/PageHead'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
+import { age as short } from '../work-kit/item'
 import { questionList, sessionList, useData, useNow, usePoll } from './api'
 import { age, GROUPS, isOpen, markOf, openQuestion, sessionPath, who } from './model'
 
@@ -50,7 +51,7 @@ export function ListPage() {
               if (!rows.length) return null
               return (
                 <Section key={group.id} title={group.title} count={rows.length}>
-                  <Rows label={group.title}>
+                  <Rows label={group.title} cols="session">
                     {rows.map(({ row, q, mark }) => (
                       <Row
                         key={`${row.machine}/${row.id}`}
@@ -58,7 +59,9 @@ export function ListPage() {
                         to={sessionPath(row)}
                         title={row.title || row.id}
                         state={mark.state}
-                        sub={[who(row), row.key].filter(Boolean).join(' · ')}
+                        sub={who(row)}
+                        ticket={row.key ?? ''}
+                        cells={[mark.word, <span class="age fact">{short(row.since, new Date(now))}</span>]}
                         actions={
                           q && (
                             <LinkButton small kind="main" to={`needs/${encodeURIComponent(q.id)}`}>
@@ -67,7 +70,6 @@ export function ListPage() {
                           )
                         }
                         showActions
-                        end={<span class="s m sq-when">{`${mark.word} · ${age(row.since, now)}`}</span>}
                       />
                     ))}
                   </Rows>

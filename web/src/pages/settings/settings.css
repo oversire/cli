@@ -1,5 +1,5 @@
 .pg.set {
-  max-width: 1000px;
+  max-width: none;
 }
 .stg {
   display: grid;
@@ -21,6 +21,34 @@
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+}
+.pg.set .setc > :not(.pane),
+.pg.set .setc > .pane > * {
+  max-width: 700px;
+}
+/* The list and the title stay. The panel scrolls. */
+.pg.fix > .stg {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 0;
+}
+/* The padding keeps room for the focus ring. */
+.pg.fix .snv {
+  min-height: 0;
+  overflow: auto;
+  margin: -2px -2px -2px -11px;
+  padding: 2px;
+  scrollbar-width: none;
+}
+.pg.fix .setc {
+  min-height: 0;
+}
+.pg.fix .setc > .pane {
+  flex: 1;
+  gap: 20px;
+  margin: 0 calc(-1 * var(--px)) 0 -12px;
+  padding: 0 var(--px) 32px 12px;
 }
 
 .fm {
@@ -71,5 +99,49 @@
   .fr > .inp,
   .fr > .sel {
     width: 100%;
+  }
+}
+@media (max-width: 760px) {
+  .sheet:has(> .pg.set.fix) {
+    overflow: auto;
+  }
+  .pg.set.fix {
+    height: auto;
+  }
+  /* A block, so the row of the list can stay at the top. */
+  .pg.fix > .stg {
+    display: block;
+    flex: none;
+  }
+  .pg.fix .snv {
+    position: sticky;
+    top: var(--under, 0px);
+    z-index: 4;
+    overflow: auto hidden;
+    margin: 0 calc(-1 * var(--px)) 14px;
+    padding: 4px var(--px);
+    background: var(--panel);
+  }
+  .pg.fix .setc > .pane {
+    overflow: visible;
+    margin: 0;
+    padding: 0 0 32px;
+  }
+}
+/* A low window: the project page scrolls, and the list of its settings stays below the tabs. */
+@media (max-height: 520px) and (min-width: 761px) {
+  .pg.fix:not(.set) > .stg {
+    flex: none;
+  }
+  .pg.fix:not(.set) .snv {
+    position: sticky;
+    top: var(--under);
+    align-self: start;
+    max-height: calc(100dvh - var(--under) - 16px);
+  }
+  .pg.fix:not(.set) .setc > .pane {
+    overflow: visible;
+    margin: 0;
+    padding: 0 0 32px;
   }
 }

@@ -5,6 +5,7 @@ import type { ProjectTrackerSettings } from '../../../api/wire/project-look'
 import type { ProjectList } from '../../../api/wire/work'
 import type { RouteProps } from '../../../shell/registry'
 import { Link } from '../../../ui/Link'
+import { Pane } from '../../../ui/Pane'
 import { listKeys, tabListKeys } from '../../../ui/roving'
 import { SettingsBody, useSettings } from '../frame/useSettings'
 import { Appearance } from './appearance'
@@ -130,16 +131,18 @@ export function ProjectSettings({ params }: RouteProps) {
             />
             <div class="setc">
               <h2>{SECTION_TITLES[section]}</h2>
-              {isTracker(section) ? (
-                <Tracker key={project} {...shared} section={section} settings={settings} />
-              ) : (
-                <Local
-                  key={`${project}:${section}`}
-                  {...shared}
-                  section={section}
-                  settings={settings.data.value}
-                />
-              )}
+              <Pane>
+                {isTracker(section) ? (
+                  <Tracker key={project} {...shared} section={section} settings={settings} />
+                ) : (
+                  <Local
+                    key={`${project}:${section}`}
+                    {...shared}
+                    section={section}
+                    settings={settings.data.value}
+                  />
+                )}
+              </Pane>
             </div>
           </div>
         )

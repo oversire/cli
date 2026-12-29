@@ -16,6 +16,7 @@ import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { copy } from '../../ui/LogView'
 import { Menu, type MenuItem, openMenu } from '../../ui/Menu'
+import { Pane, scrollBox } from '../../ui/Pane'
 import { Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
@@ -62,8 +63,7 @@ const loadLines = (signal: AbortSignal) =>
 function inList(view: HTMLElement | null): boolean {
   if (!view) return false
   if (document.activeElement?.closest('.start-trees :is(.rows, dialog), [role="menu"]')) return true
-  for (let el = view.parentElement; el; el = el.parentElement) if (el.scrollTop > 0) return true
-  return false
+  return (scrollBox()?.scrollTop ?? 0) > 0
 }
 
 // The lines that the page shows. The first lines of a user in the list are held until show.
@@ -118,7 +118,7 @@ export function Worktrees({ query }: RouteProps) {
   const toRows = () =>
     requestAnimationFrame(() => {
       if (document.activeElement === document.body)
-        view.current?.querySelector<HTMLElement>('.rows .lk')?.focus()
+        document.querySelector<HTMLElement>('.start-trees .rows .lk')?.focus()
     })
   const showLines = () => {
     show()
@@ -167,9 +167,11 @@ export function Worktrees({ query }: RouteProps) {
         const all = trees(data.list, lines)
         const rows = linked ? all.filter((t) => t.key) : all
         const bulk = canWrite.value && lines ? bulkRemoval(rows, lines) : undefined
+        // The link buttons make the button column wide, in each section.
+        const linking = canWrite.value && rows.some((t) => t.state === 'unlinked')
         return (
-          <div ref={view} class="start-trees">
-            <div class="f start-bar">
+          <>
+            <div ref={view} class="tools">
               <Switch
                 label="Only worktrees with an item"
                 checked={linked}
@@ -183,48 +185,50 @@ export function Worktrees({ query }: RouteProps) {
                 </Button>
               )}
             </div>
-            {data.list.machines.map(
-              (m) =>
-                (m.offline || m.tooOld) && (
-                  <p key={m.machine} class="note">
-                    {m.offline
-                      ? `${m.machine} is offline.`
-                      : `The daemon on ${m.machine} is too old for this list.`}
-                  </p>
-                ),
-            )}
-            {!rows.length && <p class="empty">No worktrees.</p>}
-            {STATES.map(([state, title]) => {
-              const group = rows.filter((t) => t.state === state)
-              if (!group.length) return null
-              return (
-                <Section key={state} title={title} count={group.length}>
-                  <Rows label={title}>
-                    {group.map((t) => (
-                      <TreeRow
-                        key={`${t.machine}:${t.path}`}
-                        tree={t}
-                        checking={checking}
-                        resume={data.resume.find((a) =>
-                          a.path?.startsWith(`/v1/sessions/${t.session}/resume`),
-                        )}
-                        busy={busy}
-                        remove={(r) => void remove(r, [r.args], r.risk)}
-                        ask={(kind) => setAsked({ kind, tree: t })}
-                        reload={reload}
-                      />
-                    ))}
-                  </Rows>
-                </Section>
-              )
-            })}
-            {asked?.kind === 'link' && (
-              <LinkDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
-            )}
-            {asked?.kind === 'make' && (
-              <MakeDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
-            )}
-          </div>
+            <Pane class={linking ? 'start-trees linking' : 'start-trees'}>
+              {data.list.machines.map(
+                (m) =>
+                  (m.offline || m.tooOld) && (
+                    <p key={m.machine} class="note">
+                      {m.offline
+                        ? `${m.machine} is offline.`
+                        : `The daemon on ${m.machine} is too old for this list.`}
+                    </p>
+                  ),
+              )}
+              {!rows.length && <p class="empty">No worktrees.</p>}
+              {STATES.map(([state, title]) => {
+                const group = rows.filter((t) => t.state === state)
+                if (!group.length) return null
+                return (
+                  <Section key={state} title={title} count={group.length}>
+                    <Rows label={title} cols="tree">
+                      {group.map((t) => (
+                        <TreeRow
+                          key={`${t.machine}:${t.path}`}
+                          tree={t}
+                          checking={checking}
+                          resume={data.resume.find((a) =>
+                            a.path?.startsWith(`/v1/sessions/${t.session}/resume`),
+                          )}
+                          busy={busy}
+                          remove={(r) => void remove(r, [r.args], r.risk)}
+                          ask={(kind) => setAsked({ kind, tree: t })}
+                          reload={reload}
+                        />
+                      ))}
+                    </Rows>
+                  </Section>
+                )
+              })}
+              {asked?.kind === 'link' && (
+                <LinkDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
+              )}
+              {asked?.kind === 'make' && (
+                <MakeDialog tree={asked.tree} onClose={() => setAsked(undefined)} done={reload} />
+              )}
+            </Pane>
+          </>
         )
       }}
     </Loaded>
@@ -302,11 +306,11 @@ function TreeRow(props: RowProps) {
   const items = menu(props)
   const to = sessionPage(t) || (t.key && `item/${t.key}`)
   const why = t.state === 'unsafe' ? t.lines.filter((l) => !l.safe || !l.removable) : []
-  const meta = [repoName(t), t.branch || 'no branch', t.machine, changes(t)].filter(Boolean).join(' · ')
+  const meta = [repoName(t), t.branch || 'no branch'].filter(Boolean).join(' · ')
   return (
     <li class="row tall">
       <div class="two">
-        <div class="f start-name">
+        <div class="title">
           {to ? (
             <Link to={to} class="lk" data-fid={id}>
               {t.name}
@@ -316,13 +320,17 @@ function TreeRow(props: RowProps) {
               {t.name}
             </button>
           )}
-          {t.key && <Tag>{t.key}</Tag>}
-          {t.session && <Tag>{resume ? 'Limited' : 'Live'}</Tag>}
         </div>
         <div class="s m">{meta}</div>
         {why.length > 0 && <div class="s m">{why.map((l) => l.detail).join(' ')}</div>}
         {t.state === 'unlinked' && t.guess && <div class="s m">{guessText(t)}</div>}
       </div>
+      <span class="k">{t.key}</span>
+      <span class="cell s m">{t.session && <Tag>{resume ? 'Limited' : 'Live'}</Tag>}</span>
+      <span class="cell s m">{changes(t)}</span>
+      <span class="cell s m">
+        <span class="fact">{t.machine}</span>
+      </span>
       <span class="act">
         {canWrite.value && t.state === 'unlinked' && <LinkButtons tree={t} ask={ask} reload={reload} />}
         <Menu trigger={<IconButton small icon="more" label={`Actions of ${t.name}`} />} items={items} />

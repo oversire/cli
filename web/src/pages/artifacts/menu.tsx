@@ -362,12 +362,10 @@ type RowMenuProps = { row: ArtifactRow; reload(): Promise<void>; show(panel: Pan
 export function RowMenu({ row, reload, show }: RowMenuProps) {
   const of = new RowActions(row, reload)
   return (
-    <span class="act h">
-      <Menu
-        trigger={<IconButton small icon="more" label={`Actions for ${of.label}`} />}
-        items={of.menu(canWrite.value, show)}
-      />
-    </span>
+    <Menu
+      trigger={<IconButton small icon="more" label={`Actions for ${of.label}`} />}
+      items={of.menu(canWrite.value, show)}
+    />
   )
 }
 

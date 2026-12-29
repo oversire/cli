@@ -1,5 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { arrival, back, current, href, matchRoute, navigate, samePage, setQuery, startRouter } from './router'
+import {
+  arrival,
+  back,
+  current,
+  href,
+  matchRoute,
+  navigate,
+  samePage,
+  setQuery,
+  startRouter,
+  type ViewState,
+} from './router'
 
 describe('matchRoute', () => {
   const routes = [
@@ -64,7 +75,7 @@ describe('history', () => {
     at += by
     pop({ state: stack[at]?.state })
   }
-  let view = { top: 0, fid: 'a' }
+  let view: ViewState = { top: 0, fid: 'a' }
   const opened: string[] = []
 
   beforeAll(() => {
@@ -110,12 +121,12 @@ describe('history', () => {
 
   it('reads the address, pushes a page and gives the view back on Back', () => {
     expect([here(), href('item/A-1')]).toEqual(['work?f=1', '/ui/item/A-1'])
-    view = { top: 40, fid: 'row-2' }
+    view = { top: 40, left: 8, fid: 'row-2' }
     navigate('item/A-1')
     expect([here(), arrival.value, stack.length]).toEqual(['item/A-1?', {}, 2])
     view = { top: 0, fid: 'a' }
     back()
-    expect([here(), arrival.value]).toEqual(['work?f=1', { restore: { top: 40, fid: 'row-2' } }])
+    expect([here(), arrival.value]).toEqual(['work?f=1', { restore: { top: 40, left: 8, fid: 'row-2' } }])
   })
 
   it('replaces the entry for a query, a redirect and the same address', () => {

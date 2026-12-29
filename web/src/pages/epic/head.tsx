@@ -10,9 +10,9 @@ import { LinkButton } from '../../ui/LinkButton'
 import { PageHead } from '../../ui/PageHead'
 import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
+import { useEpic } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 import { FieldMark, UnsentBoxes } from '../work-kit/UnsentBoxes'
-import { useEpic } from './data'
 import { endText } from './model'
 
 async function run(id: string, args: object, changed: () => void): Promise<void> {
@@ -70,20 +70,6 @@ function Writes({ view, changed }: { view: EpicView; changed(): void }) {
 }
 
 // The map and the timeline of the project come from a different area.
-function Views({ view }: { view: EpicView }) {
-  return (
-    <>
-      {['map', 'timeline']
-        .filter((tab) => registry().has(`project/${tab}`))
-        .map((tab) => (
-          <LinkButton key={tab} kind="ghost" to={`project/${view.project}/${tab}?epic=${view.shortId}`}>
-            {tab === 'map' ? 'Map' : 'Project timeline'}
-          </LinkButton>
-        ))}
-    </>
-  )
-}
-
 export function Head({ params }: { params: Record<string, string> }) {
   const epic = useEpic(params)
   const view = epic.data.value
@@ -95,7 +81,7 @@ export function Head({ params }: { params: Record<string, string> }) {
         title={view?.title ?? 'Epic'}
         mark={view && <FieldMark unsent={view.unsent} field="title" />}
         crumb={[
-          { to: 'work/epics', label: 'Epics' },
+          { to: `project/${project}/epics`, label: 'Epics' },
           { to: `project/${project}`, label: project },
         ]}
         answer={view && `${view.progress.done} of ${view.progress.total} done. ${endText(view)}`}
@@ -104,7 +90,6 @@ export function Head({ params }: { params: Record<string, string> }) {
             <>
               {registry().has('run') && <RunLink view={view} />}
               {canWrite.value && <Writes view={view} changed={changed} />}
-              <Views view={view} />
             </>
           )
         }

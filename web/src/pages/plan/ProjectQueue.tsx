@@ -9,6 +9,7 @@ import { type Command, type RouteProps, useKeys } from '../../shell/registry'
 import { ask } from '../../ui/ask'
 import { Button } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
+import { keyWidth } from '../../ui/columns'
 import { IconButton } from '../../ui/IconButton'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
@@ -110,6 +111,15 @@ export function Change({ change, changed }: { change: QueuePlanChange; changed()
   )
 }
 
+// The reason of a row. The column cuts a long one.
+export function Why({ text }: { text: string | undefined }) {
+  return (
+    <span class="fact" title={text}>
+      {text}
+    </span>
+  )
+}
+
 export function PauseMenu({ label, call, changed }: { label: string; call: Call; changed(): void }) {
   const [id, args] = call
   const pause = (length: string) => () => void send([[id, { ...args, for: length }]], changed)
@@ -188,7 +198,7 @@ function Now({ p, changed }: { p: QueueProject; changed(): void }) {
   return (
     <Section title="Now" count={running.length}>
       {running.length > 0 && (
-        <Rows label="Items that run">
+        <Rows label="Items that run" cols="next">
           {running.map((r) => {
             const step = steps.get(r.key)
             const place = step?.stepName && `${step.stepName}, step ${step.position} of ${step.steps}`
@@ -200,7 +210,7 @@ function Now({ p, changed }: { p: QueueProject; changed(): void }) {
                 title={r.title || r.key}
                 k={r.key}
                 state="run"
-                end={place && <span class="s m">{place}</span>}
+                cells={[<Why text={place || undefined} />]}
                 actions={
                   canWrite.value &&
                   step && (
@@ -296,7 +306,7 @@ function Next({ p, changed }: { p: QueueProject; changed(): void }) {
       {rows.length === 0 && <p class="m">No item is ready.</p>}
       {rows.length > 0 && (
         <div class="plan-next">
-          <Rows label="Next items">
+          <Rows label="Next items" cols="next">
             {rows.map((r, at) => (
               <Row
                 key={r.key}
@@ -304,8 +314,9 @@ function Next({ p, changed }: { p: QueueProject; changed(): void }) {
                 to={`item/${r.key}`}
                 title={r.title || r.key}
                 k={r.key}
+                lead={<span class="s m">{at + 1}</span>}
                 showActions
-                end={<span class="s m">{r.why}</span>}
+                cells={[<Why text={r.why} />]}
                 actions={canWrite.value && <Moves rows={rows} at={at} changed={changed} />}
               />
             ))}
@@ -347,7 +358,7 @@ function Waiting({ p, changed }: { p: QueueProject; changed(): void }) {
   if (!rows.length) return null
   return (
     <Section title="Waiting" count={rows.length}>
-      <Rows label="Items that wait">
+      <Rows label="Items that wait" cols="next">
         {rows.map((r) => (
           <Row
             key={r.key}
@@ -356,7 +367,7 @@ function Waiting({ p, changed }: { p: QueueProject; changed(): void }) {
             title={r.title || r.key}
             k={r.key}
             state="wait"
-            sub={r.text}
+            cells={[<Why text={r.text} />]}
             actions={
               canWrite.value &&
               r.entry && (
@@ -380,7 +391,7 @@ function Lists({ p }: { p: QueueProject }) {
     <>
       {p.needs.length > 0 && (
         <Section title="Needs you" count={p.needs.length}>
-          <Rows label="Items that need you">
+          <Rows label="Items that need you" cols="next">
             {p.needs.map((n) => (
               <Row
                 key={n.key}
@@ -389,7 +400,7 @@ function Lists({ p }: { p: QueueProject }) {
                 title={n.title || n.key}
                 k={n.key}
                 state={stopWords(n.reason).state}
-                sub={[stopWords(n.reason).word, n.note].filter(Boolean).join('. ')}
+                cells={[<Why text={[stopWords(n.reason).word, n.note].filter(Boolean).join('. ')} />]}
               />
             ))}
           </Rows>
@@ -397,7 +408,7 @@ function Lists({ p }: { p: QueueProject }) {
       )}
       {p.merged.length > 0 && (
         <Section title="Merged today" count={p.merged.length}>
-          <Rows label="Items merged today">
+          <Rows label="Items merged today" cols="next">
             {p.merged.map((m) => (
               <Row
                 key={m.key}
@@ -406,7 +417,7 @@ function Lists({ p }: { p: QueueProject }) {
                 title={m.title || m.key}
                 k={m.key}
                 state="pass"
-                end={<span class="s m">{m.at && timeText(m.at, new Date())}</span>}
+                cells={[<Why text={m.at ? timeText(m.at, new Date()) : undefined} />]}
               />
             ))}
           </Rows>
@@ -448,8 +459,9 @@ export function ProjectQueue({ params }: RouteProps) {
       {(view) => {
         const p = view.projects[0]
         if (!p) return <p class="empty">OverSire does not track {project}.</p>
+        const keys = [p.lane.running, p.needs, p.merged, nextRows(p), waitRows(p)].flat().map((r) => r.key)
         return (
-          <div class="plan-queue">
+          <div class="plan-queue" style={{ '--k': keyWidth(keys) }}>
             <Ask p={p} changed={changed} />
             <Head p={p} changed={changed} />
             <Now p={p} changed={changed} />

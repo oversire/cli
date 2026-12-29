@@ -13,13 +13,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.sq .row .act {
-  margin-left: auto;
-}
-.sq-when {
-  min-width: 90px;
-  text-align: right;
-}
 
 .sq-needs {
   max-width: 720px;
@@ -140,14 +133,6 @@ form.sq-keys {
   border: 0;
 }
 @media (max-width: 759px) {
-  /* The status goes under the title, with the button at the end of its line. */
-  .sq .row .act {
-    order: 1;
-  }
-  .sq-when {
-    margin-left: 26px;
-    text-align: left;
-  }
   fieldset.sq-keys,
   form.sq-keys {
     display: flex;

@@ -146,7 +146,7 @@ function Body({ run }: { run: ConductRun }) {
       <div class="cd-cols">
         <div class="cd-col">
           <Section title="Tickets" count={run.tickets.length}>
-            <Rows label="Tickets of the run">
+            <Rows label="Tickets of the run" cols="short">
               {run.tickets.map((t) => (
                 <Row
                   key={t.key}

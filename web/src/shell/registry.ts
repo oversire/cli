@@ -26,6 +26,7 @@ export type NavEntry = {
   label: string
   icon?: IconName
   mark?: VNode
+  favorite?: boolean
   menu?: MenuItem[]
   section: NavSection
   order: number
@@ -38,6 +39,7 @@ export type SlotTab = {
   label: string
   order: number
   view: FunctionComponent<RouteProps>
+  ownPane?: boolean // the tab draws its filter row and its own pane
 }
 export type Command = { id: string; title: string; icon?: IconName; keys?: string; run(): void }
 export type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string }

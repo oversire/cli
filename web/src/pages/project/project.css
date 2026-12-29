@@ -8,9 +8,6 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 44px;
 }
-.project-tools {
-  flex-wrap: wrap;
-}
 .project-fold {
   display: flex;
   align-items: center;

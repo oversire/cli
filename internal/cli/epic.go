@@ -59,7 +59,7 @@ const projectUsage = `usage:
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
   oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default] [--json]
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-] [--json]
-  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off] [--json]
+  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off] [--favorite on|off] [--json]
   oversire project icon P --out FILE|--set FILE|--clear
   oversire project memory P [--add TEXT|--edit ID TEXT|--rm ID] [--json]
   oversire project artifacts [P] [--to mac|claude:<name>|none] [--json]
@@ -1128,7 +1128,7 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        show or set where the sessions of a project open, and with which agent and model
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-]
                                                        show or change the name, description, lead or default assignee of the project
-  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off]
+  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off] [--favorite on|off]
                                                        show or set how a project shows
   oversire project icon P --out FILE|--set FILE|--clear
                                                        read, upload or remove the image of a project
