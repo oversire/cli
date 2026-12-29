@@ -12,10 +12,11 @@ import (
 // least sure. Each rule sets its own tie value, so the data keeps the reason of each tie.
 //
 // Main lane: exact, manual, action, created, orchestrator, carry.
-// Subagent lane: exact, manual, epic, keys, parent, action, created, orchestrator, carry.
+// Subagent lane: exact, manual, epic, keys, parent, action, created, orchestrator, carry. Then a ticket number at the
+// start of the task name wins over each tie except task, prompt and manual.
 
 // RulesVersion grows when the rules change, so that the home daemon ties all stored rows again one time.
-const RulesVersion = 1
+const RulesVersion = 2
 
 const (
 	// Gap is the range of the action rule around a span, and the largest gap of a carry.
@@ -68,9 +69,12 @@ var (
 	keyRE     = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*-\d+\b`)
 	epicKeyRE = regexp.MustCompile(`(?i)\bEPIC-[0-9A-F]{6,}\b`)
 	hexRE     = regexp.MustCompile(`(?i)\b[0-9A-F]{6,}\b`)
+	// numberRE finds "1346: move the code" and "416 Cloud host". The group 2 is the rest of a range or a list ("417-419").
+	numberRE = regexp.MustCompile(`^\s*#?(\d{3,})\b(\s*(?:[-–,&+/]|and\b)\s*#?\d+)?`)
 )
 
 // Exact tells if a span keeps its tie: an exact tie, an unknown tie, or an item with no tie (a row of an older daemon).
+// Only the number rule changes it.
 func Exact(sp AgentSpan) bool {
 	return (sp.Tie.Fixed() && sp.Tie != TieManual) || (sp.Tie == "" && sp.Item != "")
 }
@@ -157,6 +161,38 @@ func (e *engine) lane(agent string, l []*slot) {
 	e.created(agent, l)
 	e.orchestrator(l)
 	e.carry(agent, l)
+	if agent != "" {
+		e.number(e.Tasks[agent], l)
+	}
+}
+
+// number ties the lane to the ticket whose number starts the task name, when the ticket is near the item of the lane:
+// in the same epic, or with the same parent. The project is the project of the item.
+func (e *engine) number(task string, l []*slot) {
+	m := numberRE.FindStringSubmatch(task)
+	if m == nil || m[2] != "" || e.Homes == nil {
+		return
+	}
+	for _, sl := range l {
+		if !sl.tied() || sl.tie == TieTask || sl.tie == TiePrompt || sl.tie == TieManual {
+			continue
+		}
+		project := keyProject(sl.item)
+		if sl.item == sl.sp.Item && sl.sp.Project != "" {
+			project = sl.sp.Project // the key of an epic does not name its project
+		}
+		if key := strings.ToUpper(project) + "-" + m[1]; e.near(key, sl.item) {
+			sl.item, sl.tie = key, TieTask
+		}
+	}
+}
+
+func (e *engine) near(key, item string) bool {
+	if epic := e.Homes.EpicOf(key); epic != "" && epic == e.Homes.EpicOf(item) {
+		return true
+	}
+	parent := e.Homes.ParentOf(key)
+	return parent != "" && (parent == item || parent == e.Homes.ParentOf(item))
 }
 
 // each gives each open slot the item of rule. Slots tied in the same pass do not change the rule of the others.

@@ -243,6 +243,46 @@ func TestInferUntiesWhenTheSignalGoes(t *testing.T) {
 	}
 }
 
+func TestInferNumberInTheTaskName(t *testing.T) {
+	h := homes{epics: map[string]string{"EPIC-1": "EPIC-1", "S-100": "EPIC-1", "S-101": "EPIC-1", "S-10": "EPIC-1", "S-300": "EPIC-2"},
+		parents: map[string]string{"S-200": "S-199", "S-201": "S-199"}}
+	cases := []struct {
+		task, item string
+		tie        SpanTie
+		want       string
+	}{
+		{"101: move the code", "S-100", TieLedger, "S-101/task"},
+		{"#101 part 2: move the code", "S-100", "", "S-101/task"},
+		{"101 Cloud host", "EPIC-1", TieParent, "S-101/task"},
+		{"200: the same parent", "S-201", TieSession, "S-200/task"},
+		{"200: the parent itself", "S-199", TieLedger, "S-200/task"},
+		{"300: a different epic", "S-100", TieLedger, "S-100/ledger"},
+		{"999: no such ticket", "S-100", TieLedger, "S-100/ledger"},
+		{"10 small faults", "S-100", TieLedger, "S-100/ledger"},
+		{"Fix #101 of GitHub", "S-100", TieLedger, "S-100/ledger"},
+		{"101-103 all parts", "S-100", TieLedger, "S-100/ledger"},
+		{"101 and 102", "S-100", TieLedger, "S-100/ledger"},
+		{"101: move the code", "S-100", TiePrompt, "S-100/prompt"},
+		{"101: move the code", "S-100", TieTask, "S-100/task"},
+	}
+	for _, c := range cases {
+		sp := tied(tieSpan("a", "sub", 0, 1), c.item, c.tie)
+		sp.Project = "s"
+		s := Session{Spans: []AgentSpan{sp}, Tasks: map[string]string{"sub": c.task}, Homes: h}
+		if c.tie == TieParent { // the parent rule ties it again
+			s.Spans = append(s.Spans, withWait(tied(tieSpan("w", "", 0, 9), c.item, TieTask), "sub"))
+		}
+		if got := strings.Fields(result(s))[0]; got != "a="+c.want {
+			t.Errorf("%q on %s/%s: got %s, want %s", c.task, c.item, c.tie, got, c.want)
+		}
+	}
+	manual := Session{Spans: []AgentSpan{tieSpan("a", "sub", 0, 1)}, Tasks: map[string]string{"sub": "101: move the code"},
+		Manual: []Manual{{Item: "S-100"}}, Homes: h}
+	if got := result(manual); got != "a=S-100/manual" {
+		t.Error(got)
+	}
+}
+
 func TestCommon(t *testing.T) {
 	cases := []struct {
 		items []string

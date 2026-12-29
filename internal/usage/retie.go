@@ -107,11 +107,11 @@ func (s *Store) Retie(ctx context.Context, sessions []string) (RetieResult, erro
 	return res, nil
 }
 
-// RetieAll runs Retie over each session within Keep with a span that is not exact, or a usage row with no item.
+// RetieAll runs Retie over each session within Keep with a subagent, a span that is not exact, or a usage row with no item.
 func (s *Store) RetieAll(ctx context.Context) (RetieResult, error) {
 	cut := s.clock().Add(-Keep).UnixMilli()
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT session FROM spans GROUP BY session HAVING MAX(end_ms) >= ?
-		AND SUM(item IS NULL OR tie IN ('parent', 'epic', 'action', 'keys', 'created', 'orchestrator', 'carry', 'manual')) > 0
+		AND SUM(item IS NULL OR subagent <> '' OR tie IN ('parent', 'epic', 'action', 'keys', 'created', 'orchestrator', 'carry', 'manual')) > 0
 		UNION SELECT session FROM usage WHERE item IS NULL AND at >= ?`, cut, cut)
 	if err != nil {
 		return RetieResult{}, err
@@ -198,7 +198,8 @@ func (s *Store) planSession(ctx context.Context, d *retieData, session string, c
 	return newTiePlan(spans, tokens, Infer(in)), nil
 }
 
-// newTiePlan gives the changes of the usage rows that follow from the span changes.
+// newTiePlan gives the changes of the usage rows: each one follows its span. A row with an exact tie, or of an older
+// daemon, changes only when its span has a different item.
 func newTiePlan(spans []AgentSpan, tokens []usageTie, changes []Change) *tiePlan {
 	final := make(map[string]tieChange, len(spans))
 	for _, sp := range spans {
@@ -210,12 +211,13 @@ func newTiePlan(spans []AgentSpan, tokens []usageTie, changes []Change) *tiePlan
 		final[c.ID] = p.spanChanges[i]
 	}
 	for _, u := range tokens {
-		if (u.item != "" && u.tie == "") || (u.tie.Fixed() && u.tie != TieManual) {
-			continue
-		}
 		to, ok := final[u.id]
 		if !ok {
 			to = holder(spans, final, u)
+		}
+		exact := (u.item != "" && u.tie == "") || (u.tie.Fixed() && u.tie != TieManual)
+		if exact && (to.item == "" || to.item == u.item) {
+			continue
 		}
 		if to.item != u.item || to.tie != u.tie {
 			p.usageChanges = append(p.usageChanges, tieChange{u.id, to.item, to.tie})

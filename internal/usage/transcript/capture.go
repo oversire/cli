@@ -286,18 +286,6 @@ func (c *Capture) loadTools() {
 	c.tools = spankind.Tools{Remote: k.Remote}
 }
 
-// messagePoint holds the place in the transcript of a visor turn.
-type messagePoint struct {
-	At          time.Time
-	Cwd, Branch string
-}
-
-// item finds the item of a point with the rules of itemTie, with no prompt keys, no edit keys and no parent.
-// It also gives the tie and the ledger record that it used, for the role.
-func (c *Capture) item(p messagePoint, s session.DaemonSession, inBook bool, task string, recs []session.TicketSession) (string, usage.SpanTie, *session.TicketSession) {
-	return c.itemTie(tieInput{At: p.At, Cwd: p.Cwd, Branch: p.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
-}
-
 // ledgerRecord gives the newest record that is not after at. A batch of records gives the newest of the batch.
 func ledgerRecord(recs []session.TicketSession, at time.Time) *session.TicketSession {
 	var best *session.TicketSession

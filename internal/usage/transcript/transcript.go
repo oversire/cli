@@ -644,12 +644,7 @@ func (c *Capture) usageRow(l transcriptLane, ev agentwire.TranscriptEvent) usage
 // tieRow gives the row its item, role, phase and repo.
 func (c *Capture) tieRow(l transcriptLane, row *usage.TokenUsage) {
 	var rec *session.TicketSession
-	if l.t.Harness == agentwire.Claude {
-		info := l.st.Info
-		row.Item, row.Tie, rec = c.item(messagePoint{At: row.At, Cwd: info.Cwd, Branch: info.Branch}, l.s, l.inBook, info.Task, l.recs)
-	} else {
-		row.Item, row.Tie, rec = c.transcriptTie(l, row.At)
-	}
+	row.Item, row.Tie, rec = c.transcriptTie(l, row.At)
 	row.Role = roleOf(rec, l.s, l.inBook)
 	row.Phase = l.phase(row.Role)
 	row.Repo = repoOf(l.st.Info.Cwd)

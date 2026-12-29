@@ -186,7 +186,7 @@ func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []usage.TokenU
 		counts = []agentwire.Usage{t.Usage}
 	}
 	recs := idx[t.HarnessSession]
-	item, tie, rec := c.item(messagePoint{At: t.At, Cwd: s.Cwd, Branch: s.Branch}, s, inBook, "", recs)
+	item, tie, rec := c.itemTie(tieInput{At: t.At, Cwd: s.Cwd, Branch: s.Branch, Session: s, InBook: inBook, Recs: recs})
 	role := keyRole(s.Key)
 	if rec != nil {
 		role = rec.Role

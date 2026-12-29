@@ -82,7 +82,10 @@
       "subagent": "a7",
       "subagentType": "general-purpose",
       "subagentTask": "Review",
-      "repo": "/x"
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x",
+      "tie": "prompt"
     },
     {
       "id": "claude:msg_s2",
@@ -103,7 +106,10 @@
       "subagent": "a7",
       "subagentType": "general-purpose",
       "subagentTask": "Review",
-      "repo": "/x"
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x",
+      "tie": "prompt"
     },
     {
       "id": "claude:msg_t1",
@@ -122,7 +128,10 @@
         "reasoning": 0
       },
       "subagent": "a8",
-      "repo": "/x"
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x",
+      "tie": "parent"
     },
     {
       "id": "claude:msg_t2",
@@ -141,7 +150,10 @@
         "reasoning": 0
       },
       "subagent": "a8",
-      "repo": "/x"
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x",
+      "tie": "parent"
     }
   ],
   "spans": [

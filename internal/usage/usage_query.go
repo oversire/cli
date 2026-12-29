@@ -398,8 +398,9 @@ func (s *Store) usageWhere(ctx context.Context, q UsageQuery, epics *epicIndex) 
 	}
 	if q.Epic != "" {
 		// Each row that usageFold.resolve keeps, so the indexes of item and parent_item find them.
-		where = append(where, "(item IN (SELECT value FROM json_each(?)) OR parent_item = ?)")
-		args = append(args, jsonList(append(epics.members(q.Epic), q.Epic)), q.Epic)
+		where = append(where, "(item IN (SELECT value FROM json_each(?)) OR parent_item IN (SELECT value FROM json_each(?)))")
+		keys := jsonList(append(epics.members(q.Epic), q.Epic))
+		args = append(args, keys, keys)
 	}
 	if !q.Since.IsZero() {
 		where, args = append(where, "at >= ?"), append(args, q.Since.UnixMilli())
@@ -469,7 +470,7 @@ func (f *usageFold) resolve(r *usageRow) bool {
 	}
 	if f.needsEpic() {
 		r.epic = f.epics.of(r.item, r.parent)
-		if f.q.Epic != "" && r.item != f.q.Epic && r.epic != f.q.Epic {
+		if f.q.Epic != "" && !f.epics.holds(f.q.Epic, r.item, r.parent) {
 			return false
 		}
 	}
@@ -684,28 +685,46 @@ func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
 	return ep, links.Err()
 }
 
-// of gives the epic of an item: its last epic event, else its link, else the parent of the row, else itself when it is an epic.
+// of gives the epic of a row: the epic of its item, else of its parent, else the parent when it is in no epic.
 func (e *epicIndex) of(item, parent string) string {
-	if epic, ok := e.state[item]; ok {
+	if epic := e.EpicOf(item); epic != "" {
 		return epic
 	}
-	switch {
-	case e.links[item] != "":
-		return e.links[item]
-	case parent != "":
-		return parent
-	case e.epics[item]:
-		return item
+	up := e.links[item]
+	if _, ok := e.state[item]; ok && (up == "" || e.epics[up]) {
+		return "" // an epic event removed it
 	}
-	return ""
+	up = cmp.Or(up, parent)
+	return cmp.Or(e.EpicOf(up), up)
 }
 
-// members gives the items whose epic is epic, sorted, without the epic.
+// maxDepth is the most levels from a sub-item up to its epic.
+const maxDepth = 4
+
+// holds tells if a row belongs to key: an epic with its items and their sub-items, or an item with its sub-items.
+func (e *epicIndex) holds(key, item, parent string) bool {
+	if item == key || e.of(item, parent) == key {
+		return true
+	}
+	if e.epics[key] {
+		return false
+	}
+	up := cmp.Or(e.links[item], parent)
+	for range maxDepth {
+		if up == key {
+			return true
+		}
+		up = e.links[up]
+	}
+	return false
+}
+
+// members gives the items that epic holds, sorted, without the epic.
 func (e *epicIndex) members(epic string) []string {
 	var out []string
 	for _, m := range []map[string]string{e.state, e.links} {
 		for item := range m {
-			if item != epic && e.of(item, "") == epic {
+			if item != epic && e.holds(epic, item, "") {
 				out = append(out, item)
 			}
 		}
@@ -714,17 +733,18 @@ func (e *epicIndex) members(epic string) []string {
 	return slices.Compact(out)
 }
 
-// EpicOf gives the epic of an item for the tie rules: the item when it is an epic, its last epic event, else the epic
-// of its parent. An item in no epic gives "".
+// EpicOf gives the epic of an item: the item when it is an epic, its last epic event, else the epic of its parent.
+// An item in no epic gives "". A removal from an epic wins over a link to an epic.
 func (e *epicIndex) EpicOf(item string) string {
-	for range 4 {
+	for range maxDepth {
 		if e.epics[item] {
 			return item
 		}
-		if epic, ok := e.state[item]; ok {
+		epic, ok := e.state[item]
+		if epic != "" {
 			return epic
 		}
-		if item = e.links[item]; item == "" {
+		if item = e.links[item]; item == "" || ok && e.epics[item] {
 			return ""
 		}
 	}

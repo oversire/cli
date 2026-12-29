@@ -90,7 +90,7 @@ func TestRetieNeverChangesExactTies(t *testing.T) {
 	addSpans(t, s, exact)
 	u := urow("claude:m1", storeT0)
 	u.Item, u.Tie = "OVERSIRE-859", TieTask
-	old := urow("claude:m2", storeT0) // a row of an older daemon: an item and no tie
+	old := urow("claude:m2", storeT0.Add(time.Hour)) // a row of an older daemon: an item, no tie and no span
 	old.Item = "OVERSIRE-1"
 	seed(t, s, u, old)
 	appendRows(t, s, agentRow("t:1", "item.created", "OVERSIRE-900", "s1", storeT0.Add(time.Minute)))
@@ -102,6 +102,29 @@ func TestRetieNeverChangesExactTies(t *testing.T) {
 	}
 	if got := usageByID(t, s, "claude:m2"); got.Item != "OVERSIRE-1" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// The spans of a subagent name its ticket better than the old usage rows: the full pass moves these rows.
+func TestRetieAllMovesUsageToTheItemOfItsSpan(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	span := srow("claude:m1", 0, time.Minute)
+	span.Subagent, span.Item, span.Tie = "sub", "OVERSIRE-860", TiePrompt
+	addSpans(t, s, span)
+	ledger, old := urow("claude:m1", storeT0), urow("claude:m2", storeT0.Add(30*time.Second))
+	ledger.Item, ledger.Tie, old.Item = "OVERSIRE-859", TieLedger, "OVERSIRE-859"
+	ledger.Subagent, old.Subagent = "sub", "sub"
+	seed(t, s, ledger, old)
+	if res, err := s.RetieAll(ctx); err != nil || res != (RetieResult{Sessions: 1, Usage: 2}) {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, id := range []string{"claude:m1", "claude:m2"} {
+		if got := usageByID(t, s, id); got.Item != "OVERSIRE-860" || got.Tie != TiePrompt {
+			t.Fatalf("%+v", got)
+		}
+	}
+	if res, _ := s.RetieAll(ctx); res != (RetieResult{}) {
+		t.Fatalf("a second pass changed rows: %+v", res)
 	}
 }
 
@@ -217,7 +240,7 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-900" || sp.Tie != TieAction {
 		t.Fatalf("%+v", sp)
 	}
-	if got := tieState(t, s); got != `{"rules":1}` {
+	if got := tieState(t, s); got != `{"rules":2}` {
 		t.Fatalf("%s", got)
 	}
 	// New rows with no touch: a second Run with the same state runs no full pass.

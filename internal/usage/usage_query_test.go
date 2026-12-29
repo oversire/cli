@@ -133,17 +133,27 @@ func TestUsageQueryEpic(t *testing.T) {
 	rem.At = storeT0.Add(time.Minute)
 	appendRows(t, s, add, add2, rem)
 	setLink(t, s, "OVERSIRE-22", "OVERSIRE-20")
+	setLink(t, s, "OVERSIRE-31", "OVERSIRE-21") // a sub-item of an item of the epic
+	setLink(t, s, "OVERSIRE-32", "OVERSIRE-31")
 	seed(t, s, qrow("a", storeT0, 1, 0, item("OVERSIRE-20")), qrow("b", storeT0, 2, 0, item("OVERSIRE-21")), qrow("c", storeT0, 4, 0, item("OVERSIRE-22")),
 		qrow("d", storeT0, 8, 0, item("OVERSIRE-23")), qrow("e", storeT0, 16, 0, item("OVERSIRE-99")), qrow("f", storeT0, 32, 0, nil),
-		qrow("g", storeT0, 64, 0, func(r *TokenUsage) { r.ParentItem = "OVERSIRE-20" })) // only the parent names the epic
+		qrow("g", storeT0, 64, 0, func(r *TokenUsage) { r.ParentItem = "OVERSIRE-20" }), // only the parent names the epic
+		qrow("h", storeT0, 128, 0, item("OVERSIRE-31")), qrow("i", storeT0, 256, 0, item("OVERSIRE-32")),
+		qrow("j", storeT0, 512, 0, func(r *TokenUsage) { r.Item, r.ParentItem = "OVERSIRE-33", "OVERSIRE-21" })) // a link that is only in the row
 	p := usageOf(t, s, UsageQuery{Epic: "OVERSIRE-20", By: []string{"item"}})
 	g := groupTotals(p, "item")
-	if len(g) != 4 || g["OVERSIRE-20"] != 1 || g["OVERSIRE-21"] != 2 || g["OVERSIRE-22"] != 4 || g[""] != 64 {
+	if len(g) != 7 || g["OVERSIRE-20"] != 1 || g["OVERSIRE-21"] != 2 || g["OVERSIRE-22"] != 4 || g[""] != 64 ||
+		g["OVERSIRE-31"] != 128 || g["OVERSIRE-32"] != 256 || g["OVERSIRE-33"] != 512 {
+		t.Fatalf("%v", g)
+	}
+	// An item of an epic holds its own sub-items.
+	p = usageOf(t, s, UsageQuery{Epic: "OVERSIRE-21", By: []string{"item"}})
+	if g = groupTotals(p, "item"); len(g) != 4 || g["OVERSIRE-21"] != 2 || g["OVERSIRE-32"] != 256 {
 		t.Fatalf("%v", g)
 	}
 	p = usageOf(t, s, UsageQuery{By: []string{"epic"}})
 	g = groupTotals(p, "epic")
-	if g["OVERSIRE-20"] != 7+64 || g[""] != 8+16+32 {
+	if g["OVERSIRE-20"] != 7+64+128+256+512 || g[""] != 8+16+32 {
 		t.Fatalf("%v", g)
 	}
 }
