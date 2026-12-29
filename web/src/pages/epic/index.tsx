@@ -8,8 +8,9 @@ import { epicList, useEpic } from '../work-kit/reads'
 import { Changes } from './changes'
 import { Head } from './head'
 import { Items, Steps } from './members'
-import { Time, Timeline, Usage } from './numbers'
+import { Time, Timeline } from './numbers'
 import { Overview } from './overview'
+import { Usage } from './usage'
 import './epic.css'
 
 function EpicPage(props: RouteProps) {
@@ -53,7 +54,7 @@ export const area: PageArea = {
     tab('steps', 'Steps', 20, Steps),
     tab('items', 'Items', 30, Items, true),
     tab('changes', 'Changes', 40, Changes, true),
-    tab('usage', 'Usage', 50, Usage),
+    tab('usage', 'Usage', 50, Usage, true),
     tab('time', 'Time', 60, Time),
     tab('timeline', 'Timeline', 70, Timeline),
   ],

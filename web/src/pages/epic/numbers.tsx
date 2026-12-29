@@ -1,6 +1,5 @@
-// The tabs "Usage", "Time" and "Timeline" of an epic.
+// The tabs "Time" and "Timeline" of an epic.
 import { useState } from 'preact/hooks'
-import { tokenTotal } from '../../api/usage'
 import type { AgentTimeSplit } from '../../api/wire/agent-span'
 import type { Event } from '../../api/wire/event'
 import { Button } from '../../ui/Button'
@@ -9,8 +8,8 @@ import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { Section } from '../../ui/Section'
 import { withEpic } from './body'
-import { useEvents, useTime, useUsage } from './data'
-import { count, day, duration, money } from './model'
+import { useEvents, useTime } from './data'
+import { day, duration } from './model'
 
 const busy = (t: AgentTimeSplit) => t.model + t.tool + t.machine + t.remote
 
@@ -41,33 +40,6 @@ function Table({ label, head, rows }: { label: string; head: string[]; rows: [st
     </table>
   )
 }
-
-export const Usage = withEpic(function UsageBody({ view }) {
-  const usage = useUsage(view)
-  return (
-    <Loaded of={usage} empty={(u) => (u.groups.length ? undefined : 'No usage data for this epic.')}>
-      {(u) => (
-        <>
-          <p>
-            {count(tokenTotal(u.total.tokens))} tokens
-            {u.total.cost && `, ${money(u.total.cost.usd)}`}
-            {u.total.cost?.provisional && ' (provisional)'}
-          </p>
-          <Table
-            label="Usage of each item"
-            head={['Item', 'Tokens', 'Cost']}
-            rows={u.groups.map((g) => [
-              g.key.item || 'No item',
-              count(tokenTotal(g.tokens)),
-              g.cost ? money(g.cost.usd) : 'No price',
-            ])}
-          />
-          {u.more && <p class="s m">The daemon did not send all rows.</p>}
-        </>
-      )}
-    </Loaded>
-  )
-})
 
 export const Time = withEpic(function TimeBody({ view }) {
   const time = useTime(view)
@@ -127,7 +99,7 @@ function TimelineRow({ row }: { row: Event }) {
 }
 
 export const Timeline = withEpic(function TimelineBody({ view }) {
-  const events = useEvents(view)
+  const events = useEvents(view, '')
   const [shown, setShown] = useState(STEP)
   return (
     <Loaded of={events} empty={(rows) => (rows.length ? undefined : 'No events.')}>
