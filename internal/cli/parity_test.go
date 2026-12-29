@@ -343,6 +343,10 @@ var routeCovers = map[string]string{
 
 	"GET /v1/verify/stats": "verify stats",
 
+	"POST /v1/mcp-keys":          "mcp key add",
+	"GET /v1/mcp-keys":           "mcp key ls",
+	"DELETE /v1/mcp-keys/{name}": "mcp key rm",
+
 	"POST /v1/web/codes":       "web pair",
 	"GET /v1/web/devices":      "web ls",
 	"PUT /v1/web/devices/{id}": "web access",

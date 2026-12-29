@@ -90,7 +90,8 @@ type Draft struct {
 	// The human who started it, for agent and system rows.
 	OnBehalf string `json:"onBehalf,omitempty"`
 	// hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on
-	// this machine), web@<browser> (a paired browser), poll, webhook, daemon.
+	// this machine), web@<browser> (a paired browser), mcp@<key> (an MCP client with an access key), poll, webhook,
+	// daemon.
 	Via string `json:"via" contract:"minLength=1"`
 	// At most 200 code points. The only text that leaves the home daemon, and only when private is false.
 	Summary string `json:"summary" contract:"maxLength=200"`

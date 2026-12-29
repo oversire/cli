@@ -26,6 +26,7 @@ type Route struct {
 	Handle  http.HandlerFunc
 	Images  bool // a write also takes a body of image/png or image/jpeg
 	Bytes   bool // a write also takes a body of application/octet-stream
+	Keys    bool // an MCP access key also opens it
 }
 
 // Peer is one node of `tailscale status --json`.
@@ -67,6 +68,7 @@ const (
 	kindDaemon = "daemon"
 	kindCLI    = "cli"
 	kindWeb    = "web"
+	kindMCP    = "mcp" // an access key of the MCP server, with no device
 )
 
 // Caller is who made a request. A loopback caller has no credential.
@@ -102,8 +104,8 @@ func (c Caller) Local() bool {
 	return c.Loopback || c.IsCLI() || c.IsWeb() && c.Access == fleet.WebFull
 }
 
-// Via gives "cli@<machine>" for a paired CLI, "web" for a browser on loopback and "web@<name>" for a paired
-// browser. Else it gives "".
+// Via gives "cli@<machine>" for a paired CLI, "web" for a browser on loopback, "web@<name>" for a paired browser
+// and "mcp@<name>" for an access key. Else it gives "".
 func (c Caller) Via() string {
 	switch {
 	case c.IsCLI():
@@ -112,6 +114,8 @@ func (c Caller) Via() string {
 		return "web"
 	case c.IsWeb():
 		return "web@" + c.Name
+	case c.Kind == kindMCP:
+		return "mcp@" + c.Name
 	}
 	return ""
 }

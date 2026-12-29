@@ -194,11 +194,7 @@ func (s *WebSessions) Pair(ctx context.Context, code string, a fleet.WebAccess, 
 	if !s.take(code) {
 		return "", fleet.WebDevice{}, errBadCode
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fleet.WebDevice{}, err
-	}
-	token := tokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	token := newToken(tokenPrefix)
 	name := deviceName(userAgent)
 	who := event.Actor{Type: event.ActorHuman, Via: "web@" + name}
 	d, err := s.roster.AddBrowser(ctx, name, a, who)
@@ -284,6 +280,13 @@ func (s *WebSessions) Devices() []fleet.WebDevice {
 		return cmp.Or(b.PairedAt.Compare(a.PairedAt), cmp.Compare(a.DeviceID, b.DeviceID))
 	})
 	return out
+}
+
+// newToken gives prefix and 32 random bytes.
+func newToken(prefix string) string {
+	raw := make([]byte, 32)
+	rand.Read(raw) // crypto/rand.Read never fails
+	return prefix + base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func hash(token string) string {

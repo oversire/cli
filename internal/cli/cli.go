@@ -116,6 +116,7 @@ func families() []family {
 		{name: "ai", order: 378, usage: aiHelp, run: (*CLI).ai},
 		{name: "settings", order: 380, usage: settingsUsage, run: (*CLI).settingsCommand},
 		{name: "repo", order: 382, usage: repoUsage, run: (*CLI).repo},
+		{name: "mcp", order: 383, usage: mcpHelp, run: (*CLI).mcp},
 		{name: "web", order: 384, usage: webHelp, run: (*CLI).web},
 		{name: "logs", order: 385, usage: logsHelp, run: (*CLI).logs, local: true},
 		{name: "problems", order: 386, usage: problemsHelp, run: (*CLI).problems},
