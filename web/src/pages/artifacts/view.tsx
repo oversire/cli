@@ -19,6 +19,9 @@ const usesEsc = (page: Window) =>
   page.document.querySelector('dialog[open], #comment[aria-pressed="true"], #updated:not([hidden])') !==
     null || new URLSearchParams(page.location.search).has('board')
 
+// The error page of the browser (no connection) has another origin and gives nothing.
+const pageOf = (frame: HTMLIFrameElement | null) => frame?.contentDocument?.defaultView
+
 type FrameProps = { link: string; title: string; version: string | undefined }
 
 // The page of the artifact. A change of the row does not load it again.
@@ -29,13 +32,13 @@ function ArtifactFrame({ link, title, version }: FrameProps) {
 
   // A link of the app to another version loads it.
   useEffect(() => {
-    const at = ref.current?.contentWindow?.location
+    const at = pageOf(ref.current)?.location
     if (at?.pathname.startsWith('/artifacts/') && versionOf(at.pathname) !== version)
       at.replace(srcOf(version))
   }, [version])
 
   const loaded = () => {
-    const page = ref.current?.contentWindow
+    const page = pageOf(ref.current)
     if (!page) return
     setQuery({ v: versionOf(page.location.pathname) })
     // The capture listener reads the state before the artifact page changes it.
