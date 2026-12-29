@@ -54,6 +54,9 @@ function Action({ item, plan, changed }: Pick<Props, 'item' | 'plan' | 'changed'
 }
 
 export function ItemRow({ item, marks, now, plan = false, changed }: Props) {
+  const notes = rowNotes(item, marks)
+  // The count of the sub-items has its own column.
+  const subs = item.subTotal ? notes.shift() : undefined
   return (
     <Row
       id={item.key}
@@ -67,14 +70,17 @@ export function ItemRow({ item, marks, now, plan = false, changed }: Props) {
           <ItemMenu item={item} changed={changed} />
         </>
       }
+      cells={[
+        subs && <Tag>{subs}</Tag>,
+        item.priority,
+        <span class="age fact">{age(item.updatedAt, now)}</span>,
+      ]}
       end={
         <>
-          {rowNotes(item, marks).map((note) => (
+          {notes.map((note) => (
             <Tag key={note}>{note}</Tag>
           ))}
           {!!item.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
-          {item.priority && <span class="s m">{item.priority}</span>}
-          <span class="s m">{age(item.updatedAt, now)}</span>
           {item.unread && <StatusGlyph state="idle" label="Unread" />}
         </>
       }

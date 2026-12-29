@@ -3,22 +3,3 @@
   flex-direction: column;
   gap: 24px;
 }
-/* The facts of an item do not fit a phone row: they wrap. */
-@media (max-width: 760px) {
-  .work-groups .row {
-    flex-wrap: wrap;
-    row-gap: 4px;
-    padding-block: 8px;
-  }
-  /* The title has its own line, and the buttons start below it. */
-  .work-groups .row .lk {
-    flex-basis: calc(100% - 28px);
-    white-space: normal;
-  }
-  .work-groups .row .grow {
-    display: none;
-  }
-  .work-groups .row .act {
-    margin-left: 28px;
-  }
-}

@@ -65,7 +65,7 @@ export function ItemsTab({ query }: RouteProps) {
           onChange={(on) => setQuery({ done: on ? '1' : undefined })}
         />
       </div>
-      <Pane>
+      <Pane keys={items.data.value?.rows.map((r) => r.key) ?? []}>
         <Loaded of={items}>
           {(data) => {
             const groups = groupWork(filterRows(data.rows, { text }), { by, marks, now, allDone })
@@ -75,7 +75,7 @@ export function ItemsTab({ query }: RouteProps) {
                 {groups.length === 0 && <p class="empty">No items.</p>}
                 {groups.map((g) => (
                   <Section key={g.id} title={g.title} count={g.rows.length}>
-                    <Rows label={g.title}>
+                    <Rows label={g.title} cols="item">
                       {g.rows.map((r) => (
                         <ItemRow
                           key={r.key}

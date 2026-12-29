@@ -89,21 +89,19 @@ export function EpicRows({
   const looks = useLooks()
   if (!epics.length) return <p class="empty">No epics.</p>
   return (
-    <div class="work-epics">
-      <Rows label="Epics">
-        {epics.map((e) => (
-          <EpicLine
-            key={e.id}
-            epic={e}
-            mark={project === undefined}
-            look={looks.data.value?.[e.project]}
-            run={runs.data.value?.find((r) => r.scope.shortId === e.shortId && r.scope.project === e.project)}
-            agents={agentsOn(e, items.data.value?.rows ?? [], sessions.data.value ?? [])}
-            changed={changed}
-          />
-        ))}
-      </Rows>
-    </div>
+    <Rows label="Epics" cols={project === undefined ? 'epic' : 'epic2'}>
+      {epics.map((e) => (
+        <EpicLine
+          key={e.id}
+          epic={e}
+          mark={project === undefined}
+          look={looks.data.value?.[e.project]}
+          run={runs.data.value?.find((r) => r.scope.shortId === e.shortId && r.scope.project === e.project)}
+          agents={agentsOn(e, items.data.value?.rows ?? [], sessions.data.value ?? [])}
+          changed={changed}
+        />
+      ))}
+    </Rows>
   )
 }
 
@@ -118,32 +116,42 @@ type LineProps = {
 
 function EpicLine({ epic: e, mark, look, run, agents: n, changed }: LineProps) {
   const facts = `${e.done} of ${e.total} done, ${e.started} in progress`
+  const progress = [
+    <span class="fact">
+      {e.done} of {e.total}
+    </span>,
+    <Bar
+      label={facts}
+      parts={[
+        { percent: e.total ? (e.done / e.total) * 100 : 0, state: 'pass' },
+        { percent: e.total ? (e.started / e.total) * 100 : 0, state: 'run' },
+      ]}
+    />,
+    e.started > 0 && `${e.started} in progress`,
+  ]
   return (
     <Row
       id={`epic:${e.project}:${e.shortId}`}
       to={`epic/${e.project}/${e.id}`}
       title={e.title}
-      sub={
-        <span class="work-epic">
-          {mark && <ProjectMark name={e.project} hue={look?.color ?? 'var(--mute)'} image={look?.image} />}
-          <span>{facts}</span>
-          <Bar
-            label={facts}
-            parts={[
-              { percent: e.total ? (e.done / e.total) * 100 : 0, state: 'pass' },
-              { percent: e.total ? (e.started / e.total) * 100 : 0, state: 'run' },
-            ]}
+      {...(mark && {
+        lead: (
+          <ProjectMark
+            name={e.project}
+            hue={look?.color ?? 'var(--mute)'}
+            image={look?.image}
+            emoji={look?.emoji}
           />
-        </span>
-      }
+        ),
+      })}
+      cells={mark ? [...progress, endText(e)] : progress}
       actions={<Action epic={e} run={run} changed={changed} />}
       showActions
       end={
         <>
-          {!!e.unsent?.count && <UnsentMark tracker={e.unsent.tracker} />}
-          {closed(e) && <Tag>{e.state}</Tag>}
-          <span class="s m">{endText(e)}</span>
           {n > 0 && <span class="s m">{n === 1 ? '1 agent' : `${n} agents`}</span>}
+          {closed(e) && <Tag>{e.state}</Tag>}
+          {!!e.unsent?.count && <UnsentMark tracker={e.unsent.tracker} />}
         </>
       }
     />

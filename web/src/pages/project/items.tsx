@@ -34,7 +34,11 @@ function GroupSection({ group, shut, toggle, row }: SectionProps) {
           <span class="count">{group.rows.length}</span>
         </button>
       </h2>
-      {!shut && <Rows label={group.title}>{group.rows.map(row)}</Rows>}
+      {!shut && (
+        <Rows label={group.title} cols="item">
+          {group.rows.map(row)}
+        </Rows>
+      )}
     </section>
   )
 }
@@ -93,7 +97,7 @@ export function Items({ params, query }: RouteProps) {
           </Button>
         )}
       </div>
-      <Pane>
+      <Pane keys={rows.map((r) => r.key)}>
         {items.more && <p class="s m">The list does not have all items. Open the tracker for the others.</p>}
         <Loaded of={states}>
           {() => (

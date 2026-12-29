@@ -322,6 +322,22 @@ function Lists({ scheme }: { scheme: string }) {
           ))}
         </Rows>
       </Section>
+      <Section title="Rows with columns">
+        <Rows label={`Example columns, ${scheme}`} cols="item">
+          {rows.map((d) => (
+            <Row
+              key={d.id}
+              id={`${scheme}:cols:${d.id}`}
+              to="catalog"
+              title={d.title}
+              state={d.state}
+              k={`DEMO-${d.id}`}
+              actions={<IconButton small icon="more" label="Actions" />}
+              cells={[<Tag>1 of 3</Tag>, 'High', <span class="age fact">2d</span>]}
+            />
+          ))}
+        </Rows>
+      </Section>
       <Section title="Pane">
         <div class="cat-pane">
           <Pane>

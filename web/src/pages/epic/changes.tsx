@@ -56,7 +56,7 @@ function ChangeRow({ c }: { c: Change }) {
       title={c.title}
       k={c.key}
       state={state}
-      sub={[word, ...(c.approved ? ['approved'] : []), ...pulls].join(' · ')}
+      cells={[<span class="fact">{[word, ...(c.approved ? ['approved'] : []), ...pulls].join(' · ')}</span>]}
       showActions
       actions={
         <>
@@ -91,14 +91,14 @@ export const Changes = withEpic(function ChangesBody({ view, query }) {
           onChange={(on) => setQuery({ approved: on ? '1' : undefined })}
         />
       </div>
-      <Pane>
+      <Pane keys={view.members.map((m) => m.key)}>
         <Loaded of={reviews}>
           {(page) => {
             // With no tracker pull requests, the reviews still show.
             const list = changes(view.members, page.reviews, pulls.data.value?.prs ?? [], approved)
             if (!list.length) return <p class="empty">No changes to show.</p>
             return (
-              <Rows label="Changes">
+              <Rows label="Changes" cols="change">
                 {list.map((c) => (
                   <ChangeRow key={c.key} c={c} />
                 ))}

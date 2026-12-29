@@ -1178,6 +1178,172 @@ dialog[open] {
   color: var(--mute);
 }
 
+/* The aligned lists. The list is a grid, and each row shares its columns. ui/columns.ts names the sets. */
+.rows.cols {
+  display: grid;
+  grid-template-columns: var(--c);
+  column-gap: 12px;
+}
+.rows.cols > .row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+.rows.cols > .row > * {
+  min-width: 0;
+}
+.rows.cols > .row.tall {
+  padding-block: 6px;
+}
+.rows.cols .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rows.cols .title > :not(.lk) {
+  flex: none;
+}
+.rows.cols .k {
+  width: calc(var(--k, 14) * 1ch);
+}
+.rows.cols .k,
+.rows.cols .cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rows.cols .cell {
+  font-variant-numeric: tabular-nums;
+}
+.rows.cols .age {
+  display: block;
+  text-align: right;
+}
+.rows.cols .act {
+  justify-content: flex-end;
+}
+.rows.cols .bar {
+  width: 100%;
+  max-width: none;
+}
+.rows.c-item {
+  --c: 16px auto minmax(0, 1fr) auto 52px 50px 30px;
+}
+.rows.c-member {
+  --c: 16px auto minmax(0, 1fr) auto 76px;
+}
+/* The buttons are before the facts. */
+.c-item > .row > .cell,
+.c-member > .row > .cell {
+  order: 1;
+}
+.rows.c-epic {
+  --c: 18px minmax(0, 1fr) 62px 180px 92px 76px minmax(92px, auto);
+}
+.rows.c-epic2 {
+  --c: minmax(0, 1fr) 62px 180px 92px minmax(92px, auto);
+}
+.rows.c-epic > .row,
+.rows.c-epic2 > .row {
+  min-height: 42px;
+}
+.rows.c-lane {
+  --c: 18px auto minmax(0, 1fr) auto auto;
+}
+.rows.c-next {
+  --c: 20px auto minmax(0, 1fr) 150px minmax(118px, auto);
+}
+.rows.c-review {
+  --c: 16px auto minmax(0, 1fr) 104px 104px 32px 92px 30px minmax(70px, auto);
+}
+.rows.c-change {
+  --c: 16px auto minmax(0, 1fr) auto auto;
+}
+.c-change > .row > .cell {
+  max-width: 320px;
+}
+/* A narrow window gives the title more room: the reviews lose two columns, the epics one. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .c-change > .row > .cell {
+    max-width: 200px;
+  }
+  .rows.c-review {
+    --c: 16px auto minmax(0, 1fr) 104px 32px 30px minmax(70px, auto);
+  }
+  .c-review > .row > .cell:nth-child(5),
+  .c-review > .row > .cell:nth-child(7) {
+    display: none;
+  }
+  .rows.c-epic {
+    --c: 18px minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
+  }
+  .rows.c-epic2 {
+    --c: minmax(0, 1fr) 62px 100px 92px minmax(92px, auto);
+  }
+  .c-epic > .row > .cell:nth-child(6) {
+    display: none;
+  }
+}
+/* A phone shows the glyph, the key above the title, one fact and the needed button. */
+@media (max-width: 760px) {
+  .rows.cols {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+  .rows.c-epic2 {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rows.cols > .row {
+    row-gap: 2px;
+    padding-block: 8px;
+  }
+  .rows.cols > .row > :is(.g, .lead) {
+    grid-area: 1 / 1 / span 2;
+    align-self: center;
+  }
+  .rows.cols > .row > .k {
+    display: block;
+    grid-area: 1 / 2;
+    width: auto;
+  }
+  .rows.cols > .row > .two {
+    grid-area: 1 / 2;
+  }
+  .rows.c-epic2 > .row > .two {
+    grid-column: 1;
+  }
+  .rows.cols > .row > .k:not(:empty) ~ .two {
+    grid-area: 2 / 2 / auto / -1;
+  }
+  .rows.cols > .row > .act {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: 30px;
+  }
+  .rows.c-epic2 > .row > .act {
+    padding-left: 0;
+  }
+  .rows.cols .title {
+    flex-wrap: wrap;
+  }
+  .rows.cols .lk,
+  .rows.cols .two > .s {
+    white-space: normal;
+  }
+  .rows.cols > .row > .cell,
+  .c-item > .row > .act.h,
+  .c-member > .row > .act.h,
+  .rows.cols > .row > .act:empty {
+    display: none;
+  }
+  .rows.cols > .row > .cell:has(> .fact) {
+    display: block;
+    grid-row: 1;
+    grid-column: -2 / -1;
+    text-align: right;
+  }
+}
+
 @media (max-width: 760px) {
   .btn {
     height: 44px;

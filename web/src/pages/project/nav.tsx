@@ -41,13 +41,12 @@ function Mark({ project }: { project: ProjectRow }) {
   // The label of the entry is the name, so the mark says nothing.
   return (
     <span aria-hidden="true" style={{ display: 'contents' }}>
-      {look?.mark === 'emoji' && look.emoji ? (
-        <span class="pj" style={{ '--h': hue }}>
-          {look.emoji}
-        </span>
-      ) : (
-        <ProjectMark name={project.name} hue={hue} image={look?.image} />
-      )}
+      <ProjectMark
+        name={project.name}
+        hue={hue}
+        image={look?.image}
+        emoji={look?.mark === 'emoji' ? look.emoji : undefined}
+      />
     </span>
   )
 }

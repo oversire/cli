@@ -1,13 +1,21 @@
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import type { RouteProps, SlotTab } from '../shell/registry'
+import { keyWidth } from './columns'
+
+type Props = {
+  keys?: string[] // the keys of its aligned lists, so their key columns are equal
+  class?: string
+  children: ComponentChildren
+}
 
 // The scroll box of a page with a fixed head. It draws a line at its top when the head hides rows.
-export function Pane({ class: more, children }: { class?: string; children: ComponentChildren }) {
+export function Pane({ keys, class: more, children }: Props) {
   const [scrolled, setScrolled] = useState(false)
   return (
     <div
       class={['pane', more, scrolled && 'scrolled'].filter(Boolean).join(' ')}
+      style={keys && { '--k': keyWidth(keys) }}
       onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
     >
       {children}

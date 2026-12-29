@@ -24,8 +24,9 @@ import { memberGlyph } from './model'
 
 export const Steps = withEpic(function StepsBody({ view }) {
   if (!view.steps.length) return <p class="empty">No steps.</p>
+  const status = new Map(view.members.map((m) => [m.key, m.status]))
   return (
-    <Rows label="Steps">
+    <Rows label="Steps" cols="member">
       {view.steps.map((s) => {
         const waits = s.waitsOnStep ? `step ${s.waitsOnStep}` : s.waitsOnKey
         return (
@@ -38,6 +39,8 @@ export const Steps = withEpic(function StepsBody({ view }) {
             state={memberGlyph(s.state)}
             sub={waits && `Waits on ${waits}`}
             end={s.critical && <Tag>Critical path</Tag>}
+            actions={null}
+            cells={[<span class="fact">{status.get(s.key)}</span>]}
           />
         )
       })}
@@ -132,41 +135,35 @@ export const Items = withEpic(function ItemsBody({ view, query, reload }) {
         <span class="grow" />
         {canWrite.value && <Button onClick={() => setAdding(true)}>Add items</Button>}
       </div>
-      <Pane>
+      <Pane keys={members.map((m) => m.key)}>
         {members.length ? (
-          <div class="epic-items">
-            <Rows label="Items">
-              {members.map((m) => {
-                const item = known.get(m.key)
-                return (
-                  <Row
-                    key={m.key}
-                    id={m.key}
-                    to={`item/${m.key}`}
-                    title={m.title}
-                    k={m.key}
-                    state={memberGlyph(m.state)}
-                    actions={
-                      <>
-                        {canWrite.value && (
-                          <Button small onClick={() => void takeOut(view, m.key, reload)}>
-                            Take out
-                          </Button>
-                        )}
-                        {item && <ItemMenu item={item} changed={reload} />}
-                      </>
-                    }
-                    end={
-                      <>
-                        {!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
-                        <span class="s m">{m.status}</span>
-                      </>
-                    }
-                  />
-                )
-              })}
-            </Rows>
-          </div>
+          <Rows label="Items" cols="member">
+            {members.map((m) => {
+              const item = known.get(m.key)
+              return (
+                <Row
+                  key={m.key}
+                  id={m.key}
+                  to={`item/${m.key}`}
+                  title={m.title}
+                  k={m.key}
+                  state={memberGlyph(m.state)}
+                  actions={
+                    <>
+                      {canWrite.value && (
+                        <Button small onClick={() => void takeOut(view, m.key, reload)}>
+                          Take out
+                        </Button>
+                      )}
+                      {item && <ItemMenu item={item} changed={reload} />}
+                    </>
+                  }
+                  end={!!item?.unsent?.count && <UnsentMark tracker={item.unsent.tracker} />}
+                  cells={[<span class="fact">{m.status}</span>]}
+                />
+              )
+            })}
+          </Rows>
         ) : (
           <p class="empty">{view.members.length ? 'No item matches.' : 'This epic has no items.'}</p>
         )}

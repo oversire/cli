@@ -236,15 +236,15 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | Part | Props |
 | --- | --- |
 | `Section` | `title`, `mark?` (next to the title), `count?`, `end?`, children |
-| `Pane`, `TabView` | `Pane: class?`, children (the scroll box of a `pg fix` page). `TabView: tab: SlotTab, params, query` draws a tab in a `Pane`, or alone with `ownPane` |
-| `Rows`, `Row` | `Rows: label`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)` |
+| `Pane`, `TabView` | `Pane: keys? (the keys of its aligned lists), class?`, children (the scroll box of a `pg fix` page). `TabView: tab: SlotTab, params, query` draws a tab in a `Pane`, or alone with `ownPane` |
+| `Rows`, `Row` | `Rows: label, cols? (a `Cols` of `ui/columns.ts`)`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)`. With `cols` the columns of the rows are equal: `lead?, ticket?, cells?` too, a prop that is given keeps its column, and `end` is after the title. The cell that a phone shows has the class `fact` |
 | `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
 | `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` also opens on a right click and on the menu key |
 | `Field` | `label`, `error?`, `hint?`, children (links `aria-describedby`) |
 | `TextInput`, `TextArea`, `Select` | native attributes; `Select: options: {value, label}[]` |
 | `Checkbox`, `Switch` | `label`, `checked`, `onChange`; `Switch: count?` (after the label) |
 | `Segmented`, `Chips`, `Options` | `label`, `options: {value, label, hint?}[]`, `value`, `onChange` (`Options` = radio cards; `Chips` has `value: string[]`) |
-| `Tag`, `Count`, `Avatar`, `ProjectMark` | children; `Avatar: name`; `ProjectMark: name, hue (a CSS color), image?` |
+| `Tag`, `Count`, `Avatar`, `ProjectMark` | children; `Avatar: name`; `ProjectMark: name, hue (a CSS color), image?, emoji?` |
 | `Box`, `Facts` | `Facts: items: {term, value}[]` |
 | `Bar` | `label`, `parts: {percent, state?}[]` (meter; text in `label`) |
 | `Slots` | `used`, `total`, `label` |
