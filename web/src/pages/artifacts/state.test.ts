@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactCopy, ArtifactRow } from '../../api/wire/artifact'
-import { ago, answer, copyMark, copyTarget, filtersOf, listRows, sessionMark, viewer } from './state'
+import { ago, answer, copyMark, copyTarget, filtersOf, listRows, openRow, sessionMark, viewer } from './state'
 
 const AT = '2026-12-01T10:00:00Z'
 const LATER = '2026-12-02T10:00:00Z'
@@ -112,4 +112,21 @@ it('ago counts minutes, hours and days', () => {
   const now = Date.parse(LATER)
   const times = [0, 5, 130, 3000].map((m) => ago(now - m * 60_000, now))
   expect(times).toEqual(['now', '5 min ago', '2 h ago', '2 d ago'])
+})
+
+const remote = { machine: 'mini', local: 'http://mini.tail1.ts.net:7690/artifacts/a' }
+
+it.each<[string, Partial<ArtifactRow>, number | undefined, ReturnType<typeof openRow>]>([
+  ['this machine', {}, undefined, { to: 'artifacts/view/a' }],
+  ['a version', {}, 3, { to: 'artifacts/view/a?v=3' }],
+  ['another machine', remote, undefined, { href: remote.local }],
+  ['a version of another machine', remote, 3, { href: `${remote.local}/v/3` }],
+  [
+    'another machine with Tailscale off',
+    { machine: 'mini' },
+    undefined,
+    { off: 'Tailscale is off on mini.' },
+  ],
+])('openRow: %s', (_, more, version, want) => {
+  expect(openRow(row('a', more), 'mbp', version)).toEqual(want)
 })

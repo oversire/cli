@@ -1,4 +1,6 @@
+import { useLayoutEffect } from 'preact/hooks'
 import { current } from '../shell/router'
+import { setTitle } from '../shell/title'
 import { Link } from './Link'
 import { tabListKeys } from './roving'
 import { STATE_WORDS, StatusGlyph, type StatusKind } from './StatusGlyph'
@@ -11,6 +13,12 @@ export function NavTabs({ label, tabs }: { label: string; tabs: Tab[] }) {
   const full = `${path}?${query}`
   const here = tabs.find((t) => t.to === full) ?? tabs.find((t) => t.to === path)
   const stop = here ?? tabs[0]
+  // The first tab is the page itself, so it adds no view to the title.
+  const view = here && here !== tabs[0] ? here.label : ''
+  useLayoutEffect(() => {
+    setTitle({ view })
+    return () => setTitle({ view: '' })
+  }, [view])
   return (
     <nav class="tabs" aria-label={label} onKeyDown={tabListKeys}>
       {tabs.map((t) => (

@@ -114,6 +114,8 @@ The daemon serves the web UI under `/ui/`, and `/` goes there. On this machine t
 
 A browser on the home machine (loopback) needs no sign-in and has all rights. A browser on another machine reaches the home over Tailscale. It pairs one time, and then it has its own session.
 
+The UI shows an artifact of its machine in a frame. Thus the owner page `/artifacts/{token}` (also `/v/{n}` and the waiting page) lets a page of the same origin frame it. No other page can frame it, also not a page of another port. `/share/{token}` and `/h/{cap}/` refuse each frame.
+
 ### Pair a browser
 
 1. On the home machine, run `oversire web pair`. It shows 6 digits, an address and the end time.

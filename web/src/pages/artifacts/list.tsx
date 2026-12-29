@@ -25,10 +25,10 @@ import {
   filtersOf,
   kindOf,
   listRows,
+  openRow,
   projectsOf,
   STATE_FILTERS,
   sessionMark,
-  viewer,
 } from './state'
 import './artifacts.css'
 
@@ -52,7 +52,7 @@ function useArtifacts(ticket?: string): Resource<ArtifactsPage> {
 }
 
 function Title({ row }: { row: ArtifactRow }) {
-  const to = viewer(row.local, row.machine, session.value?.machine)
+  const to = openRow(row, session.value?.machine)
   const title = row.title || row.name
   if ('off' in to)
     return (
@@ -64,6 +64,12 @@ function Title({ row }: { row: ArtifactRow }) {
       >
         {title}
       </button>
+    )
+  if ('to' in to)
+    return (
+      <Link class="lk" data-fid={row.id} to={to.to}>
+        {title}
+      </Link>
     )
   return (
     <a class="lk" data-fid={row.id} href={to.href}>
