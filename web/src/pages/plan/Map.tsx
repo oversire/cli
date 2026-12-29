@@ -1,7 +1,7 @@
-// The map of a project: the toolbar, the drawing and the facts of the selection.
-import { useMemo, useState } from 'preact/hooks'
+// The map of a project or of one epic: the toolbar, the drawing and the facts of the selection.
+import { useMemo, useRef, useState } from 'preact/hooks'
 import { canWrite } from '../../api/session'
-import type { PlanRelations, ProjectPlan } from '../../api/wire/plan'
+import type { PlanItem, PlanRelations, ProjectPlan } from '../../api/wire/plan'
 import { type Command, type RouteProps, useKeys } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
 import { Button } from '../../ui/Button'
@@ -13,13 +13,15 @@ import { openMenu } from '../../ui/Menu'
 import { Pane } from '../../ui/Pane'
 import { Segmented } from '../../ui/Segmented'
 import { Select } from '../../ui/Select'
+import { Switch } from '../../ui/Switch'
 import { TextInput } from '../../ui/TextInput'
+import { useEpic } from '../work-kit/reads'
 import { usePlan, useQueues, write } from './data'
 import { ItemBar } from './ItemBar'
 import { isOpen, layout } from './layout'
 import { MapCanvas } from './MapCanvas'
 import { type MapAct, menuEntries } from './mapMenu'
-import { drawMap, onlyEpic, PlanModel, startClosed } from './mapModel'
+import { doneItem, drawMap, onlyEpic, PlanModel, startClosed } from './mapModel'
 import { runAct } from './mapRuns'
 import './plan.css'
 
@@ -80,14 +82,17 @@ function Relations({ of }: { of: PlanRelations }) {
 
 const clamp = (zoom: number) => Math.max(0.4, Math.min(1.5, zoom))
 
-function useZoom() {
+function useZoom(selectPath: () => void) {
   const [zoom, setZoom] = useState(1)
+  const path = useRef(selectPath)
+  path.current = selectPath
   const zoomBy = (by: number) => setZoom((z) => clamp(z + by))
   const commands = useMemo<Command[]>(
     () => [
       { id: 'plan.zoomIn', title: 'Zoom in the map (also +)', keys: '=', run: () => zoomBy(0.15) },
       { id: 'plan.zoomOut', title: 'Zoom out the map', keys: '-', run: () => zoomBy(-0.15) },
       { id: 'plan.zoomReset', title: 'Zoom the map to 100 %', keys: '0', run: () => setZoom(1) },
+      { id: 'plan.selectPath', title: 'Select the critical path', run: () => path.current() },
     ],
     [],
   )
@@ -100,22 +105,34 @@ function useZoom() {
   return { zoom, zoomBy, fitAll }
 }
 
-function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearchParams; changed(): void }) {
+// The epic of the map, with its done items. A project map has no epic.
+type Epic = { id: string; title: string; done: PlanItem[] }
+type MapProps = { plan: ProjectPlan; epic?: Epic; query: URLSearchParams; changed(): void }
+
+function MapPage({ plan, epic, query, changed }: MapProps) {
   const model = new PlanModel(plan)
-  const grouping = query.get('view') === 'one' ? 'one' : 'epics'
+  const grouping = !epic && query.get('view') === 'one' ? 'one' : 'epics'
   const find = query.get('find') ?? ''
   const only = query.get('only') === 'critical'
+  const showDone = query.get('done') !== '0'
+  const done = epic && (showDone ? epic.done : [])
   const full = layout(plan, grouping)
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => startClosed(model, full))
-  const drawing = drawMap(model, onlyEpic(model, full, query.get('epic') ?? ''), closed)
-  const selection = model.inOrder((query.get('select') ?? '').split(',').filter((k) => full.places.has(k)))
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() =>
+    epic ? new Set() : startClosed(model, full),
+  )
+  const shown = onlyEpic(model, full, epic?.id ?? query.get('epic') ?? '')
+  const drawing = drawMap(model, shown, closed, done)
+  const places = new Set([...full.places.keys(), ...drawing.done.map((n) => n.key)])
+  const selection = model.inOrder((query.get('select') ?? '').split(',').filter((k) => places.has(k)))
   const queues = useQueues(plan.project)
   const lane = queues.data.value?.projects[0]?.lane
   const queued = new Set([...(lane?.entries ?? []), ...(lane?.running ?? [])].map((e) => e.key))
   const [blocker, setBlocker] = useState('')
-  const { zoom, zoomBy, fitAll } = useZoom()
-
   const select = (keys: string[]) => setQuery({ select: keys.join(',') || undefined })
+  const { zoom, zoomBy, fitAll } = useZoom(() =>
+    select(drawing.nodes.filter((n) => n.critical).map((n) => n.key)),
+  )
+
   const reload = () => {
     changed()
     void queues.reload()
@@ -127,24 +144,35 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
   return (
     <>
       <div class="tools">
-        <Segmented
-          label="View"
-          options={[
-            { value: 'epics', label: 'Lanes by epic' },
-            { value: 'one', label: 'One graph' },
-          ]}
-          value={grouping}
-          onChange={(v) => setQuery({ view: v === 'one' ? v : undefined })}
-        />
-        <Select
-          aria-label="Epic"
-          value={query.get('epic') ?? ''}
-          onChange={(e) => setQuery({ epic: e.currentTarget.value || undefined })}
-          options={[
-            { value: '', label: 'All epics' },
-            ...plan.epics.map((e) => ({ value: e.id, label: e.name })),
-          ]}
-        />
+        {epic ? (
+          <Switch
+            label="Show done"
+            count={epic.done.length}
+            checked={showDone}
+            onChange={(on) => setQuery({ done: on ? undefined : '0' })}
+          />
+        ) : (
+          <>
+            <Segmented
+              label="View"
+              options={[
+                { value: 'epics', label: 'Lanes by epic' },
+                { value: 'one', label: 'One graph' },
+              ]}
+              value={grouping}
+              onChange={(v) => setQuery({ view: v === 'one' ? v : undefined })}
+            />
+            <Select
+              aria-label="Epic"
+              value={query.get('epic') ?? ''}
+              onChange={(e) => setQuery({ epic: e.currentTarget.value || undefined })}
+              options={[
+                { value: '', label: 'All epics' },
+                ...plan.epics.map((e) => ({ value: e.id, label: e.name })),
+              ]}
+            />
+          </>
+        )}
         <TextInput
           type="search"
           aria-label="Find on the map"
@@ -157,9 +185,6 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
           checked={only}
           onChange={(on) => setQuery({ only: on ? 'critical' : undefined })}
         />
-        <Button onClick={() => select(drawing.nodes.filter((n) => n.critical).map((n) => n.key))}>
-          Select the path
-        </Button>
         <span class="grow" />
         <Button small aria-label="Zoom out" onClick={() => zoomBy(-0.15)}>
           −
@@ -179,6 +204,7 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
           selection={selection}
           find={find}
           criticalOnly={only}
+          epic={epic?.title}
           zoom={zoom}
           zoomBy={zoomBy}
           pick={(key, extend) => {
@@ -205,7 +231,11 @@ function MapPage({ plan, query, changed }: { plan: ProjectPlan; query: URLSearch
             setClosed(next)
           }}
         />
-        <ItemBar {...facts} run={run} fallback={drawing.nodes.find((n) => n.critical)?.key} />
+        <ItemBar
+          {...facts}
+          run={run}
+          fallback={drawing.nodes.find((n) => n.critical)?.key ?? drawing.done[0]?.key}
+        />
       </Pane>
       {blocker && (
         <Blocker
@@ -227,6 +257,37 @@ export function PlanMap({ params, query }: RouteProps) {
   return (
     <Loaded of={plan} empty={(p) => (p.items.some(isOpen) ? undefined : 'The project has no open item.')}>
       {(p) => <MapPage key={project} plan={p} query={query} changed={() => void plan.reload()} />}
+    </Loaded>
+  )
+}
+
+export function EpicMap({ params, query }: RouteProps) {
+  const project = (params.project ?? '').toUpperCase()
+  const epic = useEpic(params)
+  const plan = usePlan(project)
+  return (
+    <Loaded of={epic} empty={(e) => (e.members.length ? undefined : 'The epic has no item.')}>
+      {(e) => (
+        <Loaded of={plan}>
+          {(p) => {
+            // The plan can leave out a done item, so the epic gives it.
+            const known = new Map(p.items.map((i) => [i.key, i]))
+            const done = e.members
+              .filter((m) => m.state === 'done')
+              .map((m) => known.get(m.key) ?? doneItem(m.key, m.title ?? '', e.id))
+            const added = done.filter((i) => !known.has(i.key))
+            return (
+              <MapPage
+                key={e.id}
+                plan={{ ...p, items: [...p.items, ...added] }}
+                epic={{ id: e.id, title: e.title, done }}
+                query={query}
+                changed={() => void Promise.all([plan.reload(), epic.reload()])}
+              />
+            )
+          }}
+        </Loaded>
+      )}
     </Loaded>
   )
 }

@@ -170,6 +170,9 @@
   width: 220px;
   max-width: 100%;
 }
+.tools .sel {
+  max-width: 260px;
+}
 .tools .sw {
   order: -1;
 }

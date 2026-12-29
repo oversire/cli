@@ -1,4 +1,5 @@
-// The drawing of the map: the nodes are buttons and the lines are SVG. One node is a Tab stop.
+// The drawing of the map: the nodes are buttons and the lines are SVG. One node is a Tab stop, and one of the
+// done items.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import {
@@ -11,6 +12,7 @@ import {
   PAD,
   type PlanModel,
 } from './mapModel'
+import { NodeTip, TIP_ID } from './NodeTip'
 
 export type CanvasProps = {
   model: PlanModel
@@ -19,6 +21,7 @@ export type CanvasProps = {
   find: string
   criticalOnly: boolean
   zoom: number
+  epic?: string | undefined // the title of the epic of the map
   pick(key: string, extend: boolean): void
   clear(): void
   open(key: string): void
@@ -36,7 +39,8 @@ function kept({ model, selection, find }: CanvasProps, hover: string): Set<strin
     return new Set(all.filter((k) => model.matches(k, find)))
   }
   const one = hover || (selection.length === 1 ? selection[0] : '')
-  return one && selection.length < 2 ? new Set(model.chain(one)) : undefined
+  // A done item has no links to show.
+  return one && selection.length < 2 && model.glyph(one) !== 'done' ? new Set(model.chain(one)) : undefined
 }
 
 // The selected node stays at its place on the screen when a live update moves it.
@@ -66,6 +70,7 @@ function Node({
   class: string
   stop: boolean
   on: boolean
+  told: boolean // the tooltip describes it
 }) {
   const glyph = <StatusGlyph state={GLYPHS[model.glyph(n.key)].state} />
   return (
@@ -77,6 +82,7 @@ function Node({
       tabIndex={p.stop ? 0 : -1}
       aria-label={model.spoken(n.key)}
       aria-pressed={p.on}
+      aria-describedby={p.told ? TIP_ID : undefined}
       style={{ left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px` }}
     >
       {n.critical ? (
@@ -106,7 +112,7 @@ function Lines({
   only: boolean
   keep?: Set<string> | undefined
 }) {
-  const { width, height, days } = drawing
+  const { width, height, days, today } = drawing
   const marker = (id: string, size: number, ref: number) => (
     <marker
       id={id}
@@ -128,7 +134,7 @@ function Lines({
         {marker('plan-link', 6, 4)}
       </defs>
       {Array.from({ length: Math.ceil(days / 2) }, (_, n) => (
-        <path key={n} class="plan-grid" d={`M${PAD + n * 2 * DAY - 12} 0V${height}`} />
+        <path key={n} class="plan-grid" d={`M${today + n * 2 * DAY - 12} 0V${height}`} />
       ))}
       {drawing.lines.map((l) => {
         const hide = only && l.kind !== 'critical'
@@ -146,6 +152,32 @@ function Lines({
   )
 }
 
+type Tip = { key: string; anchor: HTMLElement }
+
+// The tooltip shows after a delay. A scroll of the page or of the map hides it.
+function useTip() {
+  const [tip, setTip] = useState<Tip>()
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const hide = () => {
+    clearTimeout(timer.current)
+    setTip(undefined)
+  }
+  const show = (anchor: HTMLElement | null, wait: number) => {
+    hide()
+    const key = anchor?.dataset.key
+    if (anchor && key) timer.current = setTimeout(() => setTip({ key, anchor }), wait)
+  }
+  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => {
+    if (!tip) return
+    // The timer of a next node stays: the focus of a key scrolls the map to it.
+    const scroll = () => setTip(undefined)
+    addEventListener('scroll', scroll, true)
+    return () => removeEventListener('scroll', scroll, true)
+  }, [tip])
+  return { tip, show, hide }
+}
+
 const keyOf = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key
 
 export function MapCanvas(props: CanvasProps) {
@@ -154,12 +186,20 @@ export function MapCanvas(props: CanvasProps) {
   const [focused, setFocused] = useState('')
   const [hover, setHover] = useState('')
   const nodes = drawing.nodes.filter((n) => !criticalOnly || n.critical)
-  const has = (k: string | undefined) => !!k && nodes.some((n) => n.key === k)
-  const stop = [focused, selection[0], nodes.find((n) => n.critical)?.key].find(has) ?? nodes[0]?.key
+  const done = criticalOnly ? [] : drawing.done
+  const all = [...done, ...nodes]
+  // The Tab stop of a group of nodes: the focus, else the selection, else the critical path.
+  const stopOf = (group: MapNode[]) => {
+    const has = (k: string | undefined) => !!k && group.some((n) => n.key === k)
+    return [focused, selection[0], group.find((n) => n.critical)?.key].find(has) ?? group[0]?.key
+  }
+  const stops = [stopOf(nodes), stopOf(done)]
   const keep = kept(props, hover)
+  const { tip, show, hide } = useTip()
+  const told = tip && all.some((n) => n.key === tip.key) ? tip : undefined
   useKeptPlace(
     box,
-    nodes.find((n) => n.key === selection[0]),
+    all.find((n) => n.key === selection[0]),
     zoom,
   )
 
@@ -179,7 +219,7 @@ export function MapCanvas(props: CanvasProps) {
 
   // An arrow moves the focus along a link or in the day column. With one item selected, the selection goes too.
   const arrow = (key: string, dir: 'left' | 'right' | 'up' | 'down') => {
-    const to = model.next(nodes, key, dir)
+    const to = model.next(all, key, dir)
     if (!to) return
     if (selection.length < 2) props.pick(to, false)
     box.current?.querySelector<HTMLElement>(`[data-key="${to}"]`)?.focus()
@@ -200,7 +240,8 @@ export function MapCanvas(props: CanvasProps) {
     if (e.ctrlKey || e.metaKey || e.altKey) return
     const key = keyOf(e)
     if (e.key === '+') props.zoomBy(0.15)
-    else if (e.key === 'Escape') props.clear()
+    // Esc closes the tooltip first.
+    else if (e.key === 'Escape') told ? hide() : props.clear()
     else if (key && nodeKey(e, key)) e.preventDefault()
   }
 
@@ -221,88 +262,129 @@ export function MapCanvas(props: CanvasProps) {
     addEventListener('pointerup', up)
   }
 
+  const node = (n: MapNode) => {
+    const on = selection.includes(n.key)
+    const look = [
+      'plan-nd',
+      n.critical && 'cr',
+      n.outside && 'ext',
+      n.lane === 'done' && 'done',
+      model.items.get(n.key)?.noSpec && 'nospec',
+      on && 'on',
+      keep && !keep.has(n.key) && 'dim',
+      criticalOnly && !n.critical && 'hide',
+    ]
+    return (
+      <Node
+        key={n.key}
+        n={n}
+        model={model}
+        class={look.filter(Boolean).join(' ')}
+        stop={stops.includes(n.key)}
+        on={on}
+        told={n.key === told?.key}
+      />
+    )
+  }
+  const nodeAt = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
+  // The x of the block of the done items ends at the lanes of the open ones.
+  const lanesAt = drawing.today - PAD
+
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a group of the nodes, not form fields
-    <div
-      ref={box}
-      class="plan-map"
-      role="group"
-      aria-label="Map of the open items. The arrow keys follow the links. Shift and click selects more items."
-      onKeyDown={onKeyDown}
-      // Firefox clicks a button on the release of Space.
-      onKeyUp={(e) => e.key === ' ' && keyOf(e) && e.preventDefault()}
-      onPointerDown={drag}
-      onPointerOver={(e) => setHover(keyOf(e) ?? '')}
-      onPointerLeave={() => setHover('')}
-      onFocusCapture={(e) => setFocused((f) => keyOf(e) ?? f)}
-      onClick={(e) => {
-        const key = keyOf(e)
-        if (key) props.pick(key, e.shiftKey || e.metaKey || e.ctrlKey)
-      }}
-      onContextMenu={(e) => {
-        const key = keyOf(e)
-        if (!key) return
-        e.preventDefault()
-        props.menu(key, e.clientX, e.clientY)
-      }}
-    >
-      <div style={{ zoom, width: `${drawing.width}px` }}>
-        <div class="plan-axis s m" aria-hidden="true">
-          {Array.from({ length: Math.ceil(drawing.days / 2) }, (_, n) => (
-            <span key={n} style={{ left: `${PAD + n * 2 * DAY}px` }}>
-              {n ? dateLabel(addDays(model.plan.start, n * 2)) : 'Today'}
-            </span>
-          ))}
-        </div>
-        <div class="plan-canvas" style={{ height: `${drawing.height}px` }}>
-          <Lines drawing={drawing} only={criticalOnly} keep={keep} />
-          {drawing.lanes.map((lane) => (
-            <div key={lane.id} class="plan-lane" style={{ top: `${lane.y}px` }}>
-              <div class="f">
-                <button
-                  type="button"
-                  class="plan-lane-name"
-                  aria-expanded={lane.open}
-                  onClick={() => props.toggleLane(lane.id)}
-                >
-                  <span aria-hidden="true">{lane.open ? '▾' : '▸'}</span>
-                  {lane.name}
-                </button>
-                <span class="s m">{[lane.count, lane.note].filter(Boolean).join(', ')}</span>
+    <>
+      {/* biome-ignore lint/a11y/useSemanticElements: a group of the nodes, not form fields */}
+      <div
+        ref={box}
+        class="plan-map"
+        role="group"
+        aria-label="Map of the items. The arrow keys follow the links. Shift and click selects more items."
+        onKeyDown={onKeyDown}
+        // Firefox clicks a button on the release of Space.
+        onKeyUp={(e) => e.key === ' ' && keyOf(e) && e.preventDefault()}
+        onPointerDown={(e) => {
+          hide()
+          drag(e)
+        }}
+        onPointerOver={(e) => {
+          const key = keyOf(e) ?? ''
+          setHover(key)
+          if (key !== hover && e.pointerType !== 'touch') show(nodeAt(e), 300)
+        }}
+        onPointerLeave={() => {
+          setHover('')
+          hide()
+        }}
+        onFocusCapture={(e) => {
+          setFocused((f) => keyOf(e) ?? f)
+          // The wait lets the scroll of the focus end first.
+          if ((e.target as Element).matches(':focus-visible')) show(nodeAt(e), 80)
+        }}
+        onBlurCapture={hide}
+        onClick={(e) => {
+          const key = keyOf(e)
+          if (key) props.pick(key, e.shiftKey || e.metaKey || e.ctrlKey)
+        }}
+        onDblClick={(e) => {
+          const key = keyOf(e)
+          if (key) props.open(key)
+        }}
+        onContextMenu={(e) => {
+          const key = keyOf(e)
+          if (!key) return
+          e.preventDefault()
+          hide()
+          props.menu(key, e.clientX, e.clientY)
+        }}
+      >
+        <div style={{ zoom, width: `${drawing.width}px` }}>
+          <div class="plan-axis s m" aria-hidden="true">
+            {drawing.done.length > 0 && <span style={{ left: `${PAD}px` }}>Done</span>}
+            {Array.from({ length: Math.ceil(drawing.days / 2) }, (_, n) => (
+              <span
+                key={n}
+                class={n ? undefined : 'today'}
+                style={{ left: `${drawing.today + n * 2 * DAY}px` }}
+              >
+                {n ? dateLabel(addDays(model.plan.start, n * 2)) : 'Today'}
+              </span>
+            ))}
+          </div>
+          <div class="plan-canvas" style={{ height: `${drawing.height}px` }}>
+            {drawing.done.length > 0 && <div class="plan-done" style={{ width: `${lanesAt - 6}px` }} />}
+            <Lines drawing={drawing} only={criticalOnly} keep={keep} />
+            {drawing.done.map(node)}
+            {drawing.lanes.map((lane) => (
+              <div
+                key={lane.id}
+                class="plan-lane"
+                style={{ top: `${lane.y}px`, left: drawing.done.length ? `${lanesAt}px` : 0 }}
+              >
+                <div class="f">
+                  <button
+                    type="button"
+                    class="plan-lane-name"
+                    aria-expanded={lane.open}
+                    onClick={() => props.toggleLane(lane.id)}
+                  >
+                    <span aria-hidden="true">{lane.open ? '▾' : '▸'}</span>
+                    {lane.name}
+                  </button>
+                  <span class="s m">{[lane.count, lane.note].filter(Boolean).join(', ')}</span>
+                </div>
               </div>
-            </div>
-          ))}
-          {drawing.ticks.map((t) => (
-            <i
-              key={t.key}
-              class={t.runs ? 'plan-tick run' : 'plan-tick'}
-              style={{ left: `${t.x}px`, top: `${t.y}px` }}
-            />
-          ))}
-          {drawing.nodes.map((n) => {
-            const on = selection.includes(n.key)
-            const look = [
-              'plan-nd',
-              n.critical && 'cr',
-              n.outside && 'ext',
-              model.items.get(n.key)?.noSpec && 'nospec',
-              on && 'on',
-              keep && !keep.has(n.key) && 'dim',
-              criticalOnly && !n.critical && 'hide',
-            ]
-            return (
-              <Node
-                key={n.key}
-                n={n}
-                model={model}
-                class={look.filter(Boolean).join(' ')}
-                stop={n.key === stop}
-                on={on}
+            ))}
+            {drawing.ticks.map((t) => (
+              <i
+                key={t.key}
+                class={t.runs ? 'plan-tick run' : 'plan-tick'}
+                style={{ left: `${t.x}px`, top: `${t.y}px` }}
               />
-            )
-          })}
+            ))}
+            {drawing.nodes.map(node)}
+          </div>
         </div>
       </div>
-    </div>
+      {told && <NodeTip model={model} node={told.key} anchor={told.anchor} epic={props.epic} />}
+    </>
   )
 }

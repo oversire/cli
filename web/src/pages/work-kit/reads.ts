@@ -43,6 +43,12 @@ export const people = (project: string) => read<Person[]>('project.people', { pr
 export const epicList = (args: object, signal?: AbortSignal) => read<EpicRow[]>('epic.list', args, signal)
 export const epicView = (epic: string, project: string, signal?: AbortSignal) =>
   read<EpicView>('epic.show', { epic, project }, signal)
+// The epic of the page "epic/:project/:id". The map of the epic reads it too.
+export const useEpic = ({ project = '', id = '' }: Record<string, string>) =>
+  useResource(`epic-show:${project}/${id}`, (signal) => epicView(id, project, signal), [
+    'state/feed',
+    'state/store',
+  ])
 export const queue = (signal?: AbortSignal) => read<Queue>('queue.list', {}, signal)
 
 const at = <T>(path: `/v1/${string}`, signal?: AbortSignal) => get<T>(path, signal ? { signal } : {})

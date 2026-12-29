@@ -10,9 +10,9 @@ import { LinkButton } from '../../ui/LinkButton'
 import { PageHead } from '../../ui/PageHead'
 import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
+import { useEpic } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 import { FieldMark, UnsentBoxes } from '../work-kit/UnsentBoxes'
-import { useEpic } from './data'
 import { endText } from './model'
 
 async function run(id: string, args: object, changed: () => void): Promise<void> {

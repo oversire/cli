@@ -1,22 +1,6 @@
 .plan-wrap {
   flex-wrap: wrap;
 }
-/* The map takes the rest of the page. The bar of the selection is below it. */
-.pg.fix > .pane.map {
-  gap: 12px;
-  overflow: hidden;
-  padding-bottom: 16px;
-}
-/* The sheet scrolls, so the map has a height of its own. */
-@media (max-width: 760px), (max-height: 520px) {
-  .pg.fix > .pane.map {
-    overflow: visible;
-  }
-  .pg.fix > .pane.map > .plan-map {
-    flex: none;
-    height: max(360px, calc(100dvh - 200px));
-  }
-}
 .plan-form {
   display: flex;
   flex-direction: column;
@@ -26,12 +10,31 @@
 /* The map */
 .plan-map {
   position: relative;
-  flex: 1;
   min-height: 120px;
   overflow: auto;
   border-radius: 10px;
   box-shadow: 0 0 0 1px var(--line);
   cursor: grab;
+}
+
+/* The map takes the rest of the page. The bar of the selection is below it. */
+.pg.fix > .pane.map {
+  gap: 12px;
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+.pg.fix > .pane.map > .plan-map {
+  flex: 1;
+}
+/* The sheet scrolls, so the map has a height of its own. */
+@media (max-width: 760px), (max-height: 520px) {
+  .pg.fix > .pane.map {
+    overflow: visible;
+  }
+  .pg.fix > .pane.map > .plan-map {
+    flex: none;
+    height: max(360px, calc(100dvh - 300px));
+  }
 }
 .plan-axis {
   position: sticky;
@@ -45,7 +48,7 @@
   top: 4px;
   white-space: nowrap;
 }
-.plan-axis span:first-child {
+.plan-axis .today {
   color: var(--ink);
   font-weight: 600;
 }
@@ -390,4 +393,66 @@
   .plan-tl-sub {
     display: none;
   }
+}
+
+/* The done items of an epic are before today. */
+.plan-nd.done {
+  background: var(--soft);
+  border-color: var(--line);
+}
+.plan-nd:hover,
+.plan-nd[aria-describedby] {
+  border-color: var(--ink);
+}
+.plan-done {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  border-right: 1px solid var(--edge);
+}
+
+.node-tip {
+  position: fixed;
+  z-index: 40;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 12px 14px;
+  pointer-events: none;
+}
+.node-tip .t {
+  margin: 6px 0 4px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.node-tip .x {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  color: var(--mute);
+  font-size: 12px;
+}
+.node-tip dl {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.node-tip dl > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+}
+.node-tip dt {
+  color: var(--mute);
+}
+.node-tip .h {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--mute);
 }

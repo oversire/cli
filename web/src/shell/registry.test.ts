@@ -63,5 +63,5 @@ it('orders the tabs of a project and of an epic', () => {
     'queue',
     'settings',
   ])
-  expect(ids('epic')).toEqual(['overview', 'steps', 'items', 'changes', 'usage', 'time', 'timeline'])
+  expect(ids('epic')).toEqual(['overview', 'steps', 'items', 'map', 'changes', 'usage', 'time', 'timeline'])
 })
