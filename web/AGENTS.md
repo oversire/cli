@@ -142,8 +142,10 @@ type Badge = { count: number; state?: StatusKind; label: string }        // labe
 type Slot = 'work' | 'item' | 'epic' | 'project'
 type SlotTab = { slot: Slot; id: string; label: string; order: number; view: FunctionComponent<RouteProps> }
 type Command = { id: string; title: string; icon?: IconName; keys?: string; run(): void }
-type PaletteSource = { group: string; items(signal: AbortSignal): Promise<PaletteItem[]> }
-type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string }
+type PaletteSource = { group: string } & ({ items(signal: AbortSignal): Promise<PaletteItem[]> }   // read one time, filtered here
+             | { find(query: string, signal: AbortSignal): Promise<PaletteItem[]> })      // 120 ms after the last key; its order stays
+type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string; state?: string /* shows in the row */
+             ; words?: string /* more searched text */ }
 export function slotTabs(slot: Slot): SlotTab[]     // the owner of a slot draws these tabs
 export function useKeys(commands: Command[]): void  // keys that work while a view is mounted; the palette shows these commands first, in the group "This page"
 ```

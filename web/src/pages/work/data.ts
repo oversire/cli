@@ -1,7 +1,8 @@
 // The reads of the Work page. Each tab and the head share them.
-import { get } from '../../api/client'
+import { ApiError, get } from '../../api/client'
 import { useResource } from '../../api/resource'
 import type { ItemRow } from '../../api/wire/work'
+import type { PaletteItem } from '../../shell/registry'
 import { itemList, needs, queue, read } from '../work-kit/reads'
 import type { Session } from './model'
 
@@ -61,3 +62,26 @@ export const usePlans = () =>
     },
     ['state/reviews'],
   )
+
+type Hit = { key: string; title: string; status?: string; project?: string; intake?: string }
+
+// The tickets and the intake items of the palette. The daemon reads only its own data.
+export async function findTickets(query: string, signal: AbortSignal): Promise<PaletteItem[]> {
+  const found = await read<{ items: Hit[]; slow?: { group: string }[] }>(
+    'search.all',
+    { query, loaded: true, limit: 25 },
+    signal,
+  )
+  if (found.slow?.some((s) => s.group === 'items')) throw new ApiError(0, 'The search of the items failed.')
+  return found.items.map((i) => {
+    const path = i.intake ? ['intake', i.project ?? '', i.intake] : ['item', i.key]
+    return {
+      id: i.intake ?? i.key,
+      title: i.title,
+      icon: i.intake ? 'intake' : 'work',
+      to: path.map(encodeURIComponent).join('/'),
+      ...(i.key && { key: i.key }),
+      ...(i.status && { state: i.status }),
+    }
+  })
+}

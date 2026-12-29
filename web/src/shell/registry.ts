@@ -39,8 +39,20 @@ export type SlotTab = {
   view: FunctionComponent<RouteProps>
 }
 export type Command = { id: string; title: string; icon?: IconName; keys?: string; run(): void }
-export type PaletteItem = { id: string; title: string; key?: string; icon?: IconName; to: string }
-export type PaletteSource = { group: string; items(signal: AbortSignal): Promise<PaletteItem[]> }
+export type PaletteItem = {
+  id: string
+  title: string
+  key?: string
+  icon?: IconName
+  to: string
+  state?: string // a word that shows in the row
+  words?: string // more text that the search reads
+}
+// `items` gives the whole list one time, and the palette filters it. `find` searches for the typed words.
+export type PaletteSource = { group: string } & (
+  | { items(signal: AbortSignal): Promise<PaletteItem[]> }
+  | { find(query: string, signal: AbortSignal): Promise<PaletteItem[]> }
+)
 export type PageArea = {
   routes?: Route[]
   tabs?: SlotTab[]

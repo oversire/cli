@@ -6,7 +6,7 @@ import type { AppCallResult } from '../../api/wire/app-call'
 import type { CIRunsPage, CIRunView, PullRow } from '../../api/wire/ci'
 import type { Badge } from '../../shell/registry'
 import { plural } from '../runs/model'
-import { isOpen } from './model'
+import { isOpen, type PullState } from './model'
 
 const LIVE = ['state/feed', 'state/store'] as const
 
@@ -19,8 +19,9 @@ function dataOf<T>(answer: AppCallResult): T {
   return answer.data as T
 }
 
-export async function readPulls(signal: AbortSignal): Promise<PullRow[]> {
-  return dataOf<{ prs: PullRow[] }>(await read('pr.list', { limit: 200 }, signal)).prs
+export async function readPulls(signal: AbortSignal, state?: PullState): Promise<PullRow[]> {
+  return dataOf<{ prs: PullRow[] }>(await read('pr.list', { limit: 200, ...(state && { state }) }, signal))
+    .prs
 }
 
 export const pulls = () => resource('pulls:list', readPulls, LIVE)

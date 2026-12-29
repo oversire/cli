@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatKeys, KeyReader, matchKeys, rank } from './keys'
+import { formatKeys, hasWords, KeyReader, matchKeys, rank } from './keys'
 
 function press(
   key: string,
@@ -73,4 +73,21 @@ it('ranks a prefix, then a word start, then a substring', () => {
     'the review',
     'pre',
   ])
+})
+
+it.each([
+  ['1522 trebi', ['TREBI-1522']],
+  ['map epic', ['Epic map', 'The map of the épic']],
+  ['epic map', ['Epic map', 'The map of the épic']],
+  ['cafe', ['Café']],
+  ['zzzz', []],
+])('ranks "%s" with words in any order and no accents', (query, want) => {
+  const list = ['TREBI-1522', 'TREBI-152', 'Epic map', 'The map of the épic', 'Café']
+  expect(rank(query, list, (s) => s)).toEqual(want)
+})
+
+it('has the words in any of the texts', () => {
+  expect(hasWords('map trebi', 'The map', undefined, 'TREBI-1')).toBe(true)
+  expect(hasWords('map sling', 'The map', 'TREBI-1')).toBe(false)
+  expect(hasWords('  ', 'x')).toBe(true)
 })

@@ -1,5 +1,6 @@
 import type { PageArea } from '../../shell/registry'
 import { navigate } from '../../shell/router'
+import { findTickets } from './data'
 import { EpicsTab } from './Epics'
 import { ItemsTab } from './Items'
 import { Work } from './Work'
@@ -16,4 +17,5 @@ export const area: PageArea = {
   ],
   nav: [{ id: 'work', to: 'work', label: 'Work', icon: 'work', section: 'main', order: 20 }],
   commands: [{ id: 'work.go', title: 'Go to Work', icon: 'work', keys: 'g w', run: () => navigate('work') }],
+  sources: [{ group: 'Tickets', find: findTickets }],
 }

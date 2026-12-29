@@ -3,6 +3,7 @@ import type { FunctionComponent } from 'preact'
 import { type PageArea, type RouteProps, slotTabs } from '../../shell/registry'
 import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
+import { epicList } from '../work-kit/reads'
 import { Changes } from './changes'
 import { Head } from './head'
 import { Items, Steps } from './members'
@@ -49,5 +50,19 @@ export const area: PageArea = {
     tab('usage', 'Usage', 50, Usage),
     tab('time', 'Time', 60, Time),
     tab('timeline', 'Timeline', 70, Timeline),
+  ],
+  sources: [
+    {
+      group: 'Epics',
+      items: async (signal) =>
+        (await epicList({}, signal)).map((e) => ({
+          id: `${e.project}:${e.id}`,
+          title: `${e.title} · ${e.project}`,
+          key: e.shortId,
+          icon: 'work' as const,
+          state: e.state,
+          to: `epic/${encodeURIComponent(e.project)}/${encodeURIComponent(e.id)}`,
+        })),
+    },
   ],
 }

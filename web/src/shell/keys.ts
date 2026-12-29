@@ -56,13 +56,30 @@ export function formatKeys(keys: string, mac: boolean): string {
   return parts.join(mac ? '' : '+')
 }
 
-// Ranks by text: a prefix match first, then a word-start match, then a substring match. Order stays stable.
+// A text with no case and no accents.
+export function fold(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/\p{Mn}/gu, '')
+    .toLowerCase()
+}
+
+// Tells that the texts have each word of the query, in any order.
+export function hasWords(query: string, ...texts: (string | undefined)[]): boolean {
+  const all = fold(texts.filter(Boolean).join(' '))
+  return fold(query)
+    .split(/\s+/)
+    .every((word) => all.includes(word))
+}
+
+// Ranks by text: a prefix match first, then a word-start match, then a substring match, then each word in any
+// order. Order stays stable.
 export function rank<T>(query: string, list: T[], text: (t: T) => string): T[] {
-  const q = query.trim().toLowerCase()
+  const q = fold(query.trim())
   if (!q) return list
   const scored: { item: T; score: number }[] = []
   for (const item of list) {
-    const t = text(item).toLowerCase()
+    const t = fold(text(item))
     const score = scoreOf(t, q)
     if (score >= 0) scored.push({ item, score })
   }
@@ -74,7 +91,8 @@ function scoreOf(text: string, q: string): number {
   const base = text.slice(text.lastIndexOf('/') + 1)
   if (base.startsWith(q)) return 1
   if (new RegExp(`[\\s/_.-]${escapeRe(q)}`).test(text)) return 2
-  return text.includes(q) ? 3 : -1
+  if (text.includes(q)) return 3
+  return hasWords(q, text) ? 4 : -1
 }
 
 function escapeRe(s: string): string {
