@@ -10,9 +10,9 @@ import { ProjectMark } from '../../ui/ProjectMark'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
 import { Status } from '../../ui/Status'
-import { useQueues } from './data'
+import { nextRows, useQueues } from '../work-kit/queue'
 import { Change, PauseMenu, StartButton, send, Why } from './ProjectQueue'
-import { autopilotWords, nextRows, slotText, timeText } from './queue'
+import { autopilotWords, slotText, timeText } from './queue'
 import './plan.css'
 
 const UP_NEXT = 3

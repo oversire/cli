@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { EpicRow } from '../../api/wire/work'
-import { shownEpics } from './epics'
+import { openAfterClose, shownEpics } from './epics'
 
 const epic = (id: string, o: Partial<EpicRow> = {}): EpicRow => ({
   id,
@@ -33,4 +33,13 @@ it.each([
 ])('lists %s, late first', (_, filter, want) => {
   const got = shownEpics(epics, { project: '', mine: false, done: false, ...filter })
   expect(got.map((e) => e.id)).toEqual(want)
+})
+
+it.each([
+  ['done with open items', { state: 'done' }, true],
+  ['done with all items done', { state: 'done', done: 1 }, false],
+  ['canceled', { state: 'canceled' }, false],
+  ['active', {}, false],
+])('opens again an epic that is %s: %o', (_, facts, want) => {
+  expect(openAfterClose(epic('e', facts))).toBe(want)
 })

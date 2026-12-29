@@ -36,7 +36,7 @@ function ProjectPage(props: RouteProps) {
   }, [moved, base])
   return (
     <div class="pg fix">
-      <Head projectKey={project} summary={shown?.id === 'summary'} />
+      <Head projectKey={project} />
       {!untracked && (
         <>
           <NavTabs

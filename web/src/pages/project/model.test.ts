@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemRow, ProjectRow } from '../../api/wire/work'
-import { byFavorite, columns, groups, listRows, neighbor, onlyProject, openTab, words } from './model'
+import {
+  byFavorite,
+  columns,
+  groups,
+  headLine,
+  listRows,
+  neighbor,
+  onlyProject,
+  openTab,
+  words,
+} from './model'
 
 const item = (key: string, more: Partial<ItemRow> = {}): ItemRow => ({
   key,
@@ -25,6 +35,15 @@ const states = [
   { id: 'done', name: 'Done' },
 ]
 const facts = { me: 'Me', sessions: new Set(['A-1']), failing: new Set(['A-2']) }
+
+it.each([
+  [286, { end: '2027-01-13', critical: ['a', 'b'] }, '286 open items · Ends 13 Jan · 2 on the critical path'],
+  [1, undefined, '1 open item'],
+  [0, { end: '2027-01-13', critical: [] }, '0 open items'],
+  [undefined, { end: '2027-01-13' }, ''],
+])('gives the line of the head for %s open items', (open, plan, line) => {
+  expect(headLine(open, plan)).toBe(line)
+})
 
 describe('listRows', () => {
   it.each([

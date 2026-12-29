@@ -2,58 +2,10 @@
 import type { AutopilotStatus } from '../../api/wire/app-call'
 import type { QueuePlanLine, QueueProject } from '../../api/wire/plan'
 import type { StatusKind } from '../../ui/StatusGlyph'
+import type { NextRow } from '../work-kit/queue'
 import { count } from './mapModel'
 
 export type Call = [id: string, args: Record<string, unknown>]
-
-export type NextRow = { key: string; title: string; entry: boolean; pinned: boolean; why: string }
-export type WaitRow = { key: string; title: string; text: string; entry: boolean }
-
-const reason = (why: string, slack: number | undefined, unblocks: number): string => {
-  const parts = [
-    why === 'pinned' && 'Pinned',
-    why === 'critical' && 'Sets the end',
-    why === 'slack' && slack !== undefined && `${count(slack, 'day')} of slack`,
-    why === 'not planned' && 'Not planned',
-    unblocks > 0 && `unblocks ${unblocks}`,
-  ]
-  return parts.filter(Boolean).join(', ')
-}
-
-const busy = (p: QueueProject) => new Set(p.lane.running.map((r) => r.key))
-
-// The entries of the lane that have no hold, then the ready items of the map order that are not in the lane.
-export function nextRows(p: QueueProject): NextRow[] {
-  const running = busy(p)
-  const order = new Map(p.order.map((o) => [o.key, o]))
-  const entries = p.lane.entries
-    .filter((e) => !e.held && !running.has(e.key))
-    .map((e): NextRow => {
-      const o = order.get(e.key)
-      const why = e.pinned ? 'Pinned' : o ? reason(o.why, o.slack, o.unblocks) : e.why
-      return { key: e.key, title: e.title, entry: true, pinned: e.pinned, why }
-    })
-  const known = new Set([...p.lane.entries.map((e) => e.key), ...running])
-  const rest = p.order
-    .filter((o) => !o.hold && !known.has(o.key))
-    .map((o): NextRow => {
-      const pinned = p.lane.pins.includes(o.key)
-      return { key: o.key, title: o.title, entry: false, pinned, why: reason(o.why, o.slack, o.unblocks) }
-    })
-  return [...entries, ...rest]
-}
-
-export function waitRows(p: QueueProject): WaitRow[] {
-  const running = busy(p)
-  const entries = p.lane.entries
-    .filter((e) => e.held && !running.has(e.key))
-    .map((e) => ({ key: e.key, title: e.title, text: e.waits || 'Held', entry: true }))
-  const known = new Set([...p.lane.entries.map((e) => e.key), ...running])
-  const rest = p.order.flatMap((o) =>
-    o.hold && !known.has(o.key) ? [{ key: o.key, title: o.title, text: o.hold, entry: false }] : [],
-  )
-  return [...entries, ...rest]
-}
 
 // Only the pins move: an item with no pin follows the map order.
 export function canMove(rows: NextRow[], at: number, by: -1 | 1): boolean {

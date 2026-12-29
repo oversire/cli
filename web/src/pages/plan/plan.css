@@ -338,6 +338,12 @@
   gap: 24px;
   min-width: 0;
 }
+/* The reason "Sets the end date, unblocks 7" needs more than the usual width. */
+@media (min-width: 761px) {
+  .plan-queue .rows.c-next {
+    --cols: 20px auto minmax(0, 1fr) 168px minmax(118px, auto);
+  }
+}
 .plan-state {
   flex-basis: 260px;
 }

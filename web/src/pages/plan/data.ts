@@ -3,7 +3,7 @@ import { useEffect } from 'preact/hooks'
 import { ApiError, errorText, get, send } from '../../api/client'
 import { useResource } from '../../api/resource'
 import type { AppCallResult } from '../../api/wire/app-call'
-import type { ProjectPlan, QueueView } from '../../api/wire/plan'
+import type { ProjectPlan } from '../../api/wire/plan'
 import { toast } from '../../ui/toast'
 
 export async function read<T>(id: string, args: object, signal?: AbortSignal): Promise<T> {
@@ -58,13 +58,6 @@ export function usePlan(project: string) {
   }, [loading, plan])
   return plan
 }
-
-export const useQueues = (project?: string) =>
-  useResource(
-    `plan.queue:${project ?? ''}`,
-    (signal) => read<QueueView>('queue.view', project ? { project } : {}, signal),
-    ['state/store', 'state/feed', 'state/sessions', 'state/runs'],
-  )
 
 // The runbook that a project plans with or ships with. A daemon with no settings book gives the default.
 export async function runbookOf(

@@ -13,7 +13,7 @@ import { read } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 import { Autopilot } from './autopilot'
 import { usePlan, useProjects } from './data'
-import { day } from './model'
+import { headLine } from './model'
 
 function Actions({ project }: { project: ProjectRow }) {
   const [making, setMaking] = useState<'item' | 'epic'>()
@@ -91,23 +91,19 @@ function Untracked({ projectKey }: { projectKey: string }) {
   )
 }
 
-// The summary answers "when does the work end?" in its title.
-export function Head({ projectKey, summary }: { projectKey: string; summary: boolean }) {
+// The head is the same on each tab, so nothing moves when the tab changes.
+export function Head({ projectKey }: { projectKey: string }) {
   const projects = useProjects()
   const plan = usePlan(projectKey)
   const all = projects.data.value?.projects
   const project = all?.find((p) => p.identifier === projectKey)
   if (all && !project) return <Untracked projectKey={projectKey} />
-  const name = project?.name ?? projectKey
-  const end = summary ? plan.data.value?.end : undefined
-  const open = project && `${project.open} open ${project.open === 1 ? 'item' : 'items'}.`
-  const critical = plan.data.value?.critical?.length
+  const line = headLine(project?.open, plan.data.value)
   return (
     <PageHead
-      title={end ? `Ends on ${day(end)}` : name}
-      name={name}
-      {...(end && { crumb: [{ to: `project/${projectKey}`, label: name }] })}
-      answer={end && critical ? `${open ?? ''} ${critical} on the critical path set this date.` : open}
+      title={project?.name ?? projectKey}
+      // The line has its place before the data comes.
+      answer={<span class="project-line cut">{line || '\u00a0'}</span>}
       actions={project && <Actions project={project} />}
     />
   )

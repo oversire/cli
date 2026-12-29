@@ -6,6 +6,9 @@ type EpicFilter = { project: string; mine: boolean; done: boolean }
 
 export const closed = (e: EpicRow) => e.state === 'done' || e.state === 'canceled'
 
+// A done epic with an item that is not done. The user can open it again.
+export const openAfterClose = (e: EpicRow): boolean => e.state === 'done' && e.done < e.total
+
 // Late epics come first, then the nearest end. An epic with no end comes last.
 export function shownEpics(epics: EpicRow[], f: EpicFilter): EpicRow[] {
   return epics

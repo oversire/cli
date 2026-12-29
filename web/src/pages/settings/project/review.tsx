@@ -112,7 +112,7 @@ export function Epics({ project, local }: SectionProps) {
     <div class="fm">
       <SwitchRow
         label="Close an epic when all items are done"
-        help="OverSire sets the epic to Done when its last item is done. An epic with no items stays open."
+        help="OverSire sets the epic to Done when its last item is done. It opens the epic again when an item opens or an open item is added. An epic with no items stays open."
         checked={local.closeDoneEpics !== false}
         onChange={(on) => void run('epic.autoClose', { project, on })}
       />
