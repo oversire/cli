@@ -85,8 +85,8 @@ export class PaletteSearch {
     this.drop()
   }
 
-  // The exact key, then `head` (commands and pages), then what has exactly this name, what `find` gave, and
-  // the rows of the lists.
+  // The exact key, `head` (commands and pages), what has exactly this name, the tickets and then the lists that
+  // show the words, and last what matches in the text of a ticket or nearly.
   view(head: PaletteRow[][]): PaletteView {
     const query = this.query
     const rows = head.flatMap((group) => rank(query, group, text))
@@ -116,7 +116,9 @@ export class PaletteSearch {
     const named = ranked.filter((r) => fold(r.title.split(' · ')[0] ?? '') === name)
     const key = keyOf(query)
     const exact = [...found, ...ranked].find((r) => r.key?.toUpperCase() === key)
-    const all = [...(exact ? [exact] : []), ...rows, ...named, ...found, ...ranked]
+    const shown = found.filter((r) => hasWords(query, r.title, r.key))
+    const listedWords = ranked.filter((r) => hasWords(query, text(r)))
+    const all = [...(exact ? [exact] : []), ...rows, ...named, ...shown, ...listedWords, ...found, ...ranked]
     // Only an exact key goes before a command or a page, and each key has a digit.
     const moving = busy && (!rows[0] || all[0] !== rows[0] || /\d/.test(query))
     return { rows: [...new Map(all.map((r) => [r.id, r])).values()].slice(0, MAX), busy, moving, failed }

@@ -71,8 +71,8 @@ describe('PaletteSearch', () => {
   it('keeps the rows that still match while it looks again, and keeps the order of find', async () => {
     const { ask, view } = setup()
     const first = await ask('door')
-    await first.answer([item('Body match only'), item('A door')])
-    expect(view().rows).toEqual(['Body match only', 'A door'])
+    await first.answer([item('A door'), item('Body match only')])
+    expect(view().rows).toEqual(['A door', 'Body match only'])
     await ask('a door')
     expect(view()).toEqual({ rows: ['A door'], busy: true, moving: true, failed: [] })
   })
@@ -95,11 +95,12 @@ describe('PaletteSearch', () => {
 
   it('puts the tickets before the lists, but what has exactly the name before the tickets', async () => {
     const { ask, view } = setup([item('Rename · oversire/cli#1'), item('Rename the app · oversire/cli#2')])
-    await (await ask('rename')).answer([item('A ticket to rename')])
+    await (await ask('rename')).answer([item('A ticket to rename'), item('In the body')])
     expect(view().rows).toEqual([
       'Rename · oversire/cli#1',
       'A ticket to rename',
       'Rename the app · oversire/cli#2',
+      'In the body',
     ])
   })
 
