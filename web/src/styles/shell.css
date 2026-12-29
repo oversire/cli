@@ -231,11 +231,19 @@
 .palette .mi {
   height: 36px;
 }
-.palette .mi.sel {
+.palette .mi[aria-selected="true"] {
   background: var(--sel);
+}
+.palette .state,
+.palette .where {
+  white-space: nowrap;
 }
 .palette .where {
   margin-left: auto;
+}
+.palette .failed {
+  padding: 6px 9px;
+  color: var(--mute);
 }
 .palette .mi kbd {
   margin-left: 0;
@@ -327,7 +335,19 @@
   .crumb a {
     min-height: 44px;
   }
+  /* The title has a line of its own. */
   .palette .mi {
-    height: 44px;
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 2px;
+    height: auto;
+    min-height: 48px;
+    padding-block: 5px;
+  }
+  .palette .mi .cut {
+    flex: 1 0 calc(100% - 24px);
+  }
+  .palette .mi .cut + * {
+    margin-left: 24px;
   }
 }

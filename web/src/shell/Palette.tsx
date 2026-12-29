@@ -116,7 +116,7 @@ function Search() {
       </div>
       <div ref={list} class="list" id="pl" role="listbox" aria-label="Results">
         {failed.map((group) => (
-          <p key={group} class="empty">
+          <p key={group} class="failed">
             {failure(group)}
           </p>
         ))}
@@ -124,7 +124,7 @@ function Search() {
           <div
             key={row.id}
             id={`pl-${i}`}
-            class={i === at ? 'mi sel' : 'mi'}
+            class="mi"
             role="option"
             aria-selected={i === at}
             tabIndex={-1}
