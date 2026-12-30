@@ -242,7 +242,8 @@ func (e *entry) mergeFields(p Patch) {
 	if p.Prompt != nil {
 		e.s.Prompt = app.Clip(*p.Prompt, MaxSessionPrompt)
 	}
-	if p.LastMessage != nil {
+	// Only a hook gives the text of an error. Orca keeps the answer from before it.
+	if p.LastMessage != nil && (p.Source != FromOrca || e.s.Reason != ReasonError) {
 		e.s.LastMessage = app.Clip(*p.LastMessage, MaxSessionLastMessage)
 	}
 }

@@ -243,6 +243,25 @@ func TestOrcaKeepsDone(t *testing.T) {
 	}
 }
 
+func TestOrcaKeepsTheErrorText(t *testing.T) {
+	b, _ := newBook()
+	b.Apply(orca("s", 0, PhaseWorking))
+	b.Apply(Patch{ID: "s", Source: FromHook, At: at(time.Second), State: ptr(PhaseDone), Reason: ptr(ReasonError), LastMessage: ptr("API Error")})
+	old := orca("s", 2*time.Second, PhaseDone)
+	old.LastMessage = ptr("The answer from before.")
+	b.Apply(old)
+	if s, _ := b.Get("s"); s.LastMessage != "API Error" {
+		t.Fatalf("the message is %q", s.LastMessage)
+	}
+	b.Apply(Patch{ID: "s", Source: FromHook, At: at(3 * time.Second), State: ptr(PhaseWorking), Reason: ptr(SessionReason(""))})
+	next := orca("s", 4*time.Second, PhaseWorking)
+	next.LastMessage = ptr("The next answer.")
+	b.Apply(next)
+	if s, _ := b.Get("s"); s.LastMessage != "The next answer." {
+		t.Fatalf("the message is %q", s.LastMessage)
+	}
+}
+
 func TestOrder(t *testing.T) {
 	b, _ := newBook()
 	b.Apply(orca("a", 0, PhaseWorking))
