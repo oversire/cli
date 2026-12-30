@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # Our Mac runners keep the Go caches on their disk. The upload of them is more than 10 GB.
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: go version
       # The default temp folder is on the slow C: disk, and the SQLite tests write a lot.
       - name: use the fast disk for temp files
