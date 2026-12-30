@@ -28,7 +28,7 @@ func routeHeads() []string {
 }
 
 var (
-	segment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`) // session ids have ":"
+	segment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._:-]{0,99}$`) // session ids have ":", and a repository can be "_"
 	keyArg  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[0-9]+$`)
 )
 
@@ -50,7 +50,7 @@ func ParseLinkPath(route, focus string) (LinkPath, error) {
 			return LinkPath{}, ErrBadRoute
 		}
 	}
-	if focus != "" && (!segment.MatchString(focus) || strings.Contains(focus, ":")) {
+	if focus != "" && (!segment.MatchString(focus) || focus[0] == '_' || strings.Contains(focus, ":")) {
 		return LinkPath{}, ErrBadRoute
 	}
 	return LinkPath{Route: route, Focus: focus}, nil

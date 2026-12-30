@@ -149,7 +149,7 @@
     "RoutePath": {
       "description": "A route of the web UI without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The first segment is a RouteHead, in any case.",
       "maxLength": 256,
-      "pattern": "^[A-Za-z]+(/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}){0,4}$",
+      "pattern": "^[A-Za-z]+(/[A-Za-z0-9_][A-Za-z0-9._:-]{0,99}){0,4}$",
       "type": "string"
     }
   }

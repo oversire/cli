@@ -12,7 +12,7 @@ import (
 
 func TestParsePath(t *testing.T) {
 	ok := []string{"item/OVERSIRE-400", "/item/oversire-400/changes", "home", "run/r-1.a_b", "item/A-1/b/c/d", "SETTINGS", "artifacts", "artifacts/ACME",
-		"pr/o/r/1", "session/mbp:claude:1", "needs/q:1", "groom", "snap/1"}
+		"pr/o/r/1", "session/mbp:claude:1", "needs/q:1", "groom", "snap/1", "run/flarco/_/1"}
 	for _, r := range ok {
 		if _, err := fleet.ParseLinkPath(r, ""); err != nil {
 			t.Errorf("%q: %v", r, err)
@@ -30,6 +30,9 @@ func TestParsePath(t *testing.T) {
 	}
 	if _, err := fleet.ParseLinkPath("item/A-1", "a:b"); err != fleet.ErrBadRoute {
 		t.Errorf("a focus with a colon: %v", err)
+	}
+	if _, err := fleet.ParseLinkPath("item/A-1", "_a"); err != fleet.ErrBadRoute {
+		t.Errorf("a focus that starts with _: %v", err)
 	}
 	p, _ := fleet.ParseLinkPath("/item/A-1/changes", "A-2")
 	if p != (fleet.LinkPath{"item/A-1/changes", "A-2"}) {

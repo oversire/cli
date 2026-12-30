@@ -225,7 +225,7 @@ type RouteHead string
 // A route of the web UI without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The
 // first segment is a RouteHead, in any case.
 //
-//contract:link RoutePath maxLength=256 pattern=^[A-Za-z]+(/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}){0,4}$
+//contract:link RoutePath maxLength=256 pattern=^[A-Za-z]+(/[A-Za-z0-9_][A-Za-z0-9._:-]{0,99}){0,4}$
 type RoutePath string
 
 // The row to show on the page, for example a sub-item key.
