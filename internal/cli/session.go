@@ -42,6 +42,7 @@ const sessionUsage = `usage:
   oversire session options [--json]
   oversire session new --project P [--title T] [--agent A] [--machine M] [--intake] [--file PATH]... ["<prompt>"]
   oversire session send KEY "<text>"
+  oversire session send --id <session> [--machine M] "<text>"
   oversire session reveal KEY
   oversire session history KEY [--json]
   oversire session tail KEY [--lines N]
@@ -763,11 +764,11 @@ func (c *CLI) sessionAnswer(ctx context.Context, args []string) error {
 	return nil
 }
 
-// sessionAppCall is one call of a session action on an item.
+// sessionAppCall is one call of a session action on an item. Only send takes a session id in place of the key.
 type sessionAppCall struct {
-	key, root, agent, model, note, place string
-	lines                                int
-	pos                                  []string
+	key, id, machine, root, agent, model, note, place string
+	lines                                             int
+	pos                                               []string
 }
 
 func parseSessionApp(f *appFlags, sub string, args []string) (sessionAppCall, error) {
@@ -779,6 +780,9 @@ func parseSessionApp(f *appFlags, sub string, args []string) (sessionAppCall, er
 		f.fs.StringVar(&a.model, "model", "", "the model of the agent, for example a model of an Orca agent; the default is the model of the agent")
 		f.fs.StringVar(&a.place, "in", "", "where the session opens: tab or workspace; the default is the setting of the project")
 		f.fs.StringVar(&a.note, "note", "", "text that the prompt of the agent gets at its end")
+	case "send":
+		f.fs.StringVar(&a.id, "id", "", "the session id from session ls, in place of a key")
+		f.fs.StringVar(&a.machine, "machine", "", machineFlagHelp)
 	case "tail":
 		f.fs.IntVar(&a.lines, "lines", 0, "the number of lines, 200 at most")
 	}
@@ -787,11 +791,14 @@ func parseSessionApp(f *appFlags, sub string, args []string) (sessionAppCall, er
 		return a, sessionUsageErr(err)
 	}
 	want := 1
-	if sub == "send" {
+	if sub == "send" && a.id == "" {
 		want = 2
 	}
-	if len(a.pos) != want || a.lines < 0 || a.lines > 200 {
+	if len(a.pos) != want || a.lines < 0 || a.lines > 200 || a.machine != "" && a.id == "" {
 		return a, sessionUsageErr(nil)
+	}
+	if a.id != "" {
+		return a, nil
 	}
 	if a.key, err = session.NormalKey(a.pos[0]); err != nil {
 		return a, sessionUsageErr(err)
@@ -830,6 +837,12 @@ func (c *CLI) sessionApp(ctx context.Context, sub string, args []string) error {
 		return err
 	}
 	a := map[string]any{"key": call.key}
+	if call.id != "" {
+		a = map[string]any{"session": call.id}
+	}
+	if call.machine != "" {
+		a["machine"] = call.machine
+	}
 	var show func(json.RawMessage) error
 	switch sub {
 	case "start":
@@ -837,10 +850,11 @@ func (c *CLI) sessionApp(ctx context.Context, sub string, args []string) error {
 			return err
 		}
 	case "send":
-		if strings.TrimSpace(call.pos[1]) == "" {
+		text := call.pos[len(call.pos)-1]
+		if strings.TrimSpace(text) == "" {
 			return sessionUsageErr(errors.New("the text is empty"))
 		}
-		a["text"] = call.pos[1]
+		a["text"] = text
 	case "history":
 		show = c.printData
 	case "tail":
@@ -1098,6 +1112,8 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session new --project P [--title T] [--agent A] [--machine M] [--intake] [--file PATH]... ["<prompt>"]
                                                        start a session with no item (a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
+  oversire session send --id <session> [--machine M] "<text>"
+                                                       type a text into the agent terminal of a session (a human only)
   oversire session reveal KEY                          show the agent terminal of an item in Orca
   oversire session history KEY [--json]                read the turns of the session of an item
   oversire session tail KEY [--lines N]                read the last lines of the agent terminal of an item

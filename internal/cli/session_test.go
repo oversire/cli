@@ -705,6 +705,12 @@ func TestSessionStartAgentRefused(t *testing.T) {
 	if exitCode(err) != 1 || app.last(t).Action != "session.send" || string(app.last(t).Args) != `{"key":"OVERSIRE-12","text":"go on"}` {
 		t.Fatal(err, app.last(t))
 	}
+	if err := c.Dispatch(context.Background(), []string{"session", "send", "--id", "s-9", "--machine", "mini", "go on"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "session.send" || string(call.Args) != `{"machine":"mini","session":"s-9","text":"go on"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
 }
 
 func TestSessionAppReadsAndReveal(t *testing.T) {

@@ -281,8 +281,9 @@ func (d *Desk) talk() []app.Action {
 	session := need("session", "The session id from machine.sessions.")
 	return []app.Action{
 		{ID: "session.send", Title: "Send to session", Kind: app.ActionOutward, Command: "session send", HumanOnly: true, Run: d.send,
-			Help: "Types the text into the agent terminal of the item and presses Return.",
-			Args: []app.ActionArg{key, need("text", "The text.")}},
+			Help: "Types the text into the agent terminal of the item or of the session, and presses Return. Give `key` or `session`.",
+			Args: []app.ActionArg{arg("key", key.Help), arg("session", "The session id from session.list, in place of a key."),
+				arg("machine", "The machine of `session`. Default: this machine."), need("text", "The text.")}},
 		{ID: "session.stop", Title: "Stop session", Kind: app.ActionChange, Command: "session stop", HumanOnly: true, Run: d.stop,
 			Help: "Stops the agent of a session. The worktree and the turns stay.",
 			Args: []app.ActionArg{need("id", "The session id from session.list."), arg("machine", "The machine of the session. Default: this machine.")}},
@@ -327,14 +328,54 @@ func (d *Desk) talk() []app.Action {
 }
 
 func (d *Desk) send(ctx context.Context, c app.Call) (app.Answer, error) {
-	var in struct{ Key, Text string }
+	var in struct{ Key, Session, Machine, Text string }
 	if err := c.Decode(&in); err != nil {
 		return app.Answer{}, err
 	}
-	if err := d.Send(ctx, in.Key, in.Text); err != nil {
+	switch {
+	case (in.Key == "") == (in.Session == ""):
+		return app.Answer{}, app.NotAllowed("Give the key of an item or the id of a session.")
+	case in.Key != "" && in.Machine != "":
+		return app.Answer{}, app.NotAllowed("Give a machine only with the id of a session.")
+	case in.Key != "":
+		if err := d.Send(ctx, in.Key, in.Text); err != nil {
+			return app.Answer{}, err
+		}
+		return app.Answer{Summary: "Sent to the session of " + strings.ToUpper(strings.TrimSpace(in.Key)) + "."}, nil
+	case in.Text == "":
+		return app.Answer{}, app.NotAllowed("The text is empty.")
+	}
+	s, err := d.byID(ctx, in.Machine, in.Session)
+	if err != nil {
 		return app.Answer{}, err
 	}
-	return app.Answer{Summary: "Sent to the session of " + strings.ToUpper(strings.TrimSpace(in.Key)) + "."}, nil
+	// A session whose turn ended is done. It still takes a text.
+	if s.State == session.PhaseFailed {
+		return app.Answer{}, app.NotAllowed("The session ended already.")
+	}
+	if _, err := d.Order(ctx, s.Machine, session.SendPayload{Session: s.Ref(), Text: in.Text}, sendWait); err != nil {
+		return app.Answer{}, err
+	}
+	return app.Answer{Summary: "Sent to the session."}, nil
+}
+
+// byID gives the session with the id on machine. Empty: this machine.
+func (d *Desk) byID(ctx context.Context, machine, id string) (session.DaemonSession, error) {
+	var none session.DaemonSession
+	name := cmp.Or(machine, d.o.Group.Self().Machine)
+	m, ok := d.member(name)
+	if !ok {
+		return none, app.NotAllowed("%s is not in the group.", name)
+	}
+	list, err := d.sessionsOf(ctx, m.Machine)
+	if err != nil {
+		return none, errors.New(d.offline(m.Machine, m.LastSeen))
+	}
+	i := slices.IndexFunc(list, func(s session.DaemonSession) bool { return s.ID == id })
+	if i < 0 {
+		return none, app.NotAllowed("No session with this id on %s.", m.Machine)
+	}
+	return list[i], nil
 }
 
 func (d *Desk) stop(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -342,23 +383,14 @@ func (d *Desk) stop(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err := c.Decode(&in); err != nil {
 		return app.Answer{}, err
 	}
-	name := cmp.Or(in.Machine, d.o.Group.Self().Machine)
-	m, ok := d.member(name)
-	if !ok {
-		return app.Answer{}, app.NotAllowed("%s is not in the group.", name)
-	}
-	list, err := d.sessionsOf(ctx, m.Machine)
+	s, err := d.byID(ctx, in.Machine, in.ID)
 	if err != nil {
-		return app.Answer{}, errors.New(d.offline(m.Machine, m.LastSeen))
+		return app.Answer{}, err
 	}
-	i := slices.IndexFunc(list, func(s session.DaemonSession) bool { return s.ID == in.ID })
-	switch {
-	case i < 0:
-		return app.Answer{}, app.NotAllowed("No session with this id on %s.", m.Machine)
-	case !session.Live(list[i]):
+	if !session.Live(s) {
 		return app.Answer{}, app.NotAllowed("The session ended already.")
 	}
-	if _, err := d.Order(ctx, m.Machine, session.StopPayload{Session: list[i].Ref()}, sendWait); err != nil {
+	if _, err := d.Order(ctx, s.Machine, session.StopPayload{Session: s.Ref()}, sendWait); err != nil {
 		return app.Answer{}, err
 	}
 	return app.Answer{Summary: "The session stops."}, nil
