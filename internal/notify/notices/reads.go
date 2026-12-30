@@ -32,6 +32,12 @@ type flaky interface {
 	Takes(repo string, r checks.CIRun) bool
 }
 
+// ciJobs reads the jobs of a run from the CI (ci.VendorReader). Active tells that this daemon polls.
+type ciJobs interface {
+	Active() bool
+	Jobs(ctx context.Context, repo, run string, attempt int) (checks.CIJobsDoc, error)
+}
+
 // Reads are the parts of the daemon that the desk, the status light and the popover read.
 type Reads struct {
 	Board    board
@@ -40,6 +46,7 @@ type Reads struct {
 	Settings func() settings.Settings
 	Tests    func(ctx context.Context) ([]checks.VerifyRun, error) // queued and running
 	Flaky    flaky
+	CI       ciJobs
 	Log      *slog.Logger
 }
 
@@ -52,11 +59,32 @@ func (r *Reads) OpenVerifyRuns(ctx context.Context) []checks.VerifyRun {
 	return runs
 }
 
-// TakesAgain tells that the daemon runs a failed run again, so it needs no notice.
-func (r *Reads) TakesAgain(repo, run string) bool {
+// Run gives a stored run.
+func (r *Reads) Run(repo, run string) (checks.CIRun, bool) {
 	runs, _ := r.Feed.Runs(repo)
 	i := slices.IndexFunc(runs, func(x checks.CIRun) bool { return x.ID == run })
-	return i >= 0 && r.Flaky.Takes(repo, runs[i])
+	if i < 0 {
+		return checks.CIRun{}, false
+	}
+	return runs[i], true
+}
+
+// TakesAgain tells that the daemon runs a failed run again, so it needs no notice.
+func (r *Reads) TakesAgain(repo, run string) bool {
+	x, ok := r.Run(repo, run)
+	return ok && r.Flaky.Takes(repo, x)
+}
+
+// FailLine gives the first error line of a failed run, or "": the notice does not need it.
+func (r *Reads) FailLine(ctx context.Context, repo, run string) string {
+	if !r.CI.Active() {
+		return ""
+	}
+	doc, err := r.CI.Jobs(ctx, repo, run, 0)
+	if err != nil {
+		return ""
+	}
+	return checks.ErrorLine(doc.Failures)
 }
 
 // ItemOfRun gives the item key of a run, or "".

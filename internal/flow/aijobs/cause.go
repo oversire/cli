@@ -132,7 +132,7 @@ func failedJob(doc checks.CIJobsDoc, run checks.CIRun, want string) (checks.CIJo
 func failureInput(run checks.CIRun, job string, lines, files []string) ai.AIInput {
 	var errorsOf []string
 	for _, line := range lines {
-		if isError(line) {
+		if checks.IsErrorLine(line) {
 			errorsOf = append(errorsOf, line)
 		}
 	}
@@ -143,12 +143,6 @@ func failureInput(run checks.CIRun, job string, lines, files []string) ai.AIInpu
 	return ai.AIInput{Text: logText(errorsOf, lines), Context: map[string]string{
 		"workflow": cmp.Or(run.WorkflowName, run.Name), "number": strconv.Itoa(run.Number), "branch": run.HeadBranch,
 		"sha": run.HeadSha[:min(len(run.HeadSha), 7)], "commit": run.DisplayTitle, "job": job, "files": changed}}
-}
-
-func isError(line string) bool {
-	l := strings.ToLower(line)
-	return strings.HasPrefix(line, "##[error]") || strings.Contains(l, "error:") || strings.HasPrefix(l, "fail") ||
-		strings.Contains(l, "--- fail") || strings.Contains(l, "panic:") || strings.Contains(l, "exit code 1")
 }
 
 // logText gives the error lines and the last lines that fit the budget. The tail keeps at least half of it,

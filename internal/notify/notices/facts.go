@@ -1,6 +1,8 @@
 package notices
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -8,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -32,15 +37,15 @@ type itemDiff struct {
 	fields          []string
 }
 
-// facts makes the notices of new event rows. The caller holds mu.
-func (d *Desk) facts(rows []event.Row, list work.NeedsList) {
+// facts makes the notices of new event rows. lines has the error line of a failed run, by row id. The caller holds mu.
+func (d *Desk) facts(rows []event.Row, list work.NeedsList, lines map[string]string) {
 	set := d.s.Settings()
 	var changed []string // the item keys with a change, in order
 	for _, e := range rows {
 		if muted(set, e.Item, "") {
 			continue
 		}
-		if d.fact(set, e, list) && !slices.Contains(changed, e.Item) {
+		if d.fact(set, e, list, lines) && !slices.Contains(changed, e.Item) {
 			changed = append(changed, e.Item)
 		}
 	}
@@ -50,10 +55,10 @@ func (d *Desk) facts(rows []event.Row, list work.NeedsList) {
 }
 
 // fact takes one row. It tells if the row changed its item: facts puts one notice for each such item.
-func (d *Desk) fact(set settings.Settings, e event.Row, list work.NeedsList) bool {
+func (d *Desk) fact(set settings.Settings, e event.Row, list work.NeedsList, lines map[string]string) bool {
 	switch e.Kind {
 	case "ci.started", "ci.completed", "ci.stuck":
-		d.ci(set, e)
+		d.ci(set, e, lines[e.ID])
 	case "comment.created", "item.created", "item.state_changed", "item.updated":
 		// The row of a mention has the notice of the comment.
 		if e.Kind == "comment.created" && slices.ContainsFunc(list.Rows, func(r work.NeedsRow) bool {
@@ -250,37 +255,118 @@ func (d *Desk) intake(set settings.Settings, e event.Row) {
 	d.put(n)
 }
 
+// limit makes the notice of a usage limit of an account. A part that the row does not have is absent.
 func (d *Desk) limit(e event.Row) {
-	var p struct{ Account string }
+	var p struct {
+		Account, Harness, Plan, Window string
+		UsedPercent                    *float64
+		ResetsAt                       time.Time
+	}
 	if json.Unmarshal(e.Payload, &p) != nil || p.Account == "" {
 		return
 	}
-	title := "◆ Usage limit reached"
-	if e.Kind == "limits.warned" {
-		title = "▲ Usage limit warning"
+	title := "◆ Limit reached"
+	if e.Kind == agent.KindLimitsWarned {
+		title = "▲ Limit warning"
 	}
-	d.put(&notice{Notice: Notice{ID: ID("limit:" + p.Account), Title: title, Body: excerpt(e.Summary, 200),
+	if of := cmp.Or(p.Plan, p.Harness); of != "" {
+		title += " · " + agentaccount.Title(of)
+	}
+	var when []string
+	if p.Window != "" && p.UsedPercent != nil { // a refused call with no percent has no window
+		when = append(when, agentaccount.WindowName(agentaccount.RefWindow(p.Window))+" window")
+		if at, now := p.ResetsAt.Local(), d.now().Local(); !p.ResetsAt.IsZero() {
+			form := "15:04"
+			if at.YearDay() != now.YearDay() || at.Year() != now.Year() {
+				form = "2 Jan 15:04"
+			}
+			when = append(when, "resets at "+at.Format(form))
+		}
+	}
+	account := strings.TrimSpace(agentaccount.Title(p.Harness) + " account " + agentaccount.ShortAccount(agent.AgentAccount{ID: p.Account}))
+	body := "The vendor refused a call of " + account + "."
+	if p.UsedPercent != nil {
+		body = fmt.Sprintf("%s is at %d %%.", account, int(*p.UsedPercent))
+	}
+	d.put(&notice{Notice: Notice{ID: ID("limit:" + p.Account), Title: title, Subtitle: strings.Join(when, " · "), Body: body,
 		Level: NoticeActive, Route: "settings/accounts"}})
 }
 
-// ciEnd is the payload of a row of a CI run.
+// ciEnd is the payload of a row of a CI run. Run is the number of the run.
 type ciEnd struct {
 	Workflow, Branch, Conclusion string
-	DurationSec                  int
-	Failed                       []struct{ Job, Step string }
+	Run, DurationSec             int
+	Failed                       []struct{ Job, Step string } // at most 3
 }
 
-// ci makes the notice of a change of a CI run. The id of the row has the run id.
-func (d *Desk) ci(set settings.Settings, e event.Row) {
+// runOf gives the run id and the payload of a row of a CI run. The id of the row has the run id.
+func runOf(e event.Row) (run string, p ciEnd, ok bool) {
 	parts := strings.Split(e.ID, ":")
 	if len(parts) < 4 || e.Repo == "" {
+		return "", p, false
+	}
+	_ = json.Unmarshal(e.Payload, &p) // a row with another payload has no fields
+	return parts[1], p, true
+}
+
+// failed tells that a run failed and that its notice is on.
+func (d *Desk) failed(set settings.Settings, p ciEnd, repo, run string) bool {
+	return (p.Conclusion == "failure" || p.Conclusion == "timed_out") && set.Notices.CI.Failed && !d.s.Flaky(repo, run)
+}
+
+// failLines gives the error line of each failed run that gets a notice, by row id. The caller does not hold mu.
+func (d *Desk) failLines(ctx context.Context, rows []event.Row) map[string]string {
+	set, lines := d.s.Settings(), map[string]string{}
+	for _, e := range rows {
+		if e.Kind != "ci.completed" || muted(set, e.Item, "") {
+			continue
+		}
+		if run, p, ok := runOf(e); ok && d.failed(set, p, e.Repo, run) {
+			lines[e.ID] = d.s.FailLine(ctx, e.Repo, run)
+		}
+	}
+	return lines
+}
+
+// place gives the workflow, the run number and the branch: "ci #51 · main".
+func (p ciEnd) place() string {
+	out := p.Workflow
+	if p.Run > 0 {
+		out += fmt.Sprintf(" #%d", p.Run)
+	}
+	if p.Branch != "" {
+		out += " · " + p.Branch
+	}
+	return out
+}
+
+// jobs gives the first failed job and the number of the others: "lint › golangci-lint (+1 job)".
+func (p ciEnd) jobs() string {
+	if len(p.Failed) == 0 {
+		return ""
+	}
+	out := p.Failed[0].Job
+	if step := p.Failed[0].Step; step != "" {
+		out += " › " + step
+	}
+	switch len(p.Failed) {
+	case 1:
+		return out
+	case 2:
+		return out + " (+1 job)"
+	}
+	return out + " (+2 or more jobs)"
+}
+
+// ci makes the notice of a change of a CI run. line is the error line of a failed run, or "".
+func (d *Desk) ci(set settings.Settings, e event.Row, line string) {
+	run, p, ok := runOf(e)
+	if !ok {
 		return
 	}
-	run, name := parts[1], path.Base(e.Repo)
-	var p ciEnd
-	_ = json.Unmarshal(e.Payload, &p) // a row with another payload has no fields
-	on := set.Notices.CI
-	n := &notice{Notice: Notice{Subtitle: p.Workflow + " · " + p.Branch, Thread: name, Level: NoticePassive,
+	name, on := path.Base(e.Repo), set.Notices.CI
+	stored, _ := d.s.Run(e.Repo, run)
+	n := &notice{Notice: Notice{Subtitle: stored.DisplayTitle, Body: p.place(), Thread: name, Level: NoticePassive,
 		Route: "run/" + e.Repo + "/" + run}}
 	switch e.Kind {
 	case "ci.started":
@@ -297,42 +383,35 @@ func (d *Desk) ci(set settings.Settings, e event.Row) {
 	default:
 		d.drop(ID("start-" + run))
 		n.ID = ID("end-" + run)
-		if p.DurationSec > 0 {
-			n.Subtitle += " · " + (time.Duration(p.DurationSec) * time.Second).String()
-		}
-		if !d.ended(set, n, p, e.Repo, run) {
+		if !d.ended(set, n, p, e.Repo, run, line) {
 			return
-		}
-		if e.Item != "" {
-			n.Body = strings.TrimSpace(n.Body + " Linked to " + e.Item + ".")
 		}
 	}
 	d.put(n)
 }
 
 // ended fills the notice of a run that ended. It tells if the settings take the conclusion.
-func (d *Desk) ended(set settings.Settings, n *notice, p ciEnd, repo, run string) bool {
+func (d *Desk) ended(set settings.Settings, n *notice, p ciEnd, repo, run, line string) bool {
 	on, name := set.Notices.CI, path.Base(repo)
+	if p.Conclusion == "failure" || p.Conclusion == "timed_out" {
+		n.Title, n.Level, n.Sound = "✕ CI failed · "+name, NoticeActive, fails.on(set.Notices.Sound)
+		if jobs := p.jobs(); jobs != "" {
+			n.Body += " · " + jobs
+		}
+		if line != "" {
+			n.Body += "\n" + excerpt(line, 200)
+		}
+		n.buttons = []Button{route("Open logs", n.Route),
+			call("Re-run failed", action("ci.rerun", map[string]any{"repo": repo, "run": run, "failedOnly": true}))}
+		return d.failed(set, p, repo, run)
+	}
+	if p.DurationSec > 0 {
+		n.Body += " · after " + ci.SpanText(p.DurationSec)
+	}
 	switch p.Conclusion {
 	case "success":
 		n.Title = "✓ CI passed · " + name
 		return on.Succeeded
-	case "failure", "timed_out":
-		if !on.Failed || d.s.Flaky(repo, run) {
-			return false
-		}
-		n.Title, n.Level, n.Sound = "✕ CI failed · "+name, NoticeActive, fails.on(set.Notices.Sound)
-		if len(p.Failed) > 0 {
-			f := p.Failed[0]
-			n.Body = "Failed at " + f.Job
-			if f.Step != "" {
-				n.Body += " › " + f.Step
-			}
-			n.Body += "."
-		}
-		n.buttons = []Button{route("Open logs", n.Route),
-			call("Re-run failed", action("ci.rerun", map[string]any{"repo": repo, "run": run, "failedOnly": true}))}
-		return true
 	case "cancelled":
 		n.Title = "⊘ CI cancelled · " + name
 		return on.Cancelled

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
@@ -138,7 +139,20 @@ func (r *rig) start() {
 		Joins:     func() []fleet.Pending { return r.joins },
 		Runs:      func(context.Context) []checks.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
-		Sessions:  func(context.Context) []session.DaemonSession { return r.sessions },
+		Run: func(_, run string) (checks.CIRun, bool) {
+			if run == "gone" {
+				return checks.CIRun{}, false
+			}
+			return checks.CIRun{ID: run, DisplayTitle: "Fix the wire"}, true
+		},
+		FailLine: func(ctx context.Context, _, run string) string {
+			if run == "slow" {
+				<-ctx.Done()
+				return ""
+			}
+			return "wire.go:197 too complex"
+		},
+		Sessions: func(context.Context) []session.DaemonSession { return r.sessions },
 		SessionName: func(_ context.Context, s session.DaemonSession) string {
 			return "Name of " + s.ID
 		},
@@ -183,7 +197,7 @@ func (r *rig) row(kind work.NeedsKind, key, page string, acts ...work.NeedsAct) 
 
 func ciDraft(run, conclusion string) event.Draft {
 	payload, _ := json.Marshal(map[string]any{"workflow": "Test", "branch": "main", "conclusion": conclusion, "durationSec": 90,
-		"failed": []map[string]string{{"job": "go", "step": "vet"}}})
+		"run": 51, "failed": []map[string]string{{"job": "go", "step": "vet"}}})
 	return event.Draft{ID: "github:" + run + ":1:completed", Kind: "ci.completed", Repo: "o/r", Item: "A-1", Payload: payload}
 }
 
@@ -240,8 +254,8 @@ func TestNotices(t *testing.T) {
 	r.add(t, ciDraft("7", "failure"), ciDraft("8", "success"), ciDraft("9", "failure"))
 	r.add(t, ciDraft("7", "failure"))
 	n = r.srv.last(t, "end-7")
-	if len(r.srv.notices) != 2 || n.Title != "✕ CI failed · r" || n.Subtitle != "Test · main · 1m30s" ||
-		n.Body != "Failed at go › vet. Linked to A-1." || !slices.Equal(labels(n), []string{"Open logs", "Re-run failed"}) {
+	if len(r.srv.notices) != 2 || n.Title != "✕ CI failed · r" || n.Subtitle != "Fix the wire" ||
+		n.Body != "Test #51 · main · go › vet\nwire.go:197 too complex" || !slices.Equal(labels(n), []string{"Open logs", "Re-run failed"}) {
 		t.Fatalf("ci: %+v", r.srv.notices)
 	}
 
@@ -323,6 +337,58 @@ func TestNotices(t *testing.T) {
 	r.step()
 	if got := r.desk.Page(shim.Viewer()).Notices; len(got) != 0 {
 		t.Fatalf("new home: %+v", got)
+	}
+}
+
+// The texts of the CI runs and of the usage limits.
+func TestNoticeTexts(t *testing.T) {
+	ci := func(run, repo, conclusion string, sec int, failed ...string) event.Draft {
+		var jobs []map[string]string
+		for _, j := range failed {
+			jobs = append(jobs, map[string]string{"job": j})
+		}
+		payload, _ := json.Marshal(map[string]any{"workflow": "Build Dev", "run": 1421, "attempt": 1, "branch": "v1.6.11", "conclusion": conclusion,
+			"durationSec": sec, "failed": jobs})
+		return event.Draft{ID: "github:" + run + ":1:completed", Kind: "ci.completed", Repo: repo, Payload: payload}
+	}
+	limit := func(kind, payload string) event.Draft {
+		return event.Draft{ID: "daemon:limit", Kind: kind, ActorType: event.ActorSystem, Actor: "daemon", Payload: json.RawMessage(payload)}
+	}
+	soon := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) // the clock of the rig
+	later := soon.AddDate(0, 0, 3)
+	for _, c := range []struct {
+		name  string
+		draft event.Draft
+		want  string // title|subtitle|body|route
+	}{
+		{"a slow read of the error line", ci("slow", "o/r", "failure", 90, "a", "b"),
+			"✕ CI failed · r|Fix the wire|Build Dev #1421 · v1.6.11 · a (+1 job)|run/o/r/slow"},
+		{"3 failed jobs and a run that is not stored", ci("gone", "o/r", "failure", 90, "a", "b", "c"),
+			"✕ CI failed · r||Build Dev #1421 · v1.6.11 · a (+2 or more jobs)\nwire.go:197 too complex|run/o/r/gone"},
+		{"a cancelled run", ci("1", "o/r", "cancelled", 21), "⊘ CI cancelled · r|Fix the wire|Build Dev #1421 · v1.6.11 · after 21 s|run/o/r/1"},
+		{"a repo with the name _", ci("1", "flarco/_", "cancelled", 0), "⊘ CI cancelled · _|Fix the wire|Build Dev #1421 · v1.6.11|run/flarco/_/1"},
+		{"a limit reached", limit("limits.reached", `{"account":"x-12ad8","harness":"claude","plan":"GLM Coding Max","window":"five_hour","usedPercent":100,"resetsAt":"`+soon.Format(time.RFC3339)+`"}`),
+			"◆ Limit reached · GLM Coding Max|5 h window · resets at " + soon.Local().Format("15:04") + "|Claude account …2ad8 is at 100 %.|settings/accounts"},
+		{"a limit warning with a reset on another day", limit("limits.warned", `{"account":"x-12ad8","harness":"claude","window":"seven_day","level":"warn","usedPercent":81.6,"resetsAt":"`+later.Format(time.RFC3339)+`"}`),
+			"▲ Limit warning · Claude|seven day window · resets at " + later.Local().Format("2 Jan 15:04") + "|Claude account …2ad8 is at 81 %.|settings/accounts"},
+		{"a refused call", limit("limits.reached", `{"account":"x-12ad8","harness":"codex","plan":"pro","window":"rejected","resetsAt":"`+soon.Format(time.RFC3339)+`","rejected":true}`),
+			"◆ Limit reached · Pro||The vendor refused a call of Codex account …2ad8.|settings/accounts"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.set.Notices.CI.Cancelled = true
+				r.step()
+				r.add(t, c.draft)
+				var got []string
+				for _, n := range r.srv.notices {
+					got = append(got, strings.Join([]string{n.Title, n.Subtitle, n.Body, n.Route}, "|"))
+				}
+				if !slices.Equal(got, []string{c.want}) {
+					t.Fatalf("got  %q\nwant %q", got, c.want)
+				}
+			})
+		})
 	}
 }
 

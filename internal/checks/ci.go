@@ -3,7 +3,9 @@ package checks
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/code"
@@ -530,6 +532,33 @@ func ParseCIWaitUntil(s string) (CIWaitUntil, error) {
 // CIFailedConclusion tells if a run or job conclusion is a failure. A cancelled job is not.
 func CIFailedConclusion(c string) bool {
 	return c == "failure" || c == "timed_out" || c == "startup_failure"
+}
+
+// errorMark starts an error line in a log of GitHub Actions.
+const errorMark = "##[error]"
+
+var exitCodeOnly = regexp.MustCompile(`^Process completed with exit code \d+\.?$`)
+
+// IsErrorLine tells that a log line looks like an error.
+func IsErrorLine(line string) bool {
+	l := strings.ToLower(line)
+	return strings.HasPrefix(line, errorMark) || strings.Contains(l, "error:") || strings.HasPrefix(l, "fail") ||
+		strings.Contains(l, "--- fail") || strings.Contains(l, "panic:") || strings.Contains(l, "exit code 1")
+}
+
+// ErrorLine gives the first text that tells why the jobs failed, on one line: a message, else an error line of the
+// log. A message with only the exit code tells nothing. No such text: "".
+func ErrorLine(list []CIFailureView) string {
+	for _, f := range list {
+		logs := slices.DeleteFunc(slices.Clone(f.LogTail), func(l string) bool { return !IsErrorLine(l) })
+		for _, text := range slices.Concat(f.Messages, logs) {
+			line := strings.Join(strings.Fields(strings.TrimPrefix(text, errorMark)), " ")
+			if line != "" && !exitCodeOnly.MatchString(line) {
+				return line
+			}
+		}
+	}
+	return ""
 }
 
 // FailedJobs gives the failed jobs of the run, in their order.

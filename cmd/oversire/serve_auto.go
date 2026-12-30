@@ -250,7 +250,7 @@ func (dm *daemon) buildNotices(ctx context.Context, p *parts) error {
 	paceBook, bindings, keeper, prefs, vledger, srv := p.paceBook, p.bindings, p.keeper, p.prefs, p.vledger, p.srv
 	snaps, artifactsDir, needsBook, needsReads, repoRuns := p.snaps, p.artifactsDir, p.needsBook, p.needsReads, p.repoRuns
 	cfg, problemSet, board, works := p.cfg, p.problemSet, p.board, p.works
-	reads := &notices.Reads{Board: board, Feed: p.feed, Plan: p.plan, Settings: prefs.book.Now, Flaky: p.flaky, Log: dm.log,
+	reads := &notices.Reads{Board: board, Feed: p.feed, Plan: p.plan, Settings: prefs.book.Now, Flaky: p.flaky, CI: p.ciRead, Log: dm.log,
 		Tests: func(ctx context.Context) ([]checks.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }}
 	needsNow := needsBook.List
 	clients := webserver.NewNotifyClients(srv)
@@ -265,6 +265,8 @@ func (dm *daemon) buildNotices(ctx context.Context, p *parts) error {
 		Runs:      reads.OpenVerifyRuns,
 		State:     keeper.State,
 		Flaky:     reads.TakesAgain,
+		Run:       reads.Run,
+		FailLine:  reads.FailLine,
 		Log:       rows.Log(),
 		Sessions:  needsReads.Sessions, SessionName: needsReads.SessionName,
 	}, clients, time.Now)

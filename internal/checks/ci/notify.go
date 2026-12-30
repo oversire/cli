@@ -382,7 +382,7 @@ func resultText(r checks.CIRollup, ref string) string {
 	head := fmt.Sprintf("[OverSire] CI of %s (%s)", sha7(r, ref), r.Repo)
 	switch r.State {
 	case checks.CISuccess:
-		return fmt.Sprintf("%s passed. %s in %s.", head, plural(len(r.Runs), "run"), spanText(longestRun(r)))
+		return fmt.Sprintf("%s passed. %s in %s.", head, plural(len(r.Runs), "run"), SpanText(longestRun(r)))
 	case checks.CINone:
 		return head + " started no run. Run: oversire ci status " + ref
 	case checks.CICancelled:
@@ -393,7 +393,7 @@ func resultText(r checks.CIRollup, ref string) string {
 
 func timeoutText(j NotifyJob) string {
 	ttl := j.ExpiresAt.Sub(j.CreatedAt)
-	return fmt.Sprintf("[OverSire] CI of %s (%s) did not end in %s. Run: oversire ci status %s", sanitize(j.Request.Ref, notifyLineMax), j.Request.Repo, spanText(int(ttl.Seconds())), j.Request.Ref)
+	return fmt.Sprintf("[OverSire] CI of %s (%s) did not end in %s. Run: oversire ci status %s", sanitize(j.Request.Ref, notifyLineMax), j.Request.Repo, SpanText(int(ttl.Seconds())), j.Request.Ref)
 }
 
 // notFoundText is the message when home does not know the ref after the settle time.
@@ -508,8 +508,8 @@ func longestRun(r checks.CIRollup) int {
 	return best
 }
 
-// spanText writes a time span of seconds in short form, for example "4 min 12 s".
-func spanText(s int) string {
+// SpanText writes a time span of seconds in short form, for example "4 min 12 s".
+func SpanText(s int) string {
 	switch {
 	case s < 60:
 		return fmt.Sprintf("%d s", s)

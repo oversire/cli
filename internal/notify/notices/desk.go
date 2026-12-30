@@ -58,6 +58,9 @@ type Sources struct {
 	Flaky     func(repo, run string) bool                       // the daemon runs the failed run again
 	Log       *event.Log                                        // the event rows
 	Sessions  func(ctx context.Context) []session.DaemonSession // of all machines
+	Run       func(repo, run string) (checks.CIRun, bool)       // the stored run
+	// FailLine gives the first error line of a failed run, or "".
+	FailLine func(ctx context.Context, repo, run string) string
 	// SessionName gives the title of the terminal of a session, or the first line of its prompt.
 	SessionName func(ctx context.Context, s session.DaemonSession) string
 }
@@ -204,10 +207,11 @@ func (d *Desk) Step(ctx context.Context) {
 	texts, cancel := context.WithTimeout(ctx, readWait)
 	defer cancel()
 	finishes := d.finishes(texts, ends, sessions, list)
+	lines := d.failLines(texts, rows)
 
 	d.mu.Lock()
 	d.needs(list, questions)
-	d.facts(rows, list)
+	d.facts(rows, list, lines)
 	for _, n := range finishes {
 		d.put(n)
 	}
