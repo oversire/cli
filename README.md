@@ -1895,6 +1895,16 @@ Each open writes the row `link.opened`. When no client takes the page and there 
 
 The home daemon makes each notice from the rows of `needs` and from the events (OVERSIRE-1323). The bodies are in `contract/schema/notice.json`, `status-light.json` and `popover.json`. The shim on `/v1/connect` and a page on `/v1/stream` send `{"type":"client","notices":true,"links":true,"idle":<seconds>}` at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before a page, then the latest input. A new client gets the notices that are younger than 10 minutes and that no client got. The frames are `notice` and `noticeRemoved`. Only the shim gets `statusLight`. Only the daemon makes the buttons: the text of an agent or a vendor gives no label, method or path. The settings are `oversire settings show|set notices`.
 
+An agent gives a notice 60 to 90 s after the end of its turn, when it does not work again in that time (OVERSIRE-1510):
+
+- "Finished": the turn took 5 minutes or more. The text is the first sentence of the last message.
+- "Agent stopped": the turn ended with an error. A short turn counts too. The text is the error.
+- The title has the ticket, else the folder. The second line has the name of the ticket, else the title of the terminal or the first line of the prompt.
+- "Reply" sends a text to the session, also with no ticket. A session with the runtime `cli` has no "Reply".
+- An item with another row in `needs` gives only the notice of that row. An interrupted turn, a closed session, a session with an overseer, a step of a runbook, Enhance and Groom give no such notice.
+
+The notice of a failed CI run has the first error line when the daemon reads it in 5 s.
+
 | Route | Access | What it does |
 | --- | --- | --- |
 | `GET /v1/notices` | member | The open notices, with the buttons for this caller. |
