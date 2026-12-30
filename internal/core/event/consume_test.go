@@ -325,3 +325,40 @@ func TestSubscribe(t *testing.T) {
 
 // batch is the most rows that a subscription holds in memory.
 const batch = 200
+
+func TestUnread(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, log := open(t)
+		defer db.Close()
+		ctx := t.Context()
+		const wait = time.Minute
+		read := func() (string, func() error) {
+			t.Helper()
+			rows, done, err := log.Unread(ctx, "reader", []string{"turn.ended"}, time.Time{}, time.Now().Add(-wait))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := []string{}
+			for _, r := range rows {
+				ids = append(ids, r.ID)
+			}
+			return strings.Join(ids, " "), done
+		}
+		emit(ctx, t, db, turn, event.Subject{ID: "t:before"})
+		read() // a new cursor starts at the head
+		emit(ctx, t, db, turn, event.Subject{ID: "t:1"})
+		time.Sleep(wait / 2)
+		emit(ctx, t, db, turn, event.Subject{ID: "t:2"})
+		time.Sleep(wait / 2)
+		// The second row is too new. done does not move the cursor past it.
+		for _, want := range []string{"t:1", "", "t:2", ""} {
+			got, done := read()
+			if err := done(); got != want || err != nil {
+				t.Fatalf("got %q, want %q, err %v", got, want, err)
+			}
+			if got == "" {
+				time.Sleep(wait / 2)
+			}
+		}
+	})
+}

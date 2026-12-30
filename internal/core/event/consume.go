@@ -285,9 +285,10 @@ func (r *consumption) nextRetry(ctx context.Context) (time.Time, error) {
 }
 
 // Unread gives the rows of the kinds after the cursor name, with a time of since or later, for a reader that does
-// its work outside a transaction. done moves the cursor past them. Call it after the work: a restart before that
-// gives the rows again. A new cursor starts at the head.
-func (l *Log) Unread(ctx context.Context, name string, kinds []string, since time.Time) (rows []Row, done func() error, err error) {
+// its work outside a transaction. The read ends before the first row that the log got after until. done moves the
+// cursor to that place. Call it after the work: a restart before that gives the rows again. A new cursor starts at
+// the head.
+func (l *Log) Unread(ctx context.Context, name string, kinds []string, since, until time.Time) (rows []Row, done func() error, err error) {
 	after, ok, err := l.cursor(ctx, name)
 	if err != nil {
 		return nil, nil, err
@@ -302,8 +303,13 @@ func (l *Log) Unread(ctx context.Context, name string, kinds []string, since tim
 			return nil, nil, err
 		}
 	}
+	end := head
+	if err := l.db.Read(ctx).QueryRowContext(ctx, "SELECT COALESCE(MIN(seq) - 1, ?) FROM events WHERE seq > ? AND seq <= ? AND +seen_at > ?",
+		head, after, head, until.UnixMilli()).Scan(&end); err != nil {
+		return nil, nil, fmt.Errorf("event: the end of the read: %w", err)
+	}
 	var f filter
-	f.add("seq > ? AND seq <= ? AND at >= ?", after, head, since.UnixMilli())
+	f.add("seq > ? AND seq <= ? AND at >= ?", after, end, since.UnixMilli())
 	f.kinds("+kind", kinds)
 	rows, err = l.rows(ctx, f, "seq", -1) // no limit: since bounds the rows
 	if err != nil {
@@ -312,10 +318,10 @@ func (l *Log) Unread(ctx context.Context, name string, kinds []string, since tim
 	// The work of the rows is done, also when ctx ends now.
 	ctx = context.WithoutCancel(ctx)
 	return rows, func() error {
-		if len(rows) == 0 && head-after < saveEvery {
+		if len(rows) == 0 && end-after < saveEvery {
 			return nil
 		}
-		return l.moveCursor(ctx, name, head)
+		return l.moveCursor(ctx, name, end)
 	}, nil
 }
 

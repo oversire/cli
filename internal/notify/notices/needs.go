@@ -23,7 +23,7 @@ func (s sound) on(set settings.NoticeSounds) bool {
 	return s == asks && set.Asks || s == fails && set.Fails || s == ready && set.Ready
 }
 
-// needKinds are the kinds of Needs you that make a notice. CI notices come from the events.
+// needKinds are the kinds of Needs you that make a notice. The CI notices and the finish of an agent come from the events.
 var needKinds = map[work.NeedsKind]struct { //nolint:gochecknoglobals // a constant table
 	head  string
 	level NoticeLevel
@@ -39,7 +39,6 @@ var needKinds = map[work.NeedsKind]struct { //nolint:gochecknoglobals // a const
 	work.NeedsUsageLimit:  {"◆ Usage limit", NoticeActive, fails},
 	work.NeedsStuck:       {"⚠ Looks stuck", NoticeActive, fails},
 	work.NeedsNotFinished: {"⚠ Not finished", NoticeActive, fails},
-	work.NeedsDone:        {"✓ Agent done", NoticeActive, ready},
 	work.NeedsReview:      {"→ Review", NoticeActive, ready},
 	work.NeedsMention:     {"@ Mentioned you", NoticeActive, ready},
 }
@@ -73,6 +72,7 @@ func (d *Desk) needs(list work.NeedsList, questions []session.QuestionRow) {
 		} else {
 			n.buttons = RowButtons(r)
 		}
+		d.replaceFinish(n, r)
 		d.put(n)
 	}
 	for id, n := range d.open {
@@ -87,14 +87,25 @@ func (d *Desk) needs(list work.NeedsList, questions []session.QuestionRow) {
 	}
 }
 
+// replaceFinish closes the finish notice of the item of r: n says more. The user got the sound of the finish, so a
+// row about the same turn gets no second one. The caller holds mu.
+func (d *Desk) replaceFinish(n *notice, r work.NeedsRow) {
+	done := d.open[ID("done:"+r.Key)]
+	if done == nil {
+		return
+	}
+	if (r.Kind == work.NeedsBlocked || r.Kind == work.NeedsNotFinished) && r.At.Sub(done.At) < fresh {
+		n.Level, n.Sound = NoticePassive, false
+	}
+	d.drop(done.ID)
+}
+
 // waitsNotice applies the switches of the agent notices.
 func waitsNotice(set settings.Settings, r work.NeedsRow) bool {
 	items := set.ItemNotices(project(r.Key))
 	switch r.Kind {
 	case work.NeedsInput, work.NeedsQuestion, work.NeedsPermission:
 		return items.AgentWaiting
-	case work.NeedsDone:
-		return set.Notices.SessionDone && items.AgentDone
 	case work.NeedsMention:
 		return items.Mention
 	}

@@ -70,7 +70,8 @@ func TestClaudeMap(t *testing.T) {
 		{"Notification-idle", true, view{ID: cliClaude, Runtime: "cli", State: none, Reason: none}},
 		{"Stop", true, view{ID: cliClaude, Runtime: "cli", State: "done", Reason: "turnEnd", LastMessage: "The route is in place. All tests pass."}},
 		{"Stop-transcript", true, view{ID: cliClaude, Runtime: "cli", State: "done", Reason: "turnEnd"}},
-		{"StopFailure", true, view{ID: cliClaude, Runtime: "cli", State: "done", Reason: "error"}},
+		{"StopFailure", true, view{ID: cliClaude, Runtime: "cli", State: "done", Reason: "error", LastMessage: "429"}},
+		{"StopFailure-message", true, view{ID: cliClaude, Runtime: "cli", State: "done", Reason: "error", LastMessage: "API Error: Rate limit reached"}},
 		{"SessionEnd", true, view{ID: cliClaude, Runtime: "cli", State: none, Reason: none, End: true}},
 	}
 	for _, c := range cases {

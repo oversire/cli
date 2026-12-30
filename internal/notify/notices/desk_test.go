@@ -3,6 +3,7 @@ package notices_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,6 +88,7 @@ type rig struct {
 	questions []session.QuestionRow
 	problems  []problems.Problem
 	joins     []fleet.Pending
+	sessions  []session.DaemonSession
 	runs      []checks.VerifyRun
 	calls     []string // "METHOD path body" of the routes that a press ran
 	items     map[string]notices.Item
@@ -117,6 +119,13 @@ func newRig(t *testing.T) *rig {
 		webserver.Route{Pattern: "POST /v1/group/requests/{id}/deny", Access: webserver.HostOnly, Handle: record},
 	)
 	r.events, r.core = usagetest.OpenCore(t, clock)
+	r.start()
+	return r
+}
+
+// start makes the desk, as a start of the daemon does.
+func (r *rig) start() {
+	clock := func() time.Time { return r.now }
 	r.desk = notices.NewDesk(notices.Sources{
 		Log:       r.events.Log(),
 		Home:      func() bool { return r.home },
@@ -129,8 +138,11 @@ func newRig(t *testing.T) *rig {
 		Joins:     func() []fleet.Pending { return r.joins },
 		Runs:      func(context.Context) []checks.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
+		Sessions:  func(context.Context) []session.DaemonSession { return r.sessions },
+		SessionName: func(_ context.Context, s session.DaemonSession) string {
+			return "Name of " + s.ID
+		},
 	}, r.srv, clock)
-	return r
 }
 
 func (r *rig) step() { r.desk.Step(context.Background()) }
@@ -150,7 +162,19 @@ func (r *rig) add(t *testing.T, drafts ...event.Draft) {
 	if _, err := r.events.Append(context.Background(), drafts); err != nil {
 		t.Fatal(err)
 	}
+	// The log takes the time of the machine, not the clock of the rig.
+	r.exec(t, "UPDATE events SET seen_at = at")
 	r.step()
+}
+
+func (r *rig) exec(t *testing.T, query string) {
+	t.Helper()
+	if err := r.core.Tx(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.ExecContext(tx.Context(), query)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (r *rig) row(kind work.NeedsKind, key, page string, acts ...work.NeedsAct) work.NeedsRow {
@@ -202,6 +226,14 @@ func TestNotices(t *testing.T) {
 	}
 	r.rows, r.srv.notices = nil, r.srv.notices[:1]
 	r.step()
+
+	// A closed session gives no notice, and an item that looks done gives none.
+	r.rows = []work.NeedsRow{r.row(work.NeedsDone, "A-1", "item/A-1")}
+	r.add(t, event.Draft{ID: "session:s-1:end", Kind: "session.ended", Session: "s-1", Item: "A-1", Machine: "mbp", ActorType: event.ActorSystem, Actor: "oversire"})
+	if len(r.srv.notices) != 1 {
+		t.Fatalf("closed session: %+v", r.srv.notices)
+	}
+	r.rows = nil
 
 	// An event gives a notice one time. A passed run and a run that the daemon runs again follow the settings.
 	r.set.Notices.CI.Succeeded = false
@@ -294,20 +326,121 @@ func TestNotices(t *testing.T) {
 	}
 }
 
+func TestFinishes(t *testing.T) {
+	const answer = "## Result\n\n```sh\nmake. Done\n```\n\n**SLING-712** is in v1.6.11. All tests pass.\n\nMore."
+	turn := func(sec int, more string) event.Draft {
+		return event.Draft{ID: "session:s-1:1:turn.ended", Kind: "turn.ended", Session: "s-1", Item: "A-1", Machine: "mbp",
+			ActorType: event.ActorAgent, Actor: "claude", Payload: json.RawMessage(fmt.Sprintf(`{"turn":1,"tools":0,"durationSec":%d%s}`, sec, more))}
+	}
+	free := turn(300, "")
+	free.Item = ""
+	later := func(kind string) *event.Draft {
+		return &event.Draft{ID: "session:s-1:2", Kind: kind, Session: "s-1", Machine: "mbp", ActorType: event.ActorAgent, Actor: "claude"}
+	}
+	of := func(change func(s *session.DaemonSession)) session.DaemonSession {
+		s := session.DaemonSession{ID: "s-1", Machine: "mbp", Runtime: "orca", Cwd: "/work/sling", State: session.PhaseDone,
+			Reason: session.ReasonTurnEnd, LastMessage: answer}
+		if change != nil {
+			change(&s)
+		}
+		return s
+	}
+	const finished = "✓ Finished · A-1|Approve|SLING-712 is in v1.6.11.|item/A-1/session|Reply, Open session, Review changes"
+	for _, c := range []struct {
+		name    string
+		end     *event.Draft // nil: a turn of 5 minutes of A-1
+		session session.DaemonSession
+		later   *event.Draft // a row 30 s after the end
+		rows    []work.NeedsRow
+		set     func(s *settings.Settings)
+		want    string
+	}{
+		{name: "a turn of 5 minutes", session: of(nil), want: finished},
+		{name: "a row of the start key", session: of(func(s *session.DaemonSession) { s.ID, s.Key = "tab:1", "s-1" }), want: finished},
+		{name: "no item", end: &free, session: of(nil), want: "✓ Finished · sling|Name of s-1|SLING-712 is in v1.6.11.|session/s-1|Reply, Open session"},
+		{name: "no terminal of a runtime", end: &free, session: of(func(s *session.DaemonSession) { s.Runtime = "cli" }),
+			want: "✓ Finished · sling|Name of s-1|SLING-712 is in v1.6.11.|session/s-1|Open session"},
+		{name: "an error after 10 s", end: new(turn(10, "")), session: of(func(s *session.DaemonSession) {
+			s.Reason, s.LastMessage = session.ReasonError, "API error 529: the server is overloaded. Try again."
+		}), want: "✕ Agent stopped · A-1|Approve|API error 529: the server is overloaded. Try again.|item/A-1/session|Reply, Open session, Review changes"},
+		{name: "4 min 59 s", end: new(turn(299, "")), session: of(nil)},
+		{name: "an interrupted turn", end: new(turn(300, `,"interrupted":true`)), session: of(nil)},
+		{name: "a new turn", session: of(nil), later: later("turn.started")},
+		{name: "a subagent that ends later", session: of(nil), later: later("subagent.ended")},
+		{name: "a closed session", session: of(nil), later: later("session.ended")},
+		{name: "monitoring", session: of(func(s *session.DaemonSession) { s.Reason = session.ReasonMonitoring })},
+		{name: "a question", session: of(func(s *session.DaemonSession) { s.Reason = session.ReasonQuestion })},
+		{name: "it works again", session: of(func(s *session.DaemonSession) { s.State, s.Reason = session.PhaseWorking, "" })},
+		{name: "an overseer", session: of(func(s *session.DaemonSession) { s.Overseer = "s-0" })},
+		{name: "enhance", session: of(func(s *session.DaemonSession) { s.Key = "enhance:A-1" })},
+		{name: "groom", session: of(func(s *session.DaemonSession) { s.Key = "groom:A" })},
+		{name: "a step of a runbook", session: of(func(s *session.DaemonSession) { s.Key = "runbook:r1.build.1" })},
+		{name: "a session of another machine", session: of(func(s *session.DaemonSession) { s.Machine = "mini" })},
+		{name: "sessionDone off", session: of(nil), set: func(s *settings.Settings) { s.Notices.SessionDone = false }},
+		{name: "agentDone off", session: of(nil), set: func(s *settings.Settings) { s.Notices.Items.AgentDone = false }},
+		{name: "a muted machine", session: of(nil), set: func(s *settings.Settings) { s.Notices.MutedMachines = []string{"mbp"} }},
+		{name: "an item that waits on the user", session: of(nil), rows: []work.NeedsRow{{Kind: work.NeedsBlocked, Key: "A-1"}}},
+		{name: "an item that looks done", session: of(nil), rows: []work.NeedsRow{{Kind: work.NeedsDone, Key: "A-1"}}, want: finished},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.sessions, r.rows = []session.DaemonSession{c.session}, c.rows
+			if c.set != nil {
+				c.set(&r.set)
+			}
+			end := turn(300, "")
+			if c.end != nil {
+				end = *c.end
+			}
+			r.step()
+			r.add(t, end)
+			r.now = r.now.Add(30 * time.Second)
+			if c.later != nil {
+				r.add(t, *c.later)
+			}
+			r.now = r.now.Add(29 * time.Second)
+			r.step()
+			if len(r.srv.notices) != 0 {
+				t.Fatalf("at 59 s: %+v", r.srv.notices)
+			}
+			// A desk after a restart reads the row that did not settle.
+			r.start()
+			r.now = r.now.Add(time.Second)
+			r.step()
+			r.step()
+			got := ""
+			for _, n := range r.srv.notices {
+				got += strings.Join([]string{n.Title, n.Subtitle, n.Body, n.Route, strings.Join(labels(n), ", ")}, "|")
+			}
+			if got != c.want {
+				t.Fatalf("got  %q\nwant %q", got, c.want)
+			}
+		})
+	}
+
+	// The blocker that the daemon finds after the finish replaces its notice with no second sound.
+	r := newRig(t)
+	r.set.Notices.Sound = settings.NoticeSounds{Asks: true, Fails: true, Ready: true}
+	r.sessions = []session.DaemonSession{of(nil)}
+	r.step()
+	r.add(t, turn(300, ""))
+	r.now = r.now.Add(time.Minute)
+	r.step()
+	if n := r.srv.last(t, "done:A-1"); !n.Sound || n.Level != notices.NoticeActive {
+		t.Fatalf("finish: %+v", n)
+	}
+	r.rows = []work.NeedsRow{r.row(work.NeedsBlocked, "A-1", "item/A-1")}
+	r.step()
+	if n := r.srv.last(t, "need:A-1"); n.Sound || n.Level != notices.NoticePassive || !slices.Equal(r.srv.removed, []string{"done:A-1"}) {
+		t.Fatalf("blocked: %+v, removed %v", n, r.srv.removed)
+	}
+}
+
 // A failed write of the cursor, for example on a full disk, does not send a notice again.
 func TestNoticeCursorWriteFails(t *testing.T) {
 	r := newRig(t)
-	exec := func(query string) {
-		t.Helper()
-		if err := r.core.Tx(t.Context(), func(tx *store.Tx) error {
-			_, err := tx.ExecContext(tx.Context(), query)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	r.step()
-	exec("CREATE TRIGGER full BEFORE UPDATE ON event_cursors BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+	r.exec(t, "CREATE TRIGGER full BEFORE UPDATE ON event_cursors BEGIN SELECT RAISE(ABORT, 'disk full'); END")
 	r.add(t, ciDraft("7", "failure"))
 	r.step()
 	r.step()
@@ -316,9 +449,9 @@ func TestNoticeCursorWriteFails(t *testing.T) {
 	}
 
 	// The next write that works puts the cursor past the row, so a restart does not read it.
-	exec("DROP TRIGGER full")
+	r.exec(t, "DROP TRIGGER full")
 	r.step()
-	rows, _, err := r.events.Log().Unread(t.Context(), "notify.notices", []string{"ci.completed"}, time.Time{})
+	rows, _, err := r.events.Log().Unread(t.Context(), "notify.notices", []string{"ci.completed"}, time.Time{}, r.now)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unread %+v %v", rows, err)
 	}
@@ -331,6 +464,7 @@ func TestNoticePress(t *testing.T) {
 	question := r.row(work.NeedsPermission, "A-1", "needs/daemon:mbp:q1")
 	r.joins = []fleet.Pending{{Request: "r-1", Machine: "mini", Confirm: "1234"}}
 	r.rows = []work.NeedsRow{question}
+	r.sessions = []session.DaemonSession{{ID: "s-1", Machine: "mini", Runtime: "orca", Cwd: "/work/sling", State: session.PhaseDone}}
 	r.step()
 
 	mux := http.NewServeMux()
@@ -380,6 +514,7 @@ func TestNoticePress(t *testing.T) {
 		name   string
 		rows   []work.NeedsRow
 		events []event.Draft
+		settle bool
 		by     webserver.Caller
 		id     string
 		button string
@@ -391,6 +526,9 @@ func TestNoticePress(t *testing.T) {
 		{name: "join", by: shim, id: "join-r-1", button: "approve", want: "POST /v1/group/requests/r-1/approve {}"},
 		{name: "session reply", rows: []work.NeedsRow{r.row(work.NeedsInput, "A-3", "session/s-3")}, by: remote, id: "need:A-3",
 			button: "reply", text: "go on", want: `POST /v1/actions/session.send {"args":{"key":"A-3","text":"go on"}}`},
+		{name: "reply to a finish with no item", settle: true, events: []event.Draft{{ID: "session:s-1:1:turn.ended", Kind: "turn.ended",
+			Session: "s-1", Machine: "mini", Payload: json.RawMessage(`{"turn":1,"tools":0,"durationSec":600}`)}}, by: remote, id: "done:s-1",
+			button: "reply", text: "go on", want: `POST /v1/actions/session.send {"args":{"machine":"mini","session":"s-1","text":"go on"}}`},
 		{name: "mention reply", rows: []work.NeedsRow{r.row(work.NeedsMention, "A-4", "item/A-4")}, by: shim, id: "need:A-4",
 			button: "reply", text: "ok", want: `POST /v1/actions/item.comment {"args":{"body":"ok","key":"A-4"}}`},
 		{name: "rerun", events: []event.Draft{ciDraft("7", "failure")}, by: phone, id: "end-7", button: "re-run-failed",
@@ -404,6 +542,10 @@ func TestNoticePress(t *testing.T) {
 		}
 		r.calls = nil
 		r.add(t, tc.events...)
+		if tc.settle {
+			r.now = r.now.Add(time.Minute)
+			r.step()
+		}
 		if got := press(tc.by, tc.id, tc.button, tc.text); got != 204 || len(r.calls) != 1 || r.calls[0] != tc.want {
 			t.Errorf("%s: %d %q", tc.name, got, r.calls)
 		}

@@ -266,6 +266,7 @@ func (dm *daemon) buildNotices(ctx context.Context, p *parts) error {
 		State:     keeper.State,
 		Flaky:     reads.TakesAgain,
 		Log:       rows.Log(),
+		Sessions:  needsReads.Sessions, SessionName: needsReads.SessionName,
 	}, clients, time.Now)
 	statusLight := light.NewLight(light.Sources{
 		Needs: needsNow, Runs: repoRuns, Ignored: needsReads.Ignored, Tests: reads.OpenVerifyRuns, Limits: accLedger.Page,

@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -52,6 +53,8 @@ type Payload struct {
 	Batch      string             `json:"batch"`
 	OK         bool               `json:"ok"`
 	Error      string             `json:"error"`
+	// ErrorDetails comes with the StopFailure of Claude. Its Error is the type of the error.
+	ErrorDetails string `json:"error_details"`
 }
 
 func ReadPayload(raw []byte) Payload {
@@ -151,7 +154,8 @@ func (m eventMap) preTool(out *session.Patch, p Payload, question bool) {
 	}
 }
 
-// stopFailure gives the phase limited for a usage limit, else done with an error.
+// stopFailure gives the phase limited for a usage limit, else done with an error and its text. Claude gives the
+// text of the error as the last assistant message.
 func stopFailure(out *session.Patch, p Payload) {
 	e := usagelimit.Error{Provider: p.Provider}
 	if p.LimitError != nil {
@@ -160,6 +164,11 @@ func stopFailure(out *session.Patch, p Payload) {
 	f := usagelimit.Rules.Find(e)
 	if !f.Limit {
 		set(out, session.PhaseDone, session.ReasonError)
+		last := ""
+		if p.LastAssistantMessage != nil {
+			last = *p.LastAssistantMessage
+		}
+		out.LastMessage = ptr(cmp.Or(e.Message, last, p.ErrorDetails, p.Error))
 		return
 	}
 	set(out, session.PhaseLimited, "")

@@ -18,7 +18,7 @@ const changeWindow = 2 * time.Minute // the changes of one item in this time are
 // factKinds are the kinds of the rows that fact takes.
 var factKinds = []string{ //nolint:gochecknoglobals // a constant table
 	"ci.started", "ci.completed", "ci.stuck", "comment.created", "item.created", "item.state_changed", "item.updated",
-	"intake.created", "session.ended", "limits.warned", "limits.reached",
+	"intake.created", "limits.warned", "limits.reached",
 }
 
 // itemDiff is the net change of one item in the window.
@@ -56,27 +56,18 @@ func (d *Desk) fact(set settings.Settings, e event.Row, list work.NeedsList) boo
 		d.ci(set, e)
 	case "comment.created", "item.created", "item.state_changed", "item.updated":
 		// The row of a mention has the notice of the comment.
-		if e.Kind == "comment.created" && waits(list, e.Item, work.NeedsMention) {
+		if e.Kind == "comment.created" && slices.ContainsFunc(list.Rows, func(r work.NeedsRow) bool {
+			return r.Kind == work.NeedsMention && strings.EqualFold(r.Key, e.Item)
+		}) {
 			return false
 		}
 		return d.change(set, e)
 	case "intake.created":
 		d.intake(set, e)
-	case "session.ended":
-		if !waits(list, e.Item) && !muted(set, "", e.Machine) && e.Actor.Type != event.ActorHuman {
-			d.done(set, e)
-		}
 	case "limits.warned", "limits.reached":
 		d.limit(e)
 	}
 	return false
-}
-
-// waits tells that a row of list is of the item. With kinds, the row has one of them.
-func waits(list work.NeedsList, item string, kinds ...work.NeedsKind) bool {
-	return slices.ContainsFunc(list.Rows, func(r work.NeedsRow) bool {
-		return item != "" && strings.EqualFold(r.Key, item) && (len(kinds) == 0 || slices.Contains(kinds, r.Kind))
-	})
 }
 
 // ownWrite tells that the row is of the user or of an agent of the user: it gives no notice.
@@ -256,21 +247,6 @@ func (d *Desk) intake(set settings.Settings, e event.Row) {
 		Body: excerpt(p.Title, 180), Thread: strings.ToLower(name), Level: NoticeActive,
 		Route: "intake/" + name + "/" + p.Intake}}
 	n.buttons = []Button{route("Open", n.Route), route("Groom", "groom")}
-	d.put(n)
-}
-
-func (d *Desk) done(set settings.Settings, e event.Row) {
-	if !set.Notices.SessionDone || !set.ItemNotices(project(e.Item)).AgentDone {
-		return
-	}
-	n := &notice{Notice: Notice{ID: ID("done:" + e.Session), Title: "✓ Agent done", Body: excerpt(e.Summary, 200),
-		Thread: thread(e.Item), Level: NoticeActive, Sound: ready.on(set.Notices.Sound), Route: "session/" + e.Session}}
-	if it, ok := d.s.Item(e.Item); ok {
-		n.Title, n.Subtitle, n.Route = n.Title+" · "+e.Item, it.Title, "item/"+e.Item
-		if it.Changes {
-			n.buttons = []Button{route("Review changes", "item/"+e.Item+"/changes")}
-		}
-	}
 	d.put(n)
 }
 

@@ -31,7 +31,8 @@ func TestOpenCodeStopFailureLimited(t *testing.T) {
 func TestOpenCodeStopFailurePlainError(t *testing.T) {
 	raw := `{"hook_event_name":"StopFailure","session_id":"ses_1","cwd":"/work","provider":"zai","limit_error":{"type":"provider.error","message":"internal error","status":500,"body":"{}"}}`
 	p, ok := (OpenCode{}).Map(Event{Harness: "opencode", Name: "StopFailure", Payload: []byte(raw), At: time.Unix(100, 0)})
-	if !ok || p.State == nil || *p.State != session.PhaseDone || p.Reason == nil || *p.Reason != session.ReasonError || p.Limit != nil {
+	if !ok || p.State == nil || *p.State != session.PhaseDone || p.Reason == nil || *p.Reason != session.ReasonError || p.Limit != nil ||
+		p.LastMessage == nil || *p.LastMessage != "internal error" {
 		t.Fatalf("ok %v patch %+v", ok, p)
 	}
 }

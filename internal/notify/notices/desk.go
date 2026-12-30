@@ -53,10 +53,13 @@ type Sources struct {
 	Item      func(key string) (Item, bool)
 	Problems  func() []problems.Problem
 	Joins     func() []fleet.Pending
-	Runs      func(ctx context.Context) []checks.VerifyRun // queued and running
-	State     func() fleet.StateOwner                      // who has the state of the automatic work
-	Flaky     func(repo, run string) bool                  // the daemon runs the failed run again
-	Log       *event.Log                                   // the event rows
+	Runs      func(ctx context.Context) []checks.VerifyRun      // queued and running
+	State     func() fleet.StateOwner                           // who has the state of the automatic work
+	Flaky     func(repo, run string) bool                       // the daemon runs the failed run again
+	Log       *event.Log                                        // the event rows
+	Sessions  func(ctx context.Context) []session.DaemonSession // of all machines
+	// SessionName gives the title of the terminal of a session, or the first line of its prompt.
+	SessionName func(ctx context.Context, s session.DaemonSession) string
 }
 
 const (
@@ -64,7 +67,12 @@ const (
 	keepFor   = 24 * time.Hour   // a notice of an event closes after this time
 	everyTick = 30 * time.Second
 	debounce  = time.Second
-	cursor    = "notify.notices" // the cursor of the desk in the event log. It must not change
+	settle    = time.Minute     // a finish waits this long for more work of its agent
+	longTurn  = 5 * time.Minute // a shorter turn ends with no notice
+	readWait  = 5 * time.Second // the limit of the reads for the texts of one step
+	// The cursors of the desk in the event log. They must not change.
+	cursor       = "notify.notices"
+	finishCursor = "notify.finishes"
 )
 
 // notice is one open notice.
@@ -97,39 +105,44 @@ type Desk struct {
 	known   map[string]bool      // the ids of the states that hold now, also of a closed notice
 	read    bool                 // the desk read the states one time
 	after   []func(context.Context, work.NeedsList)
-	last    int64 // the seq of the last row that Step took. The cursor is behind it after a failed write
+	last    map[string]int64 // cursor: the seq of the last row that Step took. The cursor is behind it after a failed write
 }
 
 func NewDesk(s Sources, srv Server, now func() time.Time) *Desk {
 	return &Desk{s: s, srv: srv, now: now, wake: make(chan struct{}, 1), open: map[string]*notice{},
-		rows: map[string]string{}, held: map[string][]Button{}, changes: map[string]*itemDiff{}, known: map[string]bool{}}
+		rows: map[string]string{}, held: map[string][]Button{}, changes: map[string]*itemDiff{}, known: map[string]bool{}, last: map[string]int64{}}
 }
 
 // After adds fn, which runs after each step with the rows that wait. Call it before Run.
 func (d *Desk) After(fn func(context.Context, work.NeedsList)) { d.after = append(d.after, fn) }
 
-// Open makes the cursor of a new desk. Call it before the daemon takes rows: an older row gives no notice.
+// Open makes the cursors of a new desk. Call it before the daemon takes rows: an older row gives no notice.
 func (d *Desk) Open(ctx context.Context) error {
-	_, _, err := d.s.Log.Unread(ctx, cursor, factKinds, d.now())
-	return err
+	for _, name := range []string{cursor, finishCursor} {
+		if _, _, err := d.s.Log.Unread(ctx, name, factKinds, d.now(), d.now()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// unread gives the rows of the facts that the desk did not take and that are fresh. taken moves the cursor past them.
-func (d *Desk) unread(ctx context.Context) (rows []event.Row, taken func()) {
+// unread gives the rows of the kinds that the desk did not take, that are fresh, and that the log got at until or
+// before. taken moves the cursor past them.
+func (d *Desk) unread(ctx context.Context, name string, kinds []string, until time.Time) (rows []event.Row, taken func()) {
 	warn := func(err error) {
 		if err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "notices: the event rows", "err", err)
 		}
 	}
-	rows, done, err := d.s.Log.Unread(ctx, cursor, factKinds, d.now().Add(-fresh))
+	rows, done, err := d.s.Log.Unread(ctx, name, kinds, until.Add(-fresh), until)
 	if err != nil {
 		warn(err)
 		return nil, func() {}
 	}
-	rows = slices.DeleteFunc(rows, func(r event.Row) bool { return r.Seq <= d.last })
+	rows = slices.DeleteFunc(rows, func(r event.Row) bool { return r.Seq <= d.last[name] })
 	return rows, func() {
 		if len(rows) > 0 {
-			d.last = rows[len(rows)-1].Seq
+			d.last[name] = rows[len(rows)-1].Seq
 		}
 		warn(done())
 	}
@@ -166,10 +179,12 @@ func (d *Desk) Run(ctx context.Context) error {
 
 // Step reads the sources, and makes and closes the notices. A daemon that is not home has none.
 func (d *Desk) Step(ctx context.Context) {
+	rows, taken := d.unread(ctx, cursor, factKinds, d.now())
+	ends, settled := d.unread(ctx, finishCursor, []string{session.KindTurnEnded}, d.now().Add(-settle))
 	if !d.s.Home() {
 		// A new home gives no notice of the rows from before.
-		_, taken := d.unread(ctx)
 		taken()
+		settled()
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.drop(slices.Collect(maps.Keys(d.open))...)
@@ -182,16 +197,27 @@ func (d *Desk) Step(ctx context.Context) {
 		questions = d.s.Questions(ctx)
 	}
 	states := d.states(ctx)
-	rows, taken := d.unread(ctx)
+	var sessions []session.DaemonSession
+	if len(ends) > 0 {
+		sessions = d.s.Sessions(ctx)
+	}
+	texts, cancel := context.WithTimeout(ctx, readWait)
+	defer cancel()
+	finishes := d.finishes(texts, ends, sessions, list)
 
 	d.mu.Lock()
 	d.needs(list, questions)
 	d.facts(rows, list)
+	for _, n := range finishes {
+		d.put(n)
+	}
 	d.keep(states)
 	d.expire()
 	d.read = true
 	d.mu.Unlock()
-	taken() // after the notices: a stop before this gives the rows again
+	// After the notices: a stop before this gives the rows again.
+	taken()
+	settled()
 
 	for _, fn := range d.after {
 		fn(ctx, list)
