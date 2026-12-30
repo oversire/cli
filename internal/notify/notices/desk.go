@@ -91,7 +91,7 @@ type Desk struct {
 
 	mu      sync.Mutex
 	open    map[string]*notice
-	rows    map[string]string    // needs key: the row id that the desk saw
+	rows    map[string]string    // needs subject: the row id that the desk saw
 	held    map[string][]Button  // the buttons of the popover rows
 	changes map[string]*itemDiff // item key: the changes of the last 2 minutes
 	known   map[string]bool      // the ids of the states that hold now, also of a closed notice

@@ -1,6 +1,10 @@
 package session
 
-import "time"
+import (
+	"strings"
+	"time"
+	"unicode"
+)
 
 // The runtime API of the daemon. Each daemon talks only to the runtimes of its own machine.
 
@@ -123,6 +127,11 @@ type DaemonTerminal struct {
 	Session string `json:"session,omitempty"`
 	// The terminal has no live process.
 	Orphaned bool `json:"orphaned"`
+}
+
+// TitleName gives the session name of a terminal title. The agent puts a status glyph in front of it.
+func TitleName(title string) string {
+	return strings.TrimLeftFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // WorkspaceKind: worktree, folder or main.

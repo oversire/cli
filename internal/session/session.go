@@ -246,6 +246,14 @@ func (s DaemonSession) Ref() SessionRef {
 	return SessionRef{Workspace: WorkspaceRef{Account: vendors.AccountID{Provider: s.Runtime, ID: "local"}, ID: s.Workspace}, ID: s.ID}
 }
 
+// Folder is the name of the working folder, or "".
+func (s DaemonSession) Folder() string {
+	if s.Cwd == "" {
+		return ""
+	}
+	return filepath.Base(s.Cwd)
+}
+
 // Event is the hint row of a change of the session on a machine.
 func (s DaemonSession) Event(id, machine, action string, at time.Time) vendors.ProviderEvent {
 	acct := vendors.AccountID{Provider: s.Runtime, ID: machine}
@@ -253,15 +261,11 @@ func (s DaemonSession) Event(id, machine, action string, at time.Time) vendors.P
 	if ws == "" {
 		ws = s.Cwd
 	}
-	title := s.Repo
-	if title == "" && s.Cwd != "" {
-		title = filepath.Base(s.Cwd)
-	}
 	return vendors.ProviderEvent{
 		ID: id, Schema: 1, Provider: s.Runtime, Account: acct, Kind: "session", Action: action,
 		Subject: SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: acct, ID: ws}, ID: s.ID}),
 		At:      at,
-		Summary: &vendors.EventSummary{Title: title, Status: string(s.State), Actor: s.Harness},
+		Summary: &vendors.EventSummary{Title: cmp.Or(s.Repo, s.Folder()), Status: string(s.State), Actor: s.Harness},
 	}
 }
 

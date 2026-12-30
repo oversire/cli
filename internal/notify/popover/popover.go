@@ -100,7 +100,7 @@ func (b build) nowTab(ctx context.Context, runs map[string][]checks.CIRun) Popov
 		case work.NeedsDone, work.NeedsReview:
 			tone = ToneOK
 		}
-		needs = append(needs, b.row(PopoverRow{ID: notices.ID("need:" + r.Key), Tone: tone, Title: cmp.Or(r.Title, r.Key),
+		needs = append(needs, b.row(PopoverRow{ID: notices.ID("need:" + r.Subject()), Tone: tone, Title: cmp.Or(r.Title, r.Key),
 			Detail: r.Reason, Note: r.Detail, Chip: r.Key, Route: notices.RowRoute(r)}, notices.RowButtons(r)...))
 	}
 	var more *PopoverLink

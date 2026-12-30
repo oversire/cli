@@ -31,6 +31,7 @@ const snoozeFor = 24 * time.Hour
 // Question is one open question or permission of an agent.
 type Question struct {
 	ID, Key, Text, Machine string
+	Folder, Name           string // of the session. Only with no Key
 	Permission             bool
 	At                     time.Time
 }
@@ -127,7 +128,7 @@ func (b *Book) Snooze(id string, d time.Duration) error {
 	return b.s.Snoozes.Put(id, work.Snooze{ID: id, Subject: ref, Until: until})
 }
 
-// List gives one row for each key, the row of the most urgent kind first.
+// List gives one row for each subject, the row of the most urgent kind first.
 func (b *Book) List(ctx context.Context) work.NeedsList {
 	sessions := b.s.Sessions(ctx)
 	agents := b.agents(sessions)
@@ -147,10 +148,10 @@ func (b *Book) List(ctx context.Context) work.NeedsList {
 	out := work.NeedsList{Rows: []work.NeedsRow{}}
 	seen := map[string]bool{}
 	for _, r := range rows {
-		if seen[r.Key] {
+		if seen[r.Subject()] {
 			continue
 		}
-		seen[r.Key] = true
+		seen[r.Subject()] = true
 		out.Rows = append(out.Rows, r)
 		if slices.Index(kinds, r.Kind) <= slices.Index(kinds, work.NeedsRoundLimit) {
 			out.Waiting++
@@ -202,7 +203,10 @@ func (b *Book) questions(list []Question, runs []runbook.RunbookRun) (out []work
 				}
 			}
 		}
-		row := b.row(kind, cmp.Or(q.Key, "Session"), text, q.At, "needs/"+q.ID, open("Answer"))
+		row := b.row(kind, cmp.Or(q.Key, q.Folder, "Session"), text, q.At, "needs/"+q.ID, open("Answer"))
+		if q.Key == "" {
+			row.Title = q.Name
+		}
 		row.Detail = b.away(q.Machine)
 		out = append(out, row)
 	}

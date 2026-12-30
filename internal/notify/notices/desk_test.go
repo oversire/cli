@@ -190,6 +190,19 @@ func TestNotices(t *testing.T) {
 		t.Fatalf("removed %v", r.srv.removed)
 	}
 
+	// Two questions with no item in one folder are two notices. Each one opens its session.
+	r.questions = []session.QuestionRow{{ID: "daemon:mbp:q2", Session: "tab:1"}, {ID: "daemon:mbp:q3", Session: "tab:2"}}
+	r.rows = []work.NeedsRow{r.row(work.NeedsQuestion, "sling", "needs/daemon:mbp:q2"), r.row(work.NeedsQuestion, "sling", "needs/daemon:mbp:q3")}
+	r.srv.notices = nil
+	r.step()
+	r.step()
+	if len(r.srv.notices) != 2 || r.srv.notices[0].ID == r.srv.notices[1].ID || r.srv.notices[0].Title != "? Question · sling" ||
+		r.srv.notices[0].Subtitle != "Fix it" || r.srv.notices[0].Buttons[0].Route != "session/tab:1" || r.srv.notices[1].Buttons[0].Route != "session/tab:2" {
+		t.Fatalf("questions with no item: %+v", r.srv.notices)
+	}
+	r.rows, r.srv.notices = nil, r.srv.notices[:1]
+	r.step()
+
 	// An event gives a notice one time. A passed run and a run that the daemon runs again follow the settings.
 	r.set.Notices.CI.Succeeded = false
 	r.add(t, ciDraft("7", "failure"), ciDraft("8", "success"), ciDraft("9", "failure"))

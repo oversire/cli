@@ -2,6 +2,8 @@ package needs_test
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/fleet/fleettest"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/notify/needs"
 	webserver "github.com/oversire/cli/internal/server"
@@ -140,6 +143,10 @@ func TestList(t *testing.T) {
 			runbooks: []runbook.RunbookRun{run("A-1", runbook.RunRunning, runbook.StepAsks, "")},
 			sessions: []sessionbook.DaemonSession{session("A-1", sessionbook.PhaseWaiting, "Which port?")},
 		}, want: []string{"question A-1: Ship · round 2: Which port? [Answer]", "permission Session: Allow rm -rf build [Answer] (mini)"}},
+		{name: "two questions with no item in one folder", w: world{questions: []needs.Question{
+			{ID: "daemon:mbp:1", Text: "Push?", Folder: "sling", Name: "Release", At: ago(time.Hour), Machine: "mbp"},
+			{ID: "daemon:mbp:2", Text: "Which port?", Folder: "sling", Name: "Fix the proxy", At: ago(2 * time.Hour), Machine: "mbp"}},
+		}, want: []string{"question sling: Push? [Answer]", "question sling: Which port? [Answer]"}},
 		{name: "a session that needs input, not the worker of a conductor", w: world{
 			sessions: []sessionbook.DaemonSession{overseen("A-2"), away, session("A-5", sessionbook.PhaseWaiting, ""), session("enhance:x", sessionbook.PhaseWaiting, "")},
 		}, want: []string{"needsInput A-4: Asks: Which one? A or B [Reply] (mini)", "needsInput A-5: Waits for your input [Reply]"}},
@@ -167,8 +174,8 @@ func TestList(t *testing.T) {
 			sessions: []sessionbook.DaemonSession{session("A-1", sessionbook.PhaseDone, "m"), session("A-2", sessionbook.PhaseDone, "m"),
 				session("A-3", sessionbook.PhaseDone, "m"), session("A-4", sessionbook.PhaseDone, "m"), session("A-5", sessionbook.PhaseDone, "new")},
 			statuses: []aijobs.Record{record("A-1", "stuck", ""), record("A-2", "unfinished", "The tests fail."), record("A-3", "done", ""),
-				record("A-4", "blocked", "", aijobs.Step{Kind: "secret"}, aijobs.Step{Kind: "secret"}), record("A-5", "done", "")},
-		}, want: []string{"blocked A-4: 2 secrets [Checklist]",
+				record("A-4", "blocked", "", aijobs.Step{Kind: "secret", Text: "Set NPM_TOKEN"}, aijobs.Step{Kind: "secret", Text: "Set GH_TOKEN"}), record("A-5", "done", "")},
+		}, want: []string{"blocked A-4: 2 secrets: Set NPM_TOKEN, Set GH_TOKEN [Checklist]",
 			"stuck A-1: Looks stuck [Send nudge, Hold, Blocked on you]",
 			"notFinished A-2: The tests fail. [Ask the agent, Hold, Blocked on you]",
 			"done A-3: Looks done [Approve, Hold, Blocked on you]"}},
@@ -183,7 +190,7 @@ func TestList(t *testing.T) {
 				session("A-3", sessionbook.PhaseDone, "Released v2. If you want, I can add a test."),
 				session("A-4", sessionbook.PhaseDone, "All is ready. You need to approve the deploy. Then it ships."),
 			},
-		}, want: []string{"blocked A-1: 2 manual checks [Checklist]", "blocked A-4: You need to approve the deploy [Checklist]"}},
+		}, want: []string{"blocked A-1: 2 manual checks: a capture on 2 displays, a send to Orca [Checklist]", "blocked A-4: You need to approve the deploy [Checklist]"}},
 		{name: "done items with open sub-items of the last week", w: world{parents: []needs.Parent{
 			{Key: "A-1", Title: "Big", Open: 2, At: ago(time.Hour)}, {Key: "A-2", Open: 1, At: ago(8 * 24 * time.Hour)},
 		}}, want: []string{"openSubItems A-1: Done with 2 open sub-items · Big [Close sub-items]"}},
@@ -214,6 +221,39 @@ func TestList(t *testing.T) {
 			clock := now
 			if got := lines(book(t, &c.w, &clock).List(context.Background())); !slices.Equal(got, c.want) {
 				t.Fatalf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
+	}
+}
+
+// desk is a group of one machine with one terminal, or with a machine that does not answer.
+type desk struct {
+	title string
+	err   error
+}
+
+func (d desk) All(context.Context) []launch.MachineSessions { return nil }
+
+func (d desk) Call(_ context.Context, _, _, _ string, _, out any) error {
+	*out.(*sessionbook.DaemonWorkspacesPage) = sessionbook.DaemonWorkspacesPage{Workspaces: []sessionbook.DaemonWorkspace{{
+		Terminals: []sessionbook.DaemonTerminal{{Session: "tab:0", Title: "Another tab"}, {Session: "tab:1", Title: d.title}}}}}
+	return d.err
+}
+
+func TestSessionName(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		desk desk
+		want string
+	}{
+		{name: "a title with a status glyph", desk: desk{title: "✳ Release the app"}, want: "Release the app"},
+		{name: "an empty title", want: "Push it"},
+		{name: "a machine that does not answer", desk: desk{err: errors.New("no answer")}, want: "Push it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &needs.Reads{Desk: c.desk, Log: slog.New(slog.DiscardHandler)}
+			if got := r.SessionName(t.Context(), sessionbook.DaemonSession{ID: "tab:1", Prompt: "\nPush it\nand release"}); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
 			}
 		})
 	}

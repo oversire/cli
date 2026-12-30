@@ -161,7 +161,7 @@ export function Needs({ needs, asked }: { needs: NeedsList; asked: ReadonlySet<s
         <Rows label="Needs you" cols="ask">
           {rows.map((r) => (
             <Row
-              key={`${r.kind}|${r.key}`}
+              key={r.id}
               id={r.id}
               to={pageOf(r)}
               title={r.title || r.reason}

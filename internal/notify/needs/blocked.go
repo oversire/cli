@@ -1,6 +1,7 @@
 package needs
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -110,19 +111,21 @@ func stepKind(s, fallback string) string {
 	return fallback
 }
 
-// stepWords says the steps in a few words: the step, "2 manual checks", "3 steps for you".
+// stepWords gives the steps: the text of one step, or "2 manual checks: <step>, <step>" or "3 steps for you: <step>, …".
 func stepWords(steps []aijobs.Step) string {
-	switch {
-	case len(steps) == 0:
+	switch len(steps) {
+	case 0:
 		return "Blocked on you"
-	case len(steps) == 1:
+	case 1:
 		return steps[0].Text
-	case slices.ContainsFunc(steps, func(s aijobs.Step) bool { return s.Kind != steps[0].Kind }):
-		return fmt.Sprintf("%d steps for you", len(steps))
 	}
-	name := kindNames[steps[0].Kind]
-	if name == "" {
-		name = "step"
+	var texts []string
+	for _, s := range steps {
+		texts = append(texts, s.Text)
 	}
-	return fmt.Sprintf("%d %ss", len(steps), name)
+	what := cmp.Or(kindNames[steps[0].Kind], "step") + "s"
+	if slices.ContainsFunc(steps, func(s aijobs.Step) bool { return s.Kind != steps[0].Kind }) {
+		what = "steps for you"
+	}
+	return fmt.Sprintf("%d %s: %s", len(steps), what, strings.Join(texts, ", "))
 }

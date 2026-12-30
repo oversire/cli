@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
@@ -32,9 +33,10 @@ type runbooks interface {
 	All(ctx context.Context) runbook.GroupRuns
 }
 
-// desk reads the sessions of all machines.
+// desk reads the sessions of all machines, and calls the /v1 API of a machine.
 type desk interface {
 	All(ctx context.Context) []launch.MachineSessions
+	Call(ctx context.Context, machine, method, path string, body, out any) error
 }
 
 // places gives the item of a place in a repository, or "".
@@ -77,7 +79,13 @@ type Reads struct {
 	Records  *fleet.Records
 	Device   func() string
 	Log      *slog.Logger
+
+	mu     sync.Mutex
+	askers map[string]asker // by question id, of the open questions with no item. A map that is here does not change
 }
+
+// nameWait is the limit of the read of the title of a session.
+const nameWait = 5 * time.Second
 
 // Book gives the list of these parts.
 func (r *Reads) Book() *Book {
@@ -146,11 +154,56 @@ func (r *Reads) QuestionRows(ctx context.Context) []session.QuestionRow {
 	return list.Questions
 }
 
+// SessionName gives the title of the terminal of a session, else the first line of its prompt.
+func (r *Reads) SessionName(ctx context.Context, s session.DaemonSession) string {
+	ctx, cancel := context.WithTimeout(ctx, nameWait)
+	defer cancel()
+	var page session.DaemonWorkspacesPage
+	if err := r.Desk.Call(ctx, s.Machine, "GET", "/v1/workspaces", nil, &page); err != nil {
+		r.Log.WarnContext(ctx, "needs: read the title of a session", "machine", s.Machine, "err", err)
+	}
+	for _, w := range page.Workspaces {
+		for _, t := range w.Terminals {
+			if name := session.TitleName(t.Title); t.Session == s.ID && name != "" {
+				return name
+			}
+		}
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(s.Prompt), "\n")
+	return app.ClipWithEllipsis(line, 120)
+}
+
+// asker names the session of a question.
+type asker struct{ folder, name string }
+
+// asker finds the session of a question with no item. false: no machine has it now.
+func (r *Reads) asker(ctx context.Context, q session.QuestionRow) (asker, bool) {
+	for _, s := range r.Sessions(ctx) {
+		if s.Machine == q.Machine && s.ID == q.Session {
+			return asker{s.Folder(), r.SessionName(ctx, s)}, true
+		}
+	}
+	return asker{}, false
+}
+
+// questions reads the name of each question with no item one time.
 func (r *Reads) questions(ctx context.Context) (out []Question) {
+	r.mu.Lock()
+	known := r.askers
+	r.mu.Unlock()
+	askers := map[string]asker{}
 	for _, q := range r.QuestionRows(ctx) {
 		n := Question{ID: q.ID, Permission: q.Via == session.ViaPermission, At: q.AskedAt}
 		if q.Key != nil {
 			n.Key = *q.Key
+		} else {
+			who, ok := known[q.ID]
+			if !ok {
+				who, ok = r.asker(ctx, q)
+			}
+			if ok {
+				askers[q.ID], n.Folder, n.Name = who, who.folder, who.name
+			}
 		}
 		if len(q.Items) > 0 {
 			n.Text = q.Items[0].Text
@@ -160,6 +213,9 @@ func (r *Reads) questions(ctx context.Context) (out []Question) {
 		}
 		out = append(out, n)
 	}
+	r.mu.Lock()
+	r.askers = askers
+	r.mu.Unlock()
 	return out
 }
 

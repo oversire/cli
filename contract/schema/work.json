@@ -1248,7 +1248,7 @@
     },
     "NeedsList": {
       "additionalProperties": false,
-      "description": "The answer of GET /v1/needs: one row for each key, the most urgent first.",
+      "description": "The answer of GET /v1/needs: one row for each key, the most urgent first. Each question with no item has its row.",
       "properties": {
         "rows": {
           "items": {
@@ -1296,7 +1296,7 @@
           "type": "string"
         },
         "key": {
-          "description": "An item key, or a name of a run, a pull request or a repo.",
+          "description": "An item key, or a name of a run, a pull request or a repo. A question with no item has the folder of its session.",
           "type": "string"
         },
         "kind": {
@@ -1310,7 +1310,7 @@
           "type": "string"
         },
         "title": {
-          "description": "The title of the item. Empty: not known.",
+          "description": "The title of the item. A question with no item has the name of its session. Empty: not known.",
           "type": "string"
         },
         "watched": {

@@ -53,12 +53,12 @@ func (d *Desk) needs(list work.NeedsList, questions []session.QuestionRow) {
 		if !ok {
 			continue
 		}
-		id := ID("need:" + r.Key)
+		id := ID("need:" + r.Subject())
 		present[id] = true
-		if d.rows[r.Key] == r.ID {
+		if d.rows[r.Subject()] == r.ID {
 			continue
 		}
-		d.rows[r.Key] = r.ID
+		d.rows[r.Subject()] = r.ID
 		if d.now().Sub(r.At) > fresh || muted(set, r.Key, r.Detail) || !waitsNotice(set, r) {
 			d.drop(id)
 			continue
@@ -80,9 +80,9 @@ func (d *Desk) needs(list work.NeedsList, questions []session.QuestionRow) {
 			d.drop(id)
 		}
 	}
-	for key := range d.rows {
-		if !present[ID("need:"+key)] {
-			delete(d.rows, key)
+	for subject := range d.rows {
+		if !present[ID("need:"+subject)] {
+			delete(d.rows, subject)
 		}
 	}
 }
@@ -130,7 +130,7 @@ func RowButtons(r work.NeedsRow) (out []Button) {
 // question gives the answer buttons. The labels of the options go in the body of the call: a label of a button
 // is never text of an agent.
 func (n *notice) question(q session.QuestionRow) {
-	page := n.Route
+	page := "session/" + q.Session
 	if q.Key != nil && isKey(*q.Key) {
 		page = "item/" + *q.Key + "/session"
 	}

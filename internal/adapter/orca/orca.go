@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	agentvisor "github.com/trebi-ai/agent-visor"
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
@@ -876,8 +875,7 @@ func (o *Orca) History(ctx context.Context, s session.SessionRef, b session.Hist
 	if err != nil {
 		return none, err
 	}
-	// The agent puts a status glyph in front of the session name.
-	name := strings.TrimLeftFunc(t.Title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	name := session.TitleName(t.Title)
 	if name == "" || t.WorktreePath == "" {
 		return none, fmt.Errorf("Orca gives no session name or path for the terminal %s.", s.ID) //nolint:staticcheck // a person reads the text
 	}

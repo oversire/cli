@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
 )
 
@@ -53,9 +54,9 @@ type NeedsRow struct {
 	// kind|key|seconds. A new event gives a new id, so a snooze does not hide it.
 	ID   string    `json:"id"`
 	Kind NeedsKind `json:"kind"`
-	// An item key, or a name of a run, a pull request or a repo.
+	// An item key, or a name of a run, a pull request or a repo. A question with no item has the folder of its session.
 	Key string `json:"key"`
-	// The title of the item. Empty: not known.
+	// The title of the item. A question with no item has the name of its session. Empty: not known.
 	Title  string `json:"title"`
 	Reason string `json:"reason"`
 	// A second line. A row of a different machine names it here.
@@ -68,7 +69,18 @@ type NeedsRow struct {
 	Acts    []NeedsAct `json:"acts"`
 }
 
-// The answer of GET /v1/needs: one row for each key, the most urgent first.
+// Subject names what the row is of: its key, or the page of a question with no item. Two such questions can have one
+// key, the folder.
+func (r NeedsRow) Subject() string {
+	if r.Kind == NeedsQuestion || r.Kind == NeedsPermission {
+		if key, err := session.NormalKey(r.Key); err != nil || key != r.Key {
+			return r.Page
+		}
+	}
+	return r.Key
+}
+
+// The answer of GET /v1/needs: one row for each key, the most urgent first. Each question with no item has its row.
 //
 //contract:work
 type NeedsList struct {
