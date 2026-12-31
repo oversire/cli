@@ -41,6 +41,7 @@
   padding: 0;
 }
 .shell.full .pg:has(> .pane > .rv-desk) > :not(.pane),
+.shell.full .pane > :not(.rv-desk):has(~ .rv-desk),
 .shell.full .rv-desk > :not(.rv-grid) {
   display: none;
 }
@@ -68,6 +69,7 @@
   font-weight: 600;
 }
 .rv-list {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;

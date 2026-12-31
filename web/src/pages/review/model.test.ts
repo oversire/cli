@@ -180,6 +180,10 @@ describe('the head of the desk', () => {
       [{ merge: 'conflict' }, { name: 'web', dirty: true }],
       '1 file in cli, web, +20 −8. 1 of 1 are read. Conflict with main in cli. Some changes are not committed.',
     ],
+    [
+      [{ behind: 2 }, { name: 'web', behind: 1 }, { behind: 3 }],
+      '1 file in cli, web, +30 −12. 1 of 1 are read. The base has new commits in cli, web.',
+    ],
   ])('answers for the repos %o', (repos, answer) => {
     expect(deskAnswer(detail({ summary: summary({ repos: repos.map(repo) }) }))).toBe(answer)
   })

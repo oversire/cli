@@ -8,8 +8,7 @@ const SHAPES = ['edge', 'focus'] // 3:1 on each ground
 const SERIES = ['s0', 's1', 's2', 's3', 's4', 's5'] // 3:1 on the ground of a chart
 const PAIRS = [
   ['panel', 'ink'], // the main button
-  ['ver', 'del'],
-  ['grn', 'add'],
+  ...TEXT.flatMap((t) => [[t, 'add'] as const, [t, 'del'] as const]), // the code of a diff
 ] as const
 const OTHER = ['line', 'add', 'del', 'shadow', 'sans', 'mono'] // no text and no control has them as its color
 

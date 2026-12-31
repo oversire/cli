@@ -131,13 +131,15 @@ export const viewedCount = (files: ReviewFile[]): number => files.filter((f) => 
 
 function baseText(repos: ReviewRepo[]): string {
   const several = new Set(repos.map((r) => r.name)).size > 1
-  const said = repos.flatMap((r) => {
-    const where = several ? ` in ${r.name}` : ''
-    if (r.merge === 'conflict') return [`Conflict with ${r.base}${where}.`]
-    if (r.behind > 0) return [`${r.base} has ${count(r.behind, 'new commit')}${where}.`]
-    return []
-  })
-  const base = said.length ? said.join(' ') : `${repos[0]?.base ?? 'The base'} did not move.`
+  const where = (r: ReviewRepo) => (several ? ` in ${r.name}` : '')
+  const conflicts = repos.filter((r) => r.merge === 'conflict')
+  const moved = repos.filter((r) => r.merge !== 'conflict' && r.behind > 0)
+  const said = new Set(conflicts.map((r) => `Conflict with ${r.base}${where(r)}.`))
+  // A folded review has the same repo in each part.
+  if (new Set(moved.map((r) => r.name)).size > 1) said.add(`The base has new commits in ${repoNames(moved)}.`)
+  else if (moved[0])
+    said.add(`${moved[0].base} has ${count(moved[0].behind, 'new commit')}${where(moved[0])}.`)
+  const base = said.size ? [...said].join(' ') : `${repos[0]?.base ?? 'The base'} did not move.`
   return repos.some((r) => r.dirty) ? `${base} Some changes are not committed.` : base
 }
 

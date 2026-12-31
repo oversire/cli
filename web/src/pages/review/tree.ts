@@ -20,8 +20,12 @@ export type TreeView = {
   closed?: ReadonlySet<string> // the ids of the closed rows
 }
 
+const { compare } = new Intl.Collator(undefined, { numeric: true })
+const stem = (name: string): string => name.split('.', 1)[0] ?? ''
+
+// "a9.go" comes before "a10.go", and "a.go" before "a_test.go".
 const byName = (a: { name: string }, b: { name: string }): number =>
-  a.name.localeCompare(b.name, undefined, { numeric: true })
+  compare(stem(a.name), stem(b.name)) || compare(a.name, b.name)
 
 function groupBy(files: ReviewFile[], of: (f: ReviewFile) => string): [string, ReviewFile[]][] {
   const groups = new Map<string, ReviewFile[]>()

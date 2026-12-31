@@ -199,7 +199,7 @@ A saved preference of `shell/prefs.ts` has only what holds for each place, for e
 Focus rules:
 
 - A page with tabs or a filter row has the root `pg fix`. The head, the tabs and the row (`.tools`) stay, and a `Pane` scrolls. A phone (760 px or less) and a low window (520 px or less) scroll the sheet, and the tabs stay at the top. The settings keep their list of pages.
-- `scrollBox()` in `ui/Pane.tsx` gives the element that scrolls now. Do not read the scroll of `.sheet`.
+- `scrollBox()` in `ui/Pane.tsx` gives the element that scrolls now. Do not read the scroll of `.sheet`. In the tab `item/changes` it is the code (`.rv-body`): the files and the code scroll on their own, and `?full=1` (key `f`) shows only them.
 - With the focus on the title or on the page, the arrows, Page Up, Page Down, Space, Home and End scroll it.
 - On navigation the shell scrolls to the top, focuses the `h1`, sets `document.title` to "<title> · OverSire" and announces the title. So each view draws `PageHead` on the first paint, also while it loads.
 - On Back the shell restores the scroll position and the element with the same `data-fid`.
@@ -263,7 +263,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Charts` | `Columns: label, series, days, format, marks` (stacked columns), `Legend: series`, `useMarks(values)` (the marks of a chart are one Tab stop, with a tooltip), `useWidth`, `StackedBars`, `DayBars`, `HourCells`, `HBars`, `Spark`, `Table`. A `series` is `{name, color, pattern}`. The colors of the series are `--s0` to `--s5` |
 | `Strip` | `label`, `lanes: {id, label}[]`, `blocks: {id, lane, start, end?, usualEnd?, state, label}[]`, `marks?: {at, label}[]`, `range: {from, to} \| 'live'`, `selected?`, `onSelect?(id)`, `onOpen?(id)`; pure `layoutStrip()` in `ui/stripLayout.ts` |
 | `LogView` | `label`, `lines: {id, time?, text, kind?: 'cmd'\|'ok'\|'err'\|'ask'\|'note', unit?}[]`, `live?`, `unit?`, `onClearUnit?` (has search, Errors only `e`, Follow `f`, copy) |
-| `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of `src/vendor/`, loaded on first use; raw HTML off; a remote image shows as a link) |
+| `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of `src/vendor/`, loaded on first use; raw HTML off; a remote image shows as a link). `loadHighlighter()` gives the same highlight.js to a page that draws code: it makes text nodes, not HTML |
 
 Times are epoch milliseconds. `STATE_WORDS` in `ui/StatusGlyph.tsx` gives the word of a state.
 
