@@ -62,17 +62,20 @@ export function rowMark(r: ReviewSummary): Mark {
   return { state: 'you', word: 'Your turn' }
 }
 
-export function totals(repos: ReviewRepo[]): { files: number; added: number; removed: number } {
+type Counts = { files: number; added: number; removed: number }
+
+export function totals(repos: Partial<Counts>[]): Counts {
   const sum = { files: 0, added: 0, removed: 0 }
   for (const r of repos) {
-    sum.files += r.files
-    sum.added += r.added
-    sum.removed += r.removed
+    sum.files += r.files ?? 0
+    sum.added += r.added ?? 0
+    sum.removed += r.removed ?? 0
   }
   return sum
 }
 
-export const repoNames = (repos: ReviewRepo[]): string => [...new Set(repos.map((r) => r.name))].join(', ')
+export const repoNames = (repos: { name: string }[]): string =>
+  [...new Set(repos.map((r) => r.name))].join(', ')
 
 export function ago(iso: string, now: number): string {
   const min = Math.floor((now - Date.parse(iso)) / 60_000)
@@ -124,8 +127,7 @@ export function findReview(page: ReviewsPage, key: string, machine: string | und
 
 // ---- The head of the code desk
 
-export const viewedCount = (files: ReviewFile[]): number =>
-  files.filter((f) => f.viewed && !f.viewedStale).length
+export const viewedCount = (files: ReviewFile[]): number => files.filter((f) => readOf(f) === 'read').length
 
 function baseText(repos: ReviewRepo[]): string {
   const several = new Set(repos.map((r) => r.name)).size > 1
@@ -141,11 +143,14 @@ function baseText(repos: ReviewRepo[]): string {
 
 // The one line that answers what there is to review.
 export function deskAnswer(d: ReviewDetail): string {
-  const t = totals(d.summary.repos)
+  // A merged group has no commits ahead. Its files come from the landed ranges.
+  const { landed, parts, repos, state } = d.summary
+  const from = landed?.length && (!parts || state === 'merged') ? landed : repos
+  const t = totals(from)
   const files = d.files.length
-  const head = `${count(files, 'file')} in ${repoNames(d.summary.repos)}, +${t.added} −${t.removed}.`
-  if (d.summary.state === 'merged') return `${head} Merged.`
-  return `${head} ${viewedCount(d.files)} of ${files} are read. ${baseText(d.summary.repos)}`
+  const head = `${count(files, 'file')} in ${repoNames(from)}, +${t.added} −${t.removed}.`
+  if (state === 'merged') return `${head} Merged.`
+  return `${head} ${viewedCount(d.files)} of ${files} are read. ${baseText(repos)}`
 }
 
 export const pendingComments = (comments: ReviewComment[]): ReviewComment[] =>
@@ -166,25 +171,24 @@ export const ownerOf = (file: { item?: string }, key: string): string => file.it
 
 export const fileID = (f: ReviewFile, key: string): string => `${ownerOf(f, key)}:${f.repo}/${f.path}`
 
-export function filterFiles(files: ReviewFile[], search: string, repo: string): ReviewFile[] {
-  return files.filter((f) => (!repo || f.repo === repo) && hasWords(search, `${f.repo}/${f.path}`))
-}
+// The types of a change and the read states that the panel can hide.
+export const FILE_TYPES = ['A', 'M', 'D'] as const
+export type Shown = (typeof FILE_TYPES)[number] | 'unread' | 'read'
 
-export type FileGroup = { id: string; uncommitted: boolean; files: ReviewFile[] }
+// A renamed file counts as changed.
+export const typeOf = (f: ReviewFile): Shown => (f.status === 'R' ? 'M' : f.status)
+export const readOf = (f: ReviewFile): Shown => (f.viewed && !f.viewedStale ? 'read' : 'unread')
 
-// A folded review groups by sub-item, else by repo.
-export function fileGroups(files: ReviewFile[], summary: ReviewSummary): FileGroup[] {
-  const groupOf = (f: ReviewFile) => (summary.parts ? ownerOf(f, summary.key) : f.repo)
-  const dirty = (id: string) =>
-    summary.repos.some((r) => r.dirty && (summary.parts ? (r.item ?? summary.key) === id : r.name === id))
-  const groups = new Map<string, FileGroup>()
-  for (const f of files) {
-    const id = groupOf(f)
-    const group = groups.get(id) ?? { id, uncommitted: dirty(id), files: [] }
-    group.files.push(f)
-    groups.set(id, group)
-  }
-  return [...groups.values()]
+export type Filter = { search: string; repo: string; hide: ReadonlySet<string> }
+
+export function filterFiles(files: ReviewFile[], { search, repo, hide }: Filter): ReviewFile[] {
+  return files.filter(
+    (f) =>
+      (!repo || f.repo === repo) &&
+      !hide.has(typeOf(f)) &&
+      !hide.has(readOf(f)) &&
+      hasWords(search, `${f.repo}/${f.path}`),
+  )
 }
 
 // ---- Notes and lines

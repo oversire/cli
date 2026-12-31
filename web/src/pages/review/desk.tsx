@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { errorText } from '../../api/client'
 import { canWrite, session } from '../../api/session'
 import type { ReviewDetail, ReviewFile, ReviewsPage } from '../../api/wire/review'
+import { reviewGroup, reviewView } from '../../shell/prefs'
 import { type Command, type RouteProps, useKeys } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
 import { announce } from '../../ui/announce'
@@ -23,8 +24,8 @@ import {
   count,
   deskAnswer,
   deskPath,
+  type Filter,
   fileComments,
-  fileGroups,
   fileID,
   fileLink,
   filterFiles,
@@ -39,6 +40,7 @@ import {
 import { Note, Rounds } from './notes'
 import { ArborLink } from './parts'
 import { SubmitDialog } from './submit'
+import { stepFiles } from './tree'
 import './review.css'
 
 export function ChangesTab({ params, query }: RouteProps) {
@@ -296,9 +298,13 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
   const machine = target.machine
   const links = useLinks(summary.key, machine).data.value
   const client = useMemo(() => new ReviewClient(machine, reload), [machine])
-  const search = query.get('q') ?? ''
-  const repo = query.get('repo') ?? ''
-  const full = query.get('full') === '1'
+  const filter: Filter = {
+    search: query.get('q') ?? '',
+    repo: query.get('repo') ?? '',
+    hide: new Set(query.get('hide')?.split(',')),
+  }
+  const whole = query.get('whole') === '1'
+  const full = query.get('full') === '1' // the shell then hides the sidebar
   const wanted = query.get('file')
   // "?focus=<sub-item>" opens the first file of that part: the link of "oversire review ready".
   const focus = query.get('focus')?.toUpperCase()
@@ -308,13 +314,14 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
     files[0]
   const id = file && fileID(file, summary.key)
   const land = useRef<Landing>(undefined)
-  const show = (next: string) => setQuery({ file: next, full: undefined })
+  const show = (next: string) => setQuery({ file: next, whole: undefined })
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
   const [dialog, setDialog] = useDialog(query)
 
   // Steps in the order of the list.
   const stepFile = (by: 1 | -1, landing: Landing) => {
-    const order = fileGroups(filterFiles(files, search, repo), summary).flatMap((g) => g.files)
+    const view = { list: reviewView.value === 'list', byRepo: reviewGroup.value === 'repo' }
+    const order = stepFiles(filterFiles(files, filter), summary, view)
     const next = order[order.findIndex((f) => fileID(f, summary.key) === id) + by]
     if (!next) return announce(by > 0 ? 'This is the last file' : 'This is the first file')
     land.current = landing
@@ -326,8 +333,15 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
     () => [
       { id: 'review.file.next', title: 'Next file', keys: ']', run: () => act.current(1, 0) },
       { id: 'review.file.previous', title: 'Previous file', keys: '[', run: () => act.current(-1, 0) },
+      {
+        id: 'review.full',
+        title: full ? 'Leave the full window' : 'Fill the window with the changes',
+        icon: full ? 'min' : 'max',
+        keys: full ? 'f Escape' : 'f',
+        run: () => setQuery({ full: full ? undefined : '1' }),
+      },
     ],
-    [],
+    [full],
   )
   useKeys(commands)
 
@@ -338,22 +352,18 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
 
   const writes = canWrite.value && summary.state !== 'merged'
   return (
-    <div class="rv">
+    <div class="rv rv-desk">
       <Head detail={detail} target={target} others={others} refusal={links?.refusal}>
         <Actions detail={detail} client={client} open={setDialog} />
+        {links?.changes.map((c) => (
+          <ArborLink
+            key={c.url}
+            url={c.url}
+            label={links.changes.length > 1 ? `Open ${c.title} in Arbor` : 'Open all in Arbor'}
+          />
+        ))}
       </Head>
       <PullRequests detail={detail} />
-      {links && links.changes.length > 0 && (
-        <div class="f rv-wrap">
-          {links.changes.map((c) => (
-            <ArborLink
-              key={c.url}
-              url={c.url}
-              label={links.changes.length > 1 ? `Open ${c.title} in Arbor` : 'Open in Arbor'}
-            />
-          ))}
-        </div>
-      )}
       <Landed detail={detail} machine={machine} links={links?.landed ?? []} />
       <Rounds rounds={detail.rounds} />
       <Pending detail={detail} client={client} show={show} />
@@ -365,8 +375,8 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
             comments={comments}
             summary={summary}
             current={id}
-            search={search}
-            repo={repo}
+            filter={filter}
+            readable={writes}
             onPick={show}
           />
           <DiffView
@@ -375,8 +385,8 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
             file={file}
             machine={machine}
             link={fileLink(links?.files ?? [], file, summary.key)}
+            whole={whole}
             full={full}
-            merged={summary.state === 'merged'}
             land={land}
             onStep={(by) => stepFile(by, by)}
             onViewed={writes ? (on) => void viewed(file, on) : undefined}

@@ -1,6 +1,7 @@
 // Small parts that more than one view of the desk draws.
 import { useEffect, useRef } from 'preact/hooks'
 import { errorText } from '../../api/client'
+import type { ReviewFile } from '../../api/wire/review'
 import { buttonClass } from '../../ui/Button'
 import { Icon } from '../../ui/Icon'
 import { copy } from '../../ui/LogView'
@@ -47,5 +48,14 @@ export function ArborLink({ url, label }: { url: string; label: string }) {
       <Icon name="link" />
       {label}
     </a>
+  )
+}
+
+export function Counts({ file }: { file: ReviewFile }) {
+  if (file.binary) return <span class="k">binary</span>
+  return (
+    <span class="k rv-counts">
+      <span>+{file.added}</span> <span>−{file.removed}</span>
+    </span>
   )
 }

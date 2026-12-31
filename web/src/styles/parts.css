@@ -860,17 +860,20 @@ select.sel {
   height: auto;
 }
 .hljs-comment,
+.hljs-doctag,
 .hljs-quote {
   color: var(--mute);
 }
 .hljs-keyword,
 .hljs-literal,
 .hljs-selector-tag,
+.hljs-name,
 .hljs-built_in {
   color: var(--pur);
 }
 .hljs-string,
 .hljs-regexp,
+.hljs-char,
 .hljs-addition {
   color: var(--grn);
 }

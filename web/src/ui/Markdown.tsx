@@ -10,7 +10,7 @@ import mermaidURL from '../vendor/mermaid.min.js?url'
 import { Button } from './Button'
 import { Dialog } from './Dialog'
 import { drawDiagrams } from './diagram'
-import { type Libs, type MarkdownIt, markdownRenderer } from './markdownRenderer'
+import { type Highlighter, type Libs, type MarkdownIt, markdownRenderer } from './markdownRenderer'
 
 const loading = new Map<string, Promise<void>>()
 
@@ -27,13 +27,18 @@ function script(url: string): Promise<void> {
         notices.newVersion() // an update of the daemon removes the old files
         el.remove()
         loading.delete(url)
-        fail(new Error('A file of the Markdown view did not load.'))
+        fail(new Error('A file of this page did not load.'))
       }
       document.head.append(el)
     })
     loading.set(url, done)
   }
   return done
+}
+
+export async function loadHighlighter(): Promise<Highlighter | undefined> {
+  await script(highlightURL)
+  return (window as unknown as Libs).hljs
 }
 
 let renderer: MarkdownIt | undefined

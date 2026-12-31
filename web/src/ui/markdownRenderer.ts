@@ -25,7 +25,7 @@ export type MarkdownIt = {
   renderer: Renderer
   core: { ruler: { push(name: string, rule: (state: State) => void): void } }
 }
-type Highlighter = {
+export type Highlighter = {
   getLanguage(name: string): unknown
   highlight(code: string, o: { language: string; ignoreIllegals: boolean }): { value: string }
   highlightAuto(code: string): { value: string }

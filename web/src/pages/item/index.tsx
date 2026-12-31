@@ -61,7 +61,7 @@ const tab = (id: string, label: string, order: number, view: SlotTab['view']): S
 })
 
 export const area: PageArea = {
-  routes: [{ path: 'item/:key/:tab?', view: ItemPage, nav: 'work' }],
+  routes: [{ path: 'item/:key/:tab?', view: ItemPage, nav: 'work', fills: true }],
   tabs: [
     tab('overview', 'Overview', 0, OverviewTab),
     tab('plan', 'Plan', 10, PlanTab),

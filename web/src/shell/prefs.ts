@@ -24,3 +24,6 @@ export const firstPage = stored('oversire.firstPage')
 // The order and the state filter of the two epic tables, as a query string. '' is the default.
 export const epicItemsView = stored('oversire.epicItems')
 export const epicChangesView = stored('oversire.epicChanges')
+// The file panel of a review: a tree or a list, and what comes first when the review has sub-items.
+export const reviewView = stored<'tree' | 'list'>('oversire.reviewView')
+export const reviewGroup = stored<'item' | 'repo'>('oversire.reviewGroup')

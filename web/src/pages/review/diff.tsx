@@ -1,4 +1,4 @@
-// The diff of one file: the changed lines with their numbers and signs, and no code colors.
+// The diff of one file: the changed lines with their numbers, signs and code colors.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
 import type { DiffLine, FileDiff, ReviewComment, ReviewFile } from '../../api/wire/review'
@@ -6,7 +6,10 @@ import { type Command, useKeys } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
 import { announce } from '../../ui/announce'
 import { Button } from '../../ui/Button'
+import { IconButton } from '../../ui/IconButton'
 import { Loaded } from '../../ui/Loaded'
+import { loadHighlighter } from '../../ui/Markdown'
+import type { Highlighter } from '../../ui/markdownRenderer'
 import { listKeys } from '../../ui/roving'
 import { type ReviewClient, useDiff } from './api'
 import {
@@ -27,7 +30,8 @@ import {
   stepChange,
 } from './model'
 import { Note, Writer } from './notes'
-import { ArborLink } from './parts'
+import { ArborLink, Counts } from './parts'
+import { colorLines, type Part } from './syntax'
 
 const SIGNS = { ctx: '', add: '+', del: '−' }
 const KINDS = { ctx: '', add: 'added ', del: 'removed ' }
@@ -37,8 +41,25 @@ const lineOf = (target: EventTarget | null): number | undefined => {
   return at === undefined ? undefined : Number(at)
 }
 
+let loaded: Highlighter | undefined
+
+// The colors come after the text. With no highlight.js, the text stays as it is.
+function useColors(diff: FileDiff | undefined, path: string): Map<DiffLine, Part[]> | undefined {
+  const [hljs, setHljs] = useState(loaded)
+  useEffect(() => {
+    if (hljs) return
+    const done = (h: Highlighter | undefined) => {
+      loaded = h
+      setHljs(h)
+    }
+    loadHighlighter().then(done, () => {})
+  }, [])
+  return useMemo(() => hljs && diff && colorLines(hljs, diff, path), [hljs, diff, path])
+}
+
 type LineProps = {
   line: DiffLine
+  parts: Part[] | undefined // the colored text
   at: number // the index of the line in the file
   id: string
   tabbed: boolean
@@ -48,8 +69,22 @@ type LineProps = {
   onFocus(): void
 }
 
-function Line({ line, at, id, tabbed, picked, verb, onPick, onFocus }: LineProps) {
+function Line({ line, parts, at, id, tabbed, picked, verb, onPick, onFocus }: LineProps) {
   const number = numberOn(line, lineSide(line))
+  // The same nodes for the same text: a key in a note does not draw all lines again.
+  const code = useMemo(
+    () =>
+      parts?.map((p, i) =>
+        p.look ? (
+          <span key={i} class={p.look}>
+            {p.text}
+          </span>
+        ) : (
+          p.text
+        ),
+      ) ?? line.text,
+    [parts, line],
+  )
   return (
     <div class={`rv-ln ${line.kind}${picked ? ' picked' : ''}`}>
       <button
@@ -66,13 +101,14 @@ function Line({ line, at, id, tabbed, picked, verb, onPick, onFocus }: LineProps
         <span>{line.new}</span>
         <span>{SIGNS[line.kind]}</span>
       </button>
-      <code id={id}>{line.text}</code>
+      <code id={id}>{code}</code>
     </div>
   )
 }
 
 type LinesProps = {
   diff: FileDiff
+  colors: Map<DiffLine, Part[]> | undefined
   pick: Pick | undefined
   verb: string // what a click on a line does
   onPick(line: DiffLine, shift: boolean, byKey: boolean): void
@@ -80,7 +116,7 @@ type LinesProps = {
   under(line: DiffLine): ComponentChildren // the notes of a line
 }
 
-function Lines({ diff, pick, verb, onPick, onExtend, under }: LinesProps) {
+function Lines({ diff, colors, pick, verb, onPick, onExtend, under }: LinesProps) {
   const uid = useId()
   const lines = flatLines(diff)
   const [focus, setFocus] = useState<number>()
@@ -109,6 +145,7 @@ function Lines({ diff, pick, verb, onPick, onExtend, under }: LinesProps) {
               <div key={start + i}>
                 <Line
                   line={line}
+                  parts={colors?.get(line)}
                   at={start + i}
                   id={`${uid}-${start + i}`}
                   tabbed={start + i === tabbed}
@@ -138,8 +175,8 @@ type Props = {
   file: ReviewFile
   machine: string | undefined
   link: string | undefined // Arbor
-  full: boolean
-  merged: boolean
+  whole: boolean // all lines of the file
+  full: boolean // the changes fill the window
   land: { current: Landing | undefined } // where the focus goes when the file opens
   onStep(by: 1 | -1): void // to the next file
   onViewed: ((viewed: boolean) => void) | undefined
@@ -150,8 +187,8 @@ type Props = {
 }
 
 // The place of "Open in Arbor": the picked line, else the first change.
-function arborURL(url: string, diff: FileDiff | undefined, pick: Pick | undefined, merged: boolean): string {
-  if (!diff || merged || diff.binary) return url
+function arborURL(url: string, diff: FileDiff | undefined, pick: Pick | undefined): string {
+  if (!diff || diff.binary) return url
   if (pick) return atLine(url, pick.side, Math.min(pick.start, pick.end))
   const first = flatLines(diff)[changeStarts(diff.hunks)[0] ?? -1]
   if (!first) return url
@@ -160,12 +197,13 @@ function arborURL(url: string, diff: FileDiff | undefined, pick: Pick | undefine
 }
 
 export function DiffView(props: Props) {
-  const { reviewKey, file, machine, link, full, merged, land, onStep, onViewed } = props
+  const { reviewKey, file, machine, link, whole, full, land, onStep, onViewed } = props
   const { comments, client, draft, setDraft } = props
   const pick = draft?.pick
   const wantsFocus = useRef(false) // the next note field takes the focus
-  const diff = useDiff(reviewKey, machine, file, full)
+  const diff = useDiff(reviewKey, machine, file, whole)
   const data = diff.data.value
+  const colors = useColors(data, file.path)
   const box = useRef<HTMLElement>(null)
   const last = useRef<number | undefined>(undefined)
   const read = file.viewed && !file.viewedStale
@@ -288,42 +326,52 @@ export function DiffView(props: Props) {
           {file.oldPath && `${file.oldPath} → `}
           {file.path}
         </h2>
-        <span class="k">
-          +{file.added} −{file.removed}
-        </span>
+        <Counts file={file} />
         <span class="grow" />
         {onViewed && (
           <Button small aria-pressed={read} onClick={() => onViewed(!read)}>
             Mark as read
           </Button>
         )}
-        <Button small aria-pressed={full} onClick={() => setQuery({ full: full ? undefined : '1' })}>
+        <Button small aria-pressed={whole} onClick={() => setQuery({ whole: whole ? undefined : '1' })}>
           Show the full file
         </Button>
-        {link && <ArborLink url={arborURL(link, data, pick, merged)} label="Open in Arbor" />}
+        {link && <ArborLink url={arborURL(link, data, pick)} label="Open in Arbor" />}
+        <IconButton
+          small
+          icon={full ? 'min' : 'max'}
+          label={full ? 'Leave the full window (Esc)' : 'Fill the window (F)'}
+          aria-pressed={full}
+          onClick={() => setQuery({ full: full ? undefined : '1' })}
+        />
       </div>
-      <Loaded of={diff}>
-        {(d) => (
-          <>
-            {d.binary && <p class="note">This file is binary. The page shows no lines. Open it in Arbor.</p>}
-            {d.truncated && (
-              <p class="note">The diff is too long. The page shows a part of it. Open the file in Arbor.</p>
-            )}
-            {!d.binary && d.hunks.length === 0 && <p class="empty">No changed lines.</p>}
-            {hiddenComments(comments, flatLines(d)).map((c) => (
-              <Note key={c.id} note={c} client={client} place={<span>{placeLabel(c)}</span>} />
-            ))}
-            <Lines
-              diff={d}
-              pick={pick}
-              verb={client ? 'Add a note on' : 'Select'}
-              onPick={onPick}
-              onExtend={(next) => select(next, draft?.open ?? false)}
-              under={under}
-            />
-          </>
-        )}
-      </Loaded>
+      <div class="rv-body">
+        <Loaded of={diff}>
+          {(d) => (
+            <>
+              {d.binary && (
+                <p class="note">This file is binary. The page shows no lines. Open it in Arbor.</p>
+              )}
+              {d.truncated && (
+                <p class="note">The diff is too long. The page shows a part of it. Open the file in Arbor.</p>
+              )}
+              {!d.binary && d.hunks.length === 0 && <p class="empty">No changed lines.</p>}
+              {hiddenComments(comments, flatLines(d)).map((c) => (
+                <Note key={c.id} note={c} client={client} place={<span>{placeLabel(c)}</span>} />
+              ))}
+              <Lines
+                diff={d}
+                colors={colors}
+                pick={pick}
+                verb={client ? 'Add a note on' : 'Select'}
+                onPick={onPick}
+                onExtend={(next) => select(next, draft?.open ?? false)}
+                under={under}
+              />
+            </>
+          )}
+        </Loaded>
+      </div>
     </section>
   )
 }

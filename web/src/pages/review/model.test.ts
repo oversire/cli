@@ -6,6 +6,7 @@ import type {
   LandedRepo,
   ReviewComment,
   ReviewDetail,
+  ReviewFile,
   ReviewRepo,
   ReviewRound,
   ReviewSummary,
@@ -20,8 +21,9 @@ import {
   deskAnswer,
   deskPath,
   diffCommand,
+  type Filter,
   fileComments,
-  fileGroups,
+  filterFiles,
   findReview,
   hasRange,
   hiddenComments,
@@ -93,6 +95,18 @@ const detail = (patch: Partial<ReviewDetail> = {}): ReviewDetail => ({
   rounds: [],
   ...patch,
 })
+
+const landed: LandedRepo = {
+  name: 'cli',
+  path: '/w/cli',
+  base: 'main',
+  from: 'aaaaaaaaaa',
+  to: 'bbbbbbbbbb',
+  web: 'https://github.com/o/cli',
+  source: 'merge',
+  commits: 2,
+  pushed: true,
+}
 
 describe('list', () => {
   it('puts each review in one section, the oldest first', () => {
@@ -170,6 +184,15 @@ describe('the head of the desk', () => {
     expect(deskAnswer(detail({ summary: summary({ repos: repos.map(repo) }) }))).toBe(answer)
   })
 
+  it('counts the landed range of a merged review', () => {
+    const merged = summary({
+      state: 'merged',
+      repos: [repo({ added: 0 }), repo({ name: 'web' })],
+      landed: [{ ...landed, files: 1, added: 5, removed: 1 }],
+    })
+    expect(deskAnswer(detail({ summary: merged }))).toBe('1 file in cli, +5 −1. Merged.')
+  })
+
   it.each<[Partial<ReviewDetail>, boolean, string | undefined]>([
     [{}, true, 'merge'],
     [{}, false, undefined],
@@ -179,6 +202,26 @@ describe('the head of the desk', () => {
     [{ summary: summary({ mode: 'pr' }) }, true, undefined],
   ])('has one main action %#', (patch, canWrite, action) => {
     expect(mainAction(detail(patch), canWrite)).toBe(action)
+  })
+})
+
+describe('the filter of the files', () => {
+  const files = [
+    { repo: 'cli', path: 'new.go', status: 'A', viewed: true },
+    { repo: 'cli', path: 'moved.go', status: 'R', viewed: true, viewedStale: true },
+    { repo: 'web', path: 'gone.ts', status: 'D', viewed: false },
+  ] as ReviewFile[]
+
+  it.each<[string, Partial<Filter>, string[]]>([
+    ['nothing', {}, ['new.go', 'moved.go', 'gone.ts']],
+    ['a repo', { repo: 'web' }, ['gone.ts']],
+    ['the words', { search: 'cli mov' }, ['moved.go']],
+    ['the changed files, with the renamed ones', { hide: new Set(['M']) }, ['new.go', 'gone.ts']],
+    ['the read files, not those that changed later', { hide: new Set(['read']) }, ['moved.go', 'gone.ts']],
+    ['two types', { hide: new Set(['A', 'D']) }, ['moved.go']],
+  ])('uses %s', (_, filter, want) => {
+    const all = { search: '', repo: '', hide: new Set<string>(), ...filter }
+    expect(filterFiles(files, all).map((f) => f.path)).toEqual(want)
   })
 })
 
@@ -264,11 +307,6 @@ describe('line selection', () => {
 })
 
 describe('a folded review', () => {
-  const folded = summary({
-    key: 'X-9',
-    parts: [],
-    repos: [repo({ item: 'X-10', dirty: true }), repo({ item: 'X-9' })],
-  })
   const files = [
     {
       repo: 'cli',
@@ -292,11 +330,7 @@ describe('a folded review', () => {
     },
   ] as const
 
-  it('groups the files by sub-item and keeps the notes of each one', () => {
-    expect(fileGroups([...files], folded).map((g) => [g.id, g.uncommitted, g.files.length])).toEqual([
-      ['X-10', true, 1],
-      ['X-9', false, 1],
-    ])
+  it('keeps the notes of each sub-item', () => {
     const notes = [comment({ key: 'X-10' }), comment({ id: 'c2', key: 'X-9' })]
     expect(fileComments(notes, files[0], 'X-9').map((c) => c.id)).toEqual(['c1'])
   })
@@ -426,18 +460,6 @@ describe('merge', () => {
 })
 
 describe('a merged change', () => {
-  const landed: LandedRepo = {
-    name: 'cli',
-    path: '/w/cli',
-    base: 'main',
-    from: 'aaaaaaaaaa',
-    to: 'bbbbbbbbbb',
-    web: 'https://github.com/o/cli',
-    source: 'merge',
-    commits: 2,
-    pushed: true,
-  }
-
   it.each<[Partial<LandedRepo>, string, string | undefined]>([
     [{}, 'mbp:/w/cli @ aaaaaaa..bbbbbbb', 'https://github.com/o/cli/compare/aaaaaaaaaa...bbbbbbbbbb'],
     [{ source: 'count', pushed: false }, 'mbp:/w/cli @ aaaaaaa..bbbbbbb · estimate', undefined],

@@ -29,10 +29,10 @@ export function TabView({ tab, ...props }: RouteProps & { tab: SlotTab }) {
   return tab.ownPane ? view : <Pane>{view}</Pane>
 }
 
-// The element that scrolls now: the sheet, the pane of the page or the map in the pane.
+// The element that scrolls now: the sheet, the pane of the page, or the map or the code in the pane.
 export function scrollBox(): HTMLElement | null {
   const sheet = document.querySelector<HTMLElement>('.sheet')
   const pane = sheet?.querySelector<HTMLElement>('.pane')
   if (!sheet || !pane || getComputedStyle(sheet).overflowY !== 'hidden') return sheet
-  return pane.querySelector<HTMLElement>('.plan-map') ?? pane
+  return pane.querySelector<HTMLElement>('.plan-map, .rv-body') ?? pane
 }
