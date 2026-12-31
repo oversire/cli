@@ -383,10 +383,9 @@ func (s Sweeper) onBase(ctx context.Context, f sweepFacts, key string, rep *Swee
 
 // signal sorts a row. The first rule that matches wins.
 func signal(r SweepRow, stale time.Duration, now time.Time) Signal {
-	live, working := r.activity()
-	// Sweep ends the sessions of a merged ticket. An agent that still closes its ticket must finish first.
-	busy := slices.ContainsFunc(r.Sessions, func(s SweepSession) bool { return s.Live && s.State == session.PhaseWorking })
+	live, working, busy := r.activity()
 	switch {
+	// Sweep ends the sessions of a merged ticket. An agent that still closes its ticket must finish first.
 	case r.Review == review.ReviewMerged && !busy, r.Group == "" && !live && len(r.OnBase) > 0:
 		return SignalMerged
 	case r.Review == review.ReviewConflict:
@@ -405,17 +404,18 @@ func signal(r SweepRow, stale time.Duration, now time.Time) Signal {
 	return SignalNone
 }
 
-// activity tells if a session of the row is live, and if a live one has work.
-func (r SweepRow) activity() (live, working bool) {
+// activity tells if a session of the row is live, if a live one has work, and if a live one works now.
+func (r SweepRow) activity() (live, working, busy bool) {
 	for _, s := range r.Sessions {
 		if s.Live {
 			live = true
+			busy = busy || s.State == session.PhaseWorking
 			if s.State == session.PhaseWorking || s.State == session.PhaseWaiting || s.State == session.PhaseStarting || s.State == session.PhaseLimited {
 				working = true
 			}
 		}
 	}
-	return live, working
+	return live, working, busy
 }
 
 func maxTime(a, b time.Time) time.Time {

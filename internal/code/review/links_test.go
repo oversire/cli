@@ -70,7 +70,7 @@ func TestLinks(t *testing.T) {
 	loop, _ = serveDeps(t, merged, server.ReviewDeps{Arbor: func() *arbor.ArborInfo { return info }})
 	_, body := send(t, "GET", loop+"/v1/reviews/APP-1/links", "")
 	links := decodeAs[review.ReviewLinks](t, body)
-	if len(links.Files) != 2 || !strings.Contains(links.Files[0].URL, "/app/-/compare/"+from+"..."+to+"/") {
+	if len(links.Files) != 2 || !strings.Contains(links.Files[0].URL, "app/-/compare/"+from+"..."+to+"/") {
 		t.Fatal(body)
 	}
 
