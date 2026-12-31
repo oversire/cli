@@ -145,16 +145,17 @@ func arborChanges(base string, s ReviewSummary, part string) []ArborLink {
 	return out
 }
 
-// arborFile gives the diff view of a file in its worktree, or the compare view in a merged local review.
+// arborFile gives the diff view of a file in its worktree. The files of a review with landed ranges come from these
+// ranges, so they get the compare view.
 // A deleted file uses the old side of the hash, and a binary file has no hash.
 func arborFile(base string, s ReviewSummary, f ReviewFile, line int, old bool) (string, bool) {
 	if s.Kind == ReviewPlan {
 		return "", false
 	}
-	if s.State == ReviewMerged {
-		if s.Mode == ReviewModePR {
-			return "", false
-		}
+	if s.State == ReviewMerged && s.Mode == ReviewModePR {
+		return "", false
+	}
+	if s.State == ReviewMerged || len(s.Landed) > 0 {
 		var landed *LandedRepo
 		for i := range s.Landed {
 			if s.Landed[i].Name == f.Repo {

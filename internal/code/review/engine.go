@@ -434,16 +434,17 @@ func fromCommits(key string, repos []ReviewRepo) (title string, items []string) 
 	return title, items
 }
 
-// codeState is the state of a code review. r can be nil.
+// codeState is the state of a code review. r can be nil. A merged review stays merged while its agent closes the
+// ticket, until the group has new commits.
 func codeState(r *record, rs ReviewSession, repos []ReviewRepo) ReviewState {
 	switch {
+	case r != nil && r.MergedAt != nil && (r.Mode == ReviewModePR || !slices.ContainsFunc(repos, func(x ReviewRepo) bool { return x.Ahead > 0 })):
+		return ReviewMerged
 	case rs.State == ReviewSessionWorking:
 		return ReviewWaiting
 	case r != nil && r.Conflict,
 		r != nil && r.ReadyAt != nil && slices.ContainsFunc(repos, func(x ReviewRepo) bool { return x.Merge == MergeConflict }):
 		return ReviewConflict
-	case r != nil && r.MergedAt != nil && (r.Mode == ReviewModePR || !slices.ContainsFunc(repos, func(x ReviewRepo) bool { return x.Ahead > 0 })):
-		return ReviewMerged
 	}
 	return ReviewReadyState
 }

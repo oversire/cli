@@ -27,6 +27,8 @@ func TestSignal(t *testing.T) {
 		want Signal
 	}{
 		{"review merged", SweepRow{Review: review.ReviewMerged, Group: "/g"}, SignalMerged},
+		{"review merged, the agent works", SweepRow{Review: review.ReviewMerged, Group: "/g", Sessions: live}, SignalWorking},
+		{"review merged, the agent waits", SweepRow{Review: review.ReviewMerged, Group: "/g", Sessions: []SweepSession{{Live: true, State: session.PhaseWaiting}}}, SignalMerged},
 		{"base commit, no group", SweepRow{OnBase: []BaseCommit{{SHA: "a"}}}, SignalMerged},
 		{"conflict", SweepRow{Review: review.ReviewConflict, Group: "/g"}, SignalConflict},
 		{"approved", SweepRow{Review: review.ReviewReadyState, Approved: true, Group: "/g"}, SignalApproved},

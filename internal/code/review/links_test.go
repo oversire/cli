@@ -59,13 +59,27 @@ func TestLinks(t *testing.T) {
 		}
 	}
 
+	// The files of a merged review come from its landed range, also when the group has new commits.
+	work, _, wt, from, to := reviewtest.TwoCommitWS(t, false)
+	merged := review.BoundRig(t, nil, work.Root).Engine
+	if res, err := merged.Merge(context.Background(), "APP-1", review.MergeRequest{}); err != nil || !res.Merged {
+		t.Fatal(res, err)
+	}
+	work.Commit(wt, "More", map[string]string{"more.go": "package lib\n"})
+	info = running
+	loop, _ = serveDeps(t, merged, server.ReviewDeps{Arbor: func() *arbor.ArborInfo { return info }})
+	_, body := send(t, "GET", loop+"/v1/reviews/APP-1/links", "")
+	links := decodeAs[review.ReviewLinks](t, body)
+	if len(links.Files) != 2 || !strings.Contains(links.Files[0].URL, "/app/-/compare/"+from+"..."+to+"/") {
+		t.Fatal(body)
+	}
+
 	// A folded review has the links of each part. A merged part has its landed range.
 	w, bs := reviewtest.PartsWS(t, "APP-4", "APP-5")
 	fold := review.BoundRig(t, bs, w.Root).Engine
 	if res, err := fold.Merge(context.Background(), "APP-5", review.MergeRequest{}); err != nil || !res.Merged {
 		t.Fatal(res, err)
 	}
-	info = running
 	loop, _ = serveDeps(t, fold, server.ReviewDeps{Arbor: func() *arbor.ArborInfo { return info }})
 	code, body := send(t, "GET", loop+"/v1/reviews/APP-4/links?fold=1", "")
 	got := decodeAs[review.ReviewLinks](t, body)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
+	"github.com/oversire/cli/internal/session"
 )
 
 // landedCase is a merged review APP-1 of the repo app with two commits.
@@ -121,6 +122,20 @@ func TestMergedDiffAfterGroupRemoved(t *testing.T) {
 	diff, err := c.r.Diff(ctx, "APP-1", "app", "m.go", false)
 	if err != nil || diff.Repo != "app" || len(diff.Hunks) != 1 || diff.Hunks[0].Lines[len(diff.Hunks[0].Lines)-1].Text != "func M() {}" {
 		t.Fatalf("%v %+v", err, diff)
+	}
+}
+
+func TestMergedWhileAgentWorks(t *testing.T) {
+	t.Parallel()
+	c := mergeApp(t, false, false)
+	c.r.Book.Put(reviewtest.Session("s1", session.PhaseWorking, c.r.Clock.Now(), c.wt))
+	d, err := c.r.Get(context.Background(), "APP-1", "", Fold{})
+	if err != nil || d.Summary.State != ReviewMerged || len(d.Files) != 2 {
+		t.Fatalf("%v %+v", err, d)
+	}
+	c.w.Commit(c.wt, "More", map[string]string{"more.go": "package lib\n"})
+	if s := list(t, c.r); len(s) != 1 || s[0].State != ReviewWaiting {
+		t.Fatalf("%+v", s)
 	}
 }
 

@@ -384,8 +384,10 @@ func (s Sweeper) onBase(ctx context.Context, f sweepFacts, key string, rep *Swee
 // signal sorts a row. The first rule that matches wins.
 func signal(r SweepRow, stale time.Duration, now time.Time) Signal {
 	live, working := r.activity()
+	// Sweep ends the sessions of a merged ticket. An agent that still closes its ticket must finish first.
+	busy := slices.ContainsFunc(r.Sessions, func(s SweepSession) bool { return s.Live && s.State == session.PhaseWorking })
 	switch {
-	case r.Review == review.ReviewMerged, r.Group == "" && !live && len(r.OnBase) > 0:
+	case r.Review == review.ReviewMerged && !busy, r.Group == "" && !live && len(r.OnBase) > 0:
 		return SignalMerged
 	case r.Review == review.ReviewConflict:
 		return SignalConflict
